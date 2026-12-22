@@ -37,10 +37,13 @@ import { describeRoutingAssignment } from "../harness/routing/trust";
 import {
   formatModelProfileLine,
   loadModelProfiles,
+  setModelCapabilityField,
   setModelProfileField,
+  type ModelCapabilityUpdate,
   type ModelProfile,
   type ModelProfileFieldValue,
 } from "../harness/routing/model-profile";
+import { isCapabilityFieldPath, isValidCapabilityValue, type CapabilityFieldPath, type ModelQuirks } from "../harness/routing/model-capability";
 import { allStats, readTaskCostStore, type TaskCostStats } from "../harness/routing/task-cost";
 
 /** Seam for tests: production passes none (the real project cwd, the real per-user config dir). */
@@ -91,8 +94,11 @@ export function printRoutingHelp(): void {
       "                              unless --include-activated-user adopts them for every project.",
       "  keryx routing profile list [--json]",
       "                              Every stored model profile (tier, price, context, priority, sources, availability).",
-      "  keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>",
-      "                              An operator correction — stored with source \"operator\", never overwritten by a later refresh.",
+      "  keryx routing profile set <provider>/<model> <flag> <value> [<flag> <value>]...",
+      "                              An operator correction — stored with source \"operator\", never overwritten by a later refresh",
+      "                              or a probe. Flags: --tier, --price-in, --price-out, --context, --priority, --api, --max-output,",
+      "                              --compact-at, --effort-default, --effort-levels, --cache-mode, --cache-read-ratio,",
+      "                              --cache-write-ratio, --quirk <name>=<value>, --capability <path>=<json>.",
       "  keryx routing stats [--json]",
       "                              Real measured task cost per (provider, model, category): n, median tokens/task, median cost/task, success rate.",
       "",
@@ -234,11 +240,120 @@ const NUMERIC_FIELD_FLAGS: Readonly<Record<string, "priceInputPerMillion" | "pri
   "--priority": "priority",
 };
 
-/** `keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>` (AC8). */
+const PROFILE_SET_USAGE = [
+  "Usage: keryx routing profile set <provider>/<model> <flag> <value> [<flag> <value>]...",
+  "  --tier light|standard|deep   --price-in|--price-out <USD per million>   --context <tokens>   --priority <n>",
+  "  --api chat-completions|responses|anthropic-messages|gemini|ollama   --max-output <tokens>   --compact-at <share of window>",
+  "  --effort-default <level>   --effort-levels <level,level,...>|none   --cache-mode auto-prefix|key|breakpoints|none",
+  "  --cache-read-ratio <(0,1]>   --cache-write-ratio <multiple>",
+  "  --quirk max-tokens-field=max_tokens|max_completion_tokens | temperature=true|false | rejects-unknown-fields=true|false | requires-tool-replay=true|false | thinking-bound-to-prefix=true|false",
+  "  --capability <path>=<json>   any profile field, e.g. reasoning.replay=\"none\" or cache.keyTransport={\"body\":\"prompt_cache_key\"}",
+].join("\n");
+
+/** `--quirk` names, as typed, to the profile's keys. */
+const QUIRK_NAMES: Readonly<Record<string, keyof ModelQuirks>> = {
+  "max-tokens-field": "maxTokensField",
+  temperature: "temperature",
+  "rejects-unknown-fields": "rejectsUnknownFields",
+  "requires-tool-replay": "requiresToolReplay",
+  "thinking-bound-to-prefix": "thinkingBoundToPrefix",
+};
+
+/** Flags that write one capability field, each to its path and how its raw text becomes a value. */
+const CAPABILITY_FLAGS: Readonly<Record<string, { readonly path: CapabilityFieldPath; readonly parse: (raw: string) => unknown }>> = {
+  "--api": { path: "api", parse: (raw) => raw },
+  "--max-output": { path: "context.maxOutput", parse: Number },
+  "--compact-at": { path: "context.compactAt", parse: Number },
+  "--effort-default": { path: "reasoning.defaultEffort", parse: (raw) => raw },
+  "--effort-levels": {
+    path: "reasoning.levels",
+    parse: (raw) => (raw.trim() === "none" ? [] : raw.split(",").map((level) => level.trim()).filter((level) => level.length > 0)),
+  },
+  "--cache-mode": { path: "cache.mode", parse: (raw) => raw },
+  "--cache-read-ratio": { path: "cache.readRatio", parse: Number },
+  "--cache-write-ratio": { path: "cache.writeRatio", parse: Number },
+};
+
+type ProfileSetUpdate =
+  | { readonly kind: "column"; readonly update: ModelProfileFieldValue }
+  | { readonly kind: "capability"; readonly update: ModelCapabilityUpdate };
+
+/** `--capability <path>=<json>`: the value as JSON, or as the bare text when it is not JSON (`reasoning.replay=none`). */
+function parseCapabilityAssignment(raw: string): { path: string; value: unknown } | { error: string } {
+  const eq = raw.indexOf("=");
+  if (eq <= 0) return { error: `--capability expects <path>=<value> (got ${JSON.stringify(raw)}).` };
+  const text = raw.slice(eq + 1);
+  let value: unknown = text;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    // Bare text.
+  }
+  return { path: raw.slice(0, eq), value };
+}
+
+/**
+ * The updates `routing profile set` was given, validated against the profile
+ * schema before anything is written, or the first error. `storedQuirks` is the
+ * operator's quirks already stored, so one `--quirk` adds a key instead of
+ * replacing the others.
+ */
+export function parseProfileSetArgs(args: readonly string[], storedQuirks: ModelQuirks = {}): ProfileSetUpdate[] | { error: string } {
+  const updates: ProfileSetUpdate[] = [];
+  let quirks: Record<string, unknown> | undefined;
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i]!;
+    const raw = args[i + 1];
+    if (!flag.startsWith("--")) return { error: `Unexpected argument ${JSON.stringify(flag)}.` };
+    if (raw === undefined || raw.startsWith("--")) return { error: `${flag} needs a value.` };
+    if (flag === "--tier") {
+      if (raw !== "light" && raw !== "standard" && raw !== "deep") return { error: `--tier must be one of light, standard, deep (got ${JSON.stringify(raw)}).` };
+      updates.push({ kind: "column", update: { field: "tier", value: raw } });
+      continue;
+    }
+    const column = NUMERIC_FIELD_FLAGS[flag];
+    if (column !== undefined) {
+      const num = Number(raw);
+      if (raw.trim().length === 0 || !Number.isFinite(num)) return { error: `${flag} must be a number (got ${JSON.stringify(raw)}).` };
+      updates.push({ kind: "column", update: { field: column, value: num } as ModelProfileFieldValue });
+      continue;
+    }
+    if (flag === "--quirk") {
+      const eq = raw.indexOf("=");
+      const key = QUIRK_NAMES[eq > 0 ? raw.slice(0, eq) : raw];
+      if (key === undefined || eq <= 0) {
+        return { error: `--quirk expects one of ${Object.keys(QUIRK_NAMES).join(", ")} as <name>=<value> (got ${JSON.stringify(raw)}).` };
+      }
+      const text = raw.slice(eq + 1);
+      quirks = { ...(quirks ?? storedQuirks), [key]: key === "maxTokensField" ? text : text === "true" ? true : text === "false" ? false : text };
+      continue;
+    }
+    const named = CAPABILITY_FLAGS[flag];
+    const assignment = flag === "--capability" ? parseCapabilityAssignment(raw) : named === undefined ? undefined : { path: named.path, value: named.parse(raw) };
+    if (assignment === undefined) return { error: `Unknown option ${flag}.` };
+    if ("error" in assignment) return assignment;
+    if (!isCapabilityFieldPath(assignment.path)) return { error: `Unknown profile field ${JSON.stringify(assignment.path)}.` };
+    if (!isValidCapabilityValue(assignment.path, assignment.value)) {
+      return { error: `${flag} ${raw}: not a valid value for ${assignment.path}.` };
+    }
+    updates.push({ kind: "capability", update: { path: assignment.path, value: assignment.value } as ModelCapabilityUpdate });
+  }
+  if (quirks !== undefined) {
+    if (!isValidCapabilityValue("quirks", quirks)) return { error: `--quirk: not a valid quirks value: ${JSON.stringify(quirks)}.` };
+    updates.push({ kind: "capability", update: { path: "quirks", value: quirks as ModelQuirks } });
+  }
+  return updates;
+}
+
+function formatCapabilityValue(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** `keryx routing profile set <provider>/<model> <flag> <value>...` (AC8; ADR-0001 model profiles P5 for the capability flags). */
 async function runProfileSet(args: string[], userConfigDir: string | undefined): Promise<void> {
   const target = args[0];
   if (target === undefined || target.startsWith("--") || !target.includes("/")) {
-    console.error("Usage: keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>");
+    console.error(PROFILE_SET_USAGE);
     process.exitCode = 1;
     return;
   }
@@ -250,38 +365,29 @@ async function runProfileSet(args: string[], userConfigDir: string | undefined):
     process.exitCode = 1;
     return;
   }
-  let update: ModelProfileFieldValue | undefined;
-  const tierIndex = args.indexOf("--tier");
-  if (tierIndex !== -1) {
-    const raw = args[tierIndex + 1];
-    if (raw !== "light" && raw !== "standard" && raw !== "deep") {
-      console.error(`--tier must be one of light, standard, deep (got ${JSON.stringify(raw)}).`);
-      process.exitCode = 1;
-      return;
-    }
-    update = { field: "tier", value: raw };
-  } else {
-    for (const [flag, field] of Object.entries(NUMERIC_FIELD_FLAGS)) {
-      const idx = args.indexOf(flag);
-      if (idx === -1) continue;
-      const raw = args[idx + 1];
-      const num = raw === undefined ? Number.NaN : Number(raw);
-      if (!Number.isFinite(num)) {
-        console.error(`${flag} must be a number (got ${JSON.stringify(raw)}).`);
-        process.exitCode = 1;
-        return;
-      }
-      update = { field, value: num } as ModelProfileFieldValue;
-      break;
-    }
-  }
-  if (update === undefined) {
-    console.error("Usage: keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>");
+  const stored = loadModelProfiles(userConfigDir)[`${providerId}/${modelId}`]?.capabilities?.quirks;
+  const parsed = parseProfileSetArgs(args.slice(1), stored?.source === "operator" ? stored.value : {});
+  if ("error" in parsed) {
+    console.error(parsed.error);
+    console.error(PROFILE_SET_USAGE);
     process.exitCode = 1;
     return;
   }
-  const profile: ModelProfile = await setModelProfileField(providerId, modelId, update, userConfigDir);
-  console.log(`${providerId}/${modelId}: ${formatModelProfileLine(profile)}`);
+  if (parsed.length === 0) {
+    console.error(PROFILE_SET_USAGE);
+    process.exitCode = 1;
+    return;
+  }
+  let profile: ModelProfile | undefined;
+  for (const entry of parsed) {
+    profile = entry.kind === "column"
+      ? await setModelProfileField(providerId, modelId, entry.update, userConfigDir)
+      : await setModelCapabilityField(providerId, modelId, entry.update, userConfigDir);
+  }
+  console.log(`${providerId}/${modelId}: ${formatModelProfileLine(profile!)}`);
+  for (const entry of parsed) {
+    if (entry.kind === "capability") console.log(`  ${entry.update.path} = ${formatCapabilityValue(entry.update.value)} (operator)`);
+  }
 }
 
 /** `$1.23`/`$0.0041` style — enough precision to distinguish two cheap models, never scientific notation. */
@@ -326,7 +432,7 @@ async function runProfile(args: string[], userConfigDir: string | undefined): Pr
     return;
   }
   console.error(`Unknown routing profile command: ${sub}`);
-  console.error("Usage: keryx routing profile list [--json] | keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>");
+  console.error("Usage: keryx routing profile list [--json] | keryx routing profile set <provider>/<model> <flag> <value>...");
   process.exitCode = 1;
 }
 

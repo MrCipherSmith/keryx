@@ -1,0 +1,82 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T11",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate",
+    "description": "Read first: the flow's plan.md (state \u00d7 event matrices), and the T10 plumbing (commit af9f72e01): apps/desktop/src/platform/assistant.ts (chat start/stop/send/listen, settings verbs throwing AssistantCliError {exitCode, message}), apps/desktop/src-tauri/src/assistant_chat.rs module doc, apps/desktop/src/assistant/sendToProject.ts (ASSISTANT_CLIENT_META, answerSendToProject), apps/desktop/README.md assistant section. Follow the Desktop design-system and styling rules the resolved context names (apps/desktop STYLING/THEMING docs if present).\n\nBuild the assistant chat surface that replaces the read-only AssistantView content as the main panel when view === 'assistant':\n- A chat client over the T10 channel: initialize with `_meta.keryx.assistantSendToProject: true` (ASSISTANT_CLIENT_META) plus the capabilities project sessions send (askUser, operatorCards, etc. \u2014 read useAcpSession.ts 964-983) so approval cards and ask_user work; answer `_keryx/assistant/send_to_project` with answerSendToProject. Treat initialize profile 'assistant' as shell behaviour (never check profile === 'shell'). Prefer reusing useAcpSession's logic through a small adapter or a thin assistant hook over copying it; record the choice.\n- Reuse Transcript, Composer and the Approvals components (PermissionDialog, AskUserDialog), not SessionView.\n- Singleton: switching projects and back keeps the same assistant session id and transcript and starts no second process (the T10 host owns one process; keep the session id, e.g. localStorage, and session/load it on attach; replay pendingRequests from assistant_acp_start). When another window takes the chat (assistant://detached), show an inline notice with a 'Use here' action that re-attaches.\n- Side section beside the chat: the former AssistantView content (process status, sessions with sources covered, pending requests), refreshed as today.\n- Sidebar bottom item 'Assistant' uses BrandMark (keryx-mark.png) instead of Icon bell (AppShell.tsx ~361-365); the command palette entry follows (paletteNav.ts:59, update paletteNav.test.ts:77). Add an entry point on the welcome screen (App.tsx 153-160) that opens the assistant chat there.\n- Version gate (AC16): a launch failing with a `--profile` usage error shows an 'update keryx' message in the assistant view (never the project noShell fatal); when the assistant agent process exits, show an inline error with a Restart action that starts exactly one new process.\n- States per the chat-panel matrix in plan.md (connecting, idle, turn running, approval pending, too old, exited).\nTests under apps/desktop/src/assistant/ (dom tests like the existing AssistantView.dom.test.tsx) and src/shell for the sidebar/palette. Remove or rewrite the 'Read-only. Chat, settings and rights editing arrive in a later phase.' line.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC9: In Desktop the bottom sidebar Assistant item shows the Keryx mark (`BrandMark`), opens the assistant chat (transcript, composer, approval cards, side section with process, sessions and pending), and switching projects and back keeps the same assistant session id and transcript with no second assistant process started. [verify: exec `cd apps/desktop && bun test src/assistant src/shell`]",
+    "AC16: Failure scenario: when the assistant launch fails with a `--profile assistant` usage error the assistant view shows an \"update keryx\" message instead of the project noShell fatal, and when the assistant agent process exits the view offers a restart that starts exactly one new process. [verify: exec `cd apps/desktop && bun test src/assistant`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T11.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "apps/desktop/src/assistant/AssistantView.tsx",
+    "apps/desktop/src/assistant/AssistantView.dom.test.tsx",
+    "apps/desktop/src/shell/AppShell.tsx",
+    "apps/desktop/src/shell/paletteNav.ts",
+    "apps/desktop/src/shell/paletteNav.test.ts",
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/session/SessionView.tsx",
+    "apps/desktop/src/session/Approvals.tsx",
+    "apps/desktop/src/components/BrandMark.tsx",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/assistant/sendToProject.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T11.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Another worker (T12) builds the Settings \u2192 Assistant tab at the same time: it owns apps/desktop/src/shell/SettingsView.tsx and a new apps/desktop/src/assistant/settings/ folder, and edits App.tsx only at the two <SettingsView> call sites (~156 and ~1055). Do not touch those; keep your App.tsx edits to the assistant view mount and the welcome entry.",
+    "Desktop checks: `cd apps/desktop && bun test src` and `bun run build`, via `keryx ctx run --`."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-15T21:10:26Z",
+    "created_by": "flow-orchestrator"
+  }
+}

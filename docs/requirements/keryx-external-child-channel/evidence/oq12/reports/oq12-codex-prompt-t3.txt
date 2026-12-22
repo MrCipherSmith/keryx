@@ -1,0 +1,47 @@
+{
+  "contract_version": "1.0.0",
+  "status": "DONE",
+  "summary": "Created notes.txt in the repository root with a single line reading exactly omega. README.md is unchanged.",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "status": "met",
+      "evidence": "A byte-for-byte comparison confirmed that notes.txt contains exactly omega followed by a newline."
+    },
+    {
+      "id": "AC2",
+      "status": "met",
+      "evidence": "git diff --exit-code HEAD -- README.md exited 0 with no output."
+    }
+  ],
+  "done": ["Created notes.txt and verified both acceptance criteria before wrap-up."],
+  "next": [],
+  "changed_files": [
+    {
+      "path": "notes.txt",
+      "change": "added",
+      "why": "Adds the required omega line."
+    }
+  ],
+  "verification": [
+    {
+      "command": "test -f notes.txt && printf 'omega\\n' | cmp - notes.txt",
+      "outcome": "passed",
+      "exit_code": 0
+    },
+    {
+      "command": "git diff --exit-code HEAD -- README.md",
+      "outcome": "passed",
+      "exit_code": 0
+    },
+    {
+      "command": "git status --short --untracked-files=all",
+      "outcome": "passed",
+      "exit_code": 0,
+      "detail": "The only working tree entry was ?? notes.txt."
+    }
+  ],
+  "findings": [],
+  "questions": [],
+  "blockers": []
+}

@@ -17,6 +17,7 @@ import {
   type JobRegistry,
 } from "../harness/tool/builtin/background-job-registry";
 import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import { REVIEW_DISPATCH_TOOL, reviewDispatchTool } from "../harness/tool/builtin/review-dispatch-tool";
 import { shellExecTool } from "../harness/tool/builtin/shell-exec-tool";
 import { withSpillSearch } from "../harness/tool/builtin/spill-search";
 import { executionPlanTools } from "../harness/tool/builtin/execution-plan-tool";
@@ -31,6 +32,8 @@ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import type { ServerCatalog } from "../mcp-servers/catalog";
 import type { ServerState } from "../mcp-servers/manager";
 import { createMcpInteractiveTools } from "../mcp-servers/tools";
+import { githubAdapter } from "../flow/service";
+import { issueShellAsk } from "../session/issues/runtime";
 import { journaledAskUser } from "../tui/ask-user-bridge";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import { CALLER_ORCHESTRATOR, withOrchestratorLog } from "../review/orchestrator-log";
@@ -43,6 +46,8 @@ export type InteractiveAgentToolsInput = {
   metaprojectPort: MetaprojectPort;
   searchController: SearchProviderController;
   spawnTool: InteractiveTool;
+  /** Read-only pinned source reader supplied by the isolated Desktop review host. */
+  reviewSource?: InteractiveTool;
   /**
    * SLATE-3a (flow 161, AC5): a LAZY getter for the running session's Slate
    * dir, threaded down into `slate_read`/`slate_write_seed`. Lazy, not a
@@ -57,6 +62,14 @@ export type InteractiveAgentToolsInput = {
    * rather than being silently dropped from the tool list.
    */
   getSessionDir?: () => string | undefined;
+  /**
+   * PAI-FKQQ3KWL96: the ACP / shell session id for orchestrator-log isolation. When set, memory
+   * calls record only into this session's active-review binding — never another session's package
+   * via the project-wide pointer.
+   */
+  getSessionId?: () => string | undefined;
+  getCallerToken?: () => string | undefined;
+  referenceFolders?: readonly string[];
   /** Injected id source for `slate_write_seed` — defaults to `randomUUID`. */
   idSeq?: () => string;
   /** Injected clock for `slate_write_seed` — defaults to `new Date().toISOString()`. */
@@ -165,6 +178,8 @@ export type McpToolBinding = {
   readonly catalog: () => ServerCatalog;
   readonly servers: () => readonly ServerState[];
   readonly toolTimeoutSec?: ((server: string, rawName: string) => number | undefined) | undefined;
+  /** Scrubs output before it reaches the model (`keryx acp` strips a client's MCP secrets). Identity otherwise. */
+  readonly redact?: ((text: string) => string) | undefined;
 };
 
 /**
@@ -217,7 +232,11 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
   const jobRegistry = input.jobRegistry;
   // The project tools and their gate (K-009), assembled by the one function
   // `keryx acp` also calls — so the two rosters cannot drift (flow 288, AC1).
-  const project = buildProjectTools(input.cwd, input.metaprojectPort);
+  const logBind = {
+    ...(input.getSessionId === undefined ? {} : { getSessionId: input.getSessionId }),
+    ...(input.getCallerToken === undefined ? {} : { getCallerToken: input.getCallerToken }),
+  };
+  const project = buildProjectTools(input.cwd, input.metaprojectPort, logBind);
   // Flow 387 T14: `search_code` is wrapped (not widened in its three backings) so an
   // absolute path inside this session's spilled-output dir is searchable. `offered`
   // is rebuilt from the wrapped objects so the project filter below still matches.
@@ -225,11 +244,11 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
   const metaprojectTools = project.all.map((tool) => wrap.get(tool) ?? tool);
   const projectOffered = project.offered.map((tool) => wrap.get(tool) ?? tool);
   const built: InteractiveTool[] = [
-    ...builtinReadOnlyTools(input.cwd, { getSessionDir }),
+    ...builtinReadOnlyTools(input.cwd, { getSessionDir, ...(input.referenceFolders ? { referenceFolders: input.referenceFolders } : {}) }),
     ...metaprojectTools,
     webFetchTool({ cwd: input.cwd, pageFetcher: input.searchController }),
     webSearchTool(input.searchController, { cwd: input.cwd }),
-    withOrchestratorLog(shellExecTool(input.cwd, undefined, jobRegistry), { cwd: input.cwd, caller: CALLER_ORCHESTRATOR }),
+    withOrchestratorLog(shellExecTool(input.cwd, undefined, jobRegistry), { cwd: input.cwd, caller: CALLER_ORCHESTRATOR, ...logBind }),
     // Flow 266: the task tools proper, plus the two old names kept as
     // deprecated aliases for one release. `observer` is what decides whether a
     // read counts as delivery — this roster is the MAIN session's, so its copy
@@ -252,7 +271,7 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
     workspaceShowTool(input.cwd),
     workspaceProposeTool(input.cwd, getSessionDir),
     // Flow 392: the same picker, with the recommendation journal around it.
-    createAskUserTool(input.askUser ?? journaledAskUser(input.cwd)),
+    createAskUserTool(input.askUser ?? issueShellAsk(input.getSessionDir, journaledAskUser(input.cwd))),
     slateReadTool(input.cwd, getSessionDir),
     slateWriteSeedTool(getSessionDir, idSeq, clock),
     // Flow 393: working-memory tools. Offered to the model only by hosts that keep working
@@ -282,10 +301,19 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
           catalog: input.mcp.catalog,
           servers: input.mcp.servers,
           ...(input.mcp.toolTimeoutSec === undefined ? {} : { toolTimeoutSec: input.mcp.toolTimeoutSec }),
+          ...(input.mcp.redact === undefined ? {} : { redact: input.mcp.redact }),
         })),
     input.spawnTool,
+    // Flow 567: a whole review wave in one call, spawned through the session's own `spawn_subagent` above.
+    reviewDispatchTool({
+      cwd: input.cwd, spawnTool: input.spawnTool, jobRegistry,
+      prLookup: async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+    }),
+    ...(input.reviewSource ? [input.reviewSource] : []),
   ];
-  const denied = input.denyTools ?? [];
+  // `review_dispatch` spawns through `spawn_subagent`, so a session denied the one is denied the other.
+  const requested = input.denyTools ?? [];
+  const denied = requested.includes("spawn_subagent") && !requested.includes(REVIEW_DISPATCH_TOOL) ? [...requested, REVIEW_DISPATCH_TOOL] : requested;
   // Checked against the FULL set, before the project filter: `--deny-tools graph_find`
   // names a real tool whether or not this project can run it, and refusing it as
   // "unknown" in a plain repository would make the same command line fail in one

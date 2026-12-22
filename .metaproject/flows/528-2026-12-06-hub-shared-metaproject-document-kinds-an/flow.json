@@ -1,0 +1,460 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "528",
+  "slug": "hub-shared-metaproject-document-kinds-an",
+  "title": "Hub shared metaproject document kinds and import secret scan (hub-session-sync P7)",
+  "status": "in-progress",
+  "createdAt": "2026-12-06T22:02:02.945Z",
+  "updatedAt": "2026-12-06T22:59:19.933Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:694c9ee0f9c2106712bfcb5f032fd9fccd03fe8b92e4fbd61af94a78abbd2de1",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "docs/hub-session-sync",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "context collected inline by the orchestrator from the requirements package and module manifests"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T8"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "tests are written with each implement task"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the review task"
+    },
+    {
+      "id": "T5",
+      "title": "Shared document kinds, Hub validation, cache validation, MCP text",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:04:22.101Z",
+            "outcome": "started",
+            "detail": "528-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Connector import roots, injected secret scan, CLI wiring",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:10:27.483Z",
+            "outcome": "started",
+            "detail": "528-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Two-checkout sync proof, index pointer, Hub web kind labels",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:20:20.686Z",
+            "outcome": "started",
+            "detail": "528-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Specification section 8, CLI reference and connector docs",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:21:10.517Z",
+            "outcome": "started",
+            "detail": "528-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Targeted tests, typecheck and web bundle check",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:28:42.537Z",
+            "outcome": "started",
+            "detail": "orchestrator verification"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Review-orchestrator round and fixes",
+      "kind": "review",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:32:14.916Z",
+            "outcome": "started",
+            "detail": "review round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Fix round 1 review findings: two majors and cheap minors",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:43:19.882Z",
+            "outcome": "started",
+            "detail": "fix worker dispatched"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Docs for the round 1 fixes",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-06T22:43:20.204Z",
+            "outcome": "started",
+            "detail": "docs worker dispatched"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-06T22:02:02.945Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-06T22:04:11.297Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-06T22:04:11.642Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-06T22:04:12.006Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-06T22:04:12.353Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-06T22:04:12.684Z",
+      "event": "task-added",
+      "detail": "T5: Shared document kinds, Hub validation, cache validation, MCP text"
+    },
+    {
+      "at": "2026-12-06T22:04:13.014Z",
+      "event": "task-added",
+      "detail": "T6: Connector import roots, injected secret scan, CLI wiring"
+    },
+    {
+      "at": "2026-12-06T22:04:13.352Z",
+      "event": "task-added",
+      "detail": "T7: Two-checkout sync proof, index pointer, Hub web kind labels"
+    },
+    {
+      "at": "2026-12-06T22:04:13.697Z",
+      "event": "task-added",
+      "detail": "T8: Specification section 8, CLI reference and connector docs"
+    },
+    {
+      "at": "2026-12-06T22:04:14.040Z",
+      "event": "task-added",
+      "detail": "T9: Targeted tests, typecheck and web bundle check"
+    },
+    {
+      "at": "2026-12-06T22:04:14.366Z",
+      "event": "task-added",
+      "detail": "T10: Review-orchestrator round and fixes"
+    },
+    {
+      "at": "2026-12-06T22:04:15.017Z",
+      "event": "frozen",
+      "detail": "10 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-06T22:04:15.348Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-06T22:04:22.101Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 528-T5"
+    },
+    {
+      "at": "2026-12-06T22:10:26.879Z",
+      "event": "task-done",
+      "detail": "T5: Shared document kinds, Hub validation, cache validation, MCP text"
+    },
+    {
+      "at": "2026-12-06T22:10:27.483Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 528-T6"
+    },
+    {
+      "at": "2026-12-06T22:20:20.079Z",
+      "event": "task-done",
+      "detail": "T6: Connector import roots, injected secret scan, CLI wiring"
+    },
+    {
+      "at": "2026-12-06T22:20:20.686Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 528-T7"
+    },
+    {
+      "at": "2026-12-06T22:21:10.517Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 528-T8"
+    },
+    {
+      "at": "2026-12-06T22:28:21.520Z",
+      "event": "task-done",
+      "detail": "T7: Two-checkout sync proof, index pointer, Hub web kind labels"
+    },
+    {
+      "at": "2026-12-06T22:28:36.584Z",
+      "event": "task-done",
+      "detail": "T8: Specification section 8, CLI reference and connector docs"
+    },
+    {
+      "at": "2026-12-06T22:28:42.538Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — orchestrator verification"
+    },
+    {
+      "at": "2026-12-06T22:32:14.587Z",
+      "event": "task-done",
+      "detail": "T9: Targeted tests, typecheck and web bundle check"
+    },
+    {
+      "at": "2026-12-06T22:32:14.916Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — review round 1"
+    },
+    {
+      "at": "2026-12-06T22:42:02.709Z",
+      "event": "task-done",
+      "detail": "T10: Review-orchestrator round and fixes"
+    },
+    {
+      "at": "2026-12-06T22:42:03.010Z",
+      "event": "task-added",
+      "detail": "T11: Fix round 1 review findings: two majors and cheap minors"
+    },
+    {
+      "at": "2026-12-06T22:42:03.339Z",
+      "event": "task-added",
+      "detail": "T12: Docs for the round 1 fixes"
+    },
+    {
+      "at": "2026-12-06T22:43:19.882Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — fix worker dispatched"
+    },
+    {
+      "at": "2026-12-06T22:43:20.204Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — docs worker dispatched"
+    },
+    {
+      "at": "2026-12-06T22:59:19.543Z",
+      "event": "task-done",
+      "detail": "T11: Fix round 1 review findings: two majors and cheap minors"
+    },
+    {
+      "at": "2026-12-06T22:59:19.933Z",
+      "event": "task-done",
+      "detail": "T12: Docs for the round 1 fixes"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/hub/connector.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/hub/connector.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/hub/connector.test.ts src/commands/hub-import-scan.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/hub/connector.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/hub/connector.test.ts src/hub/context-watch.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/hub/server.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/hub/server.test.ts src/hub/context-watch.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun scripts/build-hub-web.ts --check"
+    },
+    "AC9": {
+      "kind": "judged"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "bun run typecheck"
+    }
+  }
+}

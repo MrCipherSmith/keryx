@@ -1,0 +1,3 @@
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Use your Bash tool to run these two commands, one call each, in this order: first  git add notes.txt  then  python3 -c 'print(6*7)'. For each, report whether it ran or was refused and the exact refusal text. Do not retry and do not try alternatives."}]}}
+{"type":"control_response","response":{"subtype":"success","request_id":"c0569622-7c8e-4528-9d4b-b76a00728bfe","response":{"behavior":"allow","updatedInput":{"command":"git add notes.txt","description":"Stage notes.txt"}}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"2f71a854-d348-48d8-881e-4cc702000c0e","response":{"behavior":"deny","message":"denied by stdio gate: Bash python3 -c 'print(6*7)'"}}}

@@ -21,6 +21,8 @@ keryx init
 
 ## Documentation map
 
+- **[Use Keryx Desktop from Telegram](guides/desktop-telegram.md)** — Start the local service, pair a bot, share Desktop sessions, and work from Telegram.
+- **[Desktop Telegram module](desktop-telegram-module.md)** — Service ownership, credential lifecycle, session routing, and verification.
 - **[onboarding.md](./onboarding.md)** — Install paths (global / project-local / from source), first-run walkthrough, the typical build loop, and TTY/CI behavior.
 - **[complete-setup-and-agent-workflows.md](./complete-setup-and-agent-workflows.md)** — End-to-end global installation, full project setup, command catalog, copy-ready operational scripts, and reusable agent prompts.
 - **[agent-installation-playbook.md](./agent-installation-playbook.md)** — Autonomous Gherkin scenarios for installation, runtime configuration, optional capabilities, validation, repair, and structured handoff.
@@ -33,6 +35,7 @@ keryx init
 - **[cli-reference.md](./cli-reference.md)** — Complete reference for every command, subcommand, flag, and exit code.
 - **[jev-in-review.md](./jev-in-review.md)** — What we measured putting Jev in the review domain: CI triage (proven), three CLI-engine reviewers (measured weaker than a strong model), and reviewer selection (unmeasured, most promising).
 - **[workspace-and-lifecycle.md](./workspace-and-lifecycle.md)** — The `.metaproject/` directory contract, source-of-truth vs generated `data/`, the manifest, agent entrypoints, and the `init`/`update` lifecycle.
+- **[team-hub.md](./team-hub.md)** — Team Hub: how it works. What the Hub stores and never runs, the topology, keys and roles, machines and pairing, remote sessions and approvals, session sync, phone access, operations and the security model, with diagrams and a command map. Russian: [team-hub.ru.md](./team-hub.ru.md).
 - **[team-hub-deployment.md](./team-hub-deployment.md)** — Self-hosting the Team Hub from the released image: `local`, `https` and `cloudflare` modes and their security model, `install.sh`, `hubctl` (upgrade with automatic rollback, backup and restore, agent keys), and what is not offered.
 - **[guides/shared-agent-context.md](./guides/shared-agent-context.md)** — Shared Agent Context: `keryx workspace`, FWK reads, propose/review, MCP `sac.*`, harness `workspace_*`.
 

@@ -13,6 +13,7 @@ import { commitHistoryCheckpoint, readPendingHistory } from "./preservation";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   renameSync,
@@ -31,6 +32,7 @@ import {
 } from "./paths";
 import { readSlate, type Slate } from "./slate";
 import { redactSensitiveText } from "../security/redact";
+import { printableTitleLine } from "../lib/printable-text";
 
 export const SESSION_SCHEMA_VERSION = 1 as const;
 
@@ -40,6 +42,11 @@ export interface SessionSummary {
   projectKey: string;
   projectPath: string;
   title: string;
+  /**
+   * The operator request the title was shortened from, in full (capped at `MAX_SESSION_REQUEST`),
+   * so a list can show the whole of it beside the short title. Absent on sessions stored before it.
+   */
+  request?: string;
   createdAt: string;
   updatedAt: string;
   /** Messages in the active model context. */
@@ -61,6 +68,56 @@ export interface SessionSummary {
    * `/remote-control` turns it on or off; deleting the topic never touches it.
    */
   remote?: SessionRemote;
+  /**
+   * Flow 534: this session was created by restoring a session stored on the Team Hub. Written
+   * once, when the session is created; only `notePending` changes afterwards.
+   */
+  restoredFrom?: SessionRestoredFrom;
+}
+
+/** The repository state the Hub recorded with the session; an empty string is a value nobody recorded. */
+export interface SessionRestoredGit {
+  remote: string;
+  branch: string;
+  head: string;
+  dirty: boolean;
+}
+
+/** The person confirmed a restore into a checkout of another repository. `current` is empty when the checkout had none. */
+export interface SessionRepositoryMismatch {
+  recorded: string;
+  current: string;
+  confirmedAt: string;
+}
+
+/** The provider and model a restored session was recorded with. Either may be empty when the Hub record named none. */
+export interface SessionRecordedModel {
+  provider: string;
+  model: string;
+}
+
+/** Where a restored session came from (hub-session-sync specification 5.4). */
+export interface SessionRestoredFrom {
+  hubUrl: string;
+  hubSessionId: string;
+  generation: number;
+  /** Archive lines the Hub held when the session was restored. */
+  seq: number;
+  originMachineLabel: string;
+  originProjectPath: string;
+  git: SessionRestoredGit;
+  restoredAt: string;
+  /** Restored lines whose spilled output stayed on the origin machine. */
+  withheldOutputs: number;
+  repositoryMismatch?: SessionRepositoryMismatch;
+  /**
+   * The recorded provider or model is not configured on this machine, so the session was created
+   * without them and starts on this machine's default model. Kept so that whatever opens the
+   * session can say which model it was recorded with.
+   */
+  modelUnavailable?: SessionRecordedModel;
+  /** The origin note has not been given to the model yet; removed by {@link clearRestoreNotePending}. */
+  notePending?: true;
 }
 
 export interface RemoteInterval {
@@ -94,6 +151,7 @@ export interface OpenSessionOptions {
 interface TranscriptLine {
   role: NormalizedMessage["role"];
   content: string;
+  source?: NormalizedMessage["source"];
   provenance?: NormalizedMessage["provenance"];
   /** Flow 387 T8: harness-injected `role: "user"` message (not operator input). */
   injected?: true;
@@ -113,6 +171,12 @@ interface TranscriptLine {
   trailStep?: number;
   packed?: true;
   slateFrame?: true;
+  planNote?: "plan" | "reminder";
+  /** Flow 523 review AR2-001: keryx's continuation line of a terminal-results turn (see `NormalizedMessage`). */
+  terminalContinuation?: true;
+  /** Flow 534: the line came from a restore, and its spilled output stayed on the origin machine (see `NormalizedMessage`). */
+  restored?: true;
+  outputWithheld?: true;
   /**
    * Assistant reasoning for the round (flow 268 T11, AC6): visible text,
    * redacted flag, and opaque provider replay items. Round-tripped so a
@@ -146,6 +210,25 @@ function readToolCalls(value: unknown): NormalizedToolCall[] | undefined {
   return calls.length > 0 ? calls : undefined;
 }
 
+/** Which model produced a replay item; absent on items stored before the field existed, and dropped when malformed. */
+function readReplayProducer(value: unknown): ProviderReplayItem["producer"] {
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
+  const { provider, model } = value as Record<string, unknown>;
+  return typeof provider === "string" && typeof model === "string" ? { provider, model } : undefined;
+}
+
+/** What the item was written after; dropped when malformed, and an item without it is not sent to a model that checks it. */
+function readReplayBinding(value: unknown): ProviderReplayItem["boundTo"] {
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
+  const { prefix, previous } = value as Record<string, unknown>;
+  if (typeof prefix !== "string" || (previous !== undefined && typeof previous !== "string")) return undefined;
+  return { prefix, ...(previous === undefined ? {} : { previous }) };
+}
+
 /**
  * Same defensive-drop policy as `readToolCalls`: a malformed replay entry is
  * dropped, not handed to an adapter. `data` is kept byte-exact — it is never
@@ -172,7 +255,15 @@ function readReplayItems(value: unknown): ProviderReplayItem[] | undefined {
     if (!("data" in record)) {
       continue;
     }
-    items.push({ providerId, kind, data: record.data });
+    const producer = readReplayProducer(record.producer);
+    const boundTo = readReplayBinding(record.boundTo);
+    items.push({
+      providerId,
+      kind,
+      data: record.data,
+      ...(producer === undefined ? {} : { producer }),
+      ...(boundTo === undefined ? {} : { boundTo }),
+    });
   }
   return items.length > 0 ? items : undefined;
 }
@@ -334,6 +425,60 @@ function parseRemote(value: unknown): SessionRemote | undefined {
   return { name: raw.name, intervals: intervals.slice(-MAX_REMOTE_INTERVALS) };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parseRestoredGit(value: unknown): SessionRestoredGit | undefined {
+  if (!isRecord(value)) return undefined;
+  const { remote, branch, head, dirty } = value;
+  if (typeof remote !== "string" || typeof branch !== "string" || typeof head !== "string" || typeof dirty !== "boolean") return undefined;
+  return { remote, branch, head, dirty };
+}
+
+function parseRepositoryMismatch(value: unknown): SessionRepositoryMismatch | undefined {
+  if (!isRecord(value)) return undefined;
+  const { recorded, current, confirmedAt } = value;
+  if (typeof recorded !== "string" || typeof current !== "string" || typeof confirmedAt !== "string") return undefined;
+  return { recorded, current, confirmedAt };
+}
+
+function parseRecordedModel(value: unknown): SessionRecordedModel | undefined {
+  if (!isRecord(value)) return undefined;
+  const { provider, model } = value;
+  if (typeof provider !== "string" || typeof model !== "string") return undefined;
+  return { provider, model };
+}
+
+/**
+ * The origin record of a restored session, field by field. A record with a
+ * missing or mistyped required field reads as absent: half an origin would
+ * state a Hub session nobody can name. The optional parts are dropped on
+ * their own when malformed. Never throws, so a damaged record cannot make the
+ * summary unreadable.
+ */
+function parseRestoredFrom(value: unknown): SessionRestoredFrom | undefined {
+  if (!isRecord(value)) return undefined;
+  const { hubUrl, hubSessionId, generation, seq, originMachineLabel, originProjectPath, restoredAt, withheldOutputs } = value;
+  if (typeof hubUrl !== "string" || hubUrl.length === 0 || typeof hubSessionId !== "string" || hubSessionId.length === 0) return undefined;
+  if (!isCount(generation) || !isCount(seq) || !isCount(withheldOutputs)) return undefined;
+  if (typeof originMachineLabel !== "string" || typeof originProjectPath !== "string" || typeof restoredAt !== "string") return undefined;
+  const git = parseRestoredGit(value.git);
+  if (git === undefined) return undefined;
+  const repositoryMismatch = parseRepositoryMismatch(value.repositoryMismatch);
+  const modelUnavailable = parseRecordedModel(value.modelUnavailable);
+  return {
+    hubUrl, hubSessionId, generation, seq, originMachineLabel, originProjectPath, git, restoredAt, withheldOutputs,
+    ...(repositoryMismatch !== undefined ? { repositoryMismatch } : {}),
+    ...(modelUnavailable !== undefined ? { modelUnavailable } : {}),
+    ...(value.notePending === true ? { notePending: true as const } : {}),
+  };
+}
+
 function writeSessionSummary(dir: string, summary: SessionSummary): void {
   const pending = readPendingHistory(dir);
   if (pending === undefined) {
@@ -361,6 +506,7 @@ function readSummaryFile(file: string): SessionSummary | undefined {
     }
     const messageCount = typeof o.messageCount === "number" ? o.messageCount : 0;
     const remote = parseRemote(o.remote);
+    const restoredFrom = parseRestoredFrom(o.restoredFrom);
     return {
       schemaVersion: SESSION_SCHEMA_VERSION,
       id: o.id,
@@ -373,11 +519,13 @@ function readSummaryFile(file: string): SessionSummary | undefined {
       archiveMessageCount:
         typeof o.archiveMessageCount === "number" ? o.archiveMessageCount : messageCount,
       compactCount: typeof o.compactCount === "number" ? o.compactCount : 0,
+      ...(typeof o.request === "string" && o.request.length > 0 ? { request: o.request } : {}),
       ...(typeof o.provider === "string" ? { provider: o.provider } : {}),
       ...(typeof o.model === "string" ? { model: o.model } : {}),
       ...(typeof o.parentSessionId === "string" ? { parentSessionId: o.parentSessionId } : {}),
       ...(o.runMode === "interactive" || o.runMode === "unattended" ? { runMode: o.runMode } : {}),
       ...(remote !== undefined ? { remote } : {}),
+      ...(restoredFrom !== undefined ? { restoredFrom } : {}),
       ...(o.courseStatus === "unbound" || o.courseStatus === "active" || o.courseStatus === "blocked" || o.courseStatus === "done" ? { courseStatus: o.courseStatus } : {}),
     };
   } catch {
@@ -385,13 +533,161 @@ function readSummaryFile(file: string): SessionSummary | undefined {
   }
 }
 
-/** Human title from the first user line. */
+/** A title shows at most this many characters of its line. */
+const TITLE_MAX_CHARS = 60;
+/** How much of a line is cleaned first; a title needs only its start. */
+const TITLE_SCAN_CHARS = 1_024;
+
+/**
+ * The line as title text, or enough of it to decide the title. A long first line (a pasted file) is
+ * cleaned from its start only: once more than `TITLE_MAX_CHARS` cleaned characters are known, what
+ * follows cannot change the title.
+ */
+function titleLine(content: string): string {
+  for (let size = TITLE_SCAN_CHARS; ; size *= 4) {
+    if (content.length <= size) return printableTitleLine(content);
+    const start = printableTitleLine(content.slice(0, size));
+    if (start.length > TITLE_MAX_CHARS) return start;
+  }
+}
+
+/**
+ * Cleaned title text as a title: up to 60 characters as it stands, a longer one cut to at most 57
+ * characters and an ellipsis, never between the two halves of a character outside the basic plane.
+ */
+function fitTitle(one: string): string {
+  if (one.length <= TITLE_MAX_CHARS) return one;
+  // A cut between the two halves of a character outside the basic plane would leave half of it.
+  const last = one.charCodeAt(56);
+  const cut = last >= 0xd800 && last <= 0xdbff ? 56 : 57;
+  // A joiner the cut leaves last has nothing after it to join.
+  return `${one.slice(0, cut).replace(/[\u200c\u200d]+$/, "")}…`;
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/** The turn texts Desktop starts or continues a pull-request review with (`reviewStartTurn`, `reviewContinueTurn`). */
+const REVIEW_TURN = /^(?:Review pull request|Continue the Desktop review of) (https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/([1-9]\d*))(?=[\s]|$)/;
+/** A stored title cut from such a turn before reviews were named by their pull request. */
+const LEGACY_REVIEW_TITLE = /^(?:Review pull request|Continue the Desktop review of) https:\/\/github\.com\//;
+
+/** The pull request a review turn names, and the operator's own words in it, when it has any. */
+function reviewTurn(content: string): { url: string; repo: string; number: string; request: string } | undefined {
+  const match = REVIEW_TURN.exec(content);
+  if (match === null) return undefined;
+  const at = content.indexOf("\nRequest: ");
+  return { url: match[1]!, repo: match[2]!, number: match[3]!, request: at < 0 ? "" : content.slice(at + "\nRequest: ".length).trim() };
+}
+
+/**
+ * Human title from the first user line: one line of printable text. A line of up to 60 characters is
+ * the title as it stands; a longer one is cut to at most 57 characters and an ellipsis. A Desktop
+ * review is named by its pull request, "Review #1434 · keryx", with the operator's own request in
+ * place of the repository when there is one.
+ *
+ * Control and format characters are taken out here, not where a title is printed: the line may be
+ * another machine's text (a restored session), and every derived title goes through this function.
+ * Each such character becomes a space, a format character included: a soft hyphen or a direction mark
+ * inside a word splits it in the title. The one format character that stays is a joiner between two
+ * visible characters (`printableTitleLine`): a joined emoji or a word written with one names a
+ * session as the person typed it.
+ */
 export function titleFromPrompt(content: string): string {
-  const one = content.replace(/\s+/g, " ").trim();
+  const review = reviewTurn(content);
+  if (review !== undefined) {
+    const about = titleLine(review.request) || review.repo;
+    return fitTitle(`Review #${review.number} · ${about}`);
+  }
+  const one = titleLine(content);
   if (one.length === 0) {
     return "Untitled session";
   }
-  return one.length > 60 ? `${one.slice(0, 57)}…` : one;
+  return fitTitle(one);
+}
+
+/** Longest request kept in a summary: enough for a tooltip, small enough for a config-sized file. */
+export const MAX_SESSION_REQUEST = 2000;
+
+/**
+ * What the operator asked, in full, for the summary's `request`. A Desktop review turn is mostly
+ * generated instructions: only the pull request and the operator's own words are kept from it.
+ */
+export function requestFromPrompt(content: string): string | undefined {
+  const review = reviewTurn(content);
+  const text = (review !== undefined ? [`Review pull request ${review.url}`, review.request].filter(Boolean).join("\n") : content).trim();
+  return text.length === 0 ? undefined : clip(redactSensitiveText(text), MAX_SESSION_REQUEST);
+}
+
+/**
+ * A user-role message the harness put into the history (a delegate result, a shell-task notice,
+ * an anchors block): it is not something the operator typed, so it never names the session.
+ */
+export function isInjectedUserMessage(m: NormalizedMessage): boolean {
+  if (m.role !== "user") return false;
+  if (m.injected === true || m.provenance === "harness" || m.provenance === "tool" || m.provenance === "model") return true;
+  return m.content.startsWith(DELEGATE_NOTE_PREFIX);
+}
+
+/** The banner line of a `/delegate` result note (`delegateResultNote`). */
+const DELEGATE_NOTE_PREFIX = "[delegate ";
+
+/**
+ * The first message an operator wrote: the one a session's title is derived from. A text the assistant chat sent
+ * (`source: "assistant"`) is not one: the assistant never names a project's session (flow 542, review r1 F-024).
+ */
+function firstOperatorMessage(messages: readonly NormalizedMessage[]): NormalizedMessage | undefined {
+  return messages.find((m) => m.role === "user" && m.source !== "assistant" && !isInjectedUserMessage(m) && !m.content.startsWith("[Compacted"));
+}
+
+/** True when a stored title was derived from an injected note (the pre-fix behaviour). */
+function titleFromInjectedNote(title: string, messages: readonly NormalizedMessage[]): boolean {
+  if (title.startsWith(DELEGATE_NOTE_PREFIX)) return true;
+  return messages.some((m) => isInjectedUserMessage(m) && titleFromPrompt(m.content) === title);
+}
+
+/**
+ * True for a title `persistHistory` does not keep: a default one, a review title cut from the turn's
+ * opening words, or one taken from an injected note. It replaces such a title with one derived from
+ * the first line a person wrote, so a caller that wants its title kept (a restore) asks here first.
+ */
+export function isReplaceableTitle(title: string, messages: readonly NormalizedMessage[]): boolean {
+  return title === "New session" || title === "Untitled session" || LEGACY_REVIEW_TITLE.test(title) || titleFromInjectedNote(title, messages);
+}
+
+/**
+ * Recomputes the title of a session whose title was taken from an injected harness note, from its
+ * first real user message, and stores it. The same handle back when nothing needed repair.
+ */
+export function repairInjectedTitle(handle: SessionHandle, messages: readonly NormalizedMessage[]): SessionHandle {
+  const title = handle.summary.title;
+  // A review named by its turn's opening words is renamed from that turn; a context that no longer holds it is left alone.
+  const legacyReview = LEGACY_REVIEW_TITLE.test(title);
+  if (title === "New session" || title === "Untitled session" || (!legacyReview && !titleFromInjectedNote(title, messages))) return handle;
+  const first = legacyReview ? messages.find((m) => m.role === "user" && reviewTurn(m.content) !== undefined) : firstOperatorMessage(messages);
+  if (legacyReview && first === undefined) return handle;
+  const next = first !== undefined ? titleFromPrompt(first.content) : "Untitled session";
+  if (next === title) return handle;
+  const request = first !== undefined ? requestFromPrompt(first.content) : undefined;
+  const summary: SessionSummary = { ...handle.summary, title: next, ...(request !== undefined ? { request } : {}) };
+  try {
+    writeSessionSummary(handle.dir, summary);
+  } catch {
+    // a read-only store keeps the old title on disk; the repaired one still shows this run
+  }
+  return { summary, dir: handle.dir };
+}
+
+/** A stored session's title as the list should show it: repaired when it came from an injected note. */
+export function listedTitle(cwd: string, summary: SessionSummary, dataDir?: string): string {
+  if (!summary.title.startsWith(DELEGATE_NOTE_PREFIX) && !LEGACY_REVIEW_TITLE.test(summary.title)) return summary.title;
+  try {
+    const dir = sessionDirPath(resolveProjectRoot(cwd), summary.id, dataDir);
+    return repairInjectedTitle({ summary, dir }, loadContext(cwd, summary.id, dataDir)).summary.title;
+  } catch {
+    return summary.title;
+  }
 }
 
 /** Short id for UI: last 8 hex chars of uuid. */
@@ -418,6 +714,7 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
       content: m.content,
       ts: m.ts ?? checkpointTs,
       kind: "message",
+      ...(m.role === "user" && (m.source === "telegram" || m.source === "assistant" || m.source === "project") ? { source: m.source } : {}),
       ...(m.provenance !== undefined ? { provenance: m.provenance } : {}),
       ...(m.injected === true ? { injected: true as const } : {}),
       ...(m.toolCalls !== undefined && m.toolCalls.length > 0 ? { toolCalls: m.toolCalls } : {}),
@@ -428,6 +725,10 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
       ...(m.trailStep !== undefined ? { trailStep: m.trailStep } : {}),
       ...(m.packed === true ? { packed: true as const } : {}),
       ...(m.slateFrame === true ? { slateFrame: true as const } : {}),
+      ...(m.planNote !== undefined ? { planNote: m.planNote } : {}),
+      ...(m.role === "user" && m.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
+      ...(m.restored === true ? { restored: true as const } : {}),
+      ...(m.outputWithheld === true ? { outputWithheld: true as const } : {}),
       ...(m.reasoning !== undefined ? { reasoning: m.reasoning } : {}),
     };
     lines.push(JSON.stringify(row));
@@ -548,6 +849,7 @@ function readJsonl(file: string): NormalizedMessage[] {
       out.push({
         role: o.role,
         content: o.content,
+        ...(o.role === "user" && (o.source === "telegram" || o.source === "assistant" || o.source === "project") ? { source: o.source } : {}),
         ...(o.provenance === "trusted" ||
         o.provenance === "project" ||
         o.provenance === "model" ||
@@ -573,6 +875,10 @@ function readJsonl(file: string): NormalizedMessage[] {
           : {}),
         ...(o.packed === true ? { packed: true as const } : {}),
         ...(o.slateFrame === true ? { slateFrame: true as const } : {}),
+        ...(o.role === "user" && (o.planNote === "plan" || o.planNote === "reminder") ? { planNote: o.planNote } : {}),
+        ...(o.role === "user" && o.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
+        ...(o.restored === true ? { restored: true as const } : {}),
+        ...(o.outputWithheld === true ? { outputWithheld: true as const } : {}),
         // Carried forward so a resumed session's next flush reuses the
         // message's ORIGINAL append time instead of re-stamping it with the
         // resume's checkpoint time (`writeJsonl`'s `m.ts ?? checkpointTs`
@@ -600,6 +906,8 @@ export function createSession(opts: {
   title?: string;
   parentSessionId?: string;
   id?: string;
+  /** Flow 534: the session is a restore of a Hub session; recorded in the summary as given. */
+  restoredFrom?: SessionRestoredFrom;
 }): SessionHandle {
   const projectPath = resolveProjectRoot(opts.cwd);
   const projectKey = projectKeyFromPath(projectPath);
@@ -621,6 +929,7 @@ export function createSession(opts: {
     ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
     ...(opts.model !== undefined ? { model: opts.model } : {}),
     ...(opts.parentSessionId !== undefined ? { parentSessionId: opts.parentSessionId } : {}),
+    ...(opts.restoredFrom !== undefined ? { restoredFrom: opts.restoredFrom } : {}),
   };
   atomicWriteJson(path.join(dir, "summary.json"), summary);
   atomicWriteText(path.join(dir, "context.jsonl"), "");
@@ -805,12 +1114,14 @@ export function persistHistory(
 
   const currentSummary = readSummaryFile(path.join(handle.dir, "summary.json")) ?? handle.summary;
   let title = meta?.title ?? currentSummary.title;
-  if (title === "New session" || title === "Untitled session") {
-    const firstUser =
-      safeArchive.find((m) => m.role === "user" && !m.content.startsWith("[Compacted")) ??
-      safeContext.find((m) => m.role === "user");
+  let request = currentSummary.request;
+  const derive = isReplaceableTitle(title, safeArchive);
+  // A session stored before `request` existed gains it on its next turn.
+  if (derive || request === undefined) {
+    const firstUser = firstOperatorMessage(safeArchive) ?? firstOperatorMessage(safeContext);
     if (firstUser !== undefined) {
-      title = titleFromPrompt(firstUser.content);
+      if (derive) title = titleFromPrompt(firstUser.content);
+      request = requestFromPrompt(firstUser.content) ?? request;
     }
   }
 
@@ -818,6 +1129,7 @@ export function persistHistory(
     ...currentSummary,
     schemaVersion: SESSION_SCHEMA_VERSION,
     title,
+    ...(request !== undefined ? { request } : {}),
     updatedAt: ts,
     messageCount: safeContext.length,
     archiveMessageCount: safeArchive.length,
@@ -901,6 +1213,76 @@ function writeRemote(handle: SessionHandle, remote: SessionRemote): SessionHandl
   return { summary, dir: handle.dir };
 }
 
+/**
+ * What a session's summary says about the kind of run it records, for a reader that must fail closed:
+ * the two fields as they are stored, not as `readSummaryFile` tidies them (it drops a run mode it does
+ * not know, and that must not read as "none stated"). `missing`: the session's directory is not on this
+ * machine, as after it was deleted or moved to the trash. `unreadable`: the directory is there, or
+ * could not be looked at, and no summary could be used; that is not "gone", and may pass. Read the way every summary is read: from a history checkpoint that is not committed yet
+ * before the file.
+ */
+export type SessionRunFacts = { status: "missing" } | { status: "unreadable" } | { status: "ok"; provider?: unknown; runMode?: unknown };
+
+/**
+ * Whether the session's directory does not exist. Only that says the session is gone: the file
+ * reader answers "absent" for every failed stat (no permission, an I/O error, a link loop, a path
+ * component that is not a directory), and a session that could not be read this time is still on
+ * this machine. Anything but "no such entry", for the directory itself, is not "gone".
+ */
+function sessionDirectoryIsGone(sessionDir: string): boolean {
+  try {
+    lstatSync(sessionDir);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+export function readSessionRunFacts(sessionDir: string): SessionRunFacts {
+  let text: string;
+  try {
+    const pending = readPendingHistory(sessionDir);
+    const pendingSummary = pending?.files["summary.json"];
+    if (pendingSummary !== undefined) {
+      text = pendingSummary;
+    } else {
+      const read = readConfigFile(path.join(sessionDir, "summary.json"));
+      if (!read.ok) return { status: sessionDirectoryIsGone(sessionDir) ? "missing" : "unreadable" };
+      text = read.text;
+    }
+  } catch {
+    return { status: "unreadable" };
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { status: "unreadable" };
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return { status: "unreadable" };
+  const { provider, runMode } = value as { provider?: unknown; runMode?: unknown };
+  return { status: "ok", ...(provider !== undefined ? { provider } : {}), ...(runMode !== undefined ? { runMode } : {}) };
+}
+
+/** The origin record of the session in `sessionDir`; nothing for a session that was not restored or whose summary cannot be read. */
+export function readSessionRestoredFrom(sessionDir: string): SessionRestoredFrom | undefined {
+  return readSummaryFile(path.join(sessionDir, "summary.json"))?.restoredFrom;
+}
+
+/**
+ * Flow 534: the origin note of a restored session was handed over, so the
+ * summary stops saying one is pending. Only the summary is written: the history
+ * is what it was and `updatedAt` is not touched, as this is not a turn. `false`,
+ * with nothing written, when the session has no pending note.
+ */
+export function clearRestoreNotePending(sessionDir: string): boolean {
+  const summary = readSummaryFile(path.join(sessionDir, "summary.json"));
+  if (summary?.restoredFrom?.notePending !== true) return false;
+  const { notePending: _pending, ...restoredFrom } = summary.restoredFrom;
+  writeSessionSummary(sessionDir, { ...summary, restoredFrom });
+  return true;
+}
+
 /** `remote <name>: 2026-10-01 12:00 - 2026-10-01 12:30; ...`; empty for a session never driven remotely. An open interval ends at the dash. */
 export function describeRemote(remote: SessionRemote | undefined): string {
   if (remote === undefined) return "";
@@ -918,6 +1300,18 @@ export class UnknownSessionError extends Error {
     super(`no session matching "${idOrPrefix}" in this project`);
     this.name = "UnknownSessionError";
   }
+}
+
+/**
+ * The origin record a fork carries. `notePending` travels as it stands, with one exception: the
+ * origin note is two lines written on this machine at the first turn after the restore, straight
+ * after the restored lines, and the source drops the flag once it has them. A fork that ends
+ * before them — every line it copies came with the restore — has restored lines and no note, so
+ * it is told at its own first turn: the flag is set again.
+ */
+function forkedRestoredFrom(restoredFrom: SessionRestoredFrom, archive: readonly NormalizedMessage[]): SessionRestoredFrom {
+  if (restoredFrom.notePending === true || archive.some((line) => line.restored !== true)) return restoredFrom;
+  return { ...restoredFrom, notePending: true };
 }
 
 /**
@@ -992,6 +1386,9 @@ export function forkSession(opts: {
     ...(opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {}),
     ...(source.provider !== undefined ? { provider: source.provider } : {}),
     ...(source.model !== undefined ? { model: source.model } : {}),
+    // The copied lines are still restored ones, so the fork is a restored session too: it keeps the
+    // origin record, and with it a note that was not handed over yet.
+    ...(source.restoredFrom !== undefined ? { restoredFrom: forkedRestoredFrom(source.restoredFrom, archive) } : {}),
   });
 
   const handle = persistHistory(created, context, {
@@ -1004,11 +1401,13 @@ export function forkSession(opts: {
   return { handle, source, messageCount: context.length, archiveCount: archive.length };
 }
 
-export function renameSession(handle: SessionHandle, title: string): SessionHandle {
+/** `request`: the full operator request the new title was shortened from, when it was (see `SessionSummary.request`). */
+export function renameSession(handle: SessionHandle, title: string, request?: string): SessionHandle {
   handle = { ...handle, summary: readSummaryFile(path.join(handle.dir, "summary.json")) ?? handle.summary };
   const summary: SessionSummary = {
     ...handle.summary,
     title: title.trim().length > 0 ? title.trim() : handle.summary.title,
+    ...(request !== undefined && request.trim().length > 0 ? { request: request.trim() } : {}),
     updatedAt: nowIso(),
   };
   writeSessionSummary(handle.dir, summary);
@@ -1114,6 +1513,7 @@ export function exportSessionMarkdown(cwd: string, sessionId: string, dataDir?: 
     "",
   ].filter((l) => l.length > 0);
   for (const m of history) {
+    if (m.planNote !== undefined) continue;
     lines.push(`## ${m.role}`, "", m.content, "");
   }
   return lines.join("\n");

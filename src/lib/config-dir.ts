@@ -31,14 +31,7 @@
 //                           `readFileSync` calls, so this entry named the path
 //                           while the read had no bound at all.
 //
-// NOT resolved through this function, stated rather than glossed over:
-// `src/session/paths.ts` has its own `keryxDataDir()`, which applies the same
-// platform rules but ALSO honours a `KERYX_DATA_DIR` override. With that
-// variable set the two disagree, and `sessions/` moves while `auth.json` does
-// not. That divergence predates this flow and is left alone deliberately:
-// teaching this resolver about `KERYX_DATA_DIR` would relocate the `auth.json`
-// of any existing install that sets it, which is a migration, not a cleanup.
-// It is recorded here so the next person finds it rather than discovering it.
+// The data root can move independently via KERYX_DATA_DIR. Credentials stay at the config root.
 
 import {
   appendFileSync,
@@ -84,6 +77,11 @@ export function keryxConfigDir(dir?: string): string {
   const xdg = process.env.XDG_DATA_HOME;
   const base = xdg !== undefined && xdg.length > 0 ? xdg : path.join(home, ".local", "share");
   return path.join(base, "keryx");
+}
+
+/** The data root for sessions and local Review. Configuration and credentials always use keryxConfigDir. */
+export function keryxDataDir(override?: string): string {
+  return override || process.env.KERYX_DATA_DIR || keryxConfigDir();
 }
 
 /**
@@ -330,6 +328,15 @@ export function ensureKeryxSubdir(segments: readonly string[], dir?: string): st
   return current;
 }
 
+/** Create an owner-only leaf, preserving existing entries for the caller to verify. */
+export function createOwnerOnlyDirectory(directory: string): void {
+  try {
+    mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+}
+
 /**
  * Append one line to an owner-only file under the shared directory.
  *
@@ -464,6 +471,58 @@ export function writeOwnerOnlyFileAtomic(file: string, body: string): void {
       unlinkSync(temporary);
     } catch {
       // The rename may already have consumed the temporary path.
+    }
+    throw cause;
+  }
+}
+
+/**
+ * Atomically replace a user-global file with contents that carry NO write bit
+ * (mode 0444), for a file whose reader refuses it while any write bit is set
+ * (the assistant's `rights.json`).
+ *
+ * The mode is set on the temporary file BEFORE the rename, so the destination
+ * is never visible with a write bit, not even between the rename and a later
+ * chmod. Replacing a destination that itself has no write bit works because
+ * `rename` needs write permission on the directory, not on the file it
+ * replaces. Same error contract as {@link writeOwnerOnlyFileAtomic}: an
+ * unrenamed temporary file is removed and the failure rethrown. On win32 the
+ * destination's read-only attribute is cleared for the rename and put back
+ * when the rename fails.
+ */
+export function writeReadOnlyFileAtomic(file: string, body: string): void {
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  let cleared = false;
+  try {
+    writeFileSync(temporary, body, { encoding: "utf8", mode: 0o600 });
+    // On win32 Node maps 0o444 to the read-only attribute and reports it back as 0o444, which the rights loader
+    // requires; skipping it left the file at 0o666 and refused on every request (review r1 F-047).
+    chmodSync(temporary, 0o444);
+    if (process.platform === "win32") {
+      try {
+        // Windows will not rename over a read-only destination; clear the attribute of the file being replaced.
+        chmodSync(file, 0o666);
+        cleared = true;
+      } catch {
+        // No destination yet, or it cannot be changed: the rename reports what is wrong.
+      }
+    }
+    renameSync(temporary, file);
+  } catch (cause) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // The rename may already have consumed the temporary path.
+    }
+    if (cleared) {
+      // The rename failed, so the old file is still the one in use: give it its read-only attribute back, or its
+      // reader refuses it while the caller reports that nothing was written (review r1 F-047; flow 542 review,
+      // logic F-001 of slice 13).
+      try {
+        chmodSync(file, 0o444);
+      } catch {
+        // Best effort: the rename's own failure is the one reported.
+      }
     }
     throw cause;
   }

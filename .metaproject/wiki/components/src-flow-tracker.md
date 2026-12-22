@@ -16,9 +16,9 @@ VerifiedScope: sha256:68f4e5bc6e40f1e215f733e3d25215468a17112a72f7b97201135d8bb8
 
 ## Overview
 
-`src/flow/tracker` owns the integration between keryx flow management and external issue trackers. Its single responsibility is to bridge a flow's linked issue URL to a concrete tracker platform so the rest of the system can fetch issue metadata, post progress comments, and check pull-request status without knowing which tracker is in use.
+`src/flow/tracker` connects keryx flows to external issue trackers. Callers pass in a flow's issue URL and get back the issue, the state of its pull request, or the result of a comment, without knowing which tracker sits behind the call. One tracker exists, `githubAdapter`, and it runs every operation through the `gh` CLI.
 
-The module currently ships one concrete adapter — `githubAdapter` — which delegates every network call to the `gh` CLI, keeping the adapter dependency-free and testable without an HTTP client.
+Because it has no HTTP client and no token handling, GitHub authentication is whatever `gh` already has configured. Inside a project card, `githubEnv()` from `src/lib/github-env-scope.ts` supplies the project's account environment; elsewhere the process environment is used.
 
 ### Requirements
 
@@ -27,37 +27,27 @@ The module currently ships one concrete adapter — `githubAdapter` — which de
 
 ## How it works
 
-The module is structured as a single thin adapter layer sitting on top of the `TrackerAdapter` interface defined in `src/flow/types.ts`. That interface declares five operations — `detect`, `parseRef`, `fetchIssue`, `prStatus`, and `comment` — and `githubAdapter` in `github.ts` implements all of them by spawning `gh` CLI subprocesses via `Bun.spawn`.
+`githubAdapter` in `github.ts` implements `TrackerAdapter`, imported from `../types` (`src/flow/types.ts`). Its methods go through the private `gh(args)` helper, which runs `gh` with `Bun.spawn` under the environment from `githubEnv()` and returns stdout and the exit code. `githubPrFiles` also uses that helper. `githubPostReview` calls `Bun.spawn` itself, with the review body on stdin, so `gh()` is not the only spawn point.
 
-### Design principles
+Three properties follow from the code. Each method catches its errors and reports failure in its return value (`null`, `false`, or `exists: false` from `prStatus`), so nothing throws to the caller. Nothing is cached, so each call starts a new `gh` process. Results come from `gh`'s `--json` output, and authentication stays with `gh`.
 
-- **No HTTP client**: Relies entirely on `gh`'s pre-authenticated session and JSON output flags (`--json`)
-- **No exceptions**: All methods return typed results or `null`/`false` on error
-- **No caching layer**: Each call spawns a fresh subprocess
-- **No token management**: Delegated entirely to the external tool
+`detect()` runs `Bun.which("gh")` and then `gh auth status`, and returns true only when the second command exits 0.
 
-### Detection flow
+`parseRef(input)` matches `github.com/<owner>/<repo>/issues/<n>` and returns `{ repo, number }`, or `null`. It makes no network call.
 
-`detect()` is a two-step probe:
+`prStatus(url)` runs `gh pr view` for `isDraft`, `state`, `headRefOid` and `baseRefName`. Only if that succeeds does it run `gh pr checks`, whose zero exit code means the checks are green. If the PR cannot be read, it returns `exists: false` with the other fields empty. The adapter does no retries or polling.
 
-1. `Bun.which("gh")` — checks for `gh` binary on `PATH`
-2. `gh auth status` — confirms an authenticated session exists
-
-A zero exit code from both confirms the adapter is usable. Any failure returns `false`, allowing callers to gracefully skip GitHub integration.
-
-### Subprocess helper
-
-The internal `gh(args)` function wraps `Bun.spawn` and collects stdout + exit code into a plain object. All five adapter methods share this helper, making it the single point where process spawning happens.
+Two helpers sit beside the adapter. `githubPrFiles(url)` lists a PR's changed file paths, and `githubPostReview(url, event, body)` posts a review with the body sent on stdin, not on the command line.
 
 ## Key concepts
 
-**TrackerAdapter** — the interface (`src/flow/types.ts`) that any issue-tracker integration must satisfy. It acts as the plug-point: callers in `src/commands` depend only on this interface, not on any GitHub-specific code.
+**TrackerAdapter** — the interface in `src/flow/types.ts` that `githubAdapter` implements. `githubAdapter` exposes `detect`, `parseRef`, `fetchIssue`, `prStatus` and `comment`, and a caller that is written against the interface does not depend on GitHub.
 
-**TrackerRef** — a resolved reference to a specific issue: `{ repo: string; number: number }`. Produced by `parseRef` from a raw URL string and consumed by `fetchIssue` and `comment`. Separating parsing from network calls makes the reference reusable without repeated URL parsing.
+**TrackerRef** — `{ repo, number }`, produced by `parseRef` and consumed by `fetchIssue` and `comment`.
 
-**githubAdapter** — the sole concrete `TrackerAdapter` in this module. Identified via `id: "github"`, it is the exported public symbol of the module. Implementation is entirely driven by the `gh` CLI, delegating authentication, pagination, and API versioning to the external tool.
+**Unknown versus empty** — `prStatus` returns `null` for `headSha`, `baseRefName` and `state` when `gh` does not report them, and it treats an empty string the same as a missing value. A gate can then tell "unknown" from a real value.
 
-**gh subprocess helper** — the internal `gh(args)` function wraps `Bun.spawn` and collects stdout + exit code into a plain object. All five adapter methods share this helper, making it the single point where process spawning happens.
+**PR state** — `state` carries the `gh` value `OPEN`, `MERGED` or `CLOSED`.
 
 ## Public API
 
@@ -79,33 +69,10 @@ All methods return `null` or `false` on any error. No exceptions are thrown.
 
 ## Main flows
 
-### 1. Adapter detection at flow start
-
-When a keryx command in `src/commands` starts a flow that references an issue URL:
-
-1. Call `githubAdapter.detect()`
-2. Adapter checks for `gh` on `PATH` via `Bun.which`
-3. If found, spawns `gh auth status`
-4. Zero exit code → adapter is usable
-5. Any failure → caller can fall back or warn the user
-
-### 2. Issue enrichment
-
-1. Command layer calls `parseRef(url)` with the raw issue URL from flow metadata
-2. `github.ts` matches against a GitHub issues regex to extract `repo` and `number`
-3. Returns a `TrackerRef` object
-4. `fetchIssue(ref)` spawns `gh issue view <number> --repo <repo> --json title,body`
-5. Parses JSON response into `{ title, body }` for use in flow context or display
-
-### 3. PR gate check
-
-During flow completion:
-
-1. `prStatus(url)` is called with a pull-request URL
-2. Adapter runs `gh pr view <url> --json isDraft,state` to confirm PR exists and read draft flag
-3. Runs `gh pr checks <url>` as a separate subprocess — zero exit = all CI checks green
-4. Returns composed result `{ exists, isDraft, checksGreen }`
-5. Gate layer in `src/commands` receives the result; no retry or polling logic inside adapter
+1. **Detection.** A caller runs `githubAdapter.detect()`. If `gh` is missing or `gh auth status` fails, the caller gets `false` and can skip or warn.
+2. **Reading an issue.** `parseRef(url)` turns the issue URL into a `TrackerRef`. `fetchIssue(ref)` runs `gh issue view <number> --repo <repo> --json title,body` and returns `{ title, body }`, or `null`.
+3. **PR status.** `prStatus(url)` returns whether the PR exists, its draft flag, whether its checks are green, its head commit, its base branch and its state. The caller in `src/commands` decides what to do with the result.
+4. **Posting.** `comment(ref, body)` runs `gh issue comment` and returns `true` on exit 0. `githubPostReview` posts a review the same way, with the body on stdin.
 
 ## Error handling
 

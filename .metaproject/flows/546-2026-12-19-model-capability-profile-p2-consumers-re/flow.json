@@ -1,0 +1,779 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "546",
+  "slug": "model-capability-profile-p2-consumers-re",
+  "title": "Model capability profile P2: consumers read the resolved profile",
+  "status": "done",
+  "createdAt": "2026-12-19T20:15:16.935Z",
+  "updatedAt": "2026-12-20T10:29:07.566Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-19T21:33:51.792Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC2": {
+      "at": "2026-12-19T21:33:52.109Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC3": {
+      "at": "2026-12-19T21:33:52.433Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC4": {
+      "at": "2026-12-19T21:33:52.756Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC5": {
+      "at": "2026-12-19T21:33:53.086Z",
+      "note": "keryx ctx rg for the three constant names in src: 0 files"
+    },
+    "AC6": {
+      "at": "2026-12-19T21:33:53.406Z",
+      "note": "bun test src/harness/routing and context-guard: pass"
+    },
+    "AC7": {
+      "at": "2026-12-19T21:33:53.733Z",
+      "note": "bun test src/harness/routing: pass; 170k non-compaction covers the four 1M Claude models"
+    },
+    "AC8": {
+      "at": "2026-12-19T21:33:54.063Z",
+      "note": "bun test src/tui/session-info.test.ts, src/harness/routing and the /status REPL cases: pass; TUI modal not run"
+    },
+    "AC9": {
+      "at": "2026-12-19T21:33:54.407Z",
+      "note": "bun run check:static: exit 0 on the merged head"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1660"
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T7"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "tests are part of T5-T7"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T5",
+      "title": "Cost estimate reads the resolved profile",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:16:38.862Z",
+            "outcome": "started",
+            "detail": "546-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Context window, compaction, prune, rewrite gate and /status read the resolved profile",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:16:39.216Z",
+            "outcome": "started",
+            "detail": "546-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Curated rows for grok-4.7, DeepSeek and GLM-5.3; pin parity",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:41:15.381Z",
+            "outcome": "started",
+            "detail": "546-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Claude 5.5 seed: 1M window, input price and cache read ratio",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:45:45.526Z",
+            "outcome": "started",
+            "detail": "546-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Review fixes: /status uses the loop's window; ACP says when it compacts",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:49:59.294Z",
+            "outcome": "started",
+            "detail": "546-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-19T20:15:16.935Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-19T20:16:16.450Z",
+      "event": "task-added",
+      "detail": "T5: Cost estimate reads the resolved profile"
+    },
+    {
+      "at": "2026-12-19T20:16:16.820Z",
+      "event": "task-added",
+      "detail": "T6: Context window, compaction, prune, rewrite gate and /status read the resolved profile"
+    },
+    {
+      "at": "2026-12-19T20:16:17.151Z",
+      "event": "task-added",
+      "detail": "T7: Curated rows for grok-4.7, DeepSeek and GLM-5.3; pin parity"
+    },
+    {
+      "at": "2026-12-19T20:16:17.473Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-19T20:16:17.801Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-19T20:16:18.113Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-19T20:16:18.737Z",
+      "event": "frozen",
+      "detail": "9 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-19T20:16:19.048Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-19T20:16:38.863Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 546-T5"
+    },
+    {
+      "at": "2026-12-19T20:16:39.216Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 546-T6"
+    },
+    {
+      "at": "2026-12-19T20:20:02.011Z",
+      "event": "task-done",
+      "detail": "T5: Cost estimate reads the resolved profile"
+    },
+    {
+      "at": "2026-12-19T20:41:15.001Z",
+      "event": "task-done",
+      "detail": "T6: Context window, compaction, prune, rewrite gate and /status read the resolved profile"
+    },
+    {
+      "at": "2026-12-19T20:41:15.381Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 546-T7"
+    },
+    {
+      "at": "2026-12-19T20:42:21.608Z",
+      "event": "ac-updated",
+      "detail": "AC7: \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; no OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" -> \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4 and $2 input and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" (Coordinating session's correction: the Claude 5.5 seed windows and input prices are wrong and P2 makes them decide compaction (confirmed on platform.claude.com model pages))"
+    },
+    {
+      "at": "2026-12-19T20:42:21.956Z",
+      "event": "task-added",
+      "detail": "T8: Claude 5.5 seed: 1M window, input price and cache read ratio"
+    },
+    {
+      "at": "2026-12-19T20:42:42.289Z",
+      "event": "ac-updated",
+      "detail": "AC7: \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4 and $2 input and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" -> \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" (Coordinating session approved updating the output prices, listed on the same official model pages)"
+    },
+    {
+      "at": "2026-12-19T20:45:45.206Z",
+      "event": "task-done",
+      "detail": "T7: Curated rows for grok-4.7, DeepSeek and GLM-5.3; pin parity"
+    },
+    {
+      "at": "2026-12-19T20:45:45.526Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 546-T8"
+    },
+    {
+      "at": "2026-12-19T20:49:58.957Z",
+      "event": "task-added",
+      "detail": "T9: Review fixes: /status uses the loop's window; ACP says when it compacts"
+    },
+    {
+      "at": "2026-12-19T20:49:59.294Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 546-T9"
+    },
+    {
+      "at": "2026-12-19T20:50:55.693Z",
+      "event": "task-added",
+      "detail": "T10: Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows"
+    },
+    {
+      "at": "2026-12-19T20:50:59.593Z",
+      "event": "ac-updated",
+      "detail": "AC7: \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" -> \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio; claude-sonnet-5 ($2/$10) and claude-opus-4-8 ($5/$25) resolve to a 1M window; claude-haiku-4-5 keeps a 200k window at $1/$5; none of the four 1M Claude models compacts at 170k; no OpenAI or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" (coordinating session approved on 2026-12-20 correcting the sonnet-5, opus-4-8 and haiku-4-5 seed rows, verified on their model pages)"
+    },
+    {
+      "at": "2026-12-19T20:52:23.922Z",
+      "event": "task-done",
+      "detail": "T8: Claude 5.5 seed: 1M window, input price and cache read ratio"
+    },
+    {
+      "at": "2026-12-19T20:53:31.623Z",
+      "event": "task-done",
+      "detail": "T9: Review fixes: /status uses the loop's window; ACP says when it compacts"
+    },
+    {
+      "at": "2026-12-19T20:57:03.930Z",
+      "event": "task-done",
+      "detail": "T10: Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows"
+    },
+    {
+      "at": "2026-12-19T21:33:51.792Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:52.109Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:52.433Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:52.756Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:53.086Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: keryx ctx rg for the three constant names in src: 0 files (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:53.406Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: bun test src/harness/routing and context-guard: pass (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:53.733Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: bun test src/harness/routing: pass; 170k non-compaction covers the four 1M Claude models (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:54.063Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: bun test src/tui/session-info.test.ts, src/harness/routing and the /status REPL cases: pass; TUI modal not run (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:54.407Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: bun run check:static: exit 0 on the merged head (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:54.736Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-19T21:34:42.428Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1660 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-20T09:14:24.670Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (owner named by the operator in chat 2026-12-20)"
+    },
+    {
+      "at": "2026-12-20T10:18:52.111Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-20T10:29:07.558Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-20T10:29:07.566Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/546-2026-12-19-model-capability-profile-p2-consumers-re/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes | review:terminal-dispositions: no ingested round to read findings from; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes | review:head-commit: no ingested round to compare against the PR head; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes | review:verifier-stats: no ingested round to read verification stats from; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/session/working-memory.test.ts src/harness/routing/model-capability-curated.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing src/lib/provider-accounts.policy.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent.context-guard.test.ts src/harness/routing"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent.context-guard.test.ts src/harness/routing"
+    },
+    "AC5": {
+      "kind": "invariant",
+      "check": "test -z \"$(git grep -l -e OPENAI_CACHED_INPUT_DISCOUNT -e ANTHROPIC_CACHE_READ_MULTIPLIER -e ANTHROPIC_CACHE_WRITE_MULTIPLIER -- src)\""
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing src/commands/agent.context-guard.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/tui/session-info.test.ts src/harness/routing"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun run check:static"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-19T21:33:51.792Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:52.109Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:52.433Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:52.756Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:53.086Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:53.406Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:53.733Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:54.063Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:54.407Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-20T10:29:07.566Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/546-2026-12-19-model-capability-profile-p2-consumers-re/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483",
+      "headCommit": "95cc005d6"
+    }
+  ],
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "completionAttempts": [
+    {
+      "at": "2026-12-20T10:29:07.558Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "9 confirmed"
+        },
+        {
+          "name": "main-merge",
+          "status": "pass",
+          "detail": "95cc005d6 is contained in origin/main"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "95cc005d6 is contained in origin/main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "10 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "546-2026-12-19-model-capability-profile-p2-consumers-re is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/546-2026-12-19-model-capability-profile-p2-consumers-re/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/546-2026-12-19-model-capability-profile-p2-consumers-re/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1660: 0 comment(s) collected over 1 round(s) up to the PR head b270684d703ab6766d98ca25836b70a4853c7e73 (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/546-2026-12-19-model-capability-profile-p2-consumers-re/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:29:07.558Z"
+        }
+      ]
+    }
+  ],
+  "merged": {
+    "commit": "95cc005d6",
+    "ref": "origin/main",
+    "at": "2026-12-20T10:29:07.566Z"
+  }
+}

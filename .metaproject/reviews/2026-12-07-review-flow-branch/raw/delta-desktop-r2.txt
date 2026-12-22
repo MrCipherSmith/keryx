@@ -1,0 +1,79 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "delta-desktop-r2",
+  "slices": ["fix-desktop"],
+  "summary": "Read fix-desktop.diff (commit 816763bf0) in full and checked it against head: useAcpSession.ts (hold, setHubShare, acceptUpdate), hubShare.ts, reducer.ts (HUB_SHARE, hubShareCommand, hubShareNoteDismissed, releaseConversation, connectionReset), sessionRegistry.ts, HubShareControl.tsx, SessionView.tsx, remoteTurn.ts, UserMessage.tsx, acp/client.ts, the SideTabs and hub-share fixture tests, and the server side of the doc claims (src/acp/server.ts:2953, src/acp/hub-share.ts, src/lib/hub-machine/live-shell-share.ts). Claims true at head: remote-host conversations draw neither switch nor notice; loadFailed clears the registry entry; the hold is cleared by timer, by keryx's state update, lazily on restart (client differs) and on unmount; the reducer is pure, hubShareNoteDismissed is exhaustive in the Action union and idempotent; sourceMark is exhaustive via Record<RemoteTurn['source'], string> and hasOwn; a Hub-started turn always asks (server.ts:2953 `telegram === undefined && hubText === undefined ? modeOf(sessionId) : \"ask\"`); a hook's ask is Desktop-only (hub-share.ts:308 hookAsk); the Hub ends a share on HTTP 401/403/404/410 or a lost lease and the notice is swallowed (hub-share.ts:266), so 'returns to Off with no reason' holds; no doc names an external product. New tests would fail without their fixes (SideTabs remote test, registry loadFailed test, reducer dismiss/label tests, timeout fixture scenario). One real defect (the label states the opposite direction in a common order) and two minors.",
+  "findings": [
+    {
+      "id": "DESK-R2-001",
+      "severity": "major",
+      "file": "apps/desktop/src/session/hubShare.ts",
+      "line": 43,
+      "quote": "return share.state === \"off\" ? PENDING_LABEL.on : PENDING_LABEL.off;",
+      "problem": "The in-flight label is derived from the share's state, not from the command in flight. keryx sends its _keryx/hub_share state BEFORE it answers the command (useAcpSession.ts comment at setHubShare; src/acp/hub-share.ts:133 sendState right before the 'starting' answer; off() releases and the transport emits 'off' first). So during a `hub on` the update 'connecting' lands while the command is still pending and the label flips from 'Connecting…' to 'Stopping…'; during a `hub off` the update 'off' lands and the label flips to 'Connecting…'. The fixture only asserts the label before the update (hub-share.fixture.tsx ~129) and after the answer (~137), never in between.",
+  "trigger": "Any command whose state update arrives before its answer. Worst case with the new hold: the state update arrives during the 15 s wait, then the answer is lost; the command times out, the hold starts AFTER the update (endHubShareHold ran with no hold then), and the switch shows pending for the full 60 s with the opposite wording (`hub off` that keryx did apply: state off, label 'Connecting…'; `hub on` that connected: label 'Stopping…') and cannot be clicked, although keryx has already reported the state the hold waits for.",
+      "impact": "The user is told the opposite of what is happening, and the switch is disabled for up to 60 s while the state it waits for is already known. It does end (timer, next update, restart, release), so it is not disabled forever.",
+      "suggested_fix": "Record the direction when the command starts (pending: 'on' | 'off' | false, or a separate field set by hubShareCommand) and label from that. For the hold: remember whether a state update for the session arrived since the command started (a counter or flag in the registry) and, if one did, free the switch at the timeout with the note instead of holding it.",
+      "evidence": "hubShareLabel reads share.state only; acceptUpdate calls endHubShareHold only when a hold already exists, and the hold is created after `await client.request` rejects, i.e. after any update of the 15 s window.",
+      "confidence": "high",
+      "reviewer": "delta-desktop-r2",
+      "criterion": "logic: state shown must match the command in flight; no wait for an event that already happened",
+      "dedupe_key": "desk:hub-share:label-from-state-not-command"
+    },
+    {
+      "id": "DESK-R2-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "line": 400,
+      "quote": "if (hold.client === l.client && l.reg.held.has(sessionId)) return true;",
+      "problem": "A release ends the hold only lazily, when something calls hubShareHeld/endHubShareHold with the session no longer held. If the session is released and loaded again on the same connection within holdMs, the hold is still there: held is true again and the client is the same. The reducer cleared pending on release (releaseConversation sets hubShare undefined), so the switch is drawn enabled, but setHubShare returns silently at its guard `hubShareHeld(sessionId)` for the rest of the 60 s, and when the timer fires endHubShareHold dispatches the old note ('keryx did not answer in time...') into the reloaded session. A reloaded session gets no hub_share update to settle it (resend only sends for a live share, and release ended it).",
+      "trigger": "hub on times out; the session is released (idle cap, or the user closes it) and reloaded on the same connection within 60 s; click the switch.",
+      "impact": "One ignored click with no feedback for up to a minute, then a stale warning about an earlier session life. Claim 'a release ends it' is only true if nothing reloads the session first.",
+      "suggested_fix": "Clear the session's hold where the hook handles the release (the place that dispatches `released` and calls reg.held.delete), and on connection reset, instead of relying on the next check; or store a hold generation (registry holdGeneration) in the entry and compare it.",
+      "evidence": "hubShareHolds is only cleaned in hubShareHeld, endHubShareHold, its timer and the unmount effect; reg.reset() (useAcpSession.ts:843, :924) and release do not touch it.",
+      "confidence": "medium",
+      "reviewer": "delta-desktop-r2",
+      "criterion": "lifecycle: timers and holds end with the thing they belong to",
+      "dedupe_key": "desk:hub-share:hold-survives-reload"
+    },
+    {
+      "id": "DESK-R2-003",
+      "severity": "info",
+      "file": "apps/desktop/src/session/hubShare.ts",
+      "line": 51,
+      "quote": "export const hubShareTimeouts = { commandMs: 15_000, holdMs: 60_000 };",
+      "problem": "A plain exported mutable object in a production module, written only by apps/desktop/src/test/hub-share.fixture.tsx (a keryx-wide search of apps/desktop/src shows no production writer). Nothing prevents a later production caller from changing it, and the hook reads it live at each command.",
+      "impact": "None today; a guard against future drift only.",
+      "suggested_fix": "Export it as Readonly and a separate `setHubShareTimeoutsForTest` (or read the values through a function the fixture replaces), so a write from production code is a type error. Optional.",
+      "evidence": "keryx ctx rg for hubShareTimeouts: reads at useAcpSession.ts:1310 and :1328, writes at the fixture lines 271-272 only.",
+      "confidence": "high",
+      "reviewer": "delta-desktop-r2",
+      "criterion": "ts-js-node: shared mutable module state",
+      "dedupe_key": "desk:hub-share:mutable-timeouts"
+    },
+    {
+      "id": "DESK-R2-004",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/sessionRegistry.ts",
+      "line": 114,
+      "quote": "// A state keryx sent for a session that never became held is not one to judge a later answer by.",
+      "problem": "The same comment line is committed twice in a row (lines 114 and 115).",
+      "impact": "Noise only.",
+      "suggested_fix": "Delete one of the two lines.",
+      "evidence": "Read at head: lines 114 and 115 are identical.",
+      "confidence": "high",
+      "reviewer": "delta-desktop-r2",
+      "criterion": "clean-code: no copy-paste residue",
+      "dedupe_key": "desk:registry:duplicate-comment"
+    }
+  ],
+  "checks_not_run": [
+    "no test, build or render was run (exec_budget_s: 0); the native app was not launched",
+    "not read: the unchanged remainder of useAcpSession.ts outside the changed ranges (the release dispatch site was located by search, not read in full), src/acp/server.ts outside lines ~1105-1130, 1380-1410, 2940-2955, the hub-share fixture outside lines 95-205 and the diff hunks, styles.css beyond the diff hunk, the full text of the changed doc pages beyond the changed passages and the guide's 'Share a Desktop session' section",
+    "'lease taken by another process' in the docs was matched to hub-share.ts's lease check (`owns`/`lease`) by reading, not by tracing who takes a lease",
+    "whether keryx sends a hub_share update when a released session is loaded again was inferred from AcpHubShares.resend (only sends for a live share); not run"
+  ]
+}

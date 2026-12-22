@@ -20,12 +20,23 @@
 // `describe().descriptor.providerId === "ollama"` for these registry
 // entries; giving each its own real provider id is a separate, out-of-scope
 // naming fix, not part of this pure-extraction task).
-import { providerByName, resolveCompatReasoningPreset, resolveProviderBaseUrl } from "../../commands/providers";
+//
+// Flow 542 T6: `name` may be an account id (`deepseek-2`, `openai-codex-2`).
+// Construction branches on the account's TYPE (`providerTypeOf`), takes the
+// credential from `accountCredentialEnv` (the account's own key, or none — never
+// the first account's), hands a codex account its own grant, and builds a further
+// compat account against its own endpoint when the caller passes no `baseUrl`.
+import { providerByName, resolveProviderBaseUrl } from "../../commands/providers";
 import { extraRequestHeaders } from "../../lib/oauth/catalog";
+import { liveLoginAccess } from "../../lib/oauth/live-access";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
+import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
+import type { ModelCapabilityProfile } from "../routing/model-capability";
+import { resolveModelCapability } from "../routing/model-capability-resolve";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
-import { OpenAiCompatEngine } from "./compat/openai-compat-provider";
+import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
+import { storeProfileResolver } from "./reasoning-profile-resolver";
 import { GeminiProvider } from "./gemini/gemini-provider";
 import { OllamaProvider } from "./ollama/ollama-provider";
 import { OpenAiProvider } from "./openai/openai-provider";
@@ -40,6 +51,23 @@ const OLLAMA_COMPAT_IDENTITY = {
   providerLabel: "Ollama",
   defaultModel: { modelId: "llama3.1:latest", revision: "latest" },
 } as const;
+
+const NATIVE_ADAPTER_NAMES: ReadonlySet<string> = new Set(["openai-codex", "anthropic", "openai", "gemini", "ollama"]);
+
+/**
+ * The provider id the adapter `makeProvider(name, …)` builds reports in `describe().descriptor`: the provider's own
+ * name for a native adapter, and Ollama's for every registered OpenAI-compatible provider, which runs on that engine
+ * under its identity. `undefined` for a name no adapter serves. A caller that checks a description against the
+ * provider it asked for compares with this, not with the name: the name matches only for the native adapters.
+ * An account id maps through its type (`openai-codex-2` -> `openai-codex`, `deepseek-2` -> `ollama`). Pure lookup:
+ * constructs nothing, reads no credential — so a credential-less account, which builds the fake provider, still
+ * gets its type's id here and fails a caller's identity check.
+ */
+export function providerDescriptorId(name: string, configDir?: string): string | undefined {
+  const type = providerTypeOf(name, configDir);
+  if (NATIVE_ADAPTER_NAMES.has(type)) return type;
+  return providerByName(type, configDir) === undefined ? undefined : OLLAMA_COMPAT_IDENTITY.providerId;
+}
 
 /** Injected construction inputs (fetch is passed through to the network providers). */
 export interface MakeProviderOpts {
@@ -83,41 +111,80 @@ export interface MakeProviderOpts {
  *     identity (`OLLAMA_COMPAT_IDENTITY`) — unchanged from when this branch
  *     constructed `OllamaProvider` with the same grant.
  *   - `"fake"` or any unrecognized name -> `FakeProvider`.
+ *   - an account id (flow 542) -> the branch of its type, with that account's
+ *     own credential; a non-first account without one -> `FakeProvider`.
  *
  * `model` is accepted for forward-compatibility (mirrors both call sites) but
  * does not vary construction today.
  */
 export function makeProvider(name: string, _model: string, opts: MakeProviderOpts): ProviderPort {
-  // A scoped credential map (child path) takes precedence over ambient env, so a
-  // child construction never reads `process.env` for keys it was not granted.
-  const env = opts.credentials ?? opts.env ?? process.env;
-  if (name === "openai-codex") {
+  const type = providerTypeOf(name, opts.configDir);
+  const env = credentialSource(name, opts);
+  if (type === "openai-codex") {
     // A child credential scope must never gain authority by reading ambient auth.
     const authorize = opts.openAiCodexGrant ?? (opts.credentials === undefined
       ? (signal?: AbortSignal, forceRefresh?: boolean) => ensureOpenAiCodexGrant({
           fetch: (url, init) => opts.fetch(url, init),
+          account: name,
           ...(opts.configDir === undefined ? {} : { configDir: opts.configDir }),
           ...(signal === undefined ? {} : { signal }),
           ...(forceRefresh === undefined ? {} : { forceRefresh }),
         })
       : undefined);
-    return new OpenAiCodexProvider({ fetch: opts.fetch, ...(authorize === undefined ? {} : { authorize }) });
+    return new OpenAiCodexProvider({
+      fetch: opts.fetch,
+      ...(authorize === undefined ? {} : { authorize }),
+      reasoningProfile: storeProfileResolver(name, opts.configDir),
+    });
   }
-  if (name === "anthropic") {
+  return makeKeyedProvider(name, type, env, opts);
+}
+
+/**
+ * The credential map a construction for `name` reads. A scoped map (child path)
+ * takes precedence over ambient env, so a child never reads `process.env` for
+ * keys it was not granted. For an account, `accountCredentialEnv` swaps in the
+ * account's own credential (or removes the type's key when it has none); in a
+ * child scope it may only REPLACE a key the scope was granted, never add one.
+ */
+function credentialSource(name: string, opts: MakeProviderOpts): Record<string, string | undefined> {
+  const base = opts.credentials ?? opts.env ?? process.env;
+  const resolved = accountCredentialEnv(name, base, opts.configDir);
+  if (opts.credentials === undefined) return resolved;
+  for (const key of Object.keys(resolved)) {
+    const granted = opts.credentials[key];
+    if (granted === undefined || granted.length === 0) delete resolved[key];
+  }
+  return resolved;
+}
+
+/**
+ * The capability profile of a model on provider `name`, for the compat engine: the stored
+ * one, or the curated values when the store cannot be read.
+ */
+function compatModelProfile(name: string, type: string, baseUrl: string, configDir: string | undefined): (modelId: string) => ModelCapabilityProfile {
+  const stored = storeProfileResolver(name, configDir, baseUrl);
+  const curated = (modelId: string): ModelCapabilityProfile => resolveModelCapability({ providerId: name, providerType: type, modelId, baseUrl });
+  return (modelId) => stored(modelId) ?? curated(modelId);
+}
+
+/** Every provider type that is built from an API key or the loopback grant (all but `openai-codex`). */
+function makeKeyedProvider(name: string, type: string, env: Record<string, string | undefined>, opts: MakeProviderOpts): ProviderPort {
+  if (type === "anthropic") {
     const apiKey = env.ANTHROPIC_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
-  if (name === "openai") {
+  if (type === "openai") {
     const apiKey = env.OPENAI_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
-  if (name === "gemini") {
+  if (type === "gemini") {
     // GEMINI_API_KEY preferred; GOOGLE_API_KEY as fallback when the former is
     // absent/empty (both are documented; GEMINI_API_KEY is primary per
     // specification.md §2's naming note). Never constructs GeminiProvider
@@ -127,9 +194,9 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
-  if (name === "ollama") {
+  if (type === "ollama") {
     return new OllamaProvider({
       fetch: opts.fetch,
       grant: { network: true, allowLoopback: true, ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}) },
@@ -140,33 +207,44 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
   // with a bearer credential read from its `envKey` when required by the
   // provider definition. Keyless entries (e.g. rapid-mlx) are still accepted.
   // Custom entries live in the caller's config dir (`llm-providers.json`); the default user dir is only the fallback when none is given.
-  const compat = providerByName(name, opts.configDir);
+  // Looked up by TYPE: an account shares its type's registry entry (env key, flags,
+  // headers). Its ENDPOINT is the account's own, though: when the caller passes none,
+  // a further account takes the one `providerByName(<account id>)` resolves — the
+  // endpoint saved for the account, else the type's — so a caller that never saw the
+  // account's saved endpoint (review agents, the external worker, a routed unattended
+  // run) still reaches it. The first account keeps the type's resolution below.
+  const compat = providerByName(type, opts.configDir);
   if (compat !== undefined) {
     const needsKey = compat.requiresApiKey !== false;
     const apiKey = compat.apiKey ?? (compat.envKey === undefined ? undefined : env[compat.envKey]);
     if (needsKey && (apiKey === undefined || apiKey.length === 0)) {
       return new FakeProvider([]);
     }
-    const extraHeaders = extraRequestHeaders(name);
-    const resolvedBaseUrl = opts.baseUrl ?? resolveProviderBaseUrl(compat, env);
-    // MiniMax default preset (flow 268 T24): only when the provider carries
-    // no EXPLICIT `reasoning` config of its own — see
-    // `resolveCompatReasoningPreset`'s doc comment for why.
-    const reasoning = resolveCompatReasoningPreset(compat.reasoning, resolvedBaseUrl);
+    // A saved login's token expires while the provider lives, so it is asked for again before every request. In a child
+    // scope this adds no authority: it only renews the login whose token the scope was granted.
+    const currentApiKey = compat.apiKey !== undefined || apiKey === undefined ? undefined : liveLoginAccess({
+      account: name,
+      envKey: compat.envKey,
+      credential: apiKey,
+      fetch: (url, init) => opts.fetch(url, init),
+      ...(opts.configDir === undefined ? {} : { configDir: opts.configDir }),
+    });
+    const extraHeaders = extraRequestHeaders(type);
+    const accountBaseUrl = opts.baseUrl === undefined && name !== type ? providerByName(name, opts.configDir, env)?.baseUrl : undefined;
+    const resolvedBaseUrl = opts.baseUrl ?? accountBaseUrl ?? resolveProviderBaseUrl(compat, env);
     const grant: {
       network: true;
+      modelProfile: (modelId: string) => ModelCapabilityProfile;
+      providerType: string;
       baseUrl: string;
       allowLoopback?: true;
       allowPrivateLan?: true;
       chatPath?: string;
       apiKey?: string;
+      currentApiKey?: NonNullable<OpenAiCompatCapabilityGrant["currentApiKey"]>;
       streamUsage?: true;
       headers?: Readonly<Record<string, string>>;
-      reasoning?: {
-        format?: "field" | "inline-tags" | "split";
-        requestParams?: Record<string, unknown>;
-        replay?: "none" | "deepseek" | "minimax";
-      };
+      reasoning?: NonNullable<OpenAiCompatCapabilityGrant["reasoning"]>;
     } = {
       network: true,
       // Only where the gateway is known to honour it. Without the field a stream
@@ -176,12 +254,15 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
       // Today that is grok alone; the rest are unchecked, not unsupported.
       ...(compat.streamUsage === true ? { streamUsage: true as const } : {}),
       baseUrl: resolvedBaseUrl,
+      modelProfile: compatModelProfile(name, type, resolvedBaseUrl, opts.configDir),
+      providerType: type,
       ...(compat.allowLoopback === true ? { allowLoopback: true } : {}),
       ...(compat.allowPrivateLan === true ? { allowPrivateLan: true } : {}),
       ...(compat.chatPath !== undefined ? { chatPath: compat.chatPath } : {}),
       ...(apiKey !== undefined ? { apiKey } : {}),
+      ...(currentApiKey !== undefined ? { currentApiKey } : {}),
       ...(extraHeaders !== undefined ? { headers: extraHeaders } : {}),
-      ...(reasoning !== undefined ? { reasoning } : {}),
+      ...(compat.reasoning !== undefined ? { reasoning: compat.reasoning } : {}),
     };
     // The label is the registry's own, so an error names the gateway that sent it.
     // A grok session used to report `Ollama API returned HTTP 403` — and whoever

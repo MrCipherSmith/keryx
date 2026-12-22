@@ -1,0 +1,39 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, wave 2, slice-03 (desktop reducer / SessionView / styles.css / SideTabs test, the cli-reference, guide, index, mkdocs and requirements docs, and five machine-written resolved/*.json flow records). No regression found at any site of the blast-radius set that slice-03 reaches. The reducer change is additive: an optional `sessionSync` field on ConvState and SessionState, one new `case SESSION_SYNC` in `applyUpdate` ahead of the unchanged `default: return false`, one more key cleared in `releaseConversation`, one more conditional spread in `shownView`. SessionView gains one read-only element that renders null unless a conversation carries `sessionSync`. styles.css gains two rules under a new class. Not verified: no test, typecheck or build was run (exec_budget_s 0; the round's test output was not available). The set is capped: 18 files were dropped and 34 changed files are absent from the code graph, so this is not a complete sweep.",
+  "findings": [],
+  "slices": ["slice-03"],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "Run the desktop tests of the TESTS TO RUN list (at least apps/desktop/src/session/reducer.test.ts, apps/desktop/src/panels/SideTabs.dom.test.tsx, apps/desktop/src/session/sessionSync.test.ts) and the desktop typecheck at head 9870d1f3f: this reviewer read the code and ran nothing, and the `case SESSION_SYNC` arm in apps/desktop/src/session/reducer.ts was judged type-correct only by analogy with the existing `case HUB_SHARE` arm."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+No regression found for slice-03. Read in full: slice-03 (2239 lines), the reviewer definition, the finding schema.
+
+What was checked, from the dependency path to the dependent:
+
+- **reducer.ts -> its 19 dependents in the set** (useAcpSession, Composer, Transcript, ReviewBoard, ReviewsView, commandRunner, terminalRuns, ReviewDetail, Approvals, CommandCard, ContextMeter, SessionInfoPanel, delegateTerminals, QueuePanel, SessionAttention, SessionSidebar, UserMessage, session-info-git.fixture). No exported signature, type or default narrowed. `ConvState.sessionSync` and `SessionState.sessionSync` are optional, so every object literal of those types elsewhere still fits. `_keryx/session_sync` previously fell to `default: return false`; it now returns true only for a held conversation with a changed, well-formed state. A true return gives the conversation a new `items` array identity (`applyUpdates` slices once per batch), which re-runs the two `[items, ...]` effects in Transcript.tsx; that is the same path every existing non-item update already takes (`_keryx/hub_share`, the Telegram attachment), so no behaviour is new there. `releaseConversation` clears one more key beside `hubShare: undefined`; no test in apps/desktop uses `toStrictEqual`, so an explicit `undefined` key breaks no equality assertion.
+- **useAcpSession.ts `acceptUpdate`**: it has no branch for the new update and passes it to `enqueueUpdate` unchanged; the `session_info_update` refresh condition is not met by it.
+- **SessionView.tsx -> App.tsx, issue-permission-resume.fixture.tsx**: `SessionSyncStatus` reads `s.extensions` only after `s.state.sessionSync` is set, so a fixture whose `s` has no `extensions`, or a proxy that answers unknown keys with a function, still renders null. Neither fixture in the set sets `sessionSync`.
+- **styles.css -> main.tsx and the six tests that read the stylesheet as text**: two rules added between existing lines, no existing rule edited or removed.
+- **Docs**: the new guide's links resolve (`docs/docs/team-hub-deployment.md` exists; `## sessions` and `## hub` exist in cli-reference.md); mkdocs.yml and docs/docs/index.md both list the new page.
+- **Flow records** (resolved/T6, T7, T8, T9, T11): machine-written rule manifests; no secret or personal data, nothing that is a defect of a gate input.
+
+Limits of this result:
+
+- **Not run**: tests, typecheck, build. The brief's test output was "Not run".
+- **Cap**: 18 files were dropped from the set by the cap or the pre-filter, and 34 changed files are absent from the code graph; their blast radius is unknown, not empty.
+- **Graph edges that are not real imports**: several entries reach the change through a path that cannot be a dependency (FlowsBoard.tsx and styles/flows.css -> sessionSync.test.ts; useCheckoutStatus.ts and src/hub/session-sync/requests.ts -> upload-plan.test.ts; the flow-441 review records and eval.json -> sender.test.ts). Nothing imports a test file, so these were not treated as callers.
+- **Runtime edge the graph cannot carry**: the desktop reads `_keryx/session_sync` by string, with no import from src/acp/protocol.ts. Whether keryx re-sends the state during a `session/load` (which the reducer needs, because `loadStart` begins from a fresh conversation) is a question about the server side in another slice; it is new behaviour, not a regression, and was not judged here.
+
+Routing audit: graph_used: no (the brief supplied the computed set; no further graph query was needed) | wiki_used: no (not-relevant: the question was caller breakage, settled by reading code) | ctx_used: yes (`keryx ctx rg`) | raw_rg_used: no

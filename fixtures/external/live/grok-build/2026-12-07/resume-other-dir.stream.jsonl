@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/tmp/grok-probe","session_id":"52c0cf6b-2136-4189-9314-87289fbdad76","model":"grok-4.7","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"What was the code word I asked you to remember? Do not use any tools. Reply with only the word."}]},"session_id":"52c0cf6b-2136-4189-9314-87289fbdad76"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"PELICAN"}]},"session_id":"52c0cf6b-2136-4189-9314-87289fbdad76"}
+{"type":"result","subtype":"success","duration_ms":2909,"duration_api_ms":2909,"is_error":false,"result":"PELICAN","session_id":"52c0cf6b-2136-4189-9314-87289fbdad76","request_id":"823e4677-5a71-4fec-b79b-7b716358ff60","usage":{"inputTokens":9395,"outputTokens":34,"cacheReadTokens":10112,"cacheWriteTokens":0,"reasoningTokens":31}}

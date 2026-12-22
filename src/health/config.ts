@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { pathExists } from "../lib/fs";
 import { readJsonObjectFile } from "../lib/json";
@@ -50,8 +51,9 @@ export const DEFAULT_HEALTH_CONFIG: HealthConfig = {
     // optional source that produced no result -- so a run without an audit can
     // no longer claim a complete picture, whatever its status.
     //
-    // The regression guard the zero-advisory state was missing is a CI job
-    // (`.github/workflows/ci.yml`, `dependency-audit`), which runs the real
+    // The regression guard the zero-advisory state was missing is a CI step
+    // (`.github/workflows/ci.yml`, the `Lint and typecheck` job's "Audit
+    // dependencies through the production health source"), which runs the real
     // audit on a networked runner and fails on an advisory. That is where a
     // scheduled, blocking dependency check belongs: one place, with network,
     // that a human can act on -- not on every local invocation.
@@ -191,6 +193,22 @@ export async function loadHealthConfig(cwd: string): Promise<HealthConfig> {
   };
 }
 
-export function renderHealthConfig(): string {
-  return `${JSON.stringify(DEFAULT_HEALTH_CONFIG, null, 2)}\n`;
+/**
+ * The `health.config.json` written into a project. ESLint and TypeScript are required only in a project that has a
+ * JavaScript or TypeScript toolchain to run them (`package.json` or `tsconfig.json` at its root): required in a project
+ * without one, they can never produce a result, and every gate there, the unattended dispatcher's included, ends
+ * `incomplete`. Without a project root the built-in default is written unchanged.
+ */
+export function renderHealthConfig(projectRoot?: string): string {
+  const javascript = projectRoot === undefined ||
+    ["package.json", "tsconfig.json"].some((name) => existsSync(path.join(projectRoot, name)));
+  const config: HealthConfig = javascript ? DEFAULT_HEALTH_CONFIG : {
+    ...DEFAULT_HEALTH_CONFIG,
+    sources: {
+      ...DEFAULT_HEALTH_CONFIG.sources,
+      eslint: { ...DEFAULT_HEALTH_CONFIG.sources.eslint!, required: false },
+      typescript: { ...DEFAULT_HEALTH_CONFIG.sources.typescript!, required: false },
+    },
+  };
+  return `${JSON.stringify(config, null, 2)}\n`;
 }

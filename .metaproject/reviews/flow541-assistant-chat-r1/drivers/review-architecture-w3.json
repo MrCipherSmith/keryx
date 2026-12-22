@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-architecture",
+  "wave": 3,
+  "waves": 6,
+  "slices": [
+    "slice-04"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-04",
+      "path": "/Users/Goodea/goodea/keryx-wt/assistant-chat-agent/.metaproject/reviews/flow541-assistant-chat-r1/slices/slice-04.diff",
+      "bytes": 130457
+    }
+  ],
+  "result": "raw/review-architecture-w3.txt",
+  "tier": "strong",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "expert",
+  "declaredTier": "deep",
+  "definition": ".metaproject/skills/gdskills/review/review-architecture/SKILL.md"
+}

@@ -8,13 +8,14 @@ import { machineFixture, sessionFixture } from "./remote-fixtures";
 import { resetClient } from "../src/api/client";
 const navigate = vi.fn();
 let projectId: string | null = "p";
+let selectedSessionId: string | undefined;
 const requests: string[] = [];
 function show() {
   const context = {
     projectId,
     principal: { id: "human:test", kind: "human", role: "operator" },
     scopeKey: 10,
-    location: { projectId, tab: "machines" },
+    location: { projectId, tab: "machines", sessionId: selectedSessionId },
     navigate,
     refresh: async () => undefined,
   } satisfies HubContextValue;
@@ -22,6 +23,7 @@ function show() {
 }
 beforeEach(async () => {
   projectId = "p";
+  selectedSessionId = undefined;
   requests.length = 0;
   resetClient();
   navigate.mockClear();
@@ -282,4 +284,91 @@ test('collapsed machine sessions expose active-run approval attention without lo
  expect(screen.getByRole('button',{name:'Details: Test session'})).toHaveAttribute('aria-expanded','false');
  expect(screen.getByRole('button',{name:'Active run Flow: f'})).toBeVisible();
  expect(requests.filter(path=>path.includes('/routing'))).toHaveLength(0);
+});
+
+function serveSessions(sessions: Partial<typeof sessionFixture>[]) {
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).includes("/projects/p/sessions?")
+      ? Response.json({
+          sessions: sessions.map((session) => ({ ...sessionFixture, ...session })),
+          cursor: 1,
+          hasMore: false,
+        })
+      : original(url, init),
+  );
+}
+const named = (title: string, state: (typeof sessionFixture)["state"]) => ({
+  sessionId: title,
+  title,
+  state,
+});
+const listedTitles = (name: string) =>
+  Array.from(
+    screen.getByRole("list", { name }).querySelectorAll(".machine-session-name"),
+    (button) => button.textContent,
+  );
+
+test("closed sessions fold into a counted disclosure and the counters still include them", async () => {
+  serveSessions([
+    named("Old one", "closed"),
+    named("Live one", "idle"),
+    named("Old two", "closed"),
+  ]);
+  show();
+  const summary = await screen.findByText("Closed sessions · 2");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByText("Old one")).not.toBeVisible();
+  expect(listedTitles("Sessions Laptop")).toEqual(["Live one"]);
+  expect(listedTitles("Closed sessions Laptop")).toEqual(["Old one", "Old two"]);
+  expect(screen.getByText("Sessions loaded").previousSibling).toHaveTextContent("3");
+});
+
+test("recovery stays listed first and opening sessions stay visible, after the rest", async () => {
+  // A session record carries no timestamp, so no opening session can be judged stale.
+  serveSessions([
+    named("Opening one", "opening"),
+    named("Idle one", "idle"),
+    named("Old one", "closed"),
+    named("Busy one", "busy"),
+    named("Broken one", "recovery-required"),
+  ]);
+  show();
+  expect(await screen.findByRole("button", { name: "Broken one" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Opening one" })).toBeVisible();
+  expect(listedTitles("Sessions Laptop")).toEqual([
+    "Broken one",
+    "Busy one",
+    "Idle one",
+    "Opening one",
+  ]);
+});
+
+test("a machine with only closed sessions says that none is open", async () => {
+  serveSessions([named("Old one", "closed")]);
+  show();
+  expect(await screen.findByText("No open sessions")).toBeVisible();
+  expect(screen.getByText("Closed sessions · 1")).toBeVisible();
+});
+
+test("the disclosure opens for the closed session the address selects", async () => {
+  selectedSessionId = "Old one";
+  serveSessions([named("Old one", "closed")]);
+  show();
+  expect(await screen.findByRole("button", { name: "Old one" })).toBeVisible();
+});
+
+test("the controller reads as You for the signed-in person and as a short id for anyone else", async () => {
+  const other = "cloudflare:" + "0123456789abcdef".repeat(4);
+  serveSessions([
+    named("Mine", "idle"),
+    {
+      ...named("Theirs", "idle"),
+      controller: { ...sessionFixture.controller!, actorId: other },
+    },
+  ]);
+  show();
+  expect(await screen.findByText("Controller: You")).toHaveAttribute("title", "human:test");
+  expect(screen.getByText("Controller: cloudflare:01234567…")).toHaveAttribute("title", other);
+  expect(screen.queryByText(other, { exact: false })).not.toBeInTheDocument();
 });

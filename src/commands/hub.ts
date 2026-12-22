@@ -13,5 +13,5 @@ export async function hubCommand(args: string[]): Promise<void> {
     const {startHub,loadHubConfig}=await import('../hub/server');
     const server=startHub(loadHubConfig(process.env));
     console.log(`Team Hub listening at ${server.url}`);
-  });
+  }, async cwd => { const { createHubImportScanner } = await import("./hub-import-scan"); return createHubImportScanner(cwd); });
 }

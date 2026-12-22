@@ -94,6 +94,7 @@ export class MachineConnection {
         this.socket = ws;
         return new Promise((resolve, reject) => {
             this.handshakeReject = reject;
+            let refusal: MachineError | undefined;
             const timeout = setTimeout(() => { this.close(); reject(new MachineError('machine-handshake-timeout')); }, 10000);
             this.handshakeTimer = timeout;
             const fail = () => {
@@ -107,11 +108,18 @@ export class MachineConnection {
                 if (this.timer)
                     clearInterval(this.timer);
                 this.options.onDisconnect?.();
-                reject(new MachineError('machine-disconnected'));
+                reject(refusal ?? new MachineError('machine-disconnected'));
             };
             ws.onopen = () => ws.send(JSON.stringify({ v: 2, type: 'hello', messageId: randomUUID(), epoch: 0, payload: { machineId: this.options.machineId, ledgerId: this.options.ledgerId, daemonId: this.options.daemonId, agentVersion: this.options.agentVersion, capabilities: [], lastHubSequence: this.options.lastHubSequence ?? 0, runCursors: this.options.runCursors ?? [], sessionCursors: this.options.sessionCursors ?? [] } }));
             let chain = Promise.resolve();
             ws.onmessage = event => {
+                // The Hub answers a refused hello with an error frame, then closes. Read its code now: the close event
+                // can run before the queued handler below, and the close alone says nothing about why.
+                if (this.epoch === 0 && generation === this.generation) {
+                    const early = parseMachineFrame(typeof event.data === 'string' ? event.data : new Uint8Array(), 'hub-to-machine');
+                    if (early.ok && early.value.type === 'error')
+                        refusal = new MachineError(`hub-refused-${early.value.payload.code}`);
+                }
                 chain = chain.then(async () => {
                     if (generation !== this.generation)
                         return;
@@ -178,17 +186,13 @@ export class MachineConnection {
             response = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers: { ...access, Authorization: `Bearer ${this.options.secret}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey ?? randomUUID() }, ...payload, signal: AbortSignal.any([AbortSignal.timeout(30000), this.transportAbort.signal]), redirect: 'error' });
         }
         catch (cause) {
-            // Fetch rejects with a TypeError only for a network error: the Hub refused, reset or dropped the connection, as when it
-            // stops mid-request. That is a typed transport failure, never the generic state failure; an abort keeps its own class.
-            if (cause instanceof TypeError)
-                throw new MachineError('machine-request-failed', { cause });
-            throw cause;
+            throw requestFailure(cause);
         }
         if (!response.ok) {
             await response.body?.cancel();
             throw new MachineError(`machine-http-${response.status}`);
         }
-        const parsed = parseClosedJson(await readBoundedResponse(response, LIMITS.eventPageBytes), LIMITS.eventPageBytes);
+        const parsed = parseClosedJson(await readBoundedResponse(response, LIMITS.eventPageBytes).catch(cause => { throw requestFailure(cause); }), LIMITS.eventPageBytes);
         if (!parsed.ok)
             throw new MachineError(parsed.error.code);
         return parsed.value;
@@ -232,6 +236,11 @@ export class MachineConnection {
         this.socket = null;
     }
 }
+/**
+ * Fetch and a response body reject with a TypeError only for a network error: the Hub refused, reset or dropped the connection, as when it
+ * stops mid-request. That is a typed transport failure, never the generic state failure; an abort keeps its own class.
+ */
+const requestFailure = (cause: unknown): unknown => cause instanceof TypeError ? new MachineError('machine-request-failed', { cause }) : cause;
 /** Count encoded bytes before retaining any response chunks. */
 export async function readBoundedResponse(response: Response, maxBytes: number): Promise<string> {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
@@ -359,10 +368,10 @@ export async function readScopedHubFlows(options: {
     if (!id.test(options.projectId) || (options.flowId !== undefined && !id.test(options.flowId)))
         throw new MachineError('invalid-arguments');
     const access = hubAccessHeaders(options.hubUrl);
-    const response = await fetch(`${trustedHubUrl(options.hubUrl)}/hub/v1/projects/${encodeURIComponent(options.projectId)}/flows${options.flowId === undefined ? '' : `/${encodeURIComponent(options.flowId)}`}`, { headers: { ...access, Authorization: `Bearer ${options.secret}` }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) });
+    const response = await fetch(`${trustedHubUrl(options.hubUrl)}/hub/v1/projects/${encodeURIComponent(options.projectId)}/flows${options.flowId === undefined ? '' : `/${encodeURIComponent(options.flowId)}`}`, { headers: { ...access, Authorization: `Bearer ${options.secret}` }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) }).catch(cause => { throw requestFailure(cause); });
     if (!response.ok) {
         await response.body?.cancel();
-        throw new MachineError(response.status === 403 ? 'scope-denied' : 'project-read-failed');
+        throw new MachineError(response.status === 403 ? 'scope-denied' : `machine-http-${response.status}`);
     }
     const parsed = parseClosedJson(await readBoundedResponse(response, 524288), 524288);
     if (!parsed.ok)
@@ -405,7 +414,7 @@ function selectionReadFailure(cause: unknown, signal?: AbortSignal): SessionSele
     if (cause instanceof MachineError) {
         if (['machine-http-401','machine-http-403'].includes(cause.code)) return {status:'revoked-or-forbidden'};
         if (['machine-http-404','machine-http-409'].includes(cause.code)) return {status:'stale-subject'};
-        if (/^machine-http-(408|429|5[0-9]{2})$/.test(cause.code)) return {status:'temporarily-unavailable'};
+        if (cause.code === 'machine-request-failed' || /^machine-http-(408|429|5[0-9]{2})$/.test(cause.code)) return {status:'temporarily-unavailable'};
     }
     return {status: cause instanceof TypeError || cause instanceof DOMException && ['TimeoutError','AbortError'].includes(cause.name) ? 'temporarily-unavailable' : 'unknown'};
 }

@@ -141,8 +141,10 @@ for what has been verified on a real host.
     is resolved fresh each run, not pinned across runs.
   - HTTP/2 and WebSockets over the blind relay are not specially handled; most CLI
     tools (curl, git, npm, pip) negotiate HTTP/1.1 and work as expected.
-- **Platform:** the hardened unattended sandbox is Linux-only, so a macOS schedule
-  runs in `ask` mode with granted tools only.
+- **Platform:** the hardened unattended sandbox is bubblewrap on Linux and Seatbelt
+  on macOS. On macOS there is no private `/tmp` (use `$TMPDIR`; a bare `mktemp`
+  fails), no PID namespace, and no `allowlist` network. Any other platform refuses
+  `trust`.
 - **The signing key and an interactive agent:** each confirmed schedule is signed
   with an HMAC keyed by a per-machine secret. The secret lives outside the project,
   in keryx's user-global directory (`schedule-hmac.key`, 0600). A committed or forged
@@ -245,8 +247,8 @@ still register no tools.
   for up to 5 seconds, revocation does not interrupt a running tool, and
   cancelling does not undo file changes.
 - **Crash recovery is manual.** `keryx hub machine recover` takes explicit steps and
-  never restarts a run. One outcome of `settle-crashed-command` can leave the Hub
-  holding a session as busy with no web action to release it yet.
+  never restarts a run. A command whose effect nobody can establish keeps its
+  session busy until you settle it there; no web action does that.
 
 ## A host question is a weaker proof than a card
 

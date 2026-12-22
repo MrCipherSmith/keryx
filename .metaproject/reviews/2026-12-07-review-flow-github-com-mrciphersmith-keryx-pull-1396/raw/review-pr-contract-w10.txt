@@ -1,0 +1,20 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-pr-contract","status":"DONE","findings":[],"slices":["slice-10"]}
+
+Summary (review-pr-contract, wave 10, slice-10 read in full):
+
+The PR body has no checklist boxes, so the rows are its stated claims, set against this slice:
+
+| Claim (quoted) | State | What the slice shows | Verdict |
+|---|---|---|---|
+| "Status indicator — shell notices ... printed the way the Hub live-share notices are" | stated | tui-shell.ts adds `subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(...) })` and stops it in `finally` | consistent; `subscribeSessionSyncNotices` exists in src/session/sync/status.ts:258 |
+| "the subscription inside the full-screen shell ... typechecked only" (Not verified) | disclosed | same hunk | consistent; the author states the gap |
+| "Docs — user guide, CLI reference, specification 7.1" | stated | slice holds no doc files; other slices cover them | not in scope of this slice |
+| Native coverage inventory refresh (commit d49f5c10c) | n/a | output/hub-remote-sessions/native-command-coverage.json: 80 command source sha256 values and 63 receiptDigest values changed, all machine-generated | consistent with the tui-shell.ts source change; nothing else in the diff |
+
+Documents outside the diff: `keryx ctx rg subscribeSessionSyncNotices src docs` found 7 matches in 4 files, none a stale description of changed behaviour. No old label or flag was replaced by this slice.
+
+No findings. Not verified: the rendered full-screen shell and CI status (pending in pr-context.md).

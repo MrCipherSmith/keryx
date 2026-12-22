@@ -1,0 +1,88 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "531",
+  "dispatch_id": "531-T13",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Requirements package state for P2b and the user-facing session sync page",
+    "description": "Document what phase P2b of the hub-session-sync program delivers, from the code as it is in this worktree (read it; do not describe intentions). Sources: the flow's plan.md (decisions D-a..D-f and the state × event matrix) and journal.md (decisions taken during implementation), src/session/sync/{sender,uploader,upload-plan,hub-client,outbox,state,status}.ts, src/commands/sessions-sync.ts, src/commands/sessions.ts, src/hub/connector.ts and src/hub/client-command.ts (the sync mode), and docs/docs/cli-reference.md sections `## sessions` and `## hub` (already updated — link to them, do not duplicate the option tables).\n\nPart 1 — requirements package, docs/requirements/hub-session-sync/. (a) README.md and implementation-plan.md: record that P2b (outbox, sender, commands, client reactions) is implemented in a pull request into the package branch, in the same wording and place the package uses for the other delivered phases; nothing is called merged or released. (b) specification.md: add a `Delivery state` paragraph for the client upload the way section 8 has one for P7, placed where sections 3.2 to 7 are introduced or at the head of section 5.2, and record — as implementation notes clearly marked as such, without rewording the owner's requirements or the acceptance criteria — the choices the implementation made that the specification leaves open: `manual` mode records turns in the outbox and sends nothing until the command runs; the mode is set with `keryx hub session-sync` and stored in the binding; the token is read from the environment variable the binding names at send time and is never stored; the binding is looked up at the checkout root; the client states (pending, synced, retrying, failing, blocked, stopped) and what moves a session between them; a limit stop is retried only by `keryx sessions sync <id>`, a deletion stop never; administrator-disabled sync and token problems block without stopping; a never-synced session that breaks a limit leaves an empty Hub session (metadata, no line); the machine label is the host name; metadata strings are clipped to the protocol bounds and history lines never; `KERYX_SESSION_SYNC=off` turns the client off for one process; which parts of section 7's table this phase delivers (`sessions sync` only) and which are P3/P4b. Also correct anything in sections 3.2–7 that the code now contradicts, if you find such a statement, and list each correction in your reply. (c) protocol.md: one sentence under Digests that the client implements the same definitions in src/session/sync/canonical.ts and that src/hub/session-sync/digest-vectors.fixture.json is the shared vector set read by a test on each side; and under the chunked-upload or stale-expectation section a short client note on the one behaviour the implementation found: because limits are checked before expectations, a client whose counters are behind can be answered `sync-limit-exceeded`, and the client re-reads the session once before it treats that as a real limit. Bump the version line of each document you change the way the package does (patch level), and keep the documents' line-wrapping style.\n\nPart 2 — user-facing page. Find where the Team Hub user documentation lives under docs/docs (search for the page that documents `keryx hub connect` / live share / the personal tokens page) and how pages are registered (sidebar or index file, and any test that checks docs registration or links). Add a page `Session sync to the Team Hub` (file name in the neighbours' style) and register it: what it does and does not do (the Hub stores copies; it never runs sessions; restore is a later phase and is not available yet — say so plainly), prerequisites (a Hub with per-person sign-in; a personal token created in the Hub web application, exported in the environment variable the binding names — never pasted into a file in the repository), turning it on (`keryx hub session-sync manual|auto`), what is uploaded and what never is (take the lists from specification.md 5.1), who can read it (private to the author by default; stored without application-level encryption; the Hub operator can read it), the states shown in `keryx sessions list` and the shell notices with what to do for each blocked or stopped reason, `keryx sessions sync`, limits, deletion on the Hub, which sessions never sync (unattended, scheduled, external-agent), offline behaviour and retry, the switch `KERYX_SESSION_SYNC=off`, and the known limits (binding looked up at the checkout root; no restore yet; desktop shows the state but has no control for it). Plain language, second person where the neighbours use it, no marketing tone, no external product names, no real host names, tokens or e-mail addresses in examples.\n\nFinish line: every statement in both parts is true of the code in this worktree; any docs test or link check the repository has for docs/docs passes (find it with `keryx ctx rg -l \"docs/docs\" src scripts --glob \"*.test.ts\"` and run the ones that apply).",
+    "intent": "docs"
+  },
+  "acceptance_criteria": [
+    "AC15: `keryx sessions sync [<id>]` prints one result per session and exits non-zero when any session was not sent; `keryx sessions list` shows the sync state of each session in a `SYNC` column and in the `sync` field of `--json`, including the last error of a failing session. [verify: exec `bun test src/commands/sessions.sync.test.ts src/commands/sessions.list.test.ts src/cli-reference-coverage.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "docs/requirements/hub-session-sync/README.md",
+    "docs/requirements/hub-session-sync/implementation-plan.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/requirements/hub-session-sync/protocol.md",
+    "docs/docs/cli-reference.md",
+    "src/session/sync/sender.ts",
+    "src/session/sync/uploader.ts",
+    "src/session/sync/status.ts",
+    "src/commands/sessions-sync.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
+    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
+    "Leave `.metaproject/data/**` alone.",
+    "Files you may change: the four files under docs/requirements/hub-session-sync/, the new page under docs/docs and the file(s) that register it. Do not edit docs/docs/cli-reference.md (other lanes own it), brainstorm.md, prd.md, any source file, or the acceptance criteria in section 11 of the specification.",
+    "Another lane is adding a status indicator (shell notices, a `_keryx/session_sync` session update, a desktop label) right now in src/session/sync/status.ts, src/acp and apps/desktop: describe the indicator at the level the task states and re-read status.ts just before you finish so the page matches what is there.",
+    "The acceptance criterion listed is only the nearest one; this task has no criterion of its own beyond the finish line in the description."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-07T20:24:11.410Z",
+    "created_by": "flow-orchestrator"
+  }
+}

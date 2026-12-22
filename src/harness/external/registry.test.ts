@@ -25,6 +25,8 @@ describe("canonicalExternalAgentId (flow 373)", () => {
     expect(canonicalExternalAgentId("codex")).toBe("codex-cli");
     expect(canonicalExternalAgentId("agy")).toBe("antigravity-cli");
     expect(canonicalExternalAgentId("antigravity")).toBe("antigravity-cli");
+    expect(canonicalExternalAgentId("grok")).toBe("grok-build");
+    expect(canonicalExternalAgentId("GROK")).toBe("grok-build");
   });
 
   test("is case-insensitive and trims", () => {
@@ -44,15 +46,35 @@ describe("canonicalExternalAgentId (flow 373)", () => {
   });
 
   test("every alias lands on a registered agent", () => {
-    for (const alias of ["claude", "codex", "agy", "antigravity"]) {
+    for (const alias of ["claude", "codex", "agy", "antigravity", "grok"]) {
       expect(getExternalAgent(canonicalExternalAgentId(alias))).toBeDefined();
     }
   });
 });
 
 describe("registry shape", () => {
-  test("ships exactly the agents this release specifies: three codec agents and one ACP agent (flow 176, 292, 357)", () => {
-    expect(externalAgentIds()).toEqual(["codex-cli", "claude-cli", "antigravity-cli", "gemini-acp"]);
+  test("ships exactly the agents this release specifies: four codec agents and one ACP agent (flow 176, 292, 357, child-channel lane 1D)", () => {
+    expect(externalAgentIds()).toEqual(["codex-cli", "claude-cli", "antigravity-cli", "grok-build", "gemini-acp"]);
+  });
+
+  test("grok-build's flags are the recorded ones (evidence/grok-build.md)", () => {
+    const grok = getExternalAgent("grok-build") as ExternalAgentEntry;
+    expect(grok.binary).toBe("grok");
+    expect(grok.resumable).toBe(true);
+    expect(grok.streamingInput).toBe(false);
+    expect(grok.reportsCost).toBe(false);
+    expect(grok.budgetFlag).toBe(false);
+    expect(grok.sandboxModes).toEqual(["read-only", "worktree-write"]);
+    expect(grok.interactiveArgs).toBeUndefined();
+    expect(transportOf(grok)).toBe("line-stream");
+  });
+
+  test("grok-build reads its version from the real 1.0.104 banner, which is in range", () => {
+    const grok = getExternalAgent("grok-build") as ExternalAgentEntry;
+    expect(parseAgentVersion(grok, "grok 1.0.104 (c886b8920efa)")).toBe("1.0.104");
+    expect(judgeVersion(grok, "1.0.104").state).toBe("in-range");
+    expect(judgeVersion(grok, "1.0.99").state).toBe("below-min");
+    expect(parseAgentVersion(grok, "not-grok 1.0.104")).toBeUndefined();
   });
 
   test("every codec agent has a codec; the ACP agent has none and says so by transport", () => {

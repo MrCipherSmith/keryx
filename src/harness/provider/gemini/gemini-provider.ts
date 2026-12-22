@@ -86,8 +86,12 @@
 //     `functionCall` part) on the next request — see
 //     `GeminiThoughtSignatureReplayData` and `toGeminiContents` below.
 
+import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
+import type { ModelCapabilityProfile, ReasoningWire } from "../../routing/model-capability";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
+import { budgetTokens, nativeReasoningProfile, planNativeEffort, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
 import type {
@@ -111,11 +115,20 @@ export interface GeminiCapabilityGrant {
   readonly baseUrl?: string;
 }
 
+/** This adapter's provider id, the one its curated profile rows are keyed by. */
+const PROVIDER_ID = "gemini";
+
 /** Injected dependencies. `fetch` is mandatory (never the global); `grant` gates egress. */
 export interface GeminiProviderDeps {
   readonly fetch: typeof fetch;
   readonly grant?: GeminiCapabilityGrant;
   readonly clock?: () => number;
+  /**
+   * The profile of a model on this provider (ADR-0001), which names the reasoning levels
+   * it takes and the wire that carries them. Absent, or answering nothing, the curated
+   * profile is used; a throw reads as no answer. The request never fails on it.
+   */
+  readonly reasoningProfile?: NativeReasoningProfileResolver;
   /**
    * Deadline (ms) for the first stream byte to arrive after the response
    * headers resolve. Guards a connection the API accepted but never started
@@ -244,63 +257,42 @@ function geminiThoughtSignatureItems(message: NormalizedMessage): GeminiThoughtS
   return out;
 }
 
-/** Token budgets for `thinkingBudget` (Gemini 2.5-family models), per effort. */
-const THINKING_BUDGET_BY_EFFORT: Record<string, number> = { low: 1024, medium: 8192, high: 24576 };
+/** The wire paths this adapter builds into `generationConfig.thinkingConfig`: the depth level, or the token budget. */
+const THINKING_LEVEL_WIRE_PATH = "generationConfig.thinkingConfig.thinkingLevel";
+const THINKING_BUDGET_WIRE_PATH = "generationConfig.thinkingConfig.thinkingBudget";
 
-/**
- * Gemini only confirms low/medium/high (flow 268 T16): "minimal" (below its
- * lowest confirmed level), "xhigh" and "max" (above its highest) are clamped
- * to the nearest one it supports rather than sent as an unconfirmed string.
- * Applied BEFORE either depth-control mapping below, so both the
- * `thinkingLevel` (gemini-3*) and `thinkingBudget` (gemini-2.5* / generic)
- * branches see only low/medium/high.
- */
-const GEMINI_EFFORT_CLAMP: Readonly<Record<string, "low" | "medium" | "high">> = {
-  minimal: "low",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "high",
-  max: "high",
-};
-
-/** Clamp an arbitrary requested effort string to Gemini's own low/medium/high vocabulary. */
-function clampGeminiEffort(effort: string): "low" | "medium" | "high" {
-  return GEMINI_EFFORT_CLAMP[effort] ?? "medium";
-}
-
-/**
- * `gemini-3*` model ids use the newer `thinkingLevel` depth control;
- * everything else (the `gemini-2.5*` family, and the generic fallback for an
- * unrecognized id) uses the older token-budget `thinkingBudget` control. See
- * the module header's THINKING CONFIG note for the research caveat.
- */
-function usesThinkingLevel(modelId: string): boolean {
-  return /^gemini-3(\.|-|$)/i.test(modelId);
+/** True when this adapter can build the wire for `level`: a `thinkingLevel` field, or a `thinkingBudget` with a figure for it. */
+function canBuildThinkingWire(wire: ReasoningWire, level: ReasoningEffortLevel): boolean {
+  if (wire.kind === "field") return wire.path === THINKING_LEVEL_WIRE_PATH;
+  return wire.kind === "budget" && wire.path === THINKING_BUDGET_WIRE_PATH && budgetTokens(wire, level) !== undefined;
 }
 
 /**
  * Build `generationConfig.thinkingConfig` for a requested reasoning effort,
- * or `undefined` when no effort was requested (`request.options.reasoning`
- * absent or `"off"`) — `generationConfig` then carries no `thinkingConfig`
- * key at all, unchanged from before this task. Thought-summary text
- * (`includeThoughts`) is always requested alongside the depth control so a
- * requested effort always surfaces its chain-of-thought as `reasoning_delta`.
+ * or `undefined` when none goes out: no effort was requested
+ * (`request.options.reasoning` absent or `"off"`), or the model's profile takes no level
+ * or names a wire this adapter cannot build — `generationConfig` then carries no
+ * `thinkingConfig` key at all. The profile says which depth control the model takes
+ * (`thinkingLevel`, the `gemini-3*` family, or the older token-budget `thinkingBudget`)
+ * and the level to send; see the module header's THINKING CONFIG note for the research
+ * caveat. Thought-summary text (`includeThoughts`) is always requested alongside the
+ * depth control so a requested effort always surfaces its chain-of-thought as
+ * `reasoning_delta`.
  */
-function buildThinkingConfig(modelId: string, effort: string | undefined): Record<string, unknown> | undefined {
-  if (effort === undefined || effort === "off") {
-    return undefined;
-  }
-  const clampedEffort = clampGeminiEffort(effort);
-  if (usesThinkingLevel(modelId)) {
-    // Only "low"/"high" are confirmed for `thinkingLevel` — "medium" (and any
-    // unrecognized value) maps to "high" rather than sending an unconfirmed
-    // "medium" the API might reject.
-    const level = clampedEffort === "low" ? "low" : "high";
-    return { includeThoughts: true, thinkingLevel: level };
-  }
-  const budget = THINKING_BUDGET_BY_EFFORT[clampedEffort] ?? THINKING_BUDGET_BY_EFFORT.medium;
-  return { includeThoughts: true, thinkingBudget: budget };
+function buildThinkingConfig(profile: ModelCapabilityProfile, effort: string | undefined): Record<string, unknown> | undefined {
+  const { level, wire } = planNativeEffort(profile, effort, canBuildThinkingWire);
+  if (level === undefined || wire === undefined) return undefined;
+  if (wire.kind === "field") return { includeThoughts: true, thinkingLevel: level };
+  return { includeThoughts: true, thinkingBudget: wire.kind === "budget" ? budgetTokens(wire, level) : undefined };
+}
+
+/**
+ * What this adapter sends for `requested` on `modelId` (flow 550, ADR-0001 P4): the plan
+ * {@link planNativeEffort} makes from the model's profile, which the request builder
+ * follows too. `resolve` is the dependency's profile resolver; absent, the curated one.
+ */
+export function geminiReasoningEffortSent(modelId: string, requested: ReasoningEffortLevel, resolve?: NativeReasoningProfileResolver): ReasoningEffortSupport {
+  return planNativeEffort(nativeReasoningProfile(PROVIDER_ID, modelId, resolve), requested, canBuildThinkingWire).support;
 }
 
 /**
@@ -391,6 +383,12 @@ function toGeminiContents(messages: readonly NormalizedMessage[]): Record<string
       }
 
       out.push({ role: "model", parts });
+      continue;
+    }
+    const previous = out[out.length - 1];
+    if (message.requestNote === true && previous?.role === "user") {
+      // A request-only note joins the user turn before it, after that turn's `functionResponse` parts.
+      (previous.parts as Record<string, unknown>[]).push({ text: message.content });
       continue;
     }
     const part: Record<string, unknown> = { text: message.content };
@@ -593,6 +591,11 @@ export class GeminiProvider implements ProviderPort {
     this.deps = deps;
   }
 
+  /** See {@link geminiReasoningEffortSent}: the level `stream`'s `thinkingConfig` is built from. */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return geminiReasoningEffortSent(modelId, requested, this.deps.reasoningProfile);
+  }
+
   describe(): ProviderDescription {
     const capabilities: ProviderCapabilities = {
       streaming: true,
@@ -724,7 +727,7 @@ export class GeminiProvider implements ProviderPort {
         // `thinkingConfig` is entirely absent otherwise, unchanged from
         // before this task.
         ...(() => {
-          const thinkingConfig = buildThinkingConfig(request.modelId, request.options?.reasoning);
+          const thinkingConfig = buildThinkingConfig(nativeReasoningProfile(PROVIDER_ID, request.modelId, this.deps.reasoningProfile), request.options?.reasoning);
           return thinkingConfig === undefined ? {} : { thinkingConfig };
         })(),
       },

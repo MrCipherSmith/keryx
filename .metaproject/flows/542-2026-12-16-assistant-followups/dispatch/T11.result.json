@@ -1,0 +1,100 @@
+{
+  "task_id": "task-11",
+  "task_name": "ACP command wiring (core)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "r2:F-007: rememberAssistantChatModel now calls setAssistantChatModel (same lock and schema) and throws on !ok; editAssistantConfigFile import dropped from acp.ts. r2:F-038 and r1:F-097: new exported acpProfileServeOptions(profile, resolution, parsed, dirs) builds rememberModel, newSessionModel (assistant only) and routingProviders (shell-behaviour profiles, not fixture); acpCommand spreads it. r1:F-096: test that the assistant profile gets the session sync sender, flushed and stopped like the shell's.",
+  "files_modified": [
+    "src/commands/acp.ts",
+    "src/commands/acp.test.ts"
+  ],
+  "files_created": [],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: eslint on src/commands/acp.ts and acp.test.ts clean. Repo-wide `bun run check:static` fails in other lanes' files (src/assistant/process.ts unused assistantTelegramStatePath; TelegramStatus tokenSet type errors in src/assistant/display.test.ts); no error in my files.",
+  "type_check_result": "pass for my files: no tsc error mentions src/commands/acp*; other lanes' errors remain",
+  "test_result": "bun test src/commands/acp.test.ts 37 pass, 0 fail. Red: the new serve-options tests fail at 765bf4236 (acpProfileServeOptions does not exist). Test-only F-096 control: with the sender gate mutated to profile==='shell' the new assistant sync test fails; with the routing gate mutated, the assistant routing test fails (2 fail), restored 37 pass. F-007 is a behaviour-preserving refactor: pinned by the existing and a new save-keeps-keys/refuse-unusable-file test, which passes before and after. Not run: src/assistant, src/acp, assistant.test.ts full set (a combined run exceeded the 120s tool timeout), docs:check, Desktop checks (not in scope of these files).",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: AC1 for r2:F-007, r2:F-038, r1:F-096, r1:F-097; AC3 root-wide checks not green because of other lanes' files",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "read"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "check:static currently fails in other lanes' files",
+      "where": "src/assistant/process.ts, src/assistant/display.test.ts"
+    }
+  ],
+  "assumptions": [
+    "The shell-config resolution source 'fixture' is the only one excluded from the routing catalogue, as before."
+  ],
+  "behavior_changes": [
+    {
+      "description": "None user-visible: serve option assembly moved into acpProfileServeOptions; model saving reuses setAssistantChatModel.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [],
+  "notes": "docs_needed: none. Did not run git add/stash/commit. keryx ctx wrote raw logs under .metaproject/data/gdctx/."
+}

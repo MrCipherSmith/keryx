@@ -1,0 +1,74 @@
+{
+  "task_id": "task-8",
+  "task_name": "Replay cases per provider adapter and plain-text conversion of restored tool rounds",
+  "task_type": "mixed",
+  "status": "success",
+  "description": "ProviderDescription gains requiresToolReplay?: true; OpenAiCompatEngine.describe() sets it exactly when grant.reasoning.replay === \"deepseek\". src/session/restored-history.ts exports simplifyRestoredToolRounds(messages, { requiresToolReplay }): same array when the flag is not true; otherwise a new array where each restored assistant tool-call line plus the restored results answering it is ONE assistant text line (own text, header, one record per call: bounded name, argDigest of the arguments, ok/error/result missing, withheld note, result text cut at 2000 characters with a visible mark, every result line indented), and a restored result without its call is ONE user text line. src/harness/provider/restore-replay-cases.ts exports RESTORE_REPLAY_CASES for the 8 adapters. The three request build sites of src/commands/agent.ts call one local function requestMessages(deps, history).",
+  "files_modified": [
+    "src/harness/provider/types.ts",
+    "src/harness/provider/compat/openai-compat-provider.ts",
+    "src/commands/agent.ts"
+  ],
+  "files_created": [
+    "src/session/restored-history.ts",
+    "src/session/restored-history.test.ts",
+    "src/harness/provider/restore-replay-cases.ts",
+    "src/harness/provider/restore-replay-cases.test.ts",
+    "src/commands/agent.restored-history.test.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bunx eslint on the 8 changed files, exit 0)",
+  "type_check_result": "pass (bun run typecheck, exit 0)",
+  "test_result": "pass: 191 passed, 0 failed across 13 files (restore-replay-cases.test.ts, restored-history.test.ts, agent.restored-history.test.ts, src/harness/provider/compat, make-provider.test.ts, import-policy.live.test.ts). Also run: agent.test.ts, agent-tool-call-budget, agent.recovery, agent.repeat-guard-prune, agent.context-guard, stream-contract, provider-port: 279 passed, 0 failed. Whole suite not run.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all: AC2, against a deterministic endpoint only (restore-replay-cases.test.ts: every adapter built through makeProvider, body assertions per wire form, the strict endpoint refuses the unconverted history and accepts the converted one; restored-history.test.ts: the store round trip keeps context and archive structured; agent.restored-history.test.ts: the three call sites)",
+  "skill_drift": "none",
+  "assumptions": [
+    "A result answers a call only when it is a restored tool line after the assistant line with that call id; an id is answered once, by the first such line. A result made after the restore is never folded into a restored round.",
+    "Orphan rule: a restored tool line that answers no restored call in the window becomes a user text line (header, '- (call not in context) → ok|error', the bounded text), carrying provenance and ts of the tool line and restored: true. User role because that is what every adapter already makes of an unlinked result.",
+    "Arguments are bounded by argDigest from src/session/prune.ts (reused, not copied); a tool name is cut at 80 characters; a result text at RESTORED_RESULT_MAX_CHARS = 2000 characters followed by RESTORED_TRUNCATION_MARK. The 2000 is a choice, not a requirement.",
+    "An error result is recognised by isError === true only, not by the text pattern prune.ts also accepts.",
+    "With the flag true the function always returns a new array, also when nothing was converted.",
+    "The converted line keeps provenance and ts of the assistant line and drops everything else (toolCalls, reasoning, trailStep).",
+    "The table keys the compatible engine by its replay setting (compat, compat:minimax, compat:deepseek); replay \"none\" behaves as no setting and has no row of its own.",
+    "The registry list cannot be derived from makeProvider (a chain of name checks, not a table): it is pinned by name in the test, and each row is built through makeProvider and checked against its class. FakeProvider has no row."
+  ],
+  "behavior_changes": [
+    {
+      "description": "For a provider in replay mode deepseek, a session restored from the Hub sends its earlier tool rounds to the model as one assistant text message per round instead of structured tool calls; the result text of each call is cut at 2000 characters in that request (the stored session keeps the full text).",
+      "user_visible": false,
+      "needs_operator": false,
+      "alternatives": ["a larger or smaller result bound", "record lines without the result text, as a collapsed prune record"]
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The round loop measures the request from `history` (snapshotRequest / usage anchor / compaction estimate) while it now sends requestMessages(deps, history). For a requiresToolReplay provider over a restored session the two differ in size, so the usage anchor of such a request is taken against a slightly different text. Not changed: the task allows one call per site.",
+      "where": "src/commands/agent.ts, runAgentTurnCore around `const requestSnapshot = snapshotRequest(history, ...)`"
+    },
+    {
+      "what": "Request builders outside the three sites (single-turn helpers, compaction summaries, subagent spawns that build their own request) were not searched; if one of them sends a restored history to a requiresToolReplay provider it sends it structured.",
+      "where": "src/harness/provider/single-turn.ts and other callers of ProviderPort.stream"
+    },
+    {
+      "what": "The converted record puts tool result text inside an assistant-role message. Result lines are indented so they cannot pose as a record line or the header, but the text itself is tool output shown under the assistant role.",
+      "where": "src/session/restored-history.ts"
+    }
+  ],
+  "not_touched": [],
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/api-contracts.mdc", "sha256": "c91f5f7754344619a124ea58b921b28053b3632abafb902c134ee104c770f145", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "read" }
+  ],
+  "notes": "Red run before implementation (stub modules in place so the red is an assertion, not a missing module): `bun test src/harness/provider/restore-replay-cases.test.ts src/session/restored-history.test.ts src/commands/agent.restored-history.test.ts` -> 30 pass, 27 fail. Examples: restore-replay-cases.test.ts:391 expect(provider.describe().requiresToolReplay).toBe(true) received undefined; :411 expect(converted).not.toBe(history); :376 table case expected \"tolerates-missing-replay\" received undefined (once per adapter); restored-history.test.ts:68 expect(out).not.toBe(history); :266 store round trip expected false received true; agent.restored-history.test.ts:70 record undefined (round loop), :144 wrap-up request still carried call_r1/call_r2, :177 submit_result-only request still carried them. Green after implementation: 57 pass, 0 fail. Not verified: no real provider endpoint was called; the strict endpoint encodes the rule quoted in the adapter's comment, so whether the real service accepts the converted history (in particular two assistant messages in a row, the text record followed by the restored text answer) is unknown. How a later task learns the flag at turn start: `deps.provider.describe().requiresToolReplay === true`. The api-contracts and cli-interface-design rules were read; nothing in this task adds an HTTP endpoint, a command, a flag or a --json shape."
+}

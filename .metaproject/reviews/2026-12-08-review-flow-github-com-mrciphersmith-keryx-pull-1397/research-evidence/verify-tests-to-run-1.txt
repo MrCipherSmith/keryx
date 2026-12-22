@@ -1,0 +1,36 @@
+# keryx review verify-run
+finding: tests-to-run
+command: bun run --cwd apps/hub-web test && bun test src/session/sync/upload-serializer.test.ts src/hub/session-sync/web-library.http.test.ts src/hub/data-access-statement.test.ts && bun test --cwd apps/desktop src/session/reducer.test.ts src/session/sessionRegistry.test.ts
+cwd: /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e
+time: 2026-12-08T04:25:39.094Z
+exit: 0
+
+--- stdout ---
+
+ RUN  v5.0.5 /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e/apps/hub-web
+
+
+ Test Files  65 passed (65)
+      Tests  565 passed (565)
+   Start at  08:25:24
+   Duration  12.91s (tests 43%, environment 31%, import 13%, setup 8%, transform 5%)
+
+Environment  jsdom was created 65 times · 33.45s total, 31% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+
+bun test v1.4.2 (744846f84)
+bun test v1.4.2 (744846f84)
+--- stderr ---
+$ vitest run
+
+ 57 pass
+ 4 todo
+ 0 fail
+ 575 expect() calls
+Ran 61 tests across 3 files. [1255.00ms]
+
+ 76 pass
+ 0 fail
+ 235 expect() calls
+Ran 76 tests across 2 files. [16.00ms]

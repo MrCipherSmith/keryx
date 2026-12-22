@@ -1,0 +1,54 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-pr-contract",
+  "status": "DONE",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+      "quote": "- AC13: The personal token is read only from the environment variable the binding names",
+      "problem": "The PR body section 'Acceptance criteria (specification section 11)' maps specification criteria to tests, but the frozen flow criteria AC12 (shared digest vectors), AC13 (token never persisted or printed), AC15 (sessions sync/list CLI, SYNC column), AC16 (status indicator) and AC18 (import policy, packaging closure, native coverage) have no row in that table. The body presents the table as the acceptance criteria while 5 of the 18 frozen criteria are absent from it.",
+      "why_it_matters": "A reader who takes the table as the full gate does not see which tests prove the token-secrecy, digest-equality and indicator claims made in the prose above it. Code is unaffected.",
+      "fix": "Add rows for the flow criteria not tied to a specification number, or retitle the table 'Specification criteria covered'."
+    },
+    {
+      "id": "PC-002",
+      "severity": "info",
+      "file": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+      "quote": "- AC8: (spec AC-15) A session with a line over the Hub's line limit",
+      "problem": "PR body row 'AC-15 | uploader.test.ts, upload-plan.test.ts' differs from the frozen verify command for this criterion, which runs only src/session/sync/uploader.test.ts. Unverified whether upload-plan.test.ts asserts the limit-stop reason; it is outside this slice.",
+      "why_it_matters": "Minor mismatch between the claimed and the gated evidence.",
+      "fix": "Add upload-plan.test.ts to the AC8 verify command or drop it from the body row."
+    },
+    {
+      "id": "PC-003",
+      "severity": "info",
+      "file": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+      "quote": "- AC17: Two installations with separate data directories and different checkout paths upload to one real in-process Hub",
+      "problem": "PR body says 'The integration test runs three installations'; the frozen criterion says two. sync-integration.test.ts builds named installations through install(w, { name: ... }) (a, d, fixture, ...), but I did not confirm three are live in one test. Unverified; no contradiction filed.",
+      "why_it_matters": "Wording only.",
+      "fix": "None required; align the number if no test uses three at once."
+    }
+  ]
+}
+
+## Summary
+
+The PR body carries no checkbox list (no Documentation / Tests updated / Breaking change / Screenshots boxes), so its claims were worked as rows.
+
+| Claim (quoted) | State | What the diff shows | Result |
+|---|---|---|---|
+| "Docs - user guide `docs/docs/guides/team-hub-session-sync.md`, CLI reference, implementation notes in specification 7.1" | claimed | flow journal T13 (9a5ff05c0) records guide, nav, notes; those files are outside slice-01 | consistent, not re-read |
+| "Acceptance criteria (specification section 11)" table | claimed | frozen acceptance-criteria.md has 18 criteria, 5 without a row | PC-001 |
+| "AC-15 | uploader.test.ts, upload-plan.test.ts" | claimed | AC8 verify runs uploader.test.ts only | PC-002 |
+| "Backoff 5 s doubling to 15 min; failing after 5 attempts" | claimed | outbox.ts: OUTBOX_MAX_ATTEMPTS = 5, OUTBOX_BACKOFF_BASE_MS = 5_000, OUTBOX_BACKOFF_CAP_MS = 15 * 60_000 | matches |
+| "runs three installations" | claimed | AC17 says two | PC-003 (unverified) |
+| "`mkdocs build --strict` was not run locally" | claimed | CI shows it passing; journal says mkdocs not installed locally | consistent |
+
+Documentation outside the diff: the change adds `keryx sessions sync`, `keryx hub session-sync` and a SYNC column; the CLI reference and guide are claimed updated in other slices. Not read here: docs/docs/cli-reference.md and the guide; no stale document was found by this lane.
+
+Slice scope: slice-01 holds only the flow's own planning records. No secret or personal data found beyond the GitHub noreply signer address in the journal, which is not filed.

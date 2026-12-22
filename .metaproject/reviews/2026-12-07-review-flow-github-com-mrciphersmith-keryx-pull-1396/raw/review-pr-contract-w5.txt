@@ -1,0 +1,20 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{"status":"DONE","reviewer":"review-pr-contract","slices":["slice-05"],"findings":[]}
+
+## Summary (wave 5, slice-05)
+
+pr-context.md carries no checklist boxes (no Documentation / Tests / Breaking-change boxes), so the rows are the body's claims. Each claim that slice-05 can settle was checked against the diff; none disagrees.
+
+| Claim (pr-context.md) | State | Diff / document | Result |
+|---|---|---|---|
+| Mode is `off` by default and for any unrecognised value | claimed | `readSessionSyncMode`: `value === "manual" || value === "auto" ? value : "off"`; test "a hand-edited bad value reads as off" | holds |
+| `keryx hub session-sync [off|manual|auto]` in `connector.ts` / `client-command.ts` | claimed | `"session-sync": []` in `allowed`, `sessionSyncCommand`, HUB_HELP line | holds |
+| One fixture read by a test on each side | claimed | `src/hub/session-sync/digest-vectors.fixture.json` (10 cases) read by `src/hub/session-sync/digest-vectors.test.ts`; client test `src/session/sync/digest-vectors.test.ts` exists in the same change | holds |
+| Documentation (user guide, CLI reference) | claimed | docs/docs/guides/team-hub-session-sync.md and docs/docs/cli-reference.md (lines 410, 8317, 8332) describe `keryx hub session-sync`; `src/commands/hub.ts` rewrites HUB_HELP by replacing the `serve` line only, so the new line survives | holds |
+| Binding looked up at the checkout root | claimed | `HubConnector` keys the binding on `resolve(options.cwd)`; `sessionSyncCommand` passes `process.cwd()`; the guide tells the user to run from the git top level | consistent, documented |
+| `KERYX_SESSION_SYNC=off` makes the sender inert; test preload sets it | claimed | `src/lib/test-preload.ts` adds the default | holds |
+| Mode kept on re-connect | implied | `keptSessionSync` carried into the new binding; test "re-connecting ... keeps the mode" | holds |
+
+No finding filed. Not verified here: sender, uploader, outbox and status claims that live in other slices; no checkbox could be contradicted because the body has none.

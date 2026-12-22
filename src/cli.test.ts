@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { OPERATOR_COMMANDS } from "./commands/review-operator";
 import {
@@ -253,6 +254,70 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     // Flow 486: `keryx report`, a brand-new verb, so a USAGE_BODY block.
     '  keryx report --to @name [--from <name>] "<text>"\n',
     "                                               One-way, unverified report to a live keryx shell over the bus\n",
+    // D-15 (desktop client): `keryx app`, a brand-new verb, so a USAGE_BODY block and a Commands: summary row.
+    "  keryx app status [--json] | install | update [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] | build\n",
+    "                                               Install, update or build the Keryx desktop app (macOS) from GitHub Releases\n",
+    "  app       Install, update, build or check the Keryx desktop app (macOS)\n",
+    // Flow 511 adds GitHub issues to flat usage and the command summary.
+    "  keryx issues <viewer|origin|list|detail|comments|project|move|workspace|open-session|prepare-flow> --login LOGIN --request JSON --json\n",
+    "  issues    Browse GitHub issues and projects, open linked sessions and prepare issue flows\n",
+    // Flow 512 adds the Metaproject explorer command used by Desktop.
+    "  keryx metaproject-explorer --request <json>\n",
+    "  metaproject-explorer  Read the project graph and wiki for Desktop\n",
+    // Flow 514 adds read-only OpenSpec commands.
+    "  keryx openspec list --kind <spec|change|archive> [--cursor <cursor>] [--json]\n",
+    "  keryx openspec show <path> [--artifact <path>] [--section <id> --expected-digest <sha256>] [--json]\n",
+    "  keryx openspec search <query> [--scope <all|spec|change|archive>] [--cursor <cursor>] [--json]\n",
+    // Worktree readiness (flow 506): `keryx worktree`, a brand-new verb, so a USAGE_BODY block and a Commands: summary row.
+    "  keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--json]\n",
+    "                                               git worktree add on a new branch, then prepare\n",
+    "  keryx worktree prepare [--only env,deps,ports,indexes] [--json] [--force]\n",
+    "                                               Ready this worktree: .env files, dependencies, ports, memory index\n",
+    "  keryx worktree promote [--store memory,learning] [--dry-run] [--entry <id-or-path>]... [--json]\n",
+    "                                               Carry uncommitted memory and accepted learning to the user area\n",
+    "  keryx worktree env                            Print export lines for this worktree's ports\n",
+    "  keryx worktree exec -- <command> [args...]    Run a command with this worktree's ports\n",
+    "  keryx worktree status [--json]                Label, ports, dependencies, env file names, unpromoted entries\n",
+    "  keryx worktree remove <name> [--keep-branch] [--force]\n",
+    "                                               Free the ports and remove the worktree; refuses unpromoted or dirty without --force\n",
+    "  worktree  Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal\n",
+    // Linked projects: `keryx ref`, a brand-new verb, so a USAGE_BODY block (wrapped over two lines).
+    "  keryx ref [list | add <folder> [--name <n>] [--note <text>] | remove <name|folder>] [--json]\n",
+    "                                               Linked projects: other folders this project organises\n",
+    // Operator assistant (flow 540): `keryx assistant`, a brand-new verb, so USAGE_BODY blocks and a Commands: summary row.
+    "  keryx assistant start|stop|status [--json]|pending [--session <id>] [--json]\n",
+    "                                               The operator assistant: a per-machine background process that\n",
+    "                                               hands the requests of opted-in sessions to you in its own Telegram topic\n",
+    "  keryx assistant autostart on|off|status [--json]\n",
+    "                                               Start the assistant at login and again after a failure (launchd, systemd)\n",
+    "  keryx assistant answer <request-id> allow|deny|answer|option <id|label|n> [--json]\n",
+    "                                               Answer a pending request as you (a terminal or Keryx Desktop only)\n",
+    '  keryx assistant revoke <request-id> --reason "<why>"\n',
+    "                                               Mark a recorded operator answer as revoked in the assistant's journal\n",
+    // Assistant v2 P4 (ADR-0003): the chat's shell audit journal; slice 2 adds its subagents' commands and --from.
+    "  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]\n",
+    "                                               Shell commands of the assistant chat and its subagents: who, mode, result\n",
+    // Assistant v2 P4 (ADR-0004): the capability inventory.
+    "  keryx assistant capabilities [--json]        What each assistant action is: read, change-with-card or never\n",
+    // Flow 541: set-users and set-topic join the telegram line; config set/show and rights are new lines; the
+    // chat's own provider and model (review r1 F-064) are written as a pair by config set-chat-model (flow 542).
+    "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>\n",
+    "                                               Set the assistant's own bot token, its chat, allowed users and topic\n",
+    "  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name), validated\n",
+    "  keryx assistant config set-chat-model <provider> <model>\n",
+    "                                               Set the assistant chat's own provider and model together, in one locked edit\n",
+    "  keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)\n",
+    "  keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)\n",
+    "  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights\n",
+    // ADR-0001 model profiles, flow P5: the capability fields of `routing profile set`, and `keryx model`,
+    // a brand-new verb, so USAGE_BODY lines and a Commands: summary row.
+    "  keryx routing profile set <provider>/<model> --api|--max-output|--compact-at|--effort-default|--effort-levels <value>\n",
+    "  keryx routing profile set <provider>/<model> --cache-mode|--cache-read-ratio|--cache-write-ratio <value>\n",
+    "  keryx routing profile set <provider>/<model> --quirk <name>=<value> | --capability <path>=<json>\n",
+    "  keryx model show <provider>/<model> [--json] The resolved capability profile, every field with its source\n",
+    "  keryx model probe <provider>/<model> [--json] [--no-save]\n",
+    "                                               Measure an OpenAI-compatible model on the wire (real tokens; only when typed)\n",
+    "  model     One model's capability profile: show it with sources, or probe an OpenAI-compatible model on the wire\n",
   ];
 
   // R700-09: lines the pre-flow fixture already had, whose TEXT changed
@@ -265,6 +330,20 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     [
       "  agents    Manage optional global agent bootstrap instructions\n",
       "  agents    Manage optional global agent bootstrap instructions, and the agent catalog (list/show/export/verify/generate)\n",
+    ],
+    // Session sync (flow 531): `keryx sessions sync` joins the existing sessions line.
+    [
+      "  keryx sessions list|fork <id>|export <id>|path\n",
+      "  keryx sessions list [--hub]|fork <id>|export <id>|path|sync [<id>]|pull <id>|share <id>|forget <id>\n",
+    ],
+    [
+      "                                               List / branch / export sessions for the current project\n",
+      "                                               List / branch / export sessions for the current project; sync, pull, share and forget use the Team Hub\n",
+    ],
+    // Review-gate stop/unbind: `keryx review release` joins the existing review summary line.
+    [
+      "  keryx review attach|start|ingest|status|complete\n",
+      "  keryx review attach|start|ingest|status|complete|release\n",
     ],
   ];
 
@@ -340,6 +419,21 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
         expect(reconstructed).toContain(newLine);
         // The pre-flow fixture is immutable; allow only this explicit change.
         reconstructed = reconstructed.replace(newLine, oldLine);
+      }
+      if (verb === "trigger") {
+        // Intended product change (schedule permission modes): cost on a schedule is reported,
+        // never a gate, so the ceiling sentence now applies to open-flow / flow-next entries only.
+        // The pre-flow fixture is immutable; allow only this explicit rewording.
+        const newText =
+          "    run refuses at once) — or, for an open-flow / flow-next entry, when a spend\n" +
+          "    ceiling (project-wide, or the trigger's own dispatch.ceilingUsd) is already\n" +
+          "    reached. A schedule (agent-task) is never refused or stopped on cost: its\n" +
+          "    cost is REPORTED in every run's report, and a ceiling there is informational.\n";
+        const oldText =
+          "    run refuses at once) — or when a spend ceiling (project-wide, or the\n" +
+          "    trigger's own dispatch.ceilingUsd) is already reached.\n";
+        expect(reconstructed).toContain(newText);
+        reconstructed = reconstructed.replace(newText, oldText);
       }
       expect(reconstructed).toBe(preFlow);
     },
@@ -438,6 +532,59 @@ describe("keryx <group> <unknown subcommand> (review round 1, L1)", () => {
   });
 });
 
+describe("keryx sessions: every subcommand its handler dispatches passes the unknown-subcommand guard", () => {
+  /** Every `sub === "x"` the `sessionsCommand` router compares against, read from source. */
+  function sessionsRouterSubcommands(): string[] {
+    const source = readFileSync(path.join(import.meta.dir, "commands/sessions.ts"), "utf8");
+    const names = new Set<string>();
+    for (const match of source.matchAll(/\bsub === "([a-z][a-z0-9-]*)"/g)) names.add(match[1] as string);
+    return [...names].sort();
+  }
+
+  // `session` is the singular alias of `sessions`: both reach the same handler, so both lists must match it.
+  test.each(["sessions", "session"])("the router and the known-subcommand table of `%s` name the same subcommands", (group: string) => {
+    const names = sessionsRouterSubcommands();
+    expect(names).toContain("sync");
+    expect([...(knownSubcommandsFor(group) ?? [])].sort()).toEqual(names);
+  });
+
+  test("`keryx sessions sync --json` in an unconnected checkout reaches the command: its own refusal, not the unknown-command line", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "keryx-cli-sessions-sync-"));
+    try {
+      const work = path.join(root, "work");
+      mkdirSync(work);
+      const result = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve, reject) => {
+        const child = spawn(process.execPath, ["--no-env-file", path.join(import.meta.dir, "cli.ts"), "sessions", "sync", "--json"], {
+          cwd: work,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            ...process.env,
+            KERYX_SESSION_SYNC: "off",
+            HOME: root,
+            XDG_DATA_HOME: path.join(root, "data"),
+            XDG_CONFIG_HOME: path.join(root, "config"),
+            XDG_STATE_HOME: path.join(root, "state"),
+          },
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+        child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+        child.on("error", reject);
+        child.on("close", (code) => { resolve({ stdout, stderr, code }); });
+      });
+
+      expect(result.stderr).not.toContain("Unknown command");
+      const answer = JSON.parse(result.stdout) as { mode: string; results: unknown[]; refusal?: { code: string } };
+      expect(answer.refusal?.code).toBe("not-connected");
+      expect(answer.results).toEqual([]);
+      expect(result.code).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 20_000);
+});
+
 test("agents bootstrap help is available without touching global files", async () => {
   const cliPath = path.join(import.meta.dir, "cli.ts");
   const output = await runBun([cliPath, "agents", "bootstrap", "--help"]);
@@ -529,7 +676,7 @@ test("a group's usage is its own lines — including the indented descriptions t
   expect(skills).not.toContain("keryx flow init");
 
   const sessions = groupUsage("sessions");
-  expect(sessions).toContain("keryx sessions list|fork <id>|export <id>|path");
+  expect(sessions).toContain("keryx sessions list [--hub]|fork <id>|export <id>|path|sync [<id>]|pull <id>|share <id>|forget <id>");
   expect(sessions).toContain("List / branch / export sessions for the current project");
 
   expect(groupUsage("not-a-command")).toBeUndefined();
@@ -955,5 +1102,19 @@ describe("<verb> --help is the verb's complete current help", () => {
     // `keryx help <verb>` and `<verb> <sub> --help` print the same complete text.
     const viaHelp = await runBun([cliPath, "help", verb]);
     for (const text of expected) expect(viaHelp).toContain(text);
+  }, 20_000);
+
+  // `sessions` stays intercepted (its `pull`, `share` and `forget` do not check `--help`),
+  // so the complete text has to come from the handler's printer, not the flat usage slice.
+  test.each([
+    "--help",
+    "-h",
+    "pull --help",
+    "share --help",
+    "forget --help",
+    "list --hub --help",
+  ])("sessions %s names the Hub subcommands", async (rest) => {
+    const output = await runBun([cliPath, "sessions", ...rest.split(" ")]);
+    for (const text of ["sessions pull", "sessions share", "sessions forget", "list --hub"]) expect(output).toContain(text);
   }, 20_000);
 });

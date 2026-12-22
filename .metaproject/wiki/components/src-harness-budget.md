@@ -21,29 +21,26 @@ Summary: "`src/harness/budget` groups 2 file(s). Depends on `src/harness/context
 
 ## Overview
 
-The `src/harness/budget` module owns budget reconciliation for the harness. A caller supplies a planned, reserved and consumed amount, and the module decides whether the remaining budget is valid. Its public surface is `reconcileBudget` plus the `ReconcileBudgetInput` and `ReconcileBudgetResult` types that define the contract.
-
-The module is pure and deterministic. Its header in `reconcile.ts` states that it reads only its input and has no clock, randomness, network or filesystem access.
+`src/harness/budget` owns budget reconciliation for the harness. A caller supplies planned, reserved and consumed amounts, and `reconcileBudget` either returns the remaining budget or denies the request. The module is one function in one file, `reconcile.ts`. It fails closed: an invalid budget yields a denial, never a clamped number.
 
 ## How it works
 
-The logic lives in `reconcile.ts`. `reconcileBudget` checks its input in a fixed order and returns a discriminated union: `{ ok: true, remaining, reliability }` or `{ ok: false, reason }`. It fails closed in three cases: any negative `planned`, `reserved` or `consumed`; `reserved` above `planned`; and `consumed` above `reserved`, which would leave a negative remaining. Equality at each boundary is allowed. On the ok path, `remaining` is `reserved - consumed`, and the `reliability` tag is passed through unchanged.
+`reconcileBudget` checks its input in a fixed order and returns a `ReconcileBudgetResult`, a union on `ok`. It denies in three cases: any negative `planned`, `reserved` or `consumed`; `reserved` above `planned`; and `consumed` above `reserved`. Equal values pass at each boundary. On success it returns `remaining = reserved - consumed` and passes `reliability` through unchanged. The header comment in `reconcile.ts` cites `SC_R16_BUDGET_RESERVATION` as the rule it implements.
 
-The only link to `src/harness/context` is a type-only import of `SourceReliability` from `context/manifest`. The module makes no runtime call into context, so the dependency is a shared vocabulary rather than a collaborator. `reconcile.test.ts` covers the ok path, each boundary, each denial and determinism, including a check that the input is not mutated.
+The only import is a type-only `SourceReliability` from `../context/manifest`. The link to `src/harness/context` is shared vocabulary, not a runtime call. The file reads only its input, with no clock, randomness or filesystem access.
 
 ## Key concepts
 
-- **Budget reconciliation**: Validating planned, reserved and consumed amounts, then reducing them to `remaining = reserved - consumed`.
-- **`ReconcileBudgetInput`**: The input object with three numeric amounts and a `reliability` tag.
-- **`ReconcileBudgetResult`**: A discriminated union on `ok`. The ok branch carries `remaining`, and the denial branch carries a `reason` string.
-- **Fail-closed denial**: An invalid budget yields `ok: false` rather than a clamped or partial value. The code cites `SC_R16_BUDGET_RESERVATION`.
-- **Source reliability**: The `SourceReliability` tag from `src/harness/context`, carried through without interpretation.
+- **ReconcileBudgetInput**: `planned`, `reserved` and `consumed` as numbers, plus `reliability`.
+- **ReconcileBudgetResult**: either `{ ok: true, remaining, reliability }` or `{ ok: false, reason }`. The reason is a fixed sentence naming the rule that failed.
+- **Fail-closed denial**: an invalid budget gives `ok: false`, so no caller can use a partial value.
+- **Source reliability**: the `exact`, `estimated` or `unknown` grade from `src/harness/context`, carried through without interpretation.
 
 ## Main flows
 
-1. A caller builds a `ReconcileBudgetInput`, setting `reliability` from the source's `SourceReliability` value.
-2. `reconcileBudget` rejects negative amounts first, then `reserved > planned`, then `consumed > reserved`.
-3. If a check fails, it returns `{ ok: false, reason }` naming the violated rule. The input is not mutated.
+1. A caller builds a `ReconcileBudgetInput` and sets `reliability` from the source's grade.
+2. `reconcileBudget` checks for negative amounts first, then `reserved > planned`, then `consumed > reserved`.
+3. On a failed check it returns `{ ok: false, reason }` and computes nothing else.
 4. Otherwise it returns `{ ok: true, remaining: reserved - consumed, reliability }`.
 
 ## Reference

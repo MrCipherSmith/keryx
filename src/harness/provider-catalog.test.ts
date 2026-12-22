@@ -5,7 +5,7 @@
 // guessed). Every fetch here is injected — no real network.
 // Tests under the flow 468 banners are titled "flow 468 AC<n>:" so `-t "flow 468 AC1"` selects exactly them, never flow 309's AC labels above.
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +13,10 @@ import path from "node:path";
 import { detectProviders } from "../commands/select";
 import { resolveTuiStartup } from "../commands/shell";
 import { keryxConfigDir } from "../lib/config-dir";
+import { saveOAuthGrant } from "../lib/oauth/grants";
+import { addProviderAccount } from "../lib/provider-accounts";
 import { envWithSavedApiKeys, saveApiKey, saveShellConfig } from "../lib/shell-config";
+import { loadModelProfiles, profileKey } from "./routing/model-profile";
 import { isCatalogFresh, loadProviderCatalogCache, saveProviderCatalogCache } from "./provider-catalog-cache";
 import {
   catalogToFlatPickerProviders,
@@ -193,17 +196,18 @@ test("refreshProviderCatalog (AC5): a documented balance endpoint is read and ne
   expect(catalog.providers.groq?.balance).toBeUndefined();
 });
 
-test("refreshProviderCatalog: a native provider with no live listing endpoint (anthropic) is not-supported, key presence alone gates it", async () => {
-  const fetchFn = (async (url: string) => {
+test("refreshProviderCatalog verifies Anthropic with its authenticated native listing", async () => {
+  const fetchFn = (async (url: string, init?: RequestInit) => {
     if (ollamaRefused(url)) return { ok: false } as Response;
-    throw new Error(`unexpected fetch: ${url}`); // never probed — no endpoint exists
+    expect(url).toBe("https://api.anthropic.com/v1/models?limit=1000");
+    expect(new Headers(init?.headers).get("x-api-key")).toBe("test-key");
+    return Response.json({ data: [{ id: "claude-live" }] });
   }) as unknown as typeof fetch;
-
-  const catalog = await refreshProviderCatalog({ fetch: fetchFn, env: { ANTHROPIC_API_KEY: "sk-ant" }, platform: "linux", dir: emptyCustomProvidersDir() });
-  const entry = catalog.providers.anthropic;
-  expect(entry?.status).toBe("not-supported");
-  expect(entry?.models).toEqual([]);
-  expect(entry?.fallbackModels.length).toBeGreaterThan(0);
+  const catalog = await refreshProviderCatalog({
+    fetch: fetchFn, env: { ANTHROPIC_API_KEY: "test-key" }, platform: "linux", dir: emptyCustomProvidersDir(),
+  });
+  expect(catalog.providers.anthropic).toMatchObject({ status: "ok", models: ["claude-live"] });
+  expect(catalog.providers.anthropic?.fallbackModels.length).toBeGreaterThan(0);
 });
 
 test("refreshProviderCatalog: the synthetic fake provider is excluded from the user-facing catalog", async () => {
@@ -243,7 +247,7 @@ test("catalogToFlatPickerProviders: unreachable/timeout/not-supported fall back 
   });
   expect(flat).toEqual([
     { name: "groq", models: ["llama-3.3-70b-versatile"], offline: true, observedAt: "now" },
-    { name: "anthropic", models: ["claude-sonnet-5"], offline: true, observedAt: "now" },
+    { name: "anthropic", models: ["claude-sonnet-5"], offline: true, observedAt: "now", profileOnly: true },
   ]);
 });
 
@@ -553,4 +557,190 @@ test("flow 468 AC4: withStatusRows keeps an unreachable, timed-out or unsupporte
   ]);
   // Without the opt-in the old behaviour holds: nothing to show, nothing returned.
   expect(catalogToFlatPickerProviders(catalog)).toEqual([{ name: "groq", models: ["llama-fake"], offline: true, observedAt: "now" }]);
+});
+
+test("routing refreshes stale entries even when another provider made the cache recent", async () => {
+  const dir = emptyCustomProvidersDir();
+  const now = Date.now();
+  const current = new Date(now).toISOString();
+  const stale = new Date(now - 6 * 60_000).toISOString();
+  await saveProviderCatalogCache({ fetchedAt: current, providers: {
+    ollama: { name: "ollama", status: "ok", models: ["stale-model"], fallbackModels: [], fetchedAt: stale },
+    openai: { name: "openai", status: "ok", models: ["fresh-model"], fallbackModels: [], fetchedAt: current },
+  } }, dir);
+  let probes = 0;
+  const deps = {
+    fetch, env: {}, dir, now: () => now,
+    redetect: async () => { probes++; return [{ name: "ollama", models: ["refreshed-model"] }]; },
+  };
+  const options = { ttlMs: 5 * 60_000, checkEntryDates: true };
+  const fresh = await loadOrRefreshProviderCatalogLive(deps, options);
+  expect(catalogToFlatPickerProviders(fresh)).toEqual([{ name: "ollama", models: ["refreshed-model"], observedAt: current }]);
+  await loadOrRefreshProviderCatalogLive(deps, options);
+  expect(probes).toBe(1);
+});
+
+test("concurrent catalogue readers share one live probe", async () => {
+  const dir = emptyCustomProvidersDir();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let probes = 0;
+  const deps = {
+    fetch, env: {}, dir,
+    redetect: async () => {
+      probes++;
+      started.resolve();
+      await release.promise;
+      return [{ name: "ollama", models: ["shared-model"] }];
+    },
+  };
+  const first = loadOrRefreshProviderCatalogLive(deps, { checkEntryDates: true });
+  await started.promise;
+  const second = loadOrRefreshProviderCatalogLive(deps, { checkEntryDates: true });
+  release.resolve();
+  const [a, b] = await Promise.all([first, second]);
+  expect(b).toEqual(a);
+  expect(probes).toBe(1);
+});
+
+// --- accounts: an account is probed with its OWN credential, decided by its type ---
+//
+// The first account's credential sits in `env` / the first grant on purpose: an
+// account that falls back to it (or is judged by its id instead of its type)
+// changes the Authorization the fake sees or the entry that comes back.
+
+describe("provider accounts in the catalogue", () => {
+  const FIRST = "test-only-first-account-key";
+  const SECOND = "test-only-second-account-key";
+  let savedXdg: string | undefined;
+
+  // `dir` is passed explicitly everywhere; the DEFAULT config dir is an empty other
+  // one, so a callee that drops `dir` finds no account and the test fails.
+  beforeEach(() => {
+    savedXdg = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = tempDir();
+  });
+  afterEach(() => {
+    if (savedXdg === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = savedXdg;
+  });
+
+  interface Seen { readonly url: string; readonly authorization: string | null; readonly apiKey: string | null; readonly account: string | null }
+
+  /** Answers deepseek (models and balance), the codex catalogue, the npm version lookup and Anthropic's listing; records each call. */
+  function accountFetch(seen: Seen[]): typeof fetch {
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (ollamaRefused(url)) return { ok: false } as Response;
+      const headers = new Headers(init?.headers);
+      seen.push({ url, authorization: headers.get("authorization"), apiKey: headers.get("x-api-key"), account: headers.get("chatgpt-account-id") });
+      if (url.startsWith("https://registry.npmjs.org/")) return Response.json({ name: "@openai/codex", version: "0.99.0" });
+      if (url.includes("/models?client_version=")) return Response.json({ models: [{ slug: "gpt-live", visibility: "list", context_window: 272_000 }] });
+      if (url.includes("anthropic")) return Response.json({ data: [{ id: "claude-live" }] });
+      if (url.includes("/user/balance")) {
+        return Response.json({ is_available: true, balance_infos: [{ currency: "USD", total_balance: "6.19" }] });
+      }
+      if (url.includes("deepseek")) return Response.json({ data: [{ id: "deepseek-chat" }] });
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+  }
+
+  function grant(access: string, accountId: string) {
+    return { method: "device-code" as const, access, accountId, expires: Date.now() + 3_600_000, obtainedAt: new Date().toISOString() };
+  }
+
+  async function catalogFor(dir: string, env: Record<string, string>, seen: Seen[]) {
+    return refreshProviderCatalog({ fetch: accountFetch(seen), env, dir, platform: "linux" });
+  }
+
+  test("a key-less registry account is excluded and never probed with the first account's key", async () => {
+    const dir = tempDir();
+    const keyless = addProviderAccount("deepseek", {}, dir);
+    const seen: Seen[] = [];
+    const catalog = await catalogFor(dir, { DEEPSEEK_API_KEY: FIRST }, seen);
+    expect(catalog.providers.deepseek?.status).toBe("ok");
+    expect(catalog.providers[keyless]).toBeUndefined();
+    // Only the first account's own probes carry FIRST: one models call and one balance call.
+    expect(seen.filter((row) => row.authorization === `Bearer ${FIRST}`)).toHaveLength(2);
+  });
+
+  test("a registry account is probed with its own key, and its balance is read through its type", async () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { name: "Work", apiKey: SECOND }, dir);
+    const seen: Seen[] = [];
+    const catalog = await catalogFor(dir, { DEEPSEEK_API_KEY: FIRST }, seen);
+    expect(catalog.providers[id]).toMatchObject({ name: id, status: "ok", models: ["deepseek-chat"], label: "Work" });
+    // A balance endpoint exists for the type, so the account reports one too.
+    expect(catalog.providers[id]?.balance).toEqual({ currency: "USD", total: 6.19, exact: true });
+    const own = seen.filter((row) => row.authorization === `Bearer ${SECOND}`);
+    expect(own.map((row) => (row.url.includes("/user/balance") ? "balance" : "models")).sort()).toEqual(["balance", "models"]);
+  });
+
+  test("a registry account's live listing refreshes that account's model profiles in the explicit dir", async () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { apiKey: SECOND }, dir);
+    await catalogFor(dir, {}, []);
+    expect(loadModelProfiles(dir)[profileKey(id, "deepseek-chat")]?.providerId).toBe(id);
+  });
+
+  test("a codex account lists models under its own grant and account id", async () => {
+    const dir = tempDir();
+    saveOAuthGrant("openai-codex", grant("codex-first-access", "account-first"), dir);
+    const id = addProviderAccount("openai-codex", { name: "Personal" }, dir);
+    saveOAuthGrant(id, grant("codex-second-access", "account-second"), dir);
+    const seen: Seen[] = [];
+    const catalog = await catalogFor(dir, {}, seen);
+    // Decided by type (not by the id "openai-codex"): the account gets a live codex entry.
+    expect(catalog.providers[id]).toMatchObject({ name: id, status: "ok", models: ["gpt-live"], label: "Personal" });
+    expect(catalog.providers["openai-codex"]).toMatchObject({ status: "ok", models: ["gpt-live"] });
+    const calls = seen.filter((row) => row.url.includes("/models?client_version="));
+    expect(calls).toHaveLength(2);
+    expect(calls).toContainEqual(expect.objectContaining({ authorization: "Bearer codex-first-access", account: "account-first" }));
+    expect(calls).toContainEqual(expect.objectContaining({ authorization: "Bearer codex-second-access", account: "account-second" }));
+    // The live fetch also refreshed the model profiles of the account.
+    expect(loadModelProfiles(dir)[profileKey(id, "gpt-live")]?.providerId).toBe(id);
+  });
+
+  test("a codex account without its own grant is excluded even though the first account has one", async () => {
+    const dir = tempDir();
+    saveOAuthGrant("openai-codex", grant("codex-first-access", "account-first"), dir);
+    const id = addProviderAccount("openai-codex", {}, dir);
+    const seen: Seen[] = [];
+    const catalog = await catalogFor(dir, {}, seen);
+    expect(catalog.providers[id]).toBeUndefined();
+    expect(catalog.providers["openai-codex"]?.status).toBe("ok");
+    // Only the first account's grant was ever used.
+    expect(seen.filter((row) => row.url.includes("/models?client_version="))).toHaveLength(1);
+    expect(seen.some((row) => row.account === "account-second")).toBe(false);
+  });
+
+  test("an anthropic account is verified with its own key through the native listing", async () => {
+    const dir = tempDir();
+    const id = addProviderAccount("anthropic", { apiKey: SECOND }, dir);
+    const seen: Seen[] = [];
+    const catalog = await catalogFor(dir, { ANTHROPIC_API_KEY: FIRST }, seen);
+    expect(catalog.providers[id]).toMatchObject({ name: id, status: "ok", models: ["claude-live"] });
+    expect(catalog.providers[id]?.fallbackModels.length).toBeGreaterThan(0);
+    expect(seen.filter((row) => row.url.includes("anthropic")).map((row) => row.apiKey).sort()).toEqual([FIRST, SECOND]);
+  });
+
+  test("a key-less anthropic account is excluded and never probed with the first account's key", async () => {
+    const dir = tempDir();
+    const id = addProviderAccount("anthropic", {}, dir);
+    const seen: Seen[] = [];
+    const catalog = await catalogFor(dir, { ANTHROPIC_API_KEY: FIRST }, seen);
+    expect(catalog.providers[id]).toBeUndefined();
+    expect(catalog.providers.anthropic?.status).toBe("ok");
+    expect(seen.filter((row) => row.apiKey === FIRST)).toHaveLength(1);
+  });
+
+  test("a key-less gemini account is excluded; one with its own key keeps a curated entry", async () => {
+    const dir = tempDir();
+    const keyless = addProviderAccount("gemini", {}, dir);
+    const keyed = addProviderAccount("gemini", { apiKey: SECOND }, dir);
+    const catalog = await catalogFor(dir, { GEMINI_API_KEY: FIRST }, []);
+    expect(catalog.providers.gemini?.status).toBe("not-supported");
+    expect(catalog.providers[keyless]).toBeUndefined();
+    expect(catalog.providers[keyed]).toMatchObject({ name: keyed, status: "not-supported" });
+  });
 });

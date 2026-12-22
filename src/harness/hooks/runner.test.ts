@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { detectSandboxLauncher } from "../process/sandbox/detect";
 import { buildHookEnv, createRealHookRunner } from "./runner";
 
 describe("buildHookEnv", () => {
@@ -230,4 +234,35 @@ describe("createRealHookRunner — fail-closed sandbox rules", () => {
     });
     expect(result.spawnError).toBe("refused");
   });
+});
+
+describe("createRealHookRunner — a project reached through a symlink", () => {
+  // macOS's `$TMPDIR` is `/var/folders/…`, a link to `/private/var/folders/…`; the dispatcher's worktrees live there.
+  const launcherWorks = detectSandboxLauncher().available;
+  test.skipIf(!launcherWorks || process.platform === "win32")(
+    "a sandboxed hook can write in its project when the project root is a symlinked path",
+    async () => {
+      const real = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-hook-real-")));
+      const link = `${real}-link`;
+      symlinkSync(real, link, "dir");
+      try {
+        const runner = createRealHookRunner({ projectRoot: link });
+        const result = await runner.run({
+          argv: ["/bin/sh", "-c", "mkdir -p data && echo ok > data/written"],
+          cwd: ".",
+          env: { PATH: "/usr/bin:/bin" },
+          stdin: "",
+          timeoutMs: 10_000,
+          network: "none",
+          runsIn: "sandbox",
+        });
+        expect(result.spawnError).toBeUndefined();
+        expect(result.exitCode).toBe(0);
+        expect(readFileSync(path.join(real, "data", "written"), "utf8")).toBe("ok\n");
+      } finally {
+        rmSync(link, { force: true });
+        rmSync(real, { recursive: true, force: true });
+      }
+    },
+  );
 });

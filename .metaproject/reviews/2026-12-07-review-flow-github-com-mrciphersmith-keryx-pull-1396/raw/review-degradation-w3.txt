@@ -1,0 +1,129 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "Wave 3 (slice-05: src/hub/client-command.ts, src/hub/connector.ts, the session-sync mode test, the shared digest fixture and its Hub-side test, src/lib/test-preload.ts). Two majors, one minor, one pre-existing info. Read-only round: nothing was run, so the fixture's digest values and red-on-parent of the added tests are not verified. Consumers traced for this slice: src/commands/hub.ts, src/hub/client-main.ts, src/lib/hub-machine/context.ts, src/session/sync/sender.ts (hubBindingResolver), src/commands/sessions-sync.ts. Not opened: src/tui/quick-start-command.ts, src/commands/hub-import-scan.ts, src/hub/work/cli.ts. The other consumers in the brief's list import modules of other slices (src/acp/protocol.ts, apps/desktop reducer) and were not traced in this wave; the cap dropped 127 of 167 and none of those were traced.",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/hub/client-command.ts",
+      "line": null,
+      "quote": "await sessionSyncCommand(rest, { cwd: process.cwd() });",
+      "problem": "`keryx hub session-sync` looks the binding up for the current directory, while the code that actually syncs looks it up for the checkout root. In a subdirectory of a connected checkout whose mode is `auto`, `keryx hub session-sync` prints `Session sync: off` (no binding for that directory, and `sessionSyncMode()` maps that to `off`), although a shell started in the same subdirectory records and uploads its turns. `keryx hub session-sync off` from there fails with `not connected` instead of turning sync off.",
+      "impact": "The command that answers \"is my history being uploaded from here?\" gives the wrong answer on a privacy setting, and the attempt to turn it off from the same place is refused with a message that says the checkout is not connected.",
+      "suggested_fix": "Resolve the git top level before constructing the connector in `sessionSyncCommand` (`hubGit(cwd, [\"rev-parse\", \"--show-toplevel\"])` is available inside src/hub, falling back to cwd outside a repository), or at least print that this directory has no binding instead of `off` when `status.connection` is null. Add a test that runs the show and set paths from a subdirectory.",
+      "evidence": "consumer-trace, read not run. src/hub/client-command.ts:64 passes process.cwd(); src/hub/connector.ts:118 keys the trusted binding by digest(cwd); connector.ts:155-156 returns `off` for a null connection. src/commands/sessions-sync.ts:124-130 resolves `resolveProjectRoot(cwd)` and passes it to hubBindingResolver; src/session/sync/sender.ts:76-88 states `projectPath` must be the checkout root. docs/docs/cli-reference.md:418 calls it the git top level. refute: the guide (team-hub-session-sync.md:49-52) tells the user to run `hub connect` at the top level, which covers connect, not the show path; the test `a checkout that is not connected refuses to set a mode` pins `off` for a directory with no binding, which is right for an unconnected checkout and wrong for a subdirectory of a connected one. Not verified: that the turn signal's `projectPath` is the git top level in every shell start (taken from the sender's own comment and the docs).",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace",
+      "location_class": "in-diff",
+      "dedupe_key": "hub-session-sync-command-cwd-vs-checkout-root",
+      "class_scope": {
+        "sites": [
+          "src/hub/client-command.ts:64 (process.cwd(), the defect)",
+          "src/commands/sessions-sync.ts:124 (resolveProjectRoot, correct)",
+          "src/session/sync/sender.ts:450 (signal.projectPath, checkout root by its contract)",
+          "src/session/sync/sender.ts:513 (entry.projectPath, same)"
+        ],
+        "enumeration_method": "keryx ctx rg --all 'hubBindingResolver|startSessionSyncSender|checkoutRoot|sessionSyncMode\\(' src: every non-test reader of the session sync mode; 1 of 4 uses the current directory"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "file": "src/hub/connector.ts",
+      "line": null,
+      "quote": "await this.saveBinding({ ...binding, lastRevisionId: revision.id });",
+      "problem": "The binding now carries a user setting, and its other writers still write back a copy read before their network calls. `submit` reads the binding, makes two Hub requests (a tracked-file snapshot of up to 20 MB), then saves `{ ...binding, lastRevisionId }`; `pull --apply` and `connect` have the same shape. A `keryx hub session-sync off` that lands while one of them is in flight is overwritten with the earlier mode. On the base branch the fields at risk were revision ids only.",
+      "impact": "A user turns sync off, the command prints `Session sync: off`, and a concurrent submit, pull or connect in the same checkout silently restores `auto`: history keeps being uploaded after it was switched off. The window is the length of the other command's requests, so it needs two commands in one checkout at once (a second terminal, or an agent running `keryx hub submit`).",
+      "suggested_fix": "Have every writer re-read the binding immediately before saving and change only its own field (a small `updateBinding(patch)` used by submit, pull, connect and setSessionSyncMode), or keep the mode out of the object those commands rewrite.",
+      "evidence": "base-diff plus consumer-trace, read not run. src/hub/connector.ts:430 reads the binding, :431 and :447 are requests, :450 saves the stale copy; :533 read, :534-542 requests, :630 save; :215 read, :229 request, :236 save. setSessionSyncMode (:170-171) is the new writer. Base 9f6f352d: HubBinding has no sessionSync, so the same lost update could only drop lastRevisionId/lastAppliedRevisionId. refute: looked for a lock around the binding write, found acquireContextLock only in sync() (:367), which does not save the binding; saveBinding (:174-180) takes none.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff",
+      "location_class": "in-diff",
+      "dedupe_key": "hub-binding-read-modify-write-drops-session-sync-mode",
+      "class_scope": {
+        "sites": [
+          "src/hub/connector.ts:171 (setSessionSyncMode)",
+          "src/hub/connector.ts:236 (connect)",
+          "src/hub/connector.ts:450 (submit)",
+          "src/hub/connector.ts:630 (pull)"
+        ],
+        "enumeration_method": "keryx ctx rg --all 'saveBinding\\(|hub\\.json|trustedBindingPath|HubBinding\\b' src excluding tests: four callers of saveBinding, the only writer of both binding copies; src/lib/hub-machine/context.ts overrides binding() and never saves"
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/hub/session-sync-mode.test.ts",
+      "line": null,
+      "quote": "const standalone = HUB_HELP.replace(/^ {2}serve.*\\n/m, \"\").replace(/^ {2}import.*\\n(?: {8,}.*\\n)?/m, \"\");",
+      "problem": "The test named `also after the standalone client rewrites it` does not run the standalone client's rewrite; it carries a copy of the two regular expressions from src/hub/client-main.ts:4. A change to the rewrite there (a pattern that also swallows the new line) leaves this test green.",
+      "impact": "The claim in the test's name is not what it checks; the next edit of client-main.ts has to know to update a second copy.",
+      "suggested_fix": "Export the rewritten help from a module both client-main.ts and the test import (for example `STANDALONE_HUB_HELP` in client-command.ts), and assert on that.",
+      "evidence": "base-diff, read not run. keryx ctx rg 'serve\\.\\*' src lists exactly two sites: src/hub/client-main.ts:4 and src/hub/session-sync-mode.test.ts:180. client-main.ts runs hubCommand at import, so the test cannot import it as written.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "degradation_class": "blind-test",
+      "evidence_kind": "base-diff",
+      "location_class": "in-diff",
+      "dedupe_key": "standalone-help-rewrite-copied-into-test"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/hub/connector.ts",
+      "line": null,
+      "quote": "url: url.replace(/\\/$/, \"\"), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? \"KERYX_HUB_TOKEN\"",
+      "problem": "Pre-existing: connecting again without `--token-env` resets the binding's `tokenEnv` to KERYX_HUB_TOKEN (and drops lastRevisionId/lastAppliedRevisionId). This change keeps the session sync mode across the same re-connect, so a checkout connected with `--token-env TEAM_SYNC_TOKEN` and mode `auto` keeps `auto` and from then on reads the personal token from a different variable than the one the `session-sync` notice named.",
+      "impact": "Not blocking and not caused by this change. Sync after such a re-connect would look for the token in KERYX_HUB_TOKEN; how the uploader reports that was not traced in this wave.",
+      "suggested_fix": "Recommended follow-up issue: keep `old.tokenEnv` on a re-connect that names none, the same way the mode is kept.",
+      "evidence": "base-diff: the line is identical on base 9f6f352d and head; the new lines directly below it keep `sessionSync`. sender.ts:94 reads `tokenEnv` from the stored binding.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "degradation_class": "default-change",
+      "evidence_kind": "base-diff",
+      "location_class": "pre-existing",
+      "publication": "finding",
+      "dedupe_key": "hub-connect-reconnect-resets-token-env"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 2, "minor": 1, "info": 1 }
+}
+```
+
+## Summary
+
+Two majors in the mode storage and its command, one blind test, one pre-existing note. Nothing was run (exec budget 0).
+
+**Findings**
+- F-001 major: `keryx hub session-sync` uses the current directory, the sender and `keryx sessions sync` use the checkout root; from a subdirectory the command prints `off` for a checkout that syncs.
+- F-002 major: `submit`, `pull` and `connect` save a binding copy read before their requests, so a concurrent `session-sync off` is silently reverted.
+- F-003 minor: the standalone-help test copies the rewrite regexes instead of exercising client-main.ts.
+- F-004 info, pre-existing: re-connect resets `tokenEnv` while the mode is now kept.
+
+**Verified clean**
+- `readSessionSyncMode` fails closed: src/hub/connector.ts:24-26; its three callers (connector.ts:157, :226, sender.ts:96) pass the raw stored value.
+- Other binding writers keep the new field: connector.ts:450 and :630 spread the binding; connect (:226-228) carries a non-off mode over.
+- `keryx hub status` output is unchanged: status() (connector.ts:123-150) returns url, projectId and checkoutId only.
+- Help consumers: src/commands/hub.ts:4 replaces only the `  serve ` prefix; src/hub/client-main.ts:4 removes the serve and import lines; the new line survives both by reading the patterns.
+- `session-sync` is dispatched before flag parsing and after the `--help` check (client-command.ts:48-66), so no existing subcommand's parsing moved.
+- src/lib/hub-machine/context.ts:11 overrides `binding()` without the field and never calls `sessionSyncMode`, so machine contexts read `off`.
+- Preload switch: sender.ts:602 reads `options.env ?? process.env`; tests that spawn children with a hand-built environment (src/session/host.test.ts:751, :1566, src/lib/hub-machine/bridge.network.test.ts:631) point the data directory or HOME at a temp root, so no real outbox is reachable. src/lib/test-preload.test.ts pins none of the defaults.
+- Fixture holds 10 cases, matching `MIN_CASES = 10`; the Hub-side test imports only ./contract.
+
+**Not verified**
+- The digest values in digest-vectors.fixture.json (no test run in this round).
+- Red-on-parent for the added tests.
+- src/tui/quick-start-command.ts, src/commands/hub-import-scan.ts and src/hub/work/cli.ts were not opened; the 127 consumers the cap dropped were not traced.
+- The in-process shell and `keryx acp` sender wiring is inert under the preload switch; the PR body already states the acp wiring is typechecked only.
+
+Routing audit: graph_used: no (the brief supplied the consumer list and the layers block); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

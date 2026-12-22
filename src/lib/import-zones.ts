@@ -134,6 +134,7 @@ export const ZONE_TABLE: readonly ZoneEntry[] = [
   // Core owners — deterministic operations, policies, source owners, budgets.
   { segment: "gdgraph", zone: "core" },
   { segment: "wiki", zone: "core" },
+  { segment: "openspec", zone: "core" },
   { segment: "memory", zone: "core" },
   { segment: "health", zone: "core" },
   { segment: "testing", zone: "core" },
@@ -244,6 +245,11 @@ export const ZONE_TABLE: readonly ZoneEntry[] = [
   // importing it, since core may never import client (see this table's header
   // comment) — see that file's own comment for why the duplication is safe.
   { segment: "learning", zone: "core" },
+  // Worktree readiness (flow 506): create/prepare/promote/remove for a linked
+  // checkout — deterministic git and file operations over shared primitives,
+  // memory and learning. Core: `ctx` (core) reads its agent lines, the adapter
+  // commands and the harness (client) call it, and it imports nothing above.
+  { segment: "worktree", zone: "core" },
   // Flow 356 (A-1, audit remediation 3): the impact-evidence gate
   // (`computeImpactEvidence`, the session-state log, the provider, the host-
   // delivery status check) — deterministic composition over the gdgraph
@@ -281,6 +287,12 @@ export const ZONE_TABLE: readonly ZoneEntry[] = [
   // `lib/config-dir` and the network only through its single HTTP client file,
   // and only the shell (`tui/`, `commands/`) imports it, so it is a client-zone leaf.
   { segment: "remote", zone: "client" },
+  // The operator assistant (flow 540): a per-machine process that answers or escalates the requests
+  // of opted-in sessions. It reads the remote registry, session leases and bus presence and runs one
+  // model turn through harness routing, and reaches the filesystem only through `lib/config-dir`.
+  // Client for the same reason `remote` is: only the shell and the commands layer import it, and it
+  // needs the harness and session modules a core zone may not import.
+  { segment: "assistant", zone: "client" },
   // The scheduled digest (flow 389): the serve-side ticker that fires the
   // stored digest schedule, builds its read-only GitHub + product-index report
   // and hands it to the remote hub. It builds ON the flow 295 agent-task and

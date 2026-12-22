@@ -1,0 +1,1211 @@
+[
+  {
+    "file": "apps/desktop/src/App.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/panels/RunButton.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/panels/SideTabs.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/shell/SettingsView.dom.test.tsx",
+    "reason": "text-link",
+    "symbols": []
+  },
+  {
+    "file": "apps/desktop/src/shell/paletteNav.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "NavigationPaletteInput",
+      "ProjectViewId",
+      "navigationPaletteItems"
+    ]
+  },
+  {
+    "file": "scripts/verify-native-coverage.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "currentNativeCoverageSubject",
+      "registeredNativeCommandNames"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-hub-share.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-tools.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-wake.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-wiring.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/commands.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AGENT_SLASH_COMMANDS"
+    ]
+  },
+  {
+    "file": "src/acp/delegate-history-replay.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/editor-profile-golden.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hook-notices.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-sessions-cancel.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-share-stored-copy.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-share.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-share.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/mcp-servers.process.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/acp/operator-cards.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/plan-staleness.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/prepare-review.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restore-origin-note-nonce.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restore-origin-note-rewind.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restore-origin-note.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restored-system-line.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/server-archive.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-mcp.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-models.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-remember-model.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-side.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-turn-mark.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/session-lease.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/session-sync-status.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-command-views.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ShellCommandHost",
+      "runShellTextCommand"
+    ]
+  },
+  {
+    "file": "src/acp/shell-commands.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ACP_SHELL_COMMAND_TABLE",
+      "findShellCommand",
+      "shellAvailableCommands"
+    ]
+  },
+  {
+    "file": "src/acp/shell-delegate-model.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-delegate-terminal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-goal-delegate.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-profile-modes.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-profile.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-providers.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-routing.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-session-organize.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-session-switch.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-subagents.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-tasks.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-voice-recap.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/telegram-approval.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "raceProjectedApproval"
+    ]
+  },
+  {
+    "file": "src/acp/telegram-decision.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ProjectedDecision"
+    ]
+  },
+  {
+    "file": "src/acp/telegram-hub-link.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/telegram-session.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/terminal-result-hub-share.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/terminal-result.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AcpServerOptions"
+    ]
+  },
+  {
+    "file": "src/cli-docs-structure.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "CLI_ROUTES"
+    ]
+  },
+  {
+    "file": "src/cli-reference-coverage.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "CLI_ROUTES"
+    ]
+  },
+  {
+    "file": "src/cli-registry.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/cli.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellCommand"
+    ]
+  },
+  {
+    "file": "src/commands/agent-commands.confusable.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AGENT_SLASH_COMMANDS"
+    ]
+  },
+  {
+    "file": "src/commands/approvals.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "GROUP_SUBCOMMANDS"
+    ]
+  },
+  {
+    "file": "src/commands/help-grouped.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "readlineAgentHelpText"
+    ]
+  },
+  {
+    "file": "src/commands/help.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HELP_GROUPS"
+    ]
+  },
+  {
+    "file": "src/commands/mcp-naming.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "CLI_ROUTES"
+    ]
+  },
+  {
+    "file": "src/commands/permissions-command.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "GROUP_SUBCOMMANDS"
+    ]
+  },
+  {
+    "file": "src/commands/providers.cross-family.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "CLI_ROUTES"
+    ]
+  },
+  {
+    "file": "src/commands/shell-agent-repl.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "readlineAgentHelpText",
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/commands/shell-approval.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-bus.process.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-bus.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellCommand"
+    ]
+  },
+  {
+    "file": "src/commands/shell-chat-preservation.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runShell"
+    ]
+  },
+  {
+    "file": "src/commands/shell-chat-session-sync.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runShell"
+    ]
+  },
+  {
+    "file": "src/commands/shell-cli-validation.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellCommand"
+    ]
+  },
+  {
+    "file": "src/commands/shell-events.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-grant-refresh.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-headless-sigint.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-hub-sessions.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "readlineAgentHelpText",
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/commands/shell-initial-prompt.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-launch.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellCommand"
+    ]
+  },
+  {
+    "file": "src/commands/shell-lease.process.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-lease.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellCommand"
+    ]
+  },
+  {
+    "file": "src/commands/shell-pause.process.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-preservation-signal.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-pty-launch.smoke.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-restored-session.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/commands/shell-restored-system-line.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/commands/shell-session-sync.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellCommand"
+    ]
+  },
+  {
+    "file": "src/commands/shell-slash-registry.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "readlineAgentHelpText",
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/commands/shell-starting-line.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-startup-exit.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-subcommand-route.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-subcommands-repl.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "readlineAgentHelpText",
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/commands/shell-subscription-selection.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runShell"
+    ]
+  },
+  {
+    "file": "src/commands/shell-task-registry-wiring.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/shell-task-tools.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "launchTuiAgentShell"
+    ]
+  },
+  {
+    "file": "src/commands/shell.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellCommand"
+    ]
+  },
+  {
+    "file": "src/commands/skills-references.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "knownSubcommandsFor"
+    ]
+  },
+  {
+    "file": "src/commands/skills-remove.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "knownSubcommandsFor"
+    ]
+  },
+  {
+    "file": "src/commands/version.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "CLI_ROUTES"
+    ]
+  },
+  {
+    "file": "src/core-package.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "zoneOf"
+    ]
+  },
+  {
+    "file": "src/decisions/backfill.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "GROUP_SUBCOMMANDS"
+    ]
+  },
+  {
+    "file": "src/docs/own-answer-docs.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "findCliEntry",
+      "findSlashEntry"
+    ]
+  },
+  {
+    "file": "src/integrations/issues-launch.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/integrations/registry.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "CLI_ROUTES"
+    ]
+  },
+  {
+    "file": "src/lib/group-subcommands-flow.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "GROUP_SUBCOMMANDS"
+    ]
+  },
+  {
+    "file": "src/lib/import-policy.fixtures.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "checkImportPolicy"
+    ]
+  },
+  {
+    "file": "src/lib/import-policy.live.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "staleSegments",
+      "unclassifiedSegments"
+    ]
+  },
+  {
+    "file": "src/lib/import-policy.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ZONE_TABLE",
+      "staleSegments",
+      "unclassifiedSegments",
+      "zoneOf"
+    ]
+  },
+  {
+    "file": "src/product/bulk-budget.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "GROUP_SUBCOMMANDS"
+    ]
+  },
+  {
+    "file": "src/remote/desktop-telegram-loopback.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/remote/rendering-spike.test.ts",
+    "reason": "text-link",
+    "symbols": []
+  },
+  {
+    "file": "src/remote/topic-history.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HELP_GROUPS"
+    ]
+  },
+  {
+    "file": "src/session/commands/analysis.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "analysisCommands"
+    ]
+  },
+  {
+    "file": "src/session/commands/catalogue-owners.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createCommandCatalogue"
+    ]
+  },
+  {
+    "file": "src/session/commands/coverage.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "currentNativeCoverageSubject"
+    ]
+  },
+  {
+    "file": "src/session/commands/handlers.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createCommandCatalogue"
+    ]
+  },
+  {
+    "file": "src/session/commands/project-inspection.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "projectInspectionCommands"
+    ]
+  },
+  {
+    "file": "src/session/commands/reasoning.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/session/commands/settings-inspection.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createCommandCatalogue",
+      "createHostCommandCatalogue"
+    ]
+  },
+  {
+    "file": "src/session/commands/tasks-integrations.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "routeAutoReviewCommand"
+    ]
+  },
+  {
+    "file": "src/session/commands/terminal-adapter.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createCommandCatalogue"
+    ]
+  },
+  {
+    "file": "src/session/host.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AGENT_SLASH_COMMANDS",
+      "commandsForMode",
+      "describeUnavailableCommand",
+      "filterCommands",
+      "findAgentCommand",
+      "renderCommandHelp"
+    ]
+  },
+  {
+    "file": "src/session/sync/emit-points.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runAgentRepl"
+    ]
+  },
+  {
+    "file": "src/standard/command-registry.coverage.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "CLI_ROUTES"
+    ]
+  },
+  {
+    "file": "src/standard/commands-by-task.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "renderCommandsByTaskMarkdown"
+    ]
+  },
+  {
+    "file": "src/standard/help-groups.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HELP_GROUPS",
+      "findCliEntry",
+      "findSlashEntry",
+      "renderCliGroupHelp",
+      "renderGroupedCliHelp",
+      "renderGroupedSlashHelp"
+    ]
+  },
+  {
+    "file": "src/tui/approvals-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/approvals-sidebar.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "routeApprovalsCommand"
+    ]
+  },
+  {
+    "file": "src/tui/ask-user-transcript.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/autoreview-surface.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "routeAutoReviewCommand"
+    ]
+  },
+  {
+    "file": "src/tui/channels-surface.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HELP_GROUPS"
+    ]
+  },
+  {
+    "file": "src/tui/chat-shell.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runShell"
+    ]
+  },
+  {
+    "file": "src/tui/ci-triage-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/composer-choice.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/conform-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/connect-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/decisions-surface.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "findAgentCommand"
+    ]
+  },
+  {
+    "file": "src/tui/digest-surface.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "routeSchedulesCommand"
+    ]
+  },
+  {
+    "file": "src/tui/external-diff-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/external-diff-sidebar.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "routeExternalDiffCommand"
+    ]
+  },
+  {
+    "file": "src/tui/governance-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/governance-panel.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/help-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/history-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/hub-session-picker.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/hub-session-switch.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/intake-surface.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/jev-profile-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/modal-host.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/model-session-picker-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/operator-confirmations.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HELP_GROUPS"
+    ]
+  },
+  {
+    "file": "src/tui/ops-sidebar.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "routeOpsCommand"
+    ]
+  },
+  {
+    "file": "src/tui/permissions-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/quick-start-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/remote-control-surface.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HELP_GROUPS"
+    ]
+  },
+  {
+    "file": "src/tui/research-sync-panel.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/review-buttons.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/reviews-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/rewind-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/routing-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/schedules-sidebar.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "routeSchedulesCommand"
+    ]
+  },
+  {
+    "file": "src/tui/settings-actions.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/settings-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/setup-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/shell-chrome.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/sidebar-cards.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/sidebar-geometry.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/theme-picker.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  },
+  {
+    "file": "src/tui/triggers-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/triggers-panel.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/tui-session-lease.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runLeasedChatShell"
+    ]
+  },
+  {
+    "file": "src/tui/tui-shell.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode",
+      "filterCommands"
+    ]
+  },
+  {
+    "file": "src/tui/turn-guard-inspector.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "mountChrome"
+    ]
+  },
+  {
+    "file": "src/tui/wizard-modal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "commandsForMode"
+    ]
+  }
+]

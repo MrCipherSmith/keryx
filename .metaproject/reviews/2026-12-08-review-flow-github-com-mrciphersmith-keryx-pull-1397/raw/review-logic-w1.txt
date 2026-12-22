@@ -1,0 +1,123 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Slice-01 holds only the flow 532 records (acceptance criteria, context, description, journal, plan, tasks). Each checkable claim in them was compared with the code at head f8ed34b3c. The claims about behaviour hold; no blocker and no major. Two minor record defects (a count in plan.md the code contradicts, two tasks missing from tasks.md) and two info notes on stale or incomplete context lines.",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+      "line": null,
+      "quote": "10. Statement of AC-26: three sentences are appended to the data access panel",
+      "problem": "plan.md (status \"fixed for freeze\") says three sentences are appended to the data access panel. The code appends four: `syncedStored`, `syncedPrivate`, `syncedProject`, `syncedHost` in `dataAccessStatements` (apps/hub-web/src/app/data-access.tsx:10). journal.md (\"Four sentences appended\"), AC7 (four facts) and the PR body (\"four sentences\") all say four.",
+      "impact": "No runtime effect. A reader who checks the panel against the plan finds a count that does not match the code or the other records of the same flow.",
+      "suggested_fix": "Correct decision 10 of plan.md to four sentences, or add a journal line that the plan's count was superseded.",
+      "evidence": "apps/hub-web/src/app/data-access.tsx:10 `[..., \"host\", \"syncedStored\", \"syncedPrivate\", \"syncedProject\", \"syncedHost\"]`; journal.md \"## 2026-12-08 — T7 accepted\": \"Four sentences appended to the data access panel\".",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "dedupe_key": "flow532-plan-three-vs-four-sentences"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/tasks.md",
+      "line": null,
+      "quote": "Task definitions live here; task **statuses** live in flow.json and are managed",
+      "problem": "tasks.md says task definitions live in it, and its table \"Task definitions of this flow\" ends at T11. The journal records two more tasks, T12 (API client keeps the error body; localization test lists the library catalogs) and T13 (offline reads fail visibly), each with a dispatch and a result file in the same package. Neither has a row, so the files they changed have no owner in the table: apps/hub-web/src/api/client.ts, apps/hub-web/tests/client.case.ts and apps/hub-web/tests/localization.case.ts (T12), and the network mode in apps/hub-web/src/features/session-library/hooks.ts (T13).",
+      "impact": "No runtime effect. The ownership and criteria table is incomplete for two of the nine executed tasks; whoever resumes or audits the flow from tasks.md does not see that the shared API client was changed by this flow.",
+      "suggested_fix": "Add rows T12 and T13 to the table with their files and criteria (T12: AC4, AC10; T13: AC4).",
+      "evidence": "journal.md: \"task-added: T12: Fix: the API client keeps the error body ...\" and \"task-added: T13: Fix: opened offline, the library shows the connection error with Retry ...\"; tasks.md table rows T5 to T11 only; scope lists dispatch/T12.json, dispatch/T13.json, results/T12.json, results/T13.json.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "dedupe_key": "flow532-tasks-md-missing-t12-t13"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+      "line": null,
+      "quote": "No `reasoning`, no `spillPath`. The Hub stores any JSON object",
+      "problem": "The field list of `UploadLine` in context.md reads as complete and omits `trailStep?: number` (src/session/sync/upload-serializer.ts:97, present since commit 876a2cb31 of 2026-12-07, before the flow started).",
+      "impact": "None observed: the transcript model reads named fields only and shows any line of another shape as folded JSON, so an extra field changes nothing on the page.",
+      "suggested_fix": "None required. If the record is kept as reference, add `trailStep` to the list.",
+      "evidence": "src/session/sync/upload-serializer.ts:85-102 (`UploadLine` type); apps/hub-web/src/features/session-library/transcript-model.ts:49-79 reads role, content, ts, outputWithheld, toolCallId, isError, toolCalls, kind.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "publication": "omit"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+      "line": null,
+      "quote": "Sibling phases: P2b (client uploader, pull request 1396) is not merged; nothing here depends on it.",
+      "problem": "context.md says P2b is not merged, and description.md gives \"P2b is changing in an open pull request\" as the reason the `keryx hub status` sentence is out of scope. journal.md (\"## 2026-12-08 — base moved\") records that P2b was merged into the base and into this branch during the flow. The two earlier records were not updated.",
+      "impact": "None on behaviour. The reason recorded for leaving the `keryx hub status` sentence of AC-26 out no longer holds as written; the PR body gives a different one (outside this phase's paths).",
+      "suggested_fix": "None required; the journal carries the correction.",
+      "evidence": "journal.md: \"The parent session reported that phase P2b (pull request 1396) is merged into `docs/hub-session-sync` (`f6c2e822a`).\"",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 2 },
+  "follow_ups": []
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: diff, slice-01 only (flow 532 records: acceptance-criteria.md, context.md, description.md, journal.md, plan.md, tasks.md)
+- Spec compliance gate: ran as "record against code" for the claims listed below. No test was run (exec budget 0).
+
+### Summary
+The slice is records, so the review compared their claims with the code at head. The behavioural claims hold. What is wrong is bookkeeping: one count in the plan and two tasks absent from tasks.md.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 2
+
+### Spec Gaps (blocker)
+None detected in this slice.
+
+### Logic Bugs / Async / Error Handling / Null Safety / Type Contracts / Edge Cases
+None detected in this slice. F-001 and F-002 are record defects; F-003 and F-004 are info.
+
+### Verified clean (claim, and the site it rests on)
+- Journal T13, "the three library reads use network mode `always`": `ATTEMPT_OFFLINE` spread into all three queries, apps/hub-web/src/features/session-library/hooks.ts:20, 26, 48, 60.
+- Journal T13, "after the connection returns the library does not read again by itself": @tanstack/query-core 5.105.0 `queryClient.js:684` sets `refetchOnReconnect = networkMode !== "always"`; the app defaults (apps/hub-web/src/app/App.tsx:150-152) do not override it.
+- Plan matrix, "error of the old project does not follow" and the same for another session: the view is mounted under `key={scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab}` (App.tsx:657) and the open session under `key={openId}` (view.tsx:18), so sticky error state does not survive either change.
+- Plan decision 9, "dropped on sign-out with the client scope": `clear()` calls `queryClient.clear()` and bumps the scope (App.tsx:689-700); every library key starts with `scopeKey` (api.ts:27-33).
+- Plan decisions 3 and 4, page sizes 50 and 200: api.ts:15-16. "Never dropped silently": `toTranscriptEntries` maps every line to an entry, transcript-model.ts:82-87.
+- Journal T6, "a 5xx on a change is an unknown result, a 4xx a refusal": `isDefiniteRefusal`, api.ts:85-87; a timeout or network failure becomes `ApiError(0, ...)` (client.ts:92) and an unreadable sub-500 reply becomes 502 (client.ts:105), both "unknown".
+- Journal T6, "`syncedSessionId` read only with `view=library` and a project": navigation.ts:55-57, cleared at navigation.ts:101.
+- Journal T12, the tombstone from the one 410 reply: `ApiError.detail` (client.ts:8, 127) read by `tombstoneOf` (api.ts:54-62); localization test lists `library` (tests/localization.case.ts:7, 9).
+- Context, Hub answers: 404 `not-found`, 410 `session-deleted` for the owner, 403 `not-owner` (src/hub/session-sync/authorization.ts:60-68).
+- Context, `LiveShellSummary` carries no session id: src/remote-control/live-shell.ts:71-78.
+- Context, packaging takes the whole directory: scripts/package-team-hub.ts:32.
+- Journal T5, "9 tests": nine `test(` calls in src/hub/session-sync/web-library.http.test.ts (lines 128-269).
+- A repeated visibility change cannot be answered from a stored reply: the synced-session routes return at src/hub/server.ts:292, before the Idempotency-Key replay code (server.ts:334 onward), and `setVisibility` (src/hub/session-sync/http.ts:402-407) reads no operation id.
+- Every file path named in context.md and in the verify commands of the criteria exists at head (17 paths checked).
+
+### Not verified
+- No test, build or browser run was executed. The counts in the journal (143 expects, 553/558/565 web tests, 645 Hub tests, 22 mutations, 7 red cases) and the browser run of steps 1-17 are taken from the records; only the 565 web tests are confirmed by `research-evidence/verify-tests-to-run-1.txt`.
+- AC9 (`verify: judged`) was not judged here.
+- Slices 02 to 05 were not read as slices. The feature sources named above were read at head only to check the records; this is not a logic review of them.
+- flow.json was read as a truncated summary (first 5 of 13 tasks).
+
+### Routing audit
+- graph_used: no (not-relevant: the slice is flow records; callers were not in question)
+- wiki_used: no (not-relevant: intent is stated in the records under review)
+- ctx_used: yes (`keryx ctx rg`, `keryx ctx read`, `keryx ctx run -- git log/show`)
+- raw_rg_used: no

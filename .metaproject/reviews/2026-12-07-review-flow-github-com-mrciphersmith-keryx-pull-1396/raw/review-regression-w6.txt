@@ -1,0 +1,34 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, wave 6, slice-10 (src/tui/tui-shell.ts and output/hub-remote-sessions/native-command-coverage.json). No regression found at the dependents of these two files. The tui-shell.ts change adds one import and wraps the existing `await done` in try/finally around a new subscription; the function's return values, its catch and its teardown order are unchanged, and the three names the new callback closes over (`liveSession`, `destroyed`, `io`) are declared in the enclosing scope. The only dependent of tui-shell.ts in the set, fixtures/routing-shell-pty.ts, imports `launchTuiAgentShell` dynamically and its signature did not move. The coverage JSON re-pins src/tui/tui-shell.ts to sha256 080123ac…, which equals the sha256 of the file at the head, so the pin is current for this file. Limits: the round's tests were not run (exec_budget_s 0; the brief reports the test run unfinished), typecheck was not run by me, the blast-radius cap dropped 18 files that this round does not cover, and 34 changed files are absent from the code graph, so their radius is unknown, not empty. The new subscription is reached at runtime through a process-local listener set (src/session/sync/status.ts), an edge the code graph does not carry.",
+  "findings": [],
+  "slices": ["slice-10"],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+Slice read in full: slice-10 (784 lines).
+
+What I checked, and how:
+
+- **src/tui/tui-shell.ts → fixtures/routing-shell-pty.ts** (the one dependent in the set). The fixture does `await import("../src/tui/tui-shell")` and takes `launchTuiAgentShell`. The change does not touch the export or its signature. Inside the function, `await done; return true` became `try { await done; } finally { stopSessionSyncNotices(); }` then `return true`: same result on resolve, same fall-through to the outer `catch { return false }` on reject, and the outer `finally` teardown (host status, finalizer, remote bridge, Hub share, bus then lease) is untouched and still runs after it.
+- **Scope of the new closure.** `let destroyed` (function level), `const io = createTuiAgentIo(...)` and `let liveSession!` are all declared in scopes enclosing the new line; `liveSession.dir` is read lazily per change, after `applyOpened` has assigned it (the subscription is created after the resume picker and the initial prompt). The print is guarded by `!destroyed`.
+- **Subscription lifetime.** `subscribeSessionSyncNotices` only adds a listener to a process-local set and returns its remover; it starts no timer and no I/O, so it cannot hold the process open or change exit behaviour of the shell. The listener is removed in the `finally`.
+- **output/hub-remote-sessions/native-command-coverage.json.** All 80 `/commands/N/sources/1/sha256` values move to `080123ac86d44d75ac7d979eb0dde1f5227f4993a38af555e2a504b7fdb17611`; `shasum -a 256 src/tui/tui-shell.ts` at the head gives the same value. src/commands/shell.ts is not among the pinned source paths in this file. The 269 `receiptDigest` values changed with it; I did not recompute them (that needs the generator, which I may not run).
+
+Not verified:
+
+- No test was run and no typecheck; the brief says the listed tests had not finished. The PR itself states the full-screen shell subscription is typechecked only and the shell was not opened.
+- Whether `src/session/native-coverage.generated.ts` agrees with the regenerated JSON: it is a changed file of another slice and the inventory check is a command I may not run.
+- Coverage of the set: the cap or pre-filter dropped 18 files (NOT CHECKED), and 34 changed files are not in the code graph (NOT ANSWERABLE). Most entries of the 40-file set reach the change through files of other slices (reducer.ts, protocol.ts, connector.ts, server.ts); this wave's slice reaches only fixtures/routing-shell-pty.ts.
+
+Routing audit: graph_used: no (the brief supplied the computed blast-radius set); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

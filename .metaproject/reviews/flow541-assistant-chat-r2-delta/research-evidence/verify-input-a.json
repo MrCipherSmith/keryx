@@ -1,0 +1,124 @@
+[
+ {
+  "id": "F-006",
+  "severity": "major",
+  "file": "src/commands/acp.ts",
+  "quote": "assistantChat: readAssistantChatSelection(undefined",
+  "problem": "The assistant chat's own provider/model is read in `acpCommand`'s startup (src/commands/acp.ts), once, into `resolveAcpProvider` \u2192 `options.providerId/modelId` of `runAcpServer`, which fixes `launchChoice` for the life of the process; a new session starts on `rememberedValue` (the last model picked in the chat on this connection) or on that launch model (src/acp/server.ts `launchChoice`, `startOnRememberedModel`). Nothing re-reads `chat.provider`/`chat.model` per session. The user-facing contract written in this round says otherwise: Settings \u2192 Assistant \"Saving takes effect on the chat's next session.\" (ChatModelSection.tsx) and `keryx assistant config set chat.*` prints \"The assistant chat reads it when it starts a chat session.\" (src/commands/assistant.ts). Desktop keeps one `keryx acp --profile assistant` process across views, takeovers and New chat (assistant_chat.rs attach; useAssistantChat `newChat` sends `session/new` on the same process).",
+  "impact": "Trigger: the assistant chat is running in Desktop; the operator chooses provider P/model M in Settings \u2192 Assistant, saves, and starts a New chat (or waits for the next session). Outcome: the new session runs on the launch model or the model last picked in the chat, not P/M, although Settings said the save takes effect on the next session; P/M applies only after the chat process restarts (Restart in the chat, or quitting Desktop). The F-064 requirement \"the chat has its own model, chosen in Settings\" is therefore only half met.",
+  "suggested_fix": "Either read the selection per session: give `runAcpServer` an assistant-profile seam (e.g. `assistantChatModel: () => AssistantChatSelection | undefined`) consulted in `session/new` before `rememberedValue`/`launchChoice`, and have Settings' save clear the connection's remembered pick or let the explicit Settings choice win; or keep the read-once design and change the contract: Settings and `config set` say \"applies when the assistant chat restarts\" and Settings offers a restart of the chat process after a save. Update R20/spec 6.1 wording to whichever is chosen.",
+  "evidence": "src/commands/acp.ts:561 (the only call of readAssistantChatSelection outside tests) inside the startup `resolveAcpProvider(...)`; src/acp/server.ts:1736 `const launchChoice = acpModelChoice(options.providerId, options.modelId);` and the `rememberedValue` / `startOnRememberedModel` comment \"A NEW session starts on it ... else on the launch model\"; apps/desktop/src/assistant/settings/ChatModelSection.tsx:95 \"Saving takes effect on the chat's next session.\"; src/commands/assistant.ts:280 \"The assistant chat reads it when it starts a chat session.\"; apps/desktop/src-tauri/src/bridge.rs:492 `ASSISTANT_ACP_ARGS = [\"acp\", \"--profile\", \"assistant\"]` (no flags, so the config is the only source). Round-1 F-064 was claimed closed by T15/T18.",
+  "confidence": "high",
+  "reviewer": "review-architecture",
+  "class_scope": {
+   "sites": [
+    "src/commands/acp.ts:561 readAssistantChatSelection at process start (the only reader)",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx:95 'Saving takes effect on the chat's next session.'",
+    "src/commands/assistant.ts:280 'The assistant chat reads it when it starts a chat session.'",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx:2 header comment 'read when the assistant chat starts a session'"
+   ],
+   "enumeration_method": "keryx ctx rg -n 'readAssistantChatSelection\\(' over src and apps/desktop/src: one production call (acp.ts:561) plus tests; keryx ctx rg -n -F 'next session' / 'starts a chat session' / 'starts a session' over the changed Desktop and CLI files for the per-session claims. docs/docs/cli-reference.md and the spec say only 'starts on chat.provider and chat.model', which is ambiguous, not wrong."
+  },
+  "merged_from": [
+   "review-degradation",
+   "review-logic"
+  ],
+  "merged_problems": [
+   "chat.provider/chat.model are read exactly once, at process start: acp.ts:561 passes readAssistantChatSelection() to resolveAcpProvider, whose pair becomes runAcpServer's providerId/modelId, i.e. server.ts:1736 `launchChoice`, fixed for the process lifetime. A new session starts on `rememberedValue` (an in-chat pick, server.ts:1992-1993) or on launchChoice; nothing re-reads the assistant config. Desktop's assistant chat is one long-lived process (assistant_chat.rs start_or_attach attaches to the running one; New chat sends session/new to it). Yet `config set chat.*` prints 'The assistant chat r",
+   "`chat.provider`/`chat.model` are read once per process: acp.ts calls `readAssistantChatSelection` while resolving the provider at startup, and the result becomes `options.providerId/modelId`. In server.ts a new session starts on `launchChoice` or on `rememberedValue` (the last in-process switch); nothing re-reads the assistant config. The Desktop assistant chat's process is long-lived (shared by every view, kept across views, ended only by Restart or app exit), so a value saved in Settings or with `config set` does not reach the chat's next session, including one opened with New chat. Both tex"
+  ]
+ },
+ {
+  "id": "F-020",
+  "severity": "major",
+  "reviewer": "review-highload",
+  "file": "src/assistant/escalation.ts",
+  "quote": "    const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;",
+  "problem": "A row's deadline is still decided from two different reads. The session reads `deadlineSeconds` once, at submit (answer-provider.ts:204), waits that long, and never writes when it gives up (broker.ts awaitResolution: 'Never writes, so a session that gives up leaves the row pending'). escalatePending, however, decides whether to post and records `deadlineMs` from `deps.deadlineMs`, the assistant's live value at posting time (process.ts:285 `deadlineMs: liveDeadlineMs()`). A row submitted under 120 s and posted after a raise to 600 s is posted with endsAt = raisedAt + 600 s and recorded `deadlineMs: 600000`. callbacks' `isExpired` then takes min(600000, live 600000), so a press at 300 s is accepted though the session fell back at 120 s. The record comment '(the session read the same value when it asked)' holds only when config.json did not change between submit and post.",
+  "evidence": "round-1 F-015 ('the two sides of one row then judge its deadline from different values') still reproduces for every row submitted before a raise and posted after it. escalation.ts:579 `const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;` and :643 `...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {})`. The new test 'a row posted before a raise keeps the deadline it was posted with' covers only a raise after the post. The window is real: rows stay pending while the assistant is stopped, and a running assistant posts sequentially, with each non-chat row waiting up to DEFAULT_PROPOSE_TIMEOUT_MS (30 s) for the model, plus DEFAULT_POLL_MS (1 s).",
+  "impact": "Trigger: `keryx assistant config set deadlineSeconds` (or Settings) raises the deadline while rows wait unposted, e.g. the assistant was stopped, or is triaging earlier rows. Outcome: Telegram posts requests no session still waits for, and a press resolves the row `answered` by the operator and journals an operator decision the session never received: a persisted record that does not match what happened.",
+  "suggested_fix": "Stamp the session's own deadline on the request at submit: add `deadlineMs` to AssistantRequest, set by askViaAssistant to the value it passes to awaitResolution and validated by the broker. Then use min(request.deadlineMs, live) for escalatePending's `endsAt`, for the recorded `deadlineMs`, and in callbacks' `isExpired`. A request without the field (written before) keeps today's behaviour.",
+  "confidence": "high",
+  "class_scope": {
+   "sites": [
+    "src/assistant/escalation.ts:579 (endsAt from the live deadline: decides whether to post)",
+    "src/assistant/escalation.ts:643 (records the live deadline as the row's deadline)",
+    "src/assistant/callbacks.ts isExpired (falls back to the live value when record.deadlineMs is absent)",
+    "src/assistant/answer-provider.ts:204 (the session's value is known here but never persisted)",
+    "src/assistant/process.ts:285 (passes liveDeadlineMs() to escalatePending)"
+   ],
+   "enumeration_method": "keryx ctx rg 'deadlineMs' over src/assistant/{escalation,callbacks,answer-provider,process,broker}.ts: every reader and writer of a row's deadline; only answer-provider knows the session's value, and nothing stores it"
+  },
+  "dedupe_key": "assistant-deadline-stamped-at-post-not-submit",
+  "merged_from": [
+   "review-security-code"
+  ],
+  "merged_problems": [
+   "The escalation record's `deadlineMs`, the upper bound a press is judged by (callbacks.ts isExpired: min(record.deadlineMs, deadline now)), is `deps.deadlineMs` of escalatePending, which process.ts fills with `liveDeadlineMs()` at the tick that posts the row. The session's own deadline is read earlier, at ask time (answer-provider.ts `deps.deadlineMs ?? currentDeadlineMs(deps.dir)`), and is not stored on the request (AssistantRequest has no deadline field). The record's doc comment says 'the session read the same value when it asked'; that holds only if config.json did not change between the as"
+  ]
+ },
+ {
+  "id": "F-021",
+  "severity": "major",
+  "reviewer": "review-highload",
+  "file": "src/acp/assistant-project-refresh.ts",
+  "quote": "        const answer = await Promise.race([initialized(entry.path).catch(() => false), deadline]);",
+  "problem": "The bounded refresh bounds the tool's wait but not the resource behind it. Every call starts a new async `stat` for every registered path, including paths whose stat from an earlier call has not returned. Nothing remembers a check in flight. The file header says the abandoned check 'holds one libuv thread until the mount answers'; in fact it holds one pool thread per call per hung path. keryx runs on Bun (package.json engines bun, build --target bun), whose async fs work runs on a bounded worker pool, as libuv's does under Node. Each `projects_list` call and each `project_session_send` invoke (assistant-tools.ts:195 and :268) adds k stuck workers for k dead paths. After pool-size/k calls the pool is full of stats that never return, and every async fs operation of the assistant's ACP process queues behind them until the mount gives up. Each call also fans out one stat per registered project with no concurrency cap.",
+  "evidence": "round-1 F-027 (a hung mount stalls the assistant session) is only moved, not closed: the event-loop stall becomes a worker-pool stall after a few calls. assistant-project-refresh.ts header: 'The abandoned check is left to the OS: it holds one libuv thread until the mount answers.' The refresh runs per call (server.ts:1072 `refreshProjects: (onWarn) => listProjectsBounded(...)`). The tool description tells the model a stale row was 'not checked now', which invites another `projects_list`. The pool size was not measured on this machine (confidence medium).",
+  "impact": "Trigger: a registered project on an unresponsive hard-mounted volume (F-027's own premise) and a handful of projects_list/project_session_send calls in the long-lived assistant chat. Outcome: the chat's other file work (tool reads and writes, session persistence through fs.promises) hangs until the mount answers, while this tool keeps answering 'stale' within 2 s.",
+  "suggested_fix": "Keep a module-level `Map<string, Promise<boolean>>` of checks in flight. A path whose earlier check has not settled is answered `stale` at once and no new stat is started for it; the entry is deleted when the stat finally settles. Optionally skip a timed-out path for a cooldown. Cap concurrent stats per call (for example 4). Correct the header's 'one libuv thread'.",
+  "confidence": "medium",
+  "class_scope": {
+   "sites": [
+    "src/acp/assistant-project-refresh.ts:57 (the per-path stat raced against the deadline)",
+    "src/acp/server.ts:1072 (refreshProjects wired per call)",
+    "src/acp/assistant-tools.ts:195 (projects_list invoke)",
+    "src/acp/assistant-tools.ts:268 (project_session_send invoke)"
+   ],
+   "enumeration_method": "keryx ctx rg 'refreshProjects|listProjectsBounded' over src/acp (tests excluded): one producer and every caller"
+  },
+  "dedupe_key": "assistant-project-refresh-leaks-pool-threads"
+ },
+ {
+  "id": "F-028",
+  "severity": "major",
+  "file": "src/acp/assistant-tools.ts",
+  "quote": "note: `queued behind the running turn in ${where}; it is sent when that turn ends, and is lost if the session closes first`,",
+  "problem": "A `queued: true` answer is now reported as `sent: false, queued: true`, but the note and the tool description tell the model the text 'is sent when that turn ends'. Desktop answers `queued` whenever it could put the text in the session's composer queue (`deliverToSession` -> `queuePrompt`, which only checks `held`), including when that queue is paused. A paused queue is not drained when the turn ends: `pendingQueueSend` returns null while `conv.queuePaused` (reducer.ts:712), and `queueAdd` keeps the pause while the queue is non-empty (reducer.ts:1022). The text waits until the operator resumes the queue by hand. It is also queued when no turn runs at all (a /compact in flight, a caller hold), where 'behind the running turn' is wrong.",
+  "impact": "Project session with a paused queue (the operator pressed Stop with a message queued, then started another turn): the assistant sends to it, Desktop answers queued, keryx tells the model, and the model tells the operator, that the text goes out when the turn ends. It does not; it sits paused with no further report. Round-1 F-004 named this paused-queue case; the fix changed only the `sent` flag.",
+  "suggested_fix": "Have Desktop say why it queued: add `paused: true` to the answer when the target conversation's queue is paused (or refuse with `not-ready: the project's queue is paused; nothing was sent`, or unpause it explicitly), and word keryx's note from that: 'waits in the session's queue; sent when the session is free' / 'waits in a paused queue until the operator resumes it'. Update the tool description and PRD R21 to match.",
+  "evidence": "Round-1 F-004 still reproduces for a paused queue: F-004's text says the queued text 'stays put while the project's queue is paused (reducer `queueAdd` does not unpause, `pendingQueueSend` returns null while `queuePaused`)'. Head: sendToProject.ts deliverToSession queues whenever `canStartTurn` is false; useAcpSession.ts:1593 queuePrompt checks only text/held/conv; reducer.ts:712 and :1022 as quoted above; assistant-tools.ts note and description ('waits in its queue until the running turn ends').",
+  "confidence": "medium",
+  "reviewer": "review-logic",
+  "class_scope": {
+   "sites": [
+    "src/acp/assistant-tools.ts:sendResult (queued note)",
+    "src/acp/assistant-tools.ts:projectSessionSendTool description ('waits in its queue until the running turn ends')",
+    "apps/desktop/src/assistant/sendToProject.ts:deliverToSession (queue branch, no pause check)",
+    "apps/desktop/src/session/useAcpSession.ts:1593 (queuePrompt)",
+    "docs/requirements/keryx-operator-assistant/prd.md:R21 ('waits in its queue (`sent: false, queued: true`)')"
+   ],
+   "enumeration_method": "The one producer of a `queued` answer (deliverToSession -> surface.queuePrompt -> useAcpSession queuePrompt) and every text that says when a queued text goes out: grep 'queued' in src/acp/assistant-tools.ts and the requirements package; reducer queuePaused reads (grep `queuePaused` in reducer.ts) for the drain condition."
+  }
+ },
+ {
+  "id": "F-037",
+  "severity": "major",
+  "reviewer": "review-regression",
+  "file": "src/commands/acp.ts",
+  "quote": "    providerArg: chat?.provider ?? parsed.provider,",
+  "problem": "The assistant chat's own model selection (`chat.provider`/`chat.model`, review r1 F-064) drops the endpoint of the chosen model, so the next assistant chat start builds the provider against its default endpoint. `rememberModelFor(\"assistant\")` saves through `rememberAssistantChatModel`, which writes only `choice.providerId` and `choice.modelId` (acp.ts:137). `AcpModelChoice.baseUrl` (src/acp/models.ts:28) is discarded, although the choice list fills it from auth.json `baseUrls` (pinned by acp.test.ts 'a saved per-provider endpoint (auth.json baseUrls) is what a switch is built against'). On the next start, `resolveAcpProvider` passes the chat pair as `providerArg`/`modelArg` (acp.ts:266-269). `resolveTuiStartup`'s flag branch (src/commands/shell.ts:3628-3636) then sets `initial` with only the `--base-url` flag and never reads `savedCfg.baseUrl` or `baseUrls[provider]`. `make(initial.provider, initial.model, initial.baseUrl)` (acp.ts:296) goes to `realMakeProvider`/`makeProvider`, which use only `opts.baseUrl` (shell.ts:1448-1452). The provider therefore gets its built-in endpoint. Before the delta, the assistant profile saved through `rememberAcpModel`, which keeps `choice.baseUrl` (acp.ts:497-504). The start then took the saved-selection branch, which applies `savedCfg.baseUrl` (shell.ts:3644).",
+  "impact": "This affects an operator whose provider needs a saved endpoint: Ollama on another host, a gateway or internal endpoint saved in auth.json `baseUrls`, or an OpenAI-compatible endpoint. After that operator picks a model in the assistant chat, or saves Chat provider/Chat model in Settings \u2192 Assistant (ChatModelSection writes the same keys, also without an endpoint), the next start of the chat runs against the provider's default endpoint. The start can come from a Desktop relaunch, a chat restart or the process exiting. Turns then fail with a connection error, or reach the provider's public endpoint instead of the operator's gateway. Before the delta, the restarted chat ran on the saved endpoint. This is reached by the ordinary model picker in the chat. The flag branch also ignores the saved endpoint when `chat.provider` equals keryx shell's saved provider.",
+  "suggested_fix": "Keep the endpoint with the chat's selection. Either save `choice.baseUrl` beside the pair (for example `chat.baseUrl`, validated by `parseAssistantConfig` and cleared when a choice has none, as `rememberAcpModel` does), or resolve it at start for `chat.provider` by the shell's own rule: `baseUrls[provider]`, else `savedCfg.baseUrl` when `savedCfg.provider === provider` (the rule src/commands/review-desk-provider.ts:17 already applies). Then pass it to `resolveTuiStartup` as `baseUrl`, without letting a `--base-url` flag lose precedence. Add a case to the F-064 block of src/commands/acp.test.ts: auth.json with `baseUrls: { deepseek: <url> }`, a remembered chat choice carrying that `baseUrl`, and a restart through `resolveAcpProvider`. The test must assert that `makeProvider` receives the URL.",
+  "evidence": "Traced at head 77c422b46 by reading, not run. Write: acp.ts:132-139 `rememberAssistantChatModel` \u2192 `editAssistantConfigFile(... chat: { ...previous, provider: choice.providerId, model: choice.modelId })`, with no baseUrl. Read: acp.ts:561 `readAssistantChatSelection` \u2192 acp.ts:266-274 `resolveTuiStartup({ providerArg: chat?.provider ?? parsed.provider, modelArg: chat?.model ?? parsed.model, baseUrl: parsed.baseUrl, ... })` \u2192 shell.ts:3628 `if (providerArg !== undefined && modelArg !== undefined) return { initial: baseUrl === undefined ? { provider, model } : {..., baseUrl} }` (flag only) versus shell.ts:3644 `const savedBase = savedCfg.baseUrl ?? baseUrl` (saved branch, the base behaviour). Build: acp.ts:296 \u2192 shell.ts:1448-1452 `makeProvider(name, model, { fetch, ...(baseUrl !== undefined ? { baseUrl } : {}), ...oauth })`; src/harness/provider/make-provider.ts:90 reads only `opts`. Base save path: acp.ts:497-504 `rememberAcpModel` writes `...(choice.baseUrl !== undefined ? { baseUrl: choice.baseUrl } : {})`. Round-1 F-064 (src/commands/acp.ts:561, the assistant profile inherited `rememberAcpModel`) is closed for the shell's selection and half-closed for the chat's own: the endpoint of the chat's choice is lost (round-1 F-064 still reproduces as a wrong restart model binding when the choice carries a baseUrl). The new tests in acp.test.ts (F-064 block) use providers with no saved endpoint, so they cannot see this.",
+  "confidence": "high",
+  "blocking_merge": false,
+  "class_scope": {
+   "sites": [
+    "src/commands/acp.ts:268",
+    "src/commands/acp.ts:137"
+   ],
+   "enumeration_method": "`keryx ctx rg` for `rememberModel|providerArg|assistantChat|readAssistantChatSelection` over src/commands/acp.ts and src/acp/server.ts. `rememberModel` has one producer for the assistant profile (`rememberModelFor`, acp.ts:609 \u2192 acp.ts:137) and one consumer (server.ts:1983). The chat selection has one reader (`readAssistantChatSelection`, acp.ts:561), and it reaches the start resolver at one place (acp.ts:266-269). `resolveTuiStartup` (src/commands/shell.ts:3614) is the only start resolver, and its flag branch is the one that ignores saved endpoints. The Settings writer (apps/desktop/src/assistant/settings/ChatModelSection.tsx) has no endpoint to save. It reaches the same start site, so it is covered by acp.ts:268 and is not a separate breaking caller."
+  }
+ }
+]

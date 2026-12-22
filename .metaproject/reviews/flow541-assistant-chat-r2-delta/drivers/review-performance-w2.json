@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-performance",
+  "wave": 2,
+  "waves": 3,
+  "slices": [
+    "slice-02"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-02",
+      "path": "/Users/Goodea/goodea/keryx-wt/assistant-chat-agent/.metaproject/reviews/flow541-assistant-chat-r2-delta/slices/slice-02.diff",
+      "bytes": 147851
+    }
+  ],
+  "result": "raw/review-performance-w2.txt",
+  "tier": "strong",
+  "tierReason": "Broad assigned source changes require deeper analysis.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-performance/SKILL.md"
+}

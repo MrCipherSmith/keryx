@@ -1,0 +1,11 @@
+{
+  "contract_version": "1.0.0",
+  "kind": "answer",
+  "body": "",
+  "answers": [
+    {
+      "question_id": "1",
+      "answer": "yes"
+    }
+  ]
+}

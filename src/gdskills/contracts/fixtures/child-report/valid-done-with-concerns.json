@@ -1,0 +1,36 @@
+{
+  "contract_version": "1.0.0",
+  "status": "DONE_WITH_CONCERNS",
+  "summary": "Parsed the flag; the writer is next.",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "status": "partial",
+      "evidence": "src/cli.ts:42"
+    }
+  ],
+  "done": [
+    "Added --dry-run to the parser"
+  ],
+  "next": [],
+  "changed_files": [
+    {
+      "path": "src/cli.ts",
+      "change": "modified",
+      "why": "new flag"
+    }
+  ],
+  "verification": [],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "minor",
+      "title": "Slow path",
+      "detail": "The writer copies twice.",
+      "file": "src/w.ts",
+      "line": 10
+    }
+  ],
+  "questions": [],
+  "blockers": []
+}

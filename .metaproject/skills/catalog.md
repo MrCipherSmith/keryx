@@ -62,6 +62,7 @@ Resolution order:
 | fresh-eyes | quality | Doubt work still in flight from a reader who was never told why it works. | gdskills/quality/fresh-eyes/SKILL.md |
 | git-publish | quality | Write commits, push branches and open pull requests with explicit staging, hook, upstream, force and PR-body rules. | gdskills/quality/git-publish/SKILL.md |
 | metaproject-security | quality | Check Metaproject Security policies for prompts, external content, memory/wiki/report writes, PII, secrets, prompt injection, and data exfiltration. | gdskills/quality/metaproject-security/SKILL.md |
+| openspec-read | quality | Browse OpenSpec requirements, changes, and source evidence in the current checkout. | gdskills/quality/openspec-read/SKILL.md |
 | perf-check | quality | Run or summarize performance, bundle, and complexity checks. | gdskills/quality/perf-check/SKILL.md |
 | pr-issue-documenter | quality | Create PR descriptions and linked issue documentation from branch changes. | gdskills/quality/pr-issue-documenter/SKILL.md |
 | root-cause | quality | Find the mechanism behind a reported defect, repair it, and leave a guard that fails without the repair. | gdskills/quality/root-cause/SKILL.md |
@@ -69,6 +70,7 @@ Resolution order:
 | test-gen | quality | Generate tests for a file or module using local patterns and existing test stack. | gdskills/quality/test-gen/SKILL.md |
 | tests-creator | quality | Create test scenarios before implementation from acceptance criteria and project patterns. | gdskills/quality/tests-creator/SKILL.md |
 | ui-craft | quality | Build or restyle UI from DESIGN.md: tokens first, every state, purposeful motion, WCAG 2.2 AA, verified in a browser. | gdskills/quality/ui-craft/SKILL.md |
+| ux-guidelines | quality | Apply research-backed UX guidelines (NN/g, cross-checked, with confidence per rule) when building, reviewing or answering best-practice questions. | gdskills/quality/ux-guidelines/SKILL.md |
 | code-learned-review | review | Review against conventions this project learned from its own pull-request comments. | gdskills/review/code-learned-review/SKILL.md |
 | review-architecture | review | Review boundaries, dependency direction, layering, and abstraction stability. | gdskills/review/review-architecture/SKILL.md |
 | review-backend | review | Review backend services, API contracts, DTOs, validation, persistence, and integration boundaries. | gdskills/review/review-backend/SKILL.md |

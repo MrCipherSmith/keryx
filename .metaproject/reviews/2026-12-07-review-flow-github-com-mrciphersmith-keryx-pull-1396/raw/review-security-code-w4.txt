@@ -1,0 +1,89 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Slice-05 (the session-sync mode on the Hub binding, the `keryx hub session-sync` command, the shared digest fixture and its Hub-side test, the test-preload switch) holds no exploitable defect. The mode is read only from the trusted binding copy under the user's config directory, never from the checkout mirror `.metaproject/hub.json`, so a repository cannot switch sync on by shipping that file; every unrecognised value reads as `off`; the Hub URL used for sync is the one `status()` validated; a re-connect keeps the mode only for the same Hub and project. One hardening note (minor) and one observation (info).",
+  "findings": [
+    {
+      "id": "SEC-W4-001",
+      "severity": "minor",
+      "file": "src/hub/client-command.ts",
+      "line": null,
+      "quote": "Syncing needs a personal token in the environment variable ${binding.tokenEnv}.",
+      "problem": "The notice prints `tokenEnv` straight from the stored binding. `setSessionSyncMode` gates on `status()`, which validates `url`, `projectId` and `checkoutId` only; `binding()` is a bare `JSON.parse`. The sender validates the same field (`ENV_NAME` in `hubBindingResolver`, src/session/sync/sender.ts) and treats a non-matching or non-string value as an unreadable binding. So for a binding whose `tokenEnv` is absent, not a string or not a variable name, this command prints `undefined` or the raw stored text (control characters included) and reports sync as switched on, while the sender then refuses that binding.",
+      "impact": "No attacker path: the value comes from the user's own config directory, and `connect` cannot store a token there by mistake (a `--token-env` value that is not a set variable fails before the binding is saved). The cost is a notice that names a variable the sender will not accept, and raw stored text written to the terminal. Hardening only.",
+      "suggested_fix": "Apply in `sessionSyncCommand` (or in `setSessionSyncMode`) the check the sender applies: default an absent `tokenEnv` to `KERYX_HUB_TOKEN`, require `/^[A-Za-z_][A-Za-z0-9_]*$/`, and refuse with the existing \"Invalid Hub connection binding.\" error otherwise, so the command and the sender agree on which bindings are usable. Sharing one exported validator from src/hub/connector.ts keeps the two from drifting.",
+      "evidence": "src/hub/connector.ts `setSessionSyncMode`: `const binding: HubBinding = { ...await this.binding(), sessionSync: mode };` after a `status()` that never reads `tokenEnv`. src/session/sync/sender.ts `hubBindingResolver`: `if (typeof tokenEnv !== \"string\" || !ENV_NAME.test(tokenEnv)) throw new SessionSyncBindingUnreadableError();`. src/hub/connector.ts `token()` throws \"Hub token environment variable is empty\" inside `connect`'s `request`, before `saveBinding`.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-sync-notice-unvalidated-token-env",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "SEC-W4-002",
+      "severity": "info",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "if ((options.env ?? process.env)[SESSION_SYNC_SWITCH_ENV] === \"off\") return INERT_SENDER;",
+      "problem": "The process switch that the test preload of this slice sets (`KERYX_SESSION_SYNC=off` in src/lib/test-preload.ts) matches the exact string `off` only. `0`, `false`, `OFF` or an empty value leave the sender running in whatever mode the binding stores. The code and the comment state `off` and nothing else, so this is the documented behaviour, not a defect of this slice; it is recorded because a switch whose purpose is to stop uploads fails open on any other spelling. The file belongs to another slice of this round.",
+      "impact": "None shown in the code under review: the preload sets the exact value, and no caller that sets another spelling was found. What would settle it: a decision on whether the switch should accept the usual off spellings, or refuse to start on an unrecognised value.",
+      "suggested_fix": "No change asked. If the owner wants the switch strict, treat any set value other than an explicit enabling one as off, or accept `off|0|false` case-insensitively.",
+      "evidence": "src/session/sync/sender.ts `startSessionSyncSender`; src/lib/test-preload.ts `if (process.env.KERYX_SESSION_SYNC === undefined) { process.env.KERYX_SESSION_SYNC = \"off\"; }`. Search: `keryx ctx rg KERYX_SESSION_SYNC src` (18 matches, 8 files; the listing shown was partial, 16 of 18).",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-sync-switch-exact-off",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "question"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-05"],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+## Security Review, wave 4 (slice-05)
+
+### Scope
+- Branch: `feat-/hss-p2b-uploader-30adea`
+- Merge-base: `9f6f352d7c9bce7a15f48690f20457d272c58ffa`, head `9870d1f3f4e46dc2bacd802eaacacc708a390aa5`
+- Scope mode: diff, supplied slice (not rebuilt)
+- Files in the slice: `src/hub/client-command.ts`, `src/hub/connector.ts`, `src/hub/session-sync-mode.test.ts`, `src/hub/session-sync/digest-vectors.fixture.json`, `src/hub/session-sync/digest-vectors.test.ts`, `src/lib/test-preload.ts`
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 1
+- Info: 1
+
+### Findings
+- **SEC-W4-001 (minor)** `src/hub/client-command.ts`: the privacy notice prints `binding.tokenEnv` unvalidated, while the sender validates the same field and refuses a binding where it is not a variable name. No attacker path; hardening and consistency.
+- **SEC-W4-002 (info)** `src/session/sync/sender.ts` (another slice; the preload of this slice sets the switch): `KERYX_SESSION_SYNC` turns the sender off only for the exact value `off`. Documented behaviour; raised as a question.
+
+### Clean areas (checked)
+- **Trust boundary of the mode.** `sessionSyncMode()`, `setSessionSyncMode()`, `connect()` and `hubBindingResolver` all read `binding()`, which is the trusted copy under the config directory keyed by the checkout path. The mirror `.metaproject/hub.json` in the checkout is written and never read, so a cloned repository carrying `"sessionSync": "auto"` and its own URL does not enable sync or redirect it.
+- **Fail closed.** `readSessionSyncMode` returns `off` for everything but the exact strings `manual` and `auto`; `sessionSyncMode()` returns `off` on a missing, unreadable or invalid binding and never throws.
+- **Re-connect.** The mode is carried over only from the old trusted binding, and `connect` refuses a different Hub or project before that, so a mode cannot follow a checkout to another Hub.
+- **Command input.** `session-sync` takes its argument from a three-value allowlist and rejects extra arguments; no flag reaches a path, shell or URL. The command makes no network request and reads no token.
+- **Secrets.** No credential in the slice: the tokens in `session-sync-mode.test.ts` are plain placeholder test values. The binding stores a variable name, never a token; files are written 0600 in a 0700 directory (unchanged `atomic`).
+- **Injection, path traversal, crypto, CSRF, redirect, React and NestJS patterns.** None present in the slice. The digest fixture is fixed test data; its `__proto__` case is read with `JSON.parse`, which creates an own key and does not touch a prototype.
+- **Test preload.** Defaulting `KERYX_SESSION_SYNC=off` keeps a test run from draining a real outbox; it lowers exposure and adds none.
+
+### Not verified
+- No test, build or command was run (exec budget 0); the round's test output was not available when the brief was written.
+- `.metaproject/hub.json` is not matched by a gitignore rule in this checkout (`git check-ignore` printed nothing). The file existed before this change and now also carries the non-secret `sessionSync` value; not reported as a finding.
+- The canonical-JSON and digest code the fixture exercises (`src/session/sync/canonical.ts`, `src/hub/session-sync/contract.ts`) is outside this slice and was not reviewed here.
+- Review-orchestrator `SKILL.md` and `SKILL.detail.md` were not read in full (114 KB and 57 KB); severity was taken from the lens file's own mapping table, `security-baseline.mdc` and `review.mdc`. No blocker or major is reported, so `class_scope` and counterpart verification did not come into play.
+
+### Routing audit
+- `graph_used`: payload `layers` block only (callers of `readSessionSyncMode`); no extra query needed
+- `wiki_used`: not-relevant (payload wiki layer empty; the specification was read directly)
+- `ctx_used`: yes (`keryx ctx rg`)
+- `raw_rg_used`: no

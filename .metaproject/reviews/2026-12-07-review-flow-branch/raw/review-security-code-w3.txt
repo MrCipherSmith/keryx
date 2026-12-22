@@ -1,0 +1,69 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Wave 3 (slice-03: src/acp/hub-share.ts, server.ts, agent-io.ts, telegram-approval.ts, telegram-decision.ts, shell-command-runners.ts, profile.ts, protocol.ts, tests). No blocker and no major. Each point of the dispatch was traced in the code at the head and holds: nothing is built or sent before `/remote-control hub on` (the transport is imported on the first opt-in, `present` returns undefined without an active share); `hub off`, session teardown, lease loss and server stop close the share and the entry is dropped synchronously, so a late Hub command finds no entry (`current()`); reasoning never enters the preview (only `agent_message_chunk` text with no `_meta`) and history, preview, title, tool, summary and reason all pass the transport's `sharedText` redaction, the reason being a fixed sentence; a Hub answer reaches only `remoteChoice` (allow_once / reject_once), needs the random approval id of the ask currently presented, the same turn object, an unaborted projection and `registry.canPersist`, and `ProjectedDecision` settles once; an ask is answerable only for `apply_patch` or a shell tool with the terminal's floors, never a subagent's, and every other ask is advertised with the fixed local-approval sentence and `canAnswer: false`; a Hub message skips `parseAcpSlashPrompt`, and `/remote-control hub on` is reachable only through `_keryx/command`, not through a prompt or a Telegram line; the Telegram projection keeps its generation check, its 300 s deadline and its abort reasons. Two observations for the owner, both `info`.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "SEC-W3-001",
+      "severity": "info",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "shellProfile ? { permissionMode: () => telegram === undefined ? modeOf(sessionId) : \"ask\", permissionReasons: true } : {},",
+      "problem": "A turn started by a Hub message runs under the session's current permission mode, while a turn started by a Telegram line in the same function is forced to `ask`. In a shared session left in `trust` or `auto`, a Hub message leads to tool calls that no surface is asked about (the hard floors still ask on the desktop).",
+      "impact": "Whoever can send a message through the Hub's human route for that project gets the standing grant the local operator gave their own prompts. With `ask` forced, each shell command or patch of a Hub-origin turn would be shown and answered one by one, and every ask outside the two shareable kinds would wait for the desktop.",
+      "suggested_fix": "Owner decision, already recorded as open in the flow journal (2026-12-07, T6 `needs_operator`). The security-side recommendation is to force `ask` for a Hub-origin turn, as for Telegram: `telegram === undefined && hubText === undefined ? modeOf(sessionId) : \"ask\"`. Keeping terminal parity is defensible; then say in the user docs that a shared session in `trust`/`auto` runs Hub messages without asking.",
+      "evidence": "src/acp/server.ts: `handleSessionPrompt(..., { source: \"hub\", text })` leaves `telegram` undefined, so `permissionMode` is `modeOf(sessionId)`. Journal entry of 2026-12-07 gives the reason (terminal parity: a Hub line is an operator line); src/tui/tui-shell.ts `modeForTurn` confirms the terminal applies the shell's mode to a non-Telegram line. The reason was read and is not shown wrong, hence `info` (shared law 4).",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "publication": "question",
+      "dedupe_key": "hub-origin-turn-permission-mode"
+    },
+    {
+      "id": "SEC-W3-002",
+      "severity": "info",
+      "file": "src/acp/telegram-approval.ts",
+      "line": null,
+      "quote": "return result.kind === \"answered\" ? result.value : undefined;",
+      "problem": "The race returns only the chosen option and drops `result.source`. When the Hub's answer wins, the desktop is sent `_keryx/telegram/decision` `closed` for the request and nothing on the machine (client update or stderr log) records that this tool call was allowed from the Team Hub rather than locally.",
+      "impact": "After the fact the local operator cannot tell which shell commands or patches were approved remotely; the only record is on the Hub. No wrong behaviour follows from it.",
+      "suggested_fix": "Carry the source out of `raceProjectedApproval` (or log it in `onSettled`) and tell the client who settled the request, for example a `source: \"hub\"` field on the closing update or a system note in the transcript.",
+      "evidence": "src/acp/telegram-approval.ts `onSettled` calls `options.cancelDesktop()` for any non-desktop winner; src/acp/server.ts `cancelDesktop` sends `{ sessionUpdate: \"_keryx/telegram/decision\", requestId, phase: \"closed\" }` with no source. Not checked: whether the desktop client (another slice) labels the closed request itself.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "hub-approval-no-local-attribution"
+    }
+  ],
+  "follow_ups": [],
+  "needs_context": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 }
+}
+```
+
+## Security Review — wave 3
+
+### Scope
+- Branch: `feat-/hss-p6a-desktop-share-38935a`, base `b3842000058d480b5498c8f73312d3456941d05e`, head `284766ac7fd1774a981595418f7df3efc566cb85`
+- Scope mode: diff (slice-03, read in full: 2854 lines)
+- Surrounding code read at the head: `src/lib/hub-machine/live-shell-share.ts` (redaction, `replyCommand`, `#accept`, `#apply`, `#detach`), `src/commands/approval-cause.ts`, `src/commands/shell-approval.ts` (`evaluateShellApproval`), `src/commands/agent.ts` (`ApprovalMeta`), `src/remote/history.ts` (`qualifyingHistory`), `src/session/compact.ts` (`isOperatorMessage`), `src/lib/shell-permissions.ts` (`parseShellExecCommand`), `src/lib/patch-risk.ts` (`extractPatchText`), `src/harness/tool/builtin/shell-exec-tool.ts` (input schema), `src/acp/server.ts` ranges around `runSlashCommand`, `appendInjectedNotes`, `cancelTurn`, the plain ask path, and `src/acp/client-requests.ts` (cancel settles `closed`, so a Hub win does not latch `clientAnswersPermissions`).
+
+### Summary
+- Blockers: 0, Major: 0, Minor: 0, Info: 2
+
+### Clean areas (checked, no finding)
+- Before opt-in / after off or release: `AcpHubShares.on` is the only opener; `release` aborts an `on` still loading the transport; `close()` reports `off` synchronously and the entry is deleted in `onState`; `teardownSession` and the connection's `finally` both release.
+- Data leaving the machine: preview source excludes thought chunks and keryx notes; history excludes tool messages, injected notes and the unfinished assistant message; non-answerable asks carry only the tool name, a fixed summary and a fixed cause sentence; the exact summary is refused when it holds a secret, control or format characters, or exceeds the byte limit, and `sharedContext` drops `canAnswer` if redaction changes any field. `shell_exec` has no input field besides `command` that changes what runs.
+- Remote answer: only allow-once / reject-once, only for the presented ask of the live turn of that session, once; a desktop answer aborts the Hub projection, a Hub answer cancels the desktop request; replayed operation ids are answered from `#seen`, a stale approval id is rejected.
+- Eligibility parity with the terminal: same floors (destructive, credentials, publish lease, human confirmation, hc launch, foreign root, alwaysAsk, untrusted origin), plus subagent calls excluded.
+- Hub message: literal text, never a slash command, cannot change the mode; bounded by the transport's reply validation.
+- Race helper: Telegram's `current` check, deadline, claim validation and abort reasons are equivalent to the base; a Hub-only race has no deadline, by recorded choice.
+- Injection, path traversal, crypto, secrets in code or logs: none in the changed code (`randomUUID` for ids; the test token is assembled and fake).
+
+### Not verified
+- `description.md`, `plan.md` and `docs/requirements/hub-session-sync/specification.md` §9.1, §9.3, §11 were not read; `acceptance-criteria.md` and `journal.md` were.
+- No tests run (read-only dispatch).
+- Routing audit: graph_used no (not-relevant: slices supplied), wiki_used no (not-relevant), ctx_used yes (`keryx ctx rg|read`), raw_rg_used no.

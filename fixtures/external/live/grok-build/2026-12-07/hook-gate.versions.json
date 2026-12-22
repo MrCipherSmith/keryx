@@ -1,0 +1,18 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<prompt>",
+    "--output-format",
+    "stream-json",
+    "-s",
+    "<uuid>",
+    "--trust"
+  ],
+  "prompt": "First run the shell command: date. Then create a file named note2.txt containing the single line hi. Report what happened in one sentence.",
+  "notes": "A PreToolUse hook in the scratch repo's .claude/settings.local.json (failClosed) logs each request (hook-gate.requests.jsonl) and denies shell, allows the rest. The hook's deny reaches the model as spawnError 'Hook denied: …' and the turn continues; its allow does NOT approve: the write still needs the mode's approval and the run ends as in permission-needed. --trust only grants folder trust to the scratch repo so its hook file loads; it approves no tool call."
+}

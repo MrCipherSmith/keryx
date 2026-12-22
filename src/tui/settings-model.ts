@@ -7,7 +7,8 @@
 // line through the command's own handler. Nothing here decides how a setting
 // is written, and `/mode`/`/plan` stay session-only exactly as typed.
 
-import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel, type ReasoningEffortSource } from "../commands/agent";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../commands/agent";
+import type { ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
 import { PERMISSION_MODES, type PermissionMode } from "../commands/permission-mode";
 import { RENDER_MODES, type RenderMode } from "../remote/rendering-mode";
 import { formatPolicyDuration, type PolicyPosture } from "../commands/remote-policy-command";
@@ -63,8 +64,11 @@ export interface SettingsSnapshot {
   /**
    * `envWinsOnRestart`: the session's own choice is in effect, but KERYX_REASONING_EFFORT
    * is set too and, below a session override only, wins again on the next start.
+   * `modelWinsOnRestart`: the same, with the model's own default effort in its place.
+   * `keptWithSession`: a native or Hub session, whose `reasoning` choice is kept with the session across a restart
+   * and is never written to the saved default.
    */
-  reasoning: { effort: ReasoningEffortLevel; source: ReasoningEffortSource; envWinsOnRestart?: boolean };
+  reasoning: { effort: ReasoningEffortLevel; source: ReasoningEffortTier; envWinsOnRestart?: boolean; modelWinsOnRestart?: boolean; keptWithSession?: boolean };
   thinkDisplay: ThinkDisplayMode;
   theme: ThemeId;
   jevProfile: { on: number; total: number };
@@ -96,22 +100,30 @@ function neighbour(current: ThemeId, step: 1 | -1): ThemeId {
 
 /**
  * `/reasoning <level>` sets the session override AND writes the saved default, but
- * `resolveReasoningEffort` ranks session > KERYX_REASONING_EFFORT > saved. So a
- * press is lasting only while the variable is unset; with it set, the variable
- * wins again after a restart and the row says so instead of claiming `saved`.
+ * a turn ranks session > the model's own default > KERYX_REASONING_EFFORT > saved. So a
+ * press is lasting only while neither the model's default nor the variable is set; with
+ * either, it wins again after a restart and the row says so instead of claiming `saved`.
+ * `config` is a native session's own starting level, which no ShellConfig holds. A native or Hub session
+ * (`keptWithSession`) keeps its `reasoning` choice across a restart and saves no default, so no restart claim applies.
  */
 function reasoningScope(reasoning: SettingsSnapshot["reasoning"]): { scope: SettingScope; detail?: string } {
   switch (reasoning.source) {
     case "session":
-      return reasoning.envWinsOnRestart === true
-        ? { scope: "session", detail: "set this session; KERYX_REASONING_EFFORT wins again after a restart" }
-        : { scope: "saved", detail: "set this session and saved" };
+      if (reasoning.keptWithSession === true) return { scope: "session", detail: "chosen for this session; kept with the session" };
+      if (reasoning.envWinsOnRestart === true) return { scope: "session", detail: "set this session; KERYX_REASONING_EFFORT wins again after a restart" };
+      if (reasoning.modelWinsOnRestart === true) return { scope: "session", detail: "set this session; this model's own default wins again after a restart" };
+      return { scope: "saved", detail: "set this session and saved" };
+    case "model":
+      if (reasoning.keptWithSession === true) return { scope: "session", detail: "this model's own default; the session's reasoning command overrides it and the choice is kept with the session" };
+      return { scope: "session", detail: "this model's own default; a choice here lasts this session, the model's default wins again after a restart" };
     case "env":
       return { scope: "session", detail: "from KERYX_REASONING_EFFORT; a choice here lasts this session, the variable wins again after a restart" };
     case "default":
       return { scope: "saved", detail: "default" };
     case "global":
       return { scope: "saved" };
+    case "config":
+      return { scope: "session", detail: "this session's starting level; a model's own default outranks it" };
   }
 }
 

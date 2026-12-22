@@ -28,6 +28,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `keryx auth` | Subscription login (SuperGrok, ChatGPT Plus/Pro, GitHub Copilot) and API-key status. |
 | `keryx providers` | Providers this operator has configured, the live model/balance catalog (status), and cross-family review eligibility. |
 | `keryx routing` | Category -> model routing table (list, set, unset, trust), the model-profile catalogue (profile list, profile set), and real measured task cost (stats). |
+| `keryx model` | One model's capability profile with sources (show), and an explicit on-the-wire probe of an OpenAI-compatible model (probe). |
 | `keryx external` | Keep private work in-house: block Jev/TypeSafe and other listed providers/models (on\|off\|status\|list). |
 
 | Shell command | Summary |
@@ -66,6 +67,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `/trail` | The tool calls this session recorded (what stays when older rounds leave the request) — /trail [count] [tool=NAME] [file=TEXT] [from=STEP] [to=STEP]. |
 | `/diag` | Dump the tool-call diagnostics (in-flight calls, stage ages, dock queue) to a file for a bug report — /diag. |
 | `/notes` | The notes the model keeps for itself (the facts that survive older rounds) — /notes [key]. |
+| `/assistant` | The operator assistant: whether it runs, the sessions it sees, and the requests waiting for you — /assistant [pending]. |
 | `/rewind` | Roll back files and/or conversation to the start of an earlier turn — /rewind [N [files\|history\|both]]; snapshots cover the work tree only. |
 | `/copy` | Copy the newest transcript block to the clipboard. |
 | `/expand` | Expand the last tool output block. |
@@ -81,8 +83,10 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | CLI command | Summary |
 |---|---|
 | `keryx hub` | Connect, sync and exchange revisions with the Team Hub prototype. |
+| `keryx metaproject-explorer` | Read the project graph and wiki for Desktop. |
 | `keryx gdgraph` | Build and query the code dependency graph. |
 | `keryx ctx` | Run compact context commands and save raw output. |
+| `keryx openspec` | Browse OpenSpec requirements, changes and archive. |
 | `keryx wiki` | Manage the local project knowledge base. |
 | `keryx memory` | Store and search long-term project memory. |
 | `keryx orient` | Emit a bounded graph + wiki startup block, or install it as a turn-start hook. |
@@ -94,9 +98,11 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 
 | CLI command | Summary |
 |---|---|
+| `keryx issues` | Browse GitHub issues and projects, open linked sessions and prepare issue flows. |
 | `keryx flow` | Agent-first flow lifecycle (Task Manager). |
 | `keryx job` | Agent-first job packages (job-orchestrator state, steps, documents). |
 | `keryx review` | Managed review packages and lightweight report-only review mode; `review ledger build` writes the research ledger the completion gate demands. |
+| `keryx worktree` | Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal. |
 
 | Shell command | Summary |
 |---|---|
@@ -118,6 +124,10 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `/route` | Opt-in routing classifier: each request runs on its routing category's model — /route [on\|off]. |
 | `/editguard` | Jev EDIT GUARD status, threshold and recent flags for the Claude Code PostToolUse hook, with a toggle. |
 | `/projectctx` | Project rules for implementation: the last resolve, the context cap, warn/block enforcement and conditional references — /projectctx [warn\|block\|refs]. |
+| `/ref` | Linked projects: list, add and remove the folders this project organises — /ref [list\|add <folder>\|remove <name>]. |
+| `/ref-list` | List the linked projects with a summary of each. |
+| `/add-ref` | Link a folder (usually a sibling repository) to this project. |
+| `/ref-remove` | Unlink a linked project; the folder itself is not touched. |
 | `/jevprofile` | Every review.jev.* setting next to its measured verdict; toggle one or apply the recommended profile. |
 | `/plan` | Toggle read-only mode — /plan [on\|off]. |
 | `/goal` | Deterministically start a goal — /goal <text> [--workspace <id>] [--auto [N]]. |
@@ -131,6 +141,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `keryx approvals` | Pending remote approvals: list them, allow or deny one call, once (the local answer path of keryx serve). |
 | `keryx permissions` | The saved shell rules an Always answer leaves behind: list them (honoured or not, with the reason) and remove one. |
 | `keryx governance` | Read-only report over already-recorded spend, confirmations, signatures and gate outcomes. |
+| `keryx assistant` | The operator assistant, a per-machine background process: start, stop, status, the requests waiting for you, revoke an answer, set its Telegram bot, its config (the assistant chat's model included) and its rights file. |
 | `keryx decisions` | Recommendation journal: record each agent question with options and its recommendation, the human's choice, and report how often they agree (a third are asked blind). A question also takes your own text: the last row "Свой ответ…" in the shell, the "✍ Свой ответ" button in Telegram, and Tab after an option adds a typed reason. |
 | `keryx intake` | GitHub work intake: tickets, review requests, failed CI, PR comments and board movement as cards in Telegram; status, pause, poll by hand, and a usefulness report. |
 | `keryx research` | Part 1 materials: sync refreshes the -latest counts, the text-free decisions export and the status page next to the catalog; no commit, only when the content changed. |
@@ -164,6 +175,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | CLI command | Summary |
 |---|---|
 | `keryx acp` | Speak ACP v1 (newline-delimited JSON-RPC) over stdio, for an ACP client (e.g. an editor). |
+| `keryx app` | Install, update, build or check the Keryx desktop app (macOS), the ACP client over keryx acp --profile shell. |
 | `keryx agents` | Manage optional global agent bootstrap instructions. |
 | `keryx mcp` | Retired spelling of serve-mcp / integrate; still works, names its replacement. |
 | `keryx integrate` | Wire this project into an editor or agent as an MCP server. |
@@ -200,6 +212,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `keryx sandbox` | Report OS sandbox launcher availability and the per-capability containment matrix. |
 | `keryx modules` | View and toggle Metaproject modules (interactive). |
 | `keryx projects` | Inspect the user-global registry of initialized projects. |
+| `keryx ref` | Linked projects: list, add and remove the folders this project organises. |
 | `keryx serve` | Loopback-bound authenticated HTTP entry (off by default; read-only routes). |
 | `keryx rules` | Sync root AGENTS.md/CLAUDE.md into high-priority project rules. |
 | `keryx harness` | Run a single provider turn (harness run) and print structured events. |

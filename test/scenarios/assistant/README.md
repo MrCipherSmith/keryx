@@ -1,0 +1,64 @@
+# Assistant scenarios
+
+End-to-end scenarios of the operator assistant (assistant v2, phase P1, AV-1.1/AV-1.2). Each one runs in-process:
+
+- the assistant daemon (`runAssistant`) against the fake Telegram Bot API (`src/remote/fake-bot-api.ts`),
+- the assistant chat: a real ACP server in the `assistant` profile, sharing the daemon's broker directory,
+- a stand-in for Keryx Desktop on the ACP wire (takes `_keryx/assistant/incoming`, sends prompts, answers cards),
+- a model that replays a recording.
+
+A scenario asserts what the **owner** would see: Telegram messages, buttons and edits, and the frames the chat gets.
+
+Run: `bun run scenarios:assistant`. The files are `*.scenario.test.ts`, so the normal `bun test` (and the full-suite CI
+partitions, which run on every PR) pick them up too.
+
+| file | scenario (AV-1.2) |
+|---|---|
+| `telegram-question` | 1 – a question in Telegram is answered in Telegram and in the chat |
+| `project-question` | 2 – a project session's question with options: one button per option, a press continues the session |
+| `desktop-answer` | 3 – answered in Desktop: the Telegram card says so and loses its buttons |
+| `question-timeout` | 4 – the assistant's own question times out: withdrawn from Desktop and Telegram |
+| `provider-error` | 8 – the real provider error reaches Telegram and the chat; the next turn works |
+
+| `relay-answer` | 5 – the owner relays an answer through the assistant; a confirmation card; confirmed, the session continues (declined, it does not) |
+| `model-switch` | 6 – a session started on a chosen model is switched to another between turns |
+| `keryx-query` | 7 – a read answers directly; a changing command is refused as a query and asks on a card, which does nothing until confirmed |
+| `request-registry` | 3 and 4 with the request registry (ADR-0001): Desktop and Telegram close the card from one registry record; a late press is refused naming the state and place |
+| `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
+| `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
+| `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
+
+Scenarios run with the request registry on, as the product does (ADR-0001, slice 4). `requestRegistry: false` runs a
+scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and
+`request-registry` covers the same cases with the registry on.
+
+Not yet: a real project session on a fixture repo (here the project side is the broker row a session raises).
+
+Reads of async state wait with `until(...)`; a scenario never reads a Telegram message, an edit or a frame the instant after
+the thing that causes it.
+
+## Recording format
+
+`recordings/<scenario>.jsonl`: one **model round** per line, each line a JSON array of provider events in the
+shape of `src/acp/fixture-provider.ts` (`text_delta`, `tool_call_start`, `tool_call_end` with `input` as a JSON
+string, `usage_update`, `provider_error`, `model_end`). The replay provider answers the Nth model call with the Nth line,
+so a recording is exactly the scripted round list the ACP wire tests build with `toolRound` / `textRound`, stored as
+data. `loadRecording(name)` in `harness.ts` reads it.
+
+## Recording (AV-1.3)
+
+`bun run scenarios:assistant --record <scenario>` re-records that scenario against the live provider the assistant chat is
+configured with (`chat.provider` / `chat.model`, else keryx shell's saved selection, with the credentials keryx has). Only
+that scenario's test files run, the model's rounds are captured, and `recordings/<scenario>.jsonl` is rewritten when the run
+ends. Needs network and a key: the owner runs it, CI never does. (`bun test` takes no custom flags, so `run.ts` turns the flag
+into `KERYX_SCENARIO_RECORD=<scenario>`.)
+
+Next to each recording, `recordings/<scenario>.meta.json` holds a fingerprint of the first request the chat made (system
+prompt and tool schemas, with per-run values removed). A replay fails, naming the scenario and the command above, when:
+
+- the fingerprint no longer matches (the prompt or a tool changed since the recording),
+- the model is asked more often than the recording has rounds,
+- a recorded tool call names a tool the chat no longer offers.
+
+`KERYX_SCENARIO_FINGERPRINT=write bun test test/scenarios/assistant/` refreshes the fingerprints from the current replay
+without touching the rounds (for a prompt change that the recorded answers survive).

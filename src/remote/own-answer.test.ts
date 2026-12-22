@@ -550,12 +550,12 @@ describe("approvals have no own-answer path (AC8)", () => {
       void client.requestApproval("Run `rm -rf build`?", 5_000).then((value) => {
         decision = value;
       });
-      await until(() => rig.api.sentTo(threadId).some((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data.startsWith("ap:"))), "the approval");
-      const approval = rig.api.sentTo(threadId).find((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data.startsWith("ap:"))) as FakeSentMessage;
+      await until(() => rig.api.sentTo(threadId).some((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data?.startsWith("ap:"))), "the approval");
+      const approval = rig.api.sentTo(threadId).find((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data?.startsWith("ap:"))) as FakeSentMessage;
       // the approval has no own button and nothing in it parses as an own callback
       expect(JSON.stringify(approval.inlineKeyboard)).not.toContain(OWN_ANSWER_BUTTON_LABEL);
       for (const button of (approval.inlineKeyboard ?? []).flat()) {
-        expect(parseOwnCallback(button.callback_data)).toBeUndefined();
+        expect(parseOwnCallback(button.callback_data ?? "")).toBeUndefined();
       }
 
       // an own-answerable question beside it: the word is that question's answer, not the approval's
@@ -576,7 +576,7 @@ describe("approvals have no own-answer path (AC8)", () => {
       expect(decision).toBeUndefined();
 
       // only its own button decides it
-      const deny = (approval.inlineKeyboard ?? []).flat().find((button) => button.callback_data.startsWith("ap:") && /deny/i.test(button.text));
+      const deny = (approval.inlineKeyboard ?? []).flat().find((button) => button.callback_data?.startsWith("ap:") && /deny/i.test(button.text));
       rig.api.pushCallback({ fromId: OWNER_ID, data: (deny ?? (approval.inlineKeyboard ?? []).flat()[1])?.callback_data as string, threadId, messageId: approval.messageId });
       await until(() => decision !== undefined, "the approval is decided by its button");
       expect(decision).toBe("deny");
@@ -589,8 +589,8 @@ describe("approvals have no own-answer path (AC8)", () => {
     await rig.startServe();
     const { client, threadId } = await session("sess-own-0018", "release");
     void client.requestApproval("Run `ls`?", 5_000);
-    await until(() => rig.api.sentTo(threadId).some((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data.startsWith("ap:"))), "the approval");
-    const approval = rig.api.sentTo(threadId).find((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data.startsWith("ap:"))) as FakeSentMessage;
+    await until(() => rig.api.sentTo(threadId).some((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data?.startsWith("ap:"))), "the approval");
+    const approval = rig.api.sentTo(threadId).find((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data?.startsWith("ap:"))) as FakeSentMessage;
     const own = client.askChoice("Which way?", OPTIONS, 5_000, { own: true });
     const prompt = await untilOwnPrompt(threadId);
     rig.api.pushCallback({ fromId: OWNER_ID, data: ownButton(prompt) as string, threadId, messageId: approval.messageId });

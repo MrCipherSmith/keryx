@@ -189,12 +189,13 @@ const VERBS = [
 ];
 
 const ALLOWED: Readonly<Record<string, readonly [sites: number, reason: string]>> = {
+  "assistant/shell-answerable.ts": [9, "the option tables of git verbs the assistant may allow, not argv: nothing is run"],
   "commands/agent.ts": [1, "a word list, not git"],
   "commands/ctx.ts": [1, "ctx diff runs assertNoWritingDiffOption first; base comes from defaultDiffBase"],
   "commands/research-sync.ts": [1, "git archive writes keryx's own temp file; the revision is the literal HEAD"],
   "commands/review-jev-comments.ts": [1, "ref defaults to HEAD; no caller passes a typed value"],
   "commands/review-jev-edit-guard.ts": [2, "HEAD followed by --, or --no-index with fixed paths"],
-  "commands/trigger-dispatch.ts": [5, "operand is refs/heads/<branch>, never dash-leading"],
+  "commands/trigger-dispatch.ts": [5, "operand is refs/heads/<branch>, never dash-leading; the diff and the unstaging of copied Metaproject entries name them after -- as :(literal) pathspecs"],
   "decisions/blind.ts": [2, "a word list of blocked git subcommands, not git"],
   "flow/folder-committed.ts": [1, "HEAD, paths follow --"],
   "flow/remote-flows.ts": [1, "ref is built from a remote name git listed"],
@@ -213,7 +214,11 @@ const ALLOWED: Readonly<Record<string, readonly [sites: number, reason: string]>
   "review/bot/run.ts": [1, "baseSha is the PR's base sha from the API"],
   "review/ci-triage.ts": [1, "operand is <sha>:<path> of a CI-reported commit"],
   "review/conform-pr-port.ts": [1, "gh, not git; the PR number is numeric"],
+  "review/desk-reviewer-progress.ts": [1, "checkout is a directory name in a list of path components"],
+  "review/desk-run-executor.ts": [6, "prepareCheckout validates both commit IDs as 40 hex digits; fetch refspecs and the checked base ref have fixed prefixes, and restore paths follow --"],
   "review/managed.ts": [1, "operand is <sha>:<path> of a recorded commit"],
+  "review/package-checkouts.ts": [1, "HEAD is a literal; the names follow -- and come from a directory listing"],
+  "review/pr-repair-git.ts": [1, "checkout uses a validated 40-hex commit ID before the pathspec separator for older Git"],
   "review/worktree-provenance.ts": [1, "every argv is a fixed array at its call site (HEAD, rev-parse, diff, ls-files); no operand comes from a person"],
   "rewind/restore.ts": [2, "operands are tree ids the snapshot recorded; the native preview's is 40-hex checked first and again by safeShadowArguments"],
   "rewind/snapshot.ts": [1, "operands are tree-ish ids the snapshot recorded"],
@@ -224,6 +229,9 @@ const ALLOWED: Readonly<Record<string, readonly [sites: number, reason: string]>
   "tui/jev-rules-command.ts": [1, "no revision operand"],
   "wiki/freshness/page-freshness.ts": [3, "verifiedAt is probed by cat-file -e (which fails on a dash-leading value) before log and diff run"],
   "wiki/freshness/run.ts": [2, "operands are <rev>:<path> after collectChanges passed rev through revisionOperand, or HEAD:<path>"],
+  "worktree/create.ts": [2, "the base and branch pass assertGitRevision first; operands follow -- or --end-of-options"],
+  "worktree/remove.ts": [2, "operands are a worktree path after -- and refs/heads/<branch> after --end-of-options"],
+  "worktree/test-support.ts": [2, "test fixtures run git with fixed arguments in temp repositories"],
 };
 
 function sourceFiles(dir: string, out: string[]): string[] {

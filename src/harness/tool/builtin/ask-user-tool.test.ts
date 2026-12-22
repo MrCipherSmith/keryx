@@ -105,6 +105,9 @@ test("selfAnswerAskUser picks the recommended option, else the first, and says n
   expect(recommended.option.id).toBe("b");
   expect(recommended.result.output).toContain("[auto mode] chose this without asking the user");
   expect(recommended.result.output).toContain('(recommended). The user did not answer this question.');
+  // `auto` must not interrupt anyway: the model is told to act on the choice, not to re-ask it in prose.
+  expect(recommended.result.output).toContain("do not put the same question to the user again");
+  expect(recommended.result.output).toContain("a choice made for them that they can overrule");
   expect(recommended.result.isError).toBe(false);
   const plain = selfAnswerAskUser({ question: "q", options: [{ id: "a", label: "A", description: "" }, { id: "b", label: "B", description: "" }] });
   expect(plain.option.id).toBe("a");

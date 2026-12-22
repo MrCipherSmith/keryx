@@ -1,0 +1,57 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "slices": ["slice-02"],
+  "summary": "Read slice-02 in full plus the head of useAcpSession.ts (openLoad), the registry route/loadDone/loadFailed, reducer loadStart/loadDone, and acp/client.ts request(). The React/hooks/TypeScript parts of the contract applied; MobX parts (observer, actions, stores, disposers) did not apply, the desktop client uses a reducer and a registry. Clean on the points the dispatch named: setHubShare reads live.current once and guards every dispatch with `l.client === client`, so a command answered after a reconnect cannot touch the new connection; the reducer stays pure (applyUpdate mutates only its private draft, never an item); the new update kinds are handled by two explicit cases, `finished` for another or no turn changes nothing, and an unknown state or an empty turn id is rejected by readHubShareState/readRemoteTurn before it enters state; the switch never shows a guess (state comes only from keryx's update); HubShareControl takes a narrow HubShareSource interface, not the whole hook; the Telegram and Hub turns share one slot without ending each other. Two minor points remain: the registry's hubShares entry outlives a failed load and then silences the not-started note, and the 15 s timeout frees the single-flight slot while keryx may still be applying the command.",
+  "findings": [
+    {
+      "id": "FE-W2-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "line": 408,
+      "quote": "if (hubShare) reg.hubShares.set(u.sessionId, hubShare);",
+      "problem": "The registry copy of the share state is written for every routed update, including those of a session that is only loading (route applies updates to held or loading sessions), but it is deleted only by SessionRegistry.release() and reset(). loadFailed() clears `loading` and `loadIntents` and leaves the entry. setHubShare then reads it as the truth: `(l.reg.hubShares.get(sessionId) ?? \"off\") === \"off\"`. A stale 'connecting', 'shared' or 'lost' left by a load that failed makes a later `hub on` that keryx answers with 'not enrolled' (state still off) pass the check `on && stillOff` as false, so no note is shown and the switch just returns to Off with no explanation.",
+      "impact": "The one user-visible failure message of the feature (AC: a refused or failed `on` is said, not silent) can be lost in that sequence; the state shown stays correct (it comes from the reducer), only the explanation is missing.",
+      "suggested_fix": "Delete the entry in SessionRegistry.loadFailed() (and let loadDone start from keryx's re-sent state), or write the entry only when `reg.held.has(u.sessionId)`, as the remote-turn branch above it already does.",
+      "evidence": "sessionRegistry.ts loadFailed() (lines 111-114) clears only `loading` and `loadIntents`; route() returns 'apply' for a loading session; useAcpSession.ts line 1280 reads reg.hubShares. The sequence needs a load that fails after keryx re-sent a non-off state; not reproduced.",
+      "confidence": "medium",
+      "reviewer": "review-frontend",
+      "criterion": "React hooks/state: one source of truth, no stale derived state; error-handling: a failure is reported",
+      "dedupe_key": "fe:hub-share:registry-stale-after-load-failed"
+    },
+    {
+      "id": "FE-W2-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "line": 1285,
+      "quote": "inFlight.delete(sessionId);",
+      "problem": "When AcpClient.request times out (15 s) it only drops its pending entry and rejects; the request was already written and keryx may still apply it. The `finally` then releases the single-flight guard, the reducer clears `pending`, and the note says 'Could not turn Team Hub sharing on: keryx did not answer _keryx/command in time'. The user can click again at once and send the opposite command while the first is still running in keryx; the first answer is discarded (no pending entry) and its effect arrives only as a state update.",
+      "impact": "A slow Hub or a busy session can end with the switch and the message disagreeing (the note says it failed, the state then goes to 'Connecting…' and clears the note), and two overlapping on/off commands on one session. No data is lost and the state shown stays keryx's.",
+      "suggested_fix": "Word the timeout note as unknown rather than failed ('Team Hub sharing did not answer in time; the state shown is keryx's last report'), or keep the session in `inFlight` until the late answer or the connection ends, with the 15 s only releasing the pending display.",
+      "evidence": "acp/client.ts request(): the timer callback does `this.pending.delete(id); reject(new AcpRequestTimeout(method))` and cannot cancel the written frame; useAcpSession.ts setHubShare catch/finally.",
+      "confidence": "medium",
+      "reviewer": "review-frontend",
+      "criterion": "async-patterns: a timed-out request has an unknown outcome, not a failed one; concurrency-patterns: one command at a time per session",
+      "dedupe_key": "fe:hub-share:timeout-unknown-outcome"
+    },
+    {
+      "id": "FE-W2-003",
+      "severity": "info",
+      "file": "apps/desktop/src/session/hubShare.ts",
+      "line": 42,
+      "quote": "const share = (update as { hubShare?: unknown }).hubShare;",
+      "problem": "Data from the agent is read through two `as` assertions to `{ ... ?: unknown }` shapes before the checks. Each is immediately narrowed (object check, then STATES.find), so no unvalidated value enters state; the assertion is a read pattern, not a trust. readRemoteTurn does the same with `update as { [key: string]: unknown }`.",
+      "impact": "None today. A typed `unknown` record guard (`isRecord(value)`) would remove the assertions and match the no-cast preference.",
+      "suggested_fix": "Optional: a small `isRecord(x): x is Record<string, unknown>` guard shared by hubShare.ts and remoteTurn.ts.",
+      "evidence": "hubShare.ts lines 42-44; remoteTurn.ts readRemoteTurn.",
+      "confidence": "high",
+      "reviewer": "review-frontend",
+      "criterion": "ts-js-node: type safety without casts (observation only)",
+      "dedupe_key": "fe:hub-share:read-casts"
+    }
+  ],
+  "checks_not_run": ["no test, build or render was run (exec_budget_s: 0)", "whether session/load of a held session after /compact keeps the share on the keryx side was not traced; the reducer drops hubShare on loadDone unless keryx re-sends it (the reducer test 'keryx's re-send during a session/load' assumes it does)"]
+}

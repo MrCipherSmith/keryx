@@ -9,10 +9,18 @@ export const id = () => randomUUID();
 /** The run a command addresses: a start-turn's own run or a run-scoped command's target; none for a session-scoped command. */
 export function commandRunId(envelope: StoredCommand["envelope"]): string | undefined { return "target" in envelope ? (envelope.target.scope === "run" ? envelope.target.runId : undefined) : envelope.runId; }
 /** Ends a run Hub itself decides is over: announces the new state, stamps terminalAt once, saves the run and frees its run capacity. */
+export const TERMINAL_RUN: ReadonlySet<RunRow["state"]> = new Set<RunRow["state"]>(["succeeded", "failed", "cancelled", "rejected", "lost"]);
 export function endRun(repo: RemoteRepository, run: RunRow, state: RunRow["state"]): void {
   run.state = state; run.version++; run.notificationVersion = (run.notificationVersion ?? 0) + 1; run.terminalAt ??= iso();
   repo.put("remote_run", run.runId, run); repo.releaseRunCapacity(run.runId);
 }
+/**
+ * A run Hub has had no word of. It is `dispatching`, or `unknown` only because the delivery of its command expired: an `unknown` the machine
+ * reported has an event. The machine's answer still decides it, so it moves on from here as a dispatched run does.
+ */
+export function unreportedRun(run: RunRow): boolean { return run.state === "dispatching" || (run.state === "unknown" && !run.nativeIdentity && run.lastLocalSeq === 0); }
+/** An unanswered command puts the session's measured baseline in doubt (delivery.ts). Once that command is over, the last measurement stands again. */
+export function trustBaseline(row: SessionRow): void { if (row.lostRecovery === undefined) row.baselineVerified = row.record.state !== "opening"; }
 export function unwrap<T>(result: ProtocolResult<T>): T { if (!result.ok) fail(result.error.code === "quota-exceeded" ? 413 : 400, result.error.code, result.error.message); return result.value; }
 export function control<K extends keyof Control>(name: K, value: unknown): Control[K] { return unwrap(validateControl(name, value)); }
 export function machine(repo: RemoteRepository, machineId: string): MachineRecord { const row = repo.get<MachineRecord>("remote_machine", machineId); if (!row || row.revoked) fail(401, "unauthorized", "Machine credentials unavailable"); return row; }

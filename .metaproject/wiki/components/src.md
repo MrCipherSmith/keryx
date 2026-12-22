@@ -16,33 +16,27 @@ VerifiedScope: sha256:e87ad671e43e8a318aed5dadbc4b0de89011f40434c844f4ce60766195
 
 ## Overview
 
-The root module provides a thin command-dispatch layer. The routing table is defined in `src/cli.ts`; command-specific behavior is delegated to handlers in `src/commands`.
-
-The code graph lists three files in this module:
-
-- `src/cli.ts` — CLI routing and entry point.
-- `src/cli.test.ts` — CLI tests.
-- `src/cli-reference-coverage.test.ts` — reference coverage tests.
+The root of `src` holds the CLI entry `cli.ts`, the command table `cli-registry.ts` and the library entry `core.ts`. `cli.ts` parses the command line and dispatches to a handler found in `CLI_ROUTES`; the handlers themselves live in `src/commands`. `core.ts` exposes the owner modules as namespaces for consumers of the package. The root tests cover the dispatcher, the registry, the shebang, and the core package boundary.
 
 ## Command dispatch
 
-The CLI routes commands by matching the command name against `CLI_ROUTES` and calling the corresponding handler. The handlers receive the remaining command-line arguments and own the details of parsing and executing their commands.
+`cli.ts` starts with a shebang, `#!/usr/bin/env -S bun --no-env-file --config=/dev/null`, which stops a repository's `.env` and `bunfig.toml` from loading into the process. When the file is the main module, `ensureSafeBunExec` from `./lib/safe-exec` runs before `main()`. `main()` calls `registerModelTurnPort()`, then handles `--help`, `-h` or no argument by printing `USAGE_BODY` through `printHelp`, and `--version` or `-v` by printing `VERSION`.
 
-This is a static routing table rather than a plugin or middleware system. The entry point and route definitions are in `src/cli.ts`; command implementations are organized under `src/commands`.
+Any other command is looked up in `CLI_ROUTES`. A `--help` after a group name prints that group's help through `printCommandHelp`, and the handler does not run. An unknown group subcommand, or an unknown top-level name, prints one line to stderr and sets the exit code to 1. Otherwise `applyProjectGithubAccount` runs and `route(args.slice(1))` is called.
 
-When `src/cli.ts` runs as the program entry point, its `import.meta.main` guard invokes `main()`.
+`exitCodeForError` sets the exit code for an error that escapes `main`. A `ShellFlagError` keeps its own exit code, and every other error exits with 1.
 
 ## Key concepts
 
-- **`main()`** — the CLI entry point and a public symbol of this module.
-- **`CLI_ROUTES`** — the public routing table used to associate CLI commands with handlers.
-- **Commands** — top-level CLI operations implemented by handlers in `src/commands`.
+- **`main()`**: the exported entry point. It runs when `cli.ts` is the main module, checked with `import.meta.main`.
+- **`CLI_ROUTES`**: a map from command name to a handler that takes the remaining arguments. It is defined in `cli-registry.ts` and re-exported from `cli.ts`, along with `USAGE_BODY` and `VERSION`.
+- **`core.ts` namespaces**: `flow`, `gdgraph`, `health`, `impactEvidence`, `job`, `memory`, `sac`, `security`, `standard`, `testing` and `wiki`. The file's header calls it the package's public core entry point. It contains no provider registry and makes no model call; the client supplies the model turn.
 
 ## Main flow
 
-1. The user invokes the CLI with a command and any arguments.
-2. The entry point uses `CLI_ROUTES` to select a handler.
-3. The handler processes the remaining arguments and delegates to the relevant implementation.
+1. The user runs `keryx <command> [args]`. When `cli.ts` is the main module, `ensureSafeBunExec` runs first.
+2. `main()` looks the command up in `CLI_ROUTES`, prints help when it is asked for, or calls `route(args.slice(1))`.
+3. An error that escapes `main` is printed as its message, and `exitCodeForError` sets the exit code.
 
 ## Reference (from code graph)
 

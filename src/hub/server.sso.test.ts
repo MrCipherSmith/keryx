@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HubApplication } from "./contracts";
 import { createHubApplication, loadHubConfig, type HubServerConfig } from "./server";
+import { openHubStore } from "./store";
 
 const issuer = "https://team.cloudflareaccess.com";
 const audience = "audience";
@@ -196,4 +197,33 @@ test("empty project deletion validates actor, confirmation, and work created aft
   const blocked = await request(busyPath, "POST", { name: busy.name, expectedVersion: current.version });
   expect(blocked.status).toBe(409);
   expect((await blocked.json()).error.code).toBe("project-deletion-blocked");
+});
+
+test("deleting a project starts the purge of the session lines its bounded delete left behind", async () => {
+  const s = await login();
+  const request = (path: string, method = "GET", body?: unknown) =>
+    call(path, method, { Cookie: s.cookie, "Cf-Access-Jwt-Assertion": s.jwt, Origin: origin, "Idempotency-Key": randomUUID() }, body);
+  const project = await (await request("/projects", "POST", { name: "With lines" })).json();
+  const at = new Date(clock).toISOString();
+  // A second handle on the same database plays the deleted session: no route runs, so nothing starts a purge.
+  const seed = openHubStore(config.dataDir);
+  try {
+    const created = seed.sessionSync.createOrGet({
+      projectId: project.id, owner: { id: "owner-1", label: "person" }, visibility: "private", now: at,
+      meta: { title: "Long", provider: "provider.example", model: "model-1", createdAt: at, updatedAt: at, messageCounts: { user: 1, assistant: 1 }, compactionCount: 0, git: { remote: "https://git.example/team/repo.git", branch: "main", head: "a".repeat(40), dirty: false } },
+      origin: { installationId: "install-1", localSessionId: "local-1", machineLabel: "laptop", projectPath: "/work/repo" },
+    });
+    if (created.kind !== "created") throw new Error("expected created");
+    for (let chunk = 0; chunk < 9; chunk += 1)
+      seed.sessionSync.append(created.session.id, { lines: Array.from({ length: 500 }, (_, index) => ({ type: "message", index: chunk * 500 + index })), operation: { operationId: `seed-${chunk}`, requestDigest: "seed" }, now: at });
+    seed.sessionSync.tombstone(created.session.id, "owner", at);
+    expect(seed.sessionSync.hasPendingPurge()).toBe(true);
+  } finally { seed.close(); }
+
+  expect((await request(`/projects/${project.id}/deletion`, "POST", { name: project.name, expectedVersion: project.version })).status).toBe(200);
+
+  // The delete started a sweep and did not wait for it; `settle` does.
+  await app.settle?.();
+  const store = openHubStore(config.dataDir);
+  try { expect(store.sessionSync.hasPendingPurge()).toBe(false); } finally { store.close(); }
 });

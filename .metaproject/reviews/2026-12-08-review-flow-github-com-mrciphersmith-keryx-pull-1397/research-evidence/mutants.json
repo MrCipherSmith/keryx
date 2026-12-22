@@ -1,0 +1,198 @@
+[
+ {
+  "id": "M1",
+  "file": "apps/hub-web/src/features/session-library/hooks.ts",
+  "anchor": "    ...ATTEMPT_OFFLINE,\n    queryKey: libraryKeys.list(scopeKey, projectId),",
+  "replacement": "    queryKey: libraryKeys.list(scopeKey, projectId),",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M2",
+  "file": "apps/hub-web/src/features/session-library/hooks.ts",
+  "anchor": "    ...ATTEMPT_OFFLINE,\n    queryKey: libraryKeys.session(scopeKey, projectId, sessionId),",
+  "replacement": "    queryKey: libraryKeys.session(scopeKey, projectId, sessionId),",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M3",
+  "file": "apps/hub-web/src/features/session-library/hooks.ts",
+  "anchor": "    ...ATTEMPT_OFFLINE,\n    queryKey,",
+  "replacement": "    queryKey,",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+ },
+ {
+  "id": "M4",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "  if (deleted !== true || typeof deletedAt !== \"string\") return null;",
+  "replacement": "",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+ },
+ {
+  "id": "M5",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "  if (deletedBy !== \"owner\" && deletedBy !== \"retention\") return null;",
+  "replacement": "",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+ },
+ {
+  "id": "M6",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "  if (typeof id !== \"string\" || typeof projectId !== \"string\" || typeof ownerId !== \"string\") return null;",
+  "replacement": "",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+ },
+ {
+  "id": "M-01",
+  "file": "apps/hub-web/src/app/navigation.ts",
+  "anchor": "const syncedSessionId = candidate === \"library\" && projectId",
+  "replacement": "const syncedSessionId = projectId",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-02",
+  "file": "apps/hub-web/src/app/navigation.ts",
+  "anchor": "const syncedSessionId = candidate === \"library\" && projectId",
+  "replacement": "const syncedSessionId = candidate === \"library\"",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-03",
+  "file": "apps/hub-web/src/app/navigation.ts",
+  "anchor": "if (next.tab !== \"library\" || !next.projectId) next.syncedSessionId = undefined;",
+  "replacement": "if (next.tab !== \"library\") next.syncedSessionId = undefined;",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-04",
+  "file": "apps/hub-web/src/app/navigation.ts",
+  "anchor": "    next.syncedSessionId = patch.syncedSessionId;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-05",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "if (typeof id !== \"string\" || typeof projectId !== \"string\" || typeof ownerId !== \"string\") return null;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-06",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "if (deleted !== true || typeof deletedAt !== \"string\") return null;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-07",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "if (deletedBy !== \"owner\" && deletedBy !== \"retention\") return null;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-08",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "if (error instanceof ApiError && error.status === 410 && error.code === \"session-deleted\")",
+  "replacement": "if (error instanceof ApiError && error.status === 410)",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-09",
+  "file": "apps/hub-web/src/features/session-library/hooks.ts",
+  "anchor": "getNextPageParam: (last) => (last.hasMore && last.nextSeq > last.fromSeq ? last.nextSeq : undefined),",
+  "replacement": "getNextPageParam: (last) => (last.hasMore ? last.nextSeq : undefined),",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-10",
+  "file": "apps/hub-web/src/features/session-library/hooks.ts",
+  "anchor": "const ATTEMPT_OFFLINE = { networkMode: \"always\" } as const;",
+  "replacement": "const ATTEMPT_OFFLINE = {} as const;",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-11",
+  "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+  "anchor": "const current = pages?.filter((page) => page.generation === pages[0]?.generation);",
+  "replacement": "const current = pages;",
+  "kind": "behavior"
+ },
+ {
+  "id": "M-12",
+  "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+  "anchor": "const firstError = useStickyError(query.isFetchNextPageError ? null : query.error, query.isSuccess);",
+  "replacement": "const firstError = useStickyError(query.error, query.isSuccess);",
+  "kind": "behavior"
+ },
+ {
+  "id": "M7",
+  "file": "apps/hub-web/src/features/session-library/api.ts",
+  "anchor": "  return error instanceof ApiError && error.status >= 400 && error.status < 500;",
+  "replacement": "  return error instanceof ApiError && error.status >= 400;",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M8",
+  "file": "apps/hub-web/src/features/session-library/owner-controls.tsx",
+  "anchor": "    if (wanted === session.visibility) return;",
+  "replacement": "",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M9",
+  "file": "apps/hub-web/src/features/session-library/session-view.tsx",
+  "anchor": "          {live.ownerId === principal.id ? (",
+  "replacement": "          {true ? (",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M10",
+  "file": "apps/hub-web/src/features/session-library/list.tsx",
+  "anchor": "                  {session.ownerId === principal.id ? <span className=\"session-library-badge\">{t(\"yours\")}</span> : null}",
+  "replacement": "                  {true ? <span className=\"session-library-badge\">{t(\"yours\")}</span> : null}",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M11",
+  "file": "apps/hub-web/src/features/session-library/hooks.ts",
+  "anchor": "    .filter((session) => (seen.has(session.id) ? false : (seen.add(session.id), true)));",
+  "replacement": "    .filter(() => true);",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M12",
+  "file": "apps/hub-web/src/features/session-library/owner-controls.tsx",
+  "anchor": "      if (shown) onDeleted();",
+  "replacement": "      onDeleted();",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M13",
+  "file": "apps/hub-web/src/features/session-library/hooks.ts",
+  "anchor": "      if (active && active !== document.body && !area?.contains(active)) return;",
+  "replacement": "",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ },
+ {
+  "id": "M14",
+  "file": "apps/hub-web/src/features/session-library/list.tsx",
+  "anchor": "  const loadError = useStickyError(list.isFetchNextPageError ? null : list.error, list.isSuccess);",
+  "replacement": "  const loadError = useStickyError(list.error, list.isSuccess);",
+  "kind": "behavior",
+  "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+ }
+]

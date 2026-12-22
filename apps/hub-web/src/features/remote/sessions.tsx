@@ -41,6 +41,7 @@ import {
 import { MessageComposer, QueueControls, messageDraftKey, prepareFlowMessageDraft, type MessageDraft } from "./work";
 import { ForkSession } from "./fork";
 import { LiveShells } from "./live-shells";
+import { usePushPresence } from "../push/presence";
 import { SessionTranscript } from "./session-transcript";
 import { Settings } from "./settings";
 import { historyQueryKey, mergeTimeline, messageDeliveriesKey, observedDeliveries, type CommandEntry, type CommandOutcomeListener } from "./session-timeline";
@@ -309,6 +310,7 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
 export function SessionDetail({ sessionId, onNewSession }: { sessionId: string; onNewSession?: () => void }) {
   const hub = useHub();
   const { t } = useTranslation("remote");
+  usePushPresence(hub.projectId, "session", sessionId);
   const query = useRemoteQuery<Control["SessionRecord"]>(
     ["session", sessionId],
     sessionPath(hub.projectId ?? "", sessionId),
@@ -389,6 +391,10 @@ export function SessionSurface({
   const opening = useRemoteQuery<{ errorCode: string | null }>(
     ["opening-status",record.sessionId],path+"/opening-status",record.state==="opening",
   );
+  const refused = useRemoteQuery<{ refusedEvents: { runId?: string; seq: number; kind: string; code: string; message: string; at: string }[] }>(
+    ["refused-events",record.sessionId],path+"/refused-events",
+  );
+  const refusedEvents = refused.data?.refusedEvents ?? [];
   const openingError = record.state === "opening" ? opening.data?.errorCode : null;
   return (
     <>
@@ -400,6 +406,15 @@ export function SessionSurface({
         <details>
           <summary>{t("sessionOpeningDetails")}</summary>
           <code>{openingError}</code>
+        </details>
+      </Notice>
+    )}
+    {refusedEvents.length > 0 && (
+      <Notice tone="error">
+        {t("sessionEventsRefused")}
+        <details>
+          <summary>{t("sessionOpeningDetails")}</summary>
+          <ul>{refusedEvents.map(event => <li key={`${event.runId}:${event.kind}:${event.seq}`}><time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time> <code>{event.runId ? "run " : ""}{event.kind} #{event.seq}: {event.code}</code> {event.message}</li>)}</ul>
         </details>
       </Notice>
     )}

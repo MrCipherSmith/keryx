@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-security-code",
+  "wave": 3,
+  "waves": 4,
+  "slices": [
+    "slice-05"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-05",
+      "path": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-05.diff",
+      "bytes": 145864
+    }
+  ],
+  "result": "raw/review-security-code-w3.txt",
+  "tier": "strong",
+  "tierReason": "Critical review role requires deeper judgment.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-security-code/SKILL.md"
+}

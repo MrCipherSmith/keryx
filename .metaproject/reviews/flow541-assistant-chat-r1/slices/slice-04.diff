@@ -1,0 +1,2757 @@
+--- apps/desktop/src/assistant/AssistantView.tsx
+@@ 1,44 @@
+-import { useCallback, useEffect, useRef, useState } from "react";
+-import { Button } from "../components/Button";
+-import { Badge, Banner } from "../components/Status";
+-import { Spinner } from "../components/ui";
+-import { absoluteTime, errMessage, relativeTime } from "../lib/format";
+-import { assistantStatus, type AssistantStatusView, type AssistantTelegramView } from "../platform/assistant";
++import { useEffect, useRef, type ReactNode } from "react";
++import { BrandMark } from "../components/BrandMark";
++import { AssistantChat } from "./AssistantChat";
++import { AssistantStatus, type AssistantStatusProps } from "./AssistantStatus";
++import { platformChatHost, useAssistantChat, type AssistantChatHost, type AssistantChatOptions } from "./useAssistantChat";
+ 
+-const POLL_MS = 5000;
+-
+-function telegramLine(telegram: AssistantTelegramView): { label: string; error?: { kind: string; host: string } } {
+-  if (telegram === "not-configured") return { label: "Not configured" };
+-  if (telegram === "configured") return { label: "Configured" };
+-  if (!telegram.lastError) return { label: "Configured" };
+-  // `config-invalid` is the CLI's kind for a configuration that cannot be used; every other kind is a failed delivery.
+-  return { label: telegram.lastError.kind === "config-invalid" ? "Configuration invalid" : "Last delivery failed", error: telegram.lastError };
+-}
+-
+-interface Props {
+-  /** Reads the status; the platform call unless a test or host gives its own. */
+-  load?: () => Promise<AssistantStatusView>;
+-  pollMs?: number;
++interface Props extends Omit<AssistantStatusProps, "visible"> {
++  /** The chat's host; the platform unless a test gives its own. */
++  chatHost?: AssistantChatHost;
++  chatOptions?: AssistantChatOptions;
++  /** The view is on screen. A hidden view keeps its chat (the window retains it) but raises no dialog and does not poll. */
++  visible?: boolean;
++  /** Beside the title: a way back (the welcome screen has no rail). */
++  actions?: ReactNode;
+ }
+ 
+ /**
+- * The global, read-only Assistant view: whether the operator assistant runs, its Telegram state, the live sessions it
+- * sees and the requests waiting for an answer. Chat, settings and rights editing belong to a later phase (A3).
++ * The global Assistant view (flow 541, R23): the operator assistant's chat, with the status section beside it
++ * (process, sessions with the sources covered, pending requests). The chat is the app's one conversation with the
++ * assistant: the view that opens last drives it, and a view that comes back finds the same session. Opening the view
++ * again (the rail item, the palette) takes the chat back from another window; a view left open shows "Use here".
+  */
+-export function AssistantView({ load = assistantStatus, pollMs = POLL_MS }: Props) {
+-  const [status, setStatus] = useState<AssistantStatusView | null>(null);
+-  const [failed, setFailed] = useState<string | null>(null);
+-  const [busy, setBusy] = useState(true);
+-  const alive = useRef(true);
+-  const version = useRef(0);
+-  const inFlight = useRef(false);
+-
+-  const refresh = useCallback(async () => {
+-    const mine = ++version.current;
+-    inFlight.current = true;
+-    setBusy(true);
+-    try {
+-      const next = await load();
+-      if (!alive.current || mine !== version.current) return;
+-      setStatus(next);
+-      setFailed(null);
+-    } catch (error) {
+-      if (!alive.current || mine !== version.current) return;
+-      setFailed(errMessage(error) || "The assistant status could not be read.");
+-    } finally {
+-      if (mine === version.current) inFlight.current = false;
+-      if (alive.current && mine === version.current) setBusy(false);
+-    }
+-  }, [load]);
+-
++export function AssistantView({ load, pollMs, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
++  const chat = useAssistantChat(chatHost, chatOptions);
++  const shown = useRef(visible);
++  const { attach, status } = chat;
+   useEffect(() => {
+-    alive.current = true;
+-    void refresh();
+-    // A tick is skipped while a read is still in flight or the window is hidden; becoming visible refreshes once.
+-    const timer = window.setInterval(() => {
+-      if (inFlight.current || document.visibilityState !== "visible") return;
+-      void refresh();
+-    }, pollMs);
+-    const onVisible = () => {
+-      if (document.visibilityState === "visible") void refresh();
+-    };
+-    document.addEventListener("visibilitychange", onVisible);
+-    return () => {
+-      alive.current = false;
+-      window.clearInterval(timer);
+-      document.removeEventListener("visibilitychange", onVisible);
+-    };
+-  }, [refresh, pollMs]);
+-
+-  const telegram = status ? telegramLine(status.telegram) : null;
+-  const sessionLabel = (sessionId: string) => status?.sessions.find((s) => s.sessionId === sessionId)?.name || sessionId;
++    const was = shown.current;
++    shown.current = visible;
++    if (visible && !was && status.kind === "detached") attach();
++  }, [visible, status.kind, attach]);
+   return (
+-    <div className="settings-view assistant-view">
++    <div className="assistant-view">
+       <div className="settings-head">
+-        <h1>Assistant</h1>
+-        <Button size="sm" onClick={() => void refresh()} aria-busy={busy}>Refresh</Button>
++        <h1 className="assistant-title"><BrandMark className="agent-mark" /> Assistant</h1>
++        {actions}
+       </div>
+-      <div className="settings-content">
+-        <div className="settings-panel">
+-          <p className="settings-row-help">Read-only. Chat, settings and rights editing arrive in a later phase.</p>
+-          {failed ? (
+-            <Banner tone="danger" role="alert">
+-              <span>{failed}</span>{" "}
+-              <Button size="sm" onClick={() => void refresh()}>Retry</Button>
+-            </Banner>
+-          ) : null}
+-          {!status && !failed ? <p className="settings-row-help"><Spinner label="Reading the assistant status" /> Reading the assistant status</p> : null}
+-          {status && telegram ? (
+-            <>
+-              <section className="settings-group" aria-labelledby="assistant-state">
+-                <h2 id="assistant-state">Assistant</h2>
+-                <div className="settings-row">
+-                  <div className="settings-row-text">
+-                    <div className="settings-row-title">Process</div>
+-                    <div className="settings-row-help">{status.running ? `Running${status.pid !== null ? `, pid ${status.pid}` : ""}` : "Stopped"}</div>
+-                  </div>
+-                  <Badge tone={status.running ? "ok" : "neutral"}>{status.running ? "running" : "stopped"}</Badge>
+-                </div>
+-                <div className="settings-row">
+-                  <div className="settings-row-text">
+-                    <div className="settings-row-title">Telegram</div>
+-                    <div className="settings-row-help">
+-                      {telegram.label}
+-                      {telegram.error ? `: ${telegram.error.kind} at ${telegram.error.host}` : ""}
+-                    </div>
+-                  </div>
+-                </div>
+-              </section>
+-              <section className="settings-group" aria-labelledby="assistant-sessions">
+-                <h2 id="assistant-sessions">Sessions</h2>
+-                {status.sessions.length === 0 ? (
+-                  <p className="settings-row-help">No sessions seen.</p>
+-                ) : (
+-                  <ul className="settings-account-list" aria-label="Live sessions">
+-                    {status.sessions.map((s) => (
+-                      <li key={s.sessionId} className="settings-row">
+-                        <div className="settings-row-text">
+-                          <div className="settings-row-title">{s.name}</div>
+-                          <div className="settings-row-help">{s.project} · {s.source}</div>
+-                        </div>
+-                        <Badge tone={s.pendingCount > 0 ? "warn" : "neutral"}>{s.pendingCount} pending</Badge>
+-                      </li>
+-                    ))}
+-                  </ul>
+-                )}
+-                <p className="settings-row-help">
+-                  Sources covered: {status.sourcesCovered.length ? status.sourcesCovered.join(", ") : "none"}
+-                </p>
+-              </section>
+-              <section className="settings-group" aria-labelledby="assistant-pending">
+-                <h2 id="assistant-pending">Pending requests</h2>
+-                {status.pending.length === 0 ? (
+-                  <p className="settings-row-help">Nothing is waiting for an answer.</p>
+-                ) : (
+-                  <ul className="settings-account-list" aria-label="Pending requests">
+-                    {status.pending.map((p) => (
+-                      <li key={p.id} className="settings-row">
+-                        <div className="settings-row-text">
+-                          <div className="settings-row-title">{p.class} · {p.kind} · {p.tool}</div>
+-                          <div className="settings-row-help">
+-                            {p.id} · {sessionLabel(p.sessionId)} · {p.project} · <time dateTime={p.raisedAt} title={absoluteTime(p.raisedAt)}>{relativeTime(p.raisedAt)}</time>
+-                          </div>
+-                        </div>
+-                        <Badge tone="info">{p.status}</Badge>
+-                      </li>
+-                    ))}
+-                  </ul>
+-                )}
+-              </section>
+-            </>
+-          ) : null}
+-        </div>
++      <div className="assistant-layout">
++        <AssistantChat chat={chat} visible={visible} />
++        <AssistantStatus load={load} pollMs={pollMs} visible={visible} />
+       </div>
+     </div>
+   );
+ }
+
+--- apps/desktop/src/assistant/assistantChatModel.ts
+@@ 1,116 @@
++// The assistant chat's rules that need no React (flow 541, T11): what `initialize` sends, which keryx serves the chat,
++// how a launch failure reads, which session the chat reopens, and what the composer says in each state of the chat
++// panel (plan.md, "State × event matrix", assistant chat panel).
++
++import type { InitializeResult } from "../acp/types";
++import type { ExitInfo } from "../platform/commands";
++import { ASSISTANT_CLIENT_META } from "./sendToProject";
++
++/**
++ * The `cwd` the chat sends with `session/new` and `session/load`. keryx's assistant profile binds every session to its
++ * own workspace (`~/.keryx/assistant`) whatever the client names, so this only says where the chat lives.
++ */
++export const ASSISTANT_CWD = "~/.keryx/assistant";
++
++/** The draft key of the chat's composer: the assistant belongs to no project. */
++export const ASSISTANT_DRAFT_IDENTITY = "keryx-assistant";
++
++/**
++ * `initialize` for the chat. The interaction capabilities a project session sends (`askUser`, `operatorCards`) so
++ * approval cards and `ask_user` reach the panel, plus `assistantSendToProject` so keryx may ask Desktop to submit a
++ * text to a project's session. The project-only ones (terminal runs, review drafts, managed children, Telegram
++ * session binding, reference folders) are left out: the chat has no side panel, terminal or review surface.
++ */
++export function assistantInitializeParams() {
++  return {
++    protocolVersion: 1,
++    clientCapabilities: {
++      fs: { readTextFile: true, writeTextFile: false },
++      terminal: false,
++      _meta: { keryx: { askUser: true, operatorCards: true, ...ASSISTANT_CLIENT_META } },
++    },
++    clientInfo: { name: "keryx-desktop", title: "Keryx", version: "0.2.5" },
++  };
++}
++
++/**
++ * The profiles that behave as the shell (`acp/profile.ts isShellBehaviourProfile`): the chat runs on `assistant`; a
++ * keryx answering `shell` there still serves a chat. Anything else (an editor-only keryx) cannot.
++ */
++const SHELL_BEHAVIOUR_PROFILES: ReadonlySet<string> = new Set(["assistant", "shell"]);
++
++/** This keryx serves the assistant chat. */
++export function servesAssistantChat(init: InitializeResult | null | undefined): boolean {
++  const profile = init?._meta?.keryx?.profile;
++  return typeof profile === "string" && SHELL_BEHAVIOUR_PROFILES.has(profile);
++}
++
++/**
++ * keryx refused `--profile assistant` on its command line: a keryx older than flow 541. The same signs the project
++ * window reads as "no shell profile" (`useAcpSession` onExit): exit code 2, or a usage message naming the flag.
++ */
++export function isProfileUsageError(exit: ExitInfo): boolean {
++  return exit.code === 2 || /usage|unknown (value|option|profile)|unrecognized|invalid (value|profile)|--profile/i.test(exit.stderrTail);
++}
++
++/** The state of the chat panel. `ready` covers idle, a running turn and a pending approval: those live in the session. */
++export type ChatStatus =
++  | { kind: "connecting" }
++  | { kind: "ready" }
++  /** The bundled keryx refused `--profile assistant`, or answered without a shell-behaviour profile. */
++  | { kind: "tooOld"; found: string | null }
++  /** The chat's keryx exited, or could not be started or reached. */
++  | { kind: "exited"; code: number | null; detail: string }
++  /** Another view took the chat: this one no longer receives or sends until it takes it back. */
++  | { kind: "detached"; owner: string };
++
++/** How a process exit reads: before `initialize` answered, a usage error is a keryx too old for the chat. */
++export function exitStatus(exit: ExitInfo, initialized: boolean): ChatStatus {
++  if (!initialized && isProfileUsageError(exit)) return { kind: "tooOld", found: null };
++  return { kind: "exited", code: exit.code, detail: exit.stderrTail.trim() };
++}
++
++/** Why the composer cannot send in this state; null when it can. */
++export function composerBlock(status: ChatStatus, sessionId: string | null): string | null {
++  switch (status.kind) {
++    case "connecting":
++      return "Starting the assistant chat…";
++    case "tooOld":
++      return "Update keryx to chat with the assistant.";
++    case "exited":
++      return "The assistant chat stopped. Restart it to continue.";
++    case "detached":
++      return "The assistant chat is open in another window. Use it here to continue.";
++    case "ready":
++      return sessionId ? null : "The assistant chat has no session yet.";
++  }
++}
++
++// ---- the chat's session --------------------------------------------------------------------------------------
++
++/** Where the chat's session id is kept, so every view (and the next launch) reopens the same conversation. */
++export interface ChatSessionStore {
++  read(): string | null;
++  write(sessionId: string): void;
++}
++
++export const CHAT_SESSION_KEY = "keryx.assistant.chatSessionId";
++
++/** The chat's session id in `localStorage`, which every Desktop view shares. A storage failure keeps the chat working. */
++export const localChatSessionStore: ChatSessionStore = {
++  read() {
++    try {
++      const value = localStorage.getItem(CHAT_SESSION_KEY);
++      return value && value.trim() ? value : null;
++    } catch {
++      return null; // storage unavailable: the chat opens a new session, which is correct when nothing can be remembered
++    }
++  },
++  write(sessionId) {
++    try {
++      localStorage.setItem(CHAT_SESSION_KEY, sessionId);
++    } catch {
++      /* storage unavailable: this view still holds the session; another view opens a new one */
++    }
++  },
++};
+
+--- apps/desktop/src/assistant/sendToProject.ts
+@@ 1,114 @@
++// `_keryx/assistant/send_to_project` (flow 541, T10, R21): keryx's assistant chat asks Desktop to submit a text to a
++// project's session. Two halves meet in the host (src-tauri/src/assistant_chat.rs):
++//
++//   - the assistant chat's client answers the agent request (`answerSendToProject`): Desktop opens or brings forward
++//     the project and waits for its session to take the text, then answers `{opened: true, sessionId}` or
++//     `{opened: false, reason}`;
++//   - the target project view's session takes the text when it is ready (`deliverToSession`, driven by
++//     `useAssistantDeliveries`) and reports which session took it, or why it could not.
++//
++// keryx only sends the request to a client that set `_meta.keryx.assistantSendToProject: true` at `initialize`
++// (`ASSISTANT_CLIENT_META`), and only after the operator approved the send.
++
++import { errMessage } from "../lib/format";
++import {
++  assistantSendToProject,
++  type AssistantDelivery,
++  type AssistantDeliveryReport,
++  type SendToProjectAnswer,
++} from "../platform/assistant";
++
++export const SEND_TO_PROJECT_METHOD = "_keryx/assistant/send_to_project";
++
++/** The `initialize` `clientCapabilities._meta.keryx` flag that lets keryx send `send_to_project` to this client. */
++export const ASSISTANT_CLIENT_META = { assistantSendToProject: true } as const;
++
++export interface SendToProjectParams {
++  sessionId: string;
++  project: string;
++  text: string;
++  newSession: boolean;
++}
++
++export type Forward = (project: string, text: string, newSession: boolean) => Promise<SendToProjectAnswer>;
++
++/** The request's params, or what is wrong with them. */
++export function parseSendToProject(params: unknown): SendToProjectParams | { invalid: string } {
++  if (typeof params !== "object" || params === null || Array.isArray(params)) return { invalid: "the params are not an object" };
++  const p = params as Record<string, unknown>;
++  if (typeof p.project !== "string" || !p.project.trim()) return { invalid: "`project` is missing" };
++  if (typeof p.text !== "string" || !p.text.trim()) return { invalid: "`text` is missing" };
++  if (p.newSession !== undefined && typeof p.newSession !== "boolean") return { invalid: "`newSession` is not a boolean" };
++  return { sessionId: typeof p.sessionId === "string" ? p.sessionId : "", project: p.project, text: p.text, newSession: p.newSession === true };
++}
++
++/**
++ * The answer to one `send_to_project` request. Never rejects: whatever goes wrong becomes `{opened: false, reason}`,
++ * which keryx turns into a tool error naming the cause.
++ */
++export async function answerSendToProject(params: unknown, forward: Forward = assistantSendToProject): Promise<SendToProjectAnswer> {
++  const parsed = parseSendToProject(params);
++  if ("invalid" in parsed) return { opened: false, reason: `invalid: ${parsed.invalid}` };
++  try {
++    return await forward(parsed.project, parsed.text, parsed.newSession);
++  } catch (error) {
++    return { opened: false, reason: `open-failed: ${errMessage(error) || "Desktop could not forward the text"}` };
++  }
++}
++
++// ---- the project side --------------------------------------------------------------------------------------------
++
++/** What a project view's session offers a delivery. */
++export interface DeliverySurface {
++  /** The session on screen, held by this view; null before one opens. */
++  shownSessionId(): string | null;
++  /** A new session, shown when it opens; null when it could not start. */
++  newSession(): Promise<string | null>;
++  /** Starts a turn; false when the session cannot take a prompt now (a turn is running, or it is not held). */
++  sendPrompt(text: string, sessionId: string): boolean;
++  /** Puts the text in the session's queue (the composer's): sent once when its turn ends. False when not held. */
++  queuePrompt(text: string, sessionId: string): boolean;
++}
++
++/** The parts of the session state that say whether it can take a delivery. */
++export interface DeliveryState {
++  phase: "starting" | "ready" | "exited";
++  sessionId: string | null;
++  held: boolean;
++  replaying: boolean;
++  opening: boolean;
++}
++
++export type DeliveryReadiness = { kind: "ready" } | { kind: "wait" } | { kind: "failed"; reason: string };
++
++/** Whether this view's session can take a delivery now, should be waited for, or never will. */
++export function deliveryReadiness(state: DeliveryState, fatal: unknown): DeliveryReadiness {
++  if (fatal) return { kind: "failed", reason: "not-ready: the project's keryx session could not start; nothing was sent" };
++  if (state.phase === "exited") return { kind: "failed", reason: "not-ready: the project's keryx process exited; nothing was sent" };
++  if (state.phase !== "ready" || state.opening || state.replaying || !state.sessionId || !state.held) return { kind: "wait" };
++  return { kind: "ready" };
++}
++
++/**
++ * Submit `delivery` to the shown session, or to a new one when it asks for that. A shown session running a turn takes
++ * the text into its queue, as a message typed during a turn does: it goes out once that turn ends, and the answer says
++ * `queued`. The answer is final: a queued text dropped later (the view or session closed first) is not reported again.
++ */
++export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
++  if (delivery.newSession) {
++    let sessionId: string | null;
++    try {
++      sessionId = await surface.newSession();
++    } catch (error) {
++      return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
++    }
++    if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
++    if (!surface.sendPrompt(delivery.text, sessionId)) return { error: "not-ready: the new session did not take the text; nothing was sent" };
++    return { sessionId };
++  }
++  const sessionId = surface.shownSessionId();
++  if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
++  if (surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
++  if (surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };
++  return { error: "not-ready: the project's session cannot take or queue the text; nothing was sent" };
++}
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.tsx
+@@ 1,123 @@
++// Settings → Assistant (flow 541, T12, R24, R25, AC10, AC11). Every read and write is a bundled `keryx assistant`
++// verb through the host, so the tab works from the welcome screen as well as from a project window: it needs no
++// project connection and no project rpc.
++import { useCallback, useEffect, useId, useState } from "react";
++import { Button } from "../../components/Button";
++import { Banner } from "../../components/Status";
++import { Spinner } from "../../components/ui";
++import { errMessage } from "../../lib/format";
++import { platformAssistantSettingsApi, type AssistantConfigValues, type AssistantSettingsApi, type AssistantSettingsStatus } from "./api";
++import { ModelTimingSection } from "./ModelTimingSection";
++import { RightsEditor } from "./RightsEditor";
++import { fieldErrorText } from "./SettingsField";
++import { TelegramSection } from "./TelegramSection";
++
++function ProcessSection({ api, status, statusError, onChanged }: {
++  api: AssistantSettingsApi;
++  status: AssistantSettingsStatus | null;
++  statusError: string;
++  onChanged: () => Promise<void>;
++}) {
++  const heading = useId();
++  const [busy, setBusy] = useState<"start" | "stop" | null>(null);
++  const [error, setError] = useState("");
++
++  const run = async (action: "start" | "stop") => {
++    setBusy(action);
++    setError("");
++    try {
++      await (action === "start" ? api.start() : api.stop());
++    } catch (cause) {
++      setError(fieldErrorText(action === "start" ? "Start failed" : "Stop failed", [action === "start" ? "start" : "stop"], cause));
++    }
++    // A refused start can still have changed the process (started but not ready), so the status is read either way.
++    await onChanged();
++    setBusy(null);
++  };
++
++  return (
++    <section className="settings-group" aria-labelledby={heading}>
++      <h2 id={heading}>Process</h2>
++      {statusError ? (
++        <Banner tone="danger" role="alert">
++          The assistant status could not be read: {statusError} <Button size="sm" type="button" onClick={() => void onChanged()}>Retry</Button>
++        </Banner>
++      ) : null}
++      {!status && !statusError ? (
++        <div className="loading-row" role="status" aria-busy="true"><Spinner /> Reading the assistant status…</div>
++      ) : null}
++      {status ? (
++        <div className="settings-row">
++          <div className="settings-row-text">
++            <div className="settings-row-title">{status.running ? `Running (pid ${status.pid ?? "unknown"})` : "Stopped"}</div>
++            <div className="settings-row-help">One background process per machine. Saving settings does not start it.</div>
++          </div>
++          {status.running ? (
++            <Button type="button" disabled={busy !== null} onClick={() => void run("stop")}>{busy === "stop" ? "Stopping…" : "Stop"}</Button>
++          ) : (
++            <Button variant="primary" type="button" disabled={busy !== null} onClick={() => void run("start")}>{busy === "start" ? "Starting…" : "Start"}</Button>
++          )}
++        </div>
++      ) : null}
++      {error ? <p className="field-error" role="alert" data-process-error="">{error}</p> : null}
++    </section>
++  );
++}
++
++/** The Assistant tab's content. `api` defaults to the bundled CLI; tests pass a fake. */
++export function AssistantSettings({ api = platformAssistantSettingsApi }: { api?: AssistantSettingsApi }) {
++  const [status, setStatus] = useState<AssistantSettingsStatus | null>(null);
++  const [statusError, setStatusError] = useState("");
++  const [config, setConfig] = useState<AssistantConfigValues | null>(null);
++  const [configLoaded, setConfigLoaded] = useState(false);
++  const [configProblem, setConfigProblem] = useState("");
++
++  const readStatus = useCallback(async () => {
++    try {
++      setStatus(await api.status());
++      setStatusError("");
++    } catch (cause) {
++      setStatusError(errMessage(cause));
++    }
++  }, [api]);
++
++  /** The saved settings, or null when config.json cannot be used (the reason is shown above the sections). */
++  const readConfig = useCallback(async (): Promise<AssistantConfigValues | null> => {
++    try {
++      const view = await api.configShow();
++      if (view.outcome === "ok") {
++        setConfig(view.config);
++        setConfigProblem("");
++        return view.config;
++      }
++      setConfig(null);
++      setConfigProblem(`The assistant's config.json cannot be used (${view.outcome}): ${view.detail}. keryx refuses changes until it is fixed.`);
++      return null;
++    } catch (cause) {
++      // A failed read keeps the values already on screen: they are still the last ones keryx reported.
++      setConfigProblem(`The assistant settings could not be read: ${errMessage(cause)}`);
++      return null;
++    } finally {
++      setConfigLoaded(true);
++    }
++  }, [api]);
++
++  useEffect(() => {
++    void readStatus();
++    void readConfig();
++  }, [readStatus, readConfig]);
++
++  return (
++    <>
++      {configProblem ? (
++        <Banner tone="danger" role="alert">
++          {configProblem} <Button size="sm" type="button" onClick={() => void readConfig()}>Retry</Button>
++        </Banner>
++      ) : null}
++      <ProcessSection api={api} status={status} statusError={statusError} onChanged={readStatus} />
++      <TelegramSection api={api} status={status} config={config} loaded={configLoaded} readConfig={readConfig} readStatus={readStatus} />
++      <ModelTimingSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} />
++      <RightsEditor api={api} />
++    </>
++  );
++}
+
+--- apps/desktop/src/assistant/settings/ModelTimingSection.tsx
+@@ 1,119 @@
++import { useEffect, useId, useState } from "react";
++import { Button } from "../../components/Button";
++import { Spinner } from "../../components/ui";
++import type { AssistantConfigKey, AssistantConfigValues, AssistantSettingsApi } from "./api";
++import { fieldErrorText, SettingsField } from "./SettingsField";
++
++const TIER_LABEL: Readonly<Record<string, string>> = { light: "Light", standard: "Standard" };
++
++const FIELDS: ReadonlyArray<{ key: AssistantConfigKey; label: string; help: string }> = [
++  { key: "tiers.triage", label: "Triage tier", help: "The routing tier that sorts each request. Default: Light." },
++  { key: "tiers.judgement", label: "Judgement tier", help: "The routing tier that suggests an answer. Default: Standard." },
++  { key: "deadlineSeconds", label: "Deadline (seconds)", help: "How long a session waits for the assistant. Default: 120, at most 3600." },
++];
++
++type Values = Record<AssistantConfigKey, string>;
++
++const EMPTY: Values = { "tiers.triage": "", "tiers.judgement": "", deadlineSeconds: "" };
++
++function valuesOf(config: AssistantConfigValues): Values {
++  return { "tiers.triage": config.tiers.triage, "tiers.judgement": config.tiers.judgement, deadlineSeconds: String(config.deadlineSeconds) };
++}
++
++function shown(key: AssistantConfigKey, value: string): string {
++  return key === "deadlineSeconds" ? value : TIER_LABEL[value] ?? value;
++}
++
++/**
++ * The model tiers and the deadline (`keryx assistant config set`). Every field shows the saved value from
++ * `config show`. Each changed field is one `config set`, in order; the first refusal stops the save, and the
++ * fields after it keep their edits for the retry. After a save the settings are read back: a saved field shows
++ * what keryx stored, and a refused one keeps the edit with the saved value beside it.
++ */
++export function ModelTimingSection({ api, config, loaded, readConfig }: {
++  api: AssistantSettingsApi;
++  /** The saved settings; null while loading, or when config.json cannot be used. */
++  config: AssistantConfigValues | null;
++  loaded: boolean;
++  readConfig: () => Promise<AssistantConfigValues | null>;
++}) {
++  const heading = useId();
++  const [draft, setDraft] = useState<Values>(EMPTY);
++  const [initialized, setInitialized] = useState(false);
++  const [errors, setErrors] = useState<Partial<Values>>({});
++  const [saving, setSaving] = useState(false);
++
++  useEffect(() => {
++    if (config && !initialized) {
++      setDraft(valuesOf(config));
++      setInitialized(true);
++    }
++  }, [config, initialized]);
++
++  const saved = config ? valuesOf(config) : EMPTY;
++  const changed = (key: AssistantConfigKey) => draft[key].trim() !== "" && draft[key].trim() !== saved[key];
++  const dirty = FIELDS.some(({ key }) => changed(key));
++
++  const save = async () => {
++    setSaving(true);
++    setErrors({});
++    const done: AssistantConfigKey[] = [];
++    try {
++      for (const { key, label } of FIELDS.filter(({ key }) => changed(key))) {
++        try {
++          await api.configSet(key, draft[key].trim());
++        } catch (error) {
++          setErrors({ [key]: fieldErrorText(label, [key], error) });
++          break;
++        }
++        done.push(key);
++      }
++      if (done.length > 0) {
++        const fresh = await readConfig();
++        if (fresh) {
++          const stored = valuesOf(fresh);
++          setDraft((current) => ({ ...current, ...Object.fromEntries(done.map((key) => [key, stored[key]])) }));
++        }
++      }
++    } finally {
++      setSaving(false);
++    }
++  };
++
++  const hint = (key: AssistantConfigKey, help: string) => (config && changed(key) ? `Saved: ${shown(key, saved[key])}` : help);
++  const edit = (key: AssistantConfigKey, value: string) => setDraft((current) => ({ ...current, [key]: value }));
++
++  return (
++    <section className="settings-group" aria-labelledby={heading}>
++      <h2 id={heading}>Model and timing</h2>
++      <p className="settings-row-help">
++        The assistant picks its models from the routing tiers. A running assistant reads some of these only when it starts: restart it to be sure.
++      </p>
++      {!loaded ? (
++        <div className="loading-row" role="status" aria-busy="true"><Spinner /> Reading the assistant settings…</div>
++      ) : (
++        <>
++          {FIELDS.map(({ key, label, help }) => (
++            <SettingsField key={key} label={label} hint={hint(key, help)} error={errors[key]}>
++              {(control) => key === "deadlineSeconds" ? (
++                <input {...control} type="number" inputMode="numeric" min={1} max={3600} value={draft[key]} disabled={saving}
++                  onChange={(event) => edit(key, event.currentTarget.value)} />
++              ) : (
++                <select {...control} className="select-compact" value={draft[key]} disabled={saving} onChange={(event) => edit(key, event.currentTarget.value)}>
++                  {draft[key] === "" ? <option value="">Not read</option> : null}
++                  <option value="light">Light</option>
++                  <option value="standard">Standard</option>
++                </select>
++              )}
++            </SettingsField>
++          ))}
++          <div className="settings-actions">
++            <Button variant="primary" type="button" disabled={!dirty || saving} onClick={() => void save()}>
++              {saving ? "Saving…" : "Save model and timing"}
++            </Button>
++          </div>
++        </>
++      )}
++    </section>
++  );
++}
+
+--- apps/desktop/src/assistant/settings/RightsEditor.tsx
+@@ 1,187 @@
++import { useCallback, useEffect, useId, useState } from "react";
++import { Button } from "../../components/Button";
++import { Badge, Banner } from "../../components/Status";
++import { Spinner } from "../../components/ui";
++import { errMessage } from "../../lib/format";
++import type { AssistantRightsView } from "../../platform/assistant";
++import type { AssistantSettingsApi } from "./api";
++import { classesNamedIn, classOrder, draftOf, FLOOR_CLASSES, levelsFor, rightsDocument, withLevel, type DefaultLevel, type RightLevel, type RightsDraft } from "./rightsDraft";
++
++const ALL_PROJECTS = "";
++
++function revisionText(view: AssistantRightsView): string {
++  if (view.outcome !== "ok") return `The rights file cannot be used (${view.outcome}): ${view.detail}. Saving here replaces it.`;
++  return view.source === "file"
++    ? `Revision ${view.revision ?? "none"} · ${view.path}`
++    : `No rights file yet at ${view.path}: every class is suggest-only.`;
++}
++
++/**
++ * The rights editor (`keryx assistant rights show --json` / `rights set`). Floor classes offer only never and
++ * suggest-only. keryx validates every save with the loader's rules; a refusal is shown with the class it names
++ * marked, and the saved revision and the saved level of each changed row stay on screen until a save succeeds.
++ */
++export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
++  const heading = useId();
++  const errorId = useId();
++  const [view, setView] = useState<AssistantRightsView | null>(null);
++  const [loadError, setLoadError] = useState("");
++  const [saved, setSaved] = useState<RightsDraft | null>(null);
++  const [draft, setDraft] = useState<RightsDraft | null>(null);
++  const [scope, setScope] = useState(ALL_PROJECTS);
++  const [newProject, setNewProject] = useState("");
++  const [saving, setSaving] = useState(false);
++  const [error, setError] = useState("");
++  const [refused, setRefused] = useState<string[]>([]);
++  const [notice, setNotice] = useState("");
++
++  const read = useCallback(async (): Promise<RightsDraft> => {
++    const next = await api.rightsShow();
++    const loaded = draftOf(next.outcome === "ok" ? next.rights : null);
++    setView(next);
++    setSaved(loaded);
++    setDraft(loaded);
++    return loaded;
++  }, [api]);
++
++  const load = useCallback(async () => {
++    setLoadError("");
++    try {
++      await read();
++    } catch (cause) {
++      setLoadError(errMessage(cause));
++    }
++  }, [read]);
++
++  useEffect(() => { void load(); }, [load]);
++
++  if (!view || !draft || !saved) {
++    return (
++      <section className="settings-group" aria-labelledby={heading}>
++        <h2 id={heading}>Rights</h2>
++        {loadError ? (
++          <Banner tone="danger" role="alert">
++            {loadError} <Button size="sm" type="button" onClick={() => void load()}>Retry</Button>
++          </Banner>
++        ) : (
++          <div className="loading-row" role="status" aria-busy="true"><Spinner /> Loading the rights…</div>
++        )}
++      </section>
++    );
++  }
++
++  const floor = view.outcome === "ok" ? view.floorClasses : FLOOR_CLASSES;
++  const rows = classOrder(draft, floor);
++  const levels = scope === ALL_PROJECTS ? draft.classes : draft.projects[scope] ?? {};
++  const savedLevels = scope === ALL_PROJECTS ? saved.classes : saved.projects[scope] ?? {};
++  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
++  const inherited = (cls: string) => scope === ALL_PROJECTS ? `Default (${draft.default})` : `All projects (${draft.classes[cls] ?? draft.default})`;
++
++  const save = async () => {
++    setSaving(true);
++    setError("");
++    setRefused([]);
++    setNotice("");
++    try {
++      await api.rightsSet(rightsDocument(draft, view.outcome === "ok" ? view.rights : null));
++    } catch (cause) {
++      const message = errMessage(cause);
++      setError(message);
++      setRefused(classesNamedIn(message, rows));
++      setSaving(false);
++      return;
++    }
++    try {
++      const loaded = await read();
++      if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);
++      setNotice("Rights saved. The assistant uses them from its next request.");
++    } catch (cause) {
++      setError(`The rights were saved but could not be read back: ${errMessage(cause)}`);
++    } finally {
++      setSaving(false);
++    }
++  };
++
++  const addProject = () => {
++    const path = newProject.trim();
++    if (!path) return;
++    if (!(path in draft.projects)) setDraft({ ...draft, projects: { ...draft.projects, [path]: {} } });
++    setScope(path);
++    setNewProject("");
++  };
++
++  const removeProject = () => {
++    const { [scope]: _removed, ...projects } = draft.projects;
++    setDraft({ ...draft, projects });
++    setScope(ALL_PROJECTS);
++  };
++
++  return (
++    <section className="settings-group" aria-labelledby={heading}>
++      <h2 id={heading}>Rights</h2>
++      <p className="settings-row-help">
++        What the assistant may do with each kind of request, for every project or for one. Floor classes are never answered by the assistant.
++        In this release <code>answer</code> is recorded, and the assistant still asks you before anything is answered.
++      </p>
++      {view.outcome === "ok" ? <p className="settings-row-help">{revisionText(view)}</p> : <Banner tone="warn">{revisionText(view)}</Banner>}
++      <div className="settings-row">
++        <div className="settings-row-text">
++          <div className="settings-row-title">Projects</div>
++        </div>
++        <select className="select-compact" aria-label="Rights scope" value={scope} disabled={saving} onChange={(event) => setScope(event.currentTarget.value)}>
++          <option value={ALL_PROJECTS}>All projects</option>
++          {Object.keys(draft.projects).sort().map((project) => <option key={project} value={project}>{project}</option>)}
++        </select>
++      </div>
++      <div className="field-row">
++        <input className="mono" aria-label="Project path" placeholder="/path/to/project" value={newProject} disabled={saving}
++          onChange={(event) => setNewProject(event.currentTarget.value)} />
++        <Button type="button" disabled={saving || newProject.trim() === ""} onClick={addProject}>Add project</Button>
++        {scope !== ALL_PROJECTS ? <Button variant="ghost" type="button" disabled={saving} onClick={removeProject}>Remove project overrides</Button> : null}
++      </div>
++      {scope === ALL_PROJECTS ? (
++        <div className="settings-row">
++          <div className="settings-row-text">
++            <div className="settings-row-title">Default</div>
++            {draft.default !== saved.default ? <div className="settings-row-help">Saved: {saved.default}</div> : null}
++          </div>
++          <select className="select-compact" aria-label="Default right" value={draft.default} disabled={saving}
++            onChange={(event) => setDraft({ ...draft, default: event.currentTarget.value as DefaultLevel })}>
++            <option value="never">never</option>
++            <option value="suggest-only">suggest-only</option>
++          </select>
++        </div>
++      ) : null}
++      {rows.map((cls) => {
++        const isRefused = refused.includes(cls);
++        const level = levels[cls] ?? "";
++        const savedLevel = savedLevels[cls];
++        return (
++          <div className="settings-row" key={cls}>
++            <div className="settings-row-text">
++              <div className="settings-row-title">
++                {cls} {floor.includes(cls) ? <Badge tone="neutral">Floor</Badge> : null} {isRefused ? <Badge tone="danger">Refused</Badge> : null}
++              </div>
++              {level !== (savedLevel ?? "") ? (
++                <div className="settings-row-help">Saved: {savedLevel ?? (scope === ALL_PROJECTS ? "default" : "inherited")}</div>
++              ) : null}
++            </div>
++            <select className="select-compact" aria-label={`${cls} right`} value={level} disabled={saving}
++              aria-invalid={isRefused || undefined} aria-describedby={isRefused ? errorId : undefined}
++              onChange={(event) => setDraft(withLevel(draft, scope, cls, event.currentTarget.value as RightLevel | ""))}>
++              <option value="">{inherited(cls)}</option>
++              {levelsFor(cls, floor).map((option) => <option key={option} value={option}>{option}</option>)}
++            </select>
++          </div>
++        );
++      })}
++      <div className="settings-actions">
++        {error ? <p className="field-error" role="alert" id={errorId} data-rights-error="">{error}</p> : null}
++        {notice && !error ? <p role="status">{notice}</p> : null}
++        <Button variant="primary" type="button" disabled={!dirty || saving} onClick={() => void save()}>
++          {saving ? "Saving…" : "Save rights"}
++        </Button>
++      </div>
++    </section>
++  );
++}
+
+--- apps/desktop/src/assistant/settings/SettingsField.tsx
+@@ 1,45 @@
++import { useId, type ReactNode } from "react";
++import { errMessage } from "../../lib/format";
++
++/** What a control needs to be tied to its hint and its inline error. */
++export interface FieldControlProps {
++  "aria-describedby"?: string;
++  "aria-invalid"?: true;
++}
++
++/**
++ * A labelled control with its hint and its inline error, tied by `aria-describedby`. The error is an alert,
++ * so a refused save is announced where it happened.
++ */
++export function SettingsField({ label, hint, error, children }: {
++  label: string;
++  hint?: ReactNode;
++  error?: string;
++  children: (control: FieldControlProps) => ReactNode;
++}) {
++  const id = useId();
++  const hintId = hint ? `${id}-hint` : undefined;
++  const errorId = error ? `${id}-error` : undefined;
++  const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
++  return (
++    <div>
++      <label className="field">
++        <span className="field-label">{label}</span>
++        {children({ "aria-describedby": describedBy, ...(error ? { "aria-invalid": true as const } : {}) })}
++      </label>
++      {hint ? <span className="field-hint" id={hintId}>{hint}</span> : null}
++      {error ? <span className="field-error" role="alert" id={errorId}>{error}</span> : null}
++    </div>
++  );
++}
++
++/**
++ * The inline text of a refused save. The CLI's own message names the setting it refused; a message that
++ * names none of `names` (one from the host, such as a timeout) gets `label` in front, so the error always
++ * says which field it is about.
++ */
++export function fieldErrorText(label: string, names: readonly string[], error: unknown): string {
++  const message = errMessage(error);
++  const lower = message.toLowerCase();
++  return [label, ...names].some((name) => lower.includes(name.toLowerCase())) ? message : `${label}: ${message}`;
++}
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 1,219 @@
++import { useEffect, useId, useState } from "react";
++import { Button } from "../../components/Button";
++import { Banner } from "../../components/Status";
++import { Spinner } from "../../components/ui";
++import type { AssistantTelegramView } from "../../platform/assistant";
++import type { AssistantConfigValues, AssistantSettingsApi, AssistantSettingsStatus } from "./api";
++import { fieldErrorText, SettingsField } from "./SettingsField";
++
++/** The classified failures `status` reports (R19), in words; the class itself is shown beside them. */
++const FAILURE_TEXT: Readonly<Record<string, string>> = {
++  "token-invalid": "Telegram refused the bot token.",
++  "proxy-blocked": "A proxy blocked the connection to Telegram.",
++  "tls-untrusted": "The connection to Telegram is not trusted: its certificate is not accepted on this machine.",
++  "network-down": "Telegram could not be reached: the network is down.",
++  "config-invalid": "The assistant's settings file is invalid, so Telegram is not used.",
++};
++
++type Field = "chat" | "users" | "topic";
++type Values = Record<Field, string>;
++type Step = "token" | "chat" | "topic";
++
++const EMPTY: Values = { chat: "", users: "", topic: "" };
++
++function telegramState(telegram: AssistantTelegramView): { configured: boolean; failure?: { kind: string; host: string } } {
++  if (telegram === "not-configured") return { configured: false };
++  if (telegram === "configured") return { configured: true };
++  return { configured: telegram.lastError?.kind !== "config-invalid", failure: telegram.lastError };
++}
++
++function valuesOf(config: AssistantConfigValues): Values {
++  const { chatId, allowedUserIds, topicName } = config.telegram;
++  return { chat: chatId === null ? "" : String(chatId), users: allowedUserIds.join(", "), topic: topicName ?? "" };
++}
++
++/** The text a field compares by: user ids as a normalized list, everything else trimmed. */
++function normal(field: Field, text: string): string {
++  return field === "users" ? text.split(",").map((word) => word.trim()).filter(Boolean).join(", ") : text.trim();
++}
++
++function chatIdOf(text: string): number | null {
++  const value = Number(text.trim());
++  return /^-?\d+$/.test(text.trim()) && Number.isSafeInteger(value) && value !== 0 ? value : null;
++}
++
++function userIdsOf(text: string): number[] | null {
++  const words = text.split(",").map((word) => word.trim()).filter(Boolean);
++  const ids = words.map(Number);
++  return words.length > 0 && words.every((word) => /^\d+$/.test(word)) && ids.every((id) => Number.isSafeInteger(id) && id > 0) ? ids : null;
++}
++
++/**
++ * The assistant's own Telegram bot, not the `keryx serve` bot of Integrations. The token is never shown: only
++ * whether one is set (`status` `tokenSet`). The chat, the users and the topic show their saved values from
++ * `config show`. The first refusal stops the save; after any write the status and the settings are read back.
++ */
++export function TelegramSection({ api, status, config, loaded, readConfig, readStatus }: {
++  api: AssistantSettingsApi;
++  status: AssistantSettingsStatus | null;
++  /** The saved settings; null while loading, or when config.json cannot be used. */
++  config: AssistantConfigValues | null;
++  loaded: boolean;
++  readConfig: () => Promise<AssistantConfigValues | null>;
++  readStatus: () => Promise<void>;
++}) {
++  const heading = useId();
++  const [token, setToken] = useState("");
++  const [draft, setDraft] = useState<Values>(EMPTY);
++  const [initialized, setInitialized] = useState(false);
++  const [errors, setErrors] = useState<Partial<Record<"token" | Field, string>>>({});
++  const [saving, setSaving] = useState(false);
++
++  useEffect(() => {
++    if (config && !initialized) {
++      setDraft(valuesOf(config));
++      setInitialized(true);
++    }
++  }, [config, initialized]);
++
++  const state = status ? telegramState(status.telegram) : null;
++  // A keryx older than flow 541 has no `tokenSet`; a configured bot has a token, the rest cannot be told.
++  const tokenSet = status ? status.tokenSet ?? state?.configured === true : null;
++  const saved = config ? valuesOf(config) : EMPTY;
++  // A field cannot be cleared with these verbs, so a blank field is not a change.
++  const changed = (field: Field) => normal(field, draft[field]) !== "" && normal(field, draft[field]) !== normal(field, saved[field]);
++  const dirty = token.trim() !== "" || changed("chat") || changed("users") || changed("topic");
++  const edit = (field: Field, value: string) => setDraft((current) => ({ ...current, [field]: value }));
++
++  const saveToken = async (): Promise<boolean> => {
++    try {
++      await api.setToken(token.trim());
++    } catch (error) {
++      setErrors({ token: fieldErrorText("Bot token", ["token"], error) });
++      return false;
++    }
++    setToken("");
++    return true;
++  };
++
++  const saveChatAndUsers = async (): Promise<boolean> => {
++    const chatChanged = changed("chat");
++    const chatId = chatChanged ? chatIdOf(draft.chat) : null;
++    if (chatChanged && chatId === null) {
++      setErrors({ chat: "Chat id must be a non-zero whole number, such as -1001234567890." });
++      return false;
++    }
++    const users = userIdsOf(draft.users);
++    if (users === null) {
++      setErrors({ users: "Allowed user ids must be positive whole numbers separated by commas." + (chatChanged ? " They are saved together with the chat id." : "") });
++      return false;
++    }
++    try {
++      if (chatId !== null) await api.setChat(chatId, users);
++      else await api.setUsers(users);
++    } catch (error) {
++      setErrors(chatId !== null ? { chat: fieldErrorText("Chat id", ["chat"], error) } : { users: fieldErrorText("Allowed user ids", ["user"], error) });
++      return false;
++    }
++    return true;
++  };
++
++  const saveTopic = async (): Promise<boolean> => {
++    try {
++      await api.setTopic(draft.topic.trim());
++    } catch (error) {
++      setErrors({ topic: fieldErrorText("Topic name", ["topic"], error) });
++      return false;
++    }
++    return true;
++  };
++
++  const save = async () => {
++    setSaving(true);
++    setErrors({});
++    const steps: Array<[Step, () => Promise<boolean>]> = [];
++    if (token.trim() !== "") steps.push(["token", saveToken]);
++    if (changed("chat") || changed("users")) steps.push(["chat", saveChatAndUsers]);
++    if (changed("topic")) steps.push(["topic", saveTopic]);
++    const done: Step[] = [];
++    try {
++      for (const [step, run] of steps) {
++        if (!(await run())) break;
++        done.push(step);
++      }
++      if (done.length > 0) {
++        // Whether Telegram is configured, the token state and the saved values all come from keryx.
++        const [fresh] = await Promise.all([readConfig(), readStatus()]);
++        if (fresh) {
++          const stored = valuesOf(fresh);
++          setDraft((current) => ({
++            ...current,
++            ...(done.includes("chat") ? { chat: stored.chat, users: stored.users } : {}),
++            ...(done.includes("topic") ? { topic: stored.topic } : {}),
++          }));
++        }
++      }
++    } finally {
++      setSaving(false);
++    }
++  };
++
++  const hint = (field: Field, help: string) => (config && changed(field) ? `Saved: ${saved[field] || "not set"}` : help);
++
++  return (
++    <section className="settings-group" aria-labelledby={heading}>
++      <h2 id={heading}>Telegram: the assistant's own bot</h2>
++      <p className="settings-row-help">
++        The bot the assistant asks you through. It is not the bot of Integrations → Telegram, which the <code>keryx serve</code> service uses.
++      </p>
++      {!status ? (
++        <div className="loading-row" role="status" aria-busy="true"><Spinner /> Checking the Telegram status…</div>
++      ) : (
++        <div className="settings-row">
++          <div className="settings-row-text">
++            <div className="settings-row-title">{state?.configured ? "Configured" : "Not configured"}</div>
++            <div className="settings-row-help">Bot token: {tokenSet ? "set" : "not set"}</div>
++          </div>
++        </div>
++      )}
++      {state?.failure ? (
++        <Banner tone="danger" role="status">
++          {FAILURE_TEXT[state.failure.kind] ?? "The last delivery to Telegram failed."} ({state.failure.kind}, {state.failure.host})
++        </Banner>
++      ) : null}
++      <SettingsField label="Bot token" error={errors.token} hint="From BotFather. It is sent to keryx on standard input and never shown again.">
++        {(control) => (
++          <input {...control} type="password" autoComplete="off" spellCheck={false} placeholder={tokenSet ? "Enter a new token to replace the saved one" : ""}
++            value={token} disabled={saving} onChange={(event) => setToken(event.currentTarget.value)} />
++        )}
++      </SettingsField>
++      {!loaded ? (
++        <div className="loading-row" role="status" aria-busy="true"><Spinner /> Reading the Telegram settings…</div>
++      ) : (
++        <>
++          <SettingsField label="Chat id" error={errors.chat} hint={hint("chat", "The forum supergroup's id. Saved together with the allowed user ids.")}>
++            {(control) => (
++              <input {...control} className="mono" inputMode="numeric" placeholder="Not set" value={draft.chat} disabled={saving}
++                onChange={(event) => edit("chat", event.currentTarget.value)} />
++            )}
++          </SettingsField>
++          <SettingsField label="Allowed user ids" error={errors.users} hint={hint("users", "Comma-separated Telegram user ids whose button presses count. Nobody else can answer.")}>
++            {(control) => (
++              <input {...control} className="mono" placeholder="Not set" value={draft.users} disabled={saving} onChange={(event) => edit("users", event.currentTarget.value)} />
++            )}
++          </SettingsField>
++          <SettingsField label="Topic name" error={errors.topic} hint={hint("topic", "The forum topic the assistant writes in. Blank: the default, <hostname> assistant.")}>
++            {(control) => (
++              <input {...control} maxLength={128} placeholder="Default" value={draft.topic} disabled={saving} onChange={(event) => edit("topic", event.currentTarget.value)} />
++            )}
++          </SettingsField>
++        </>
++      )}
++      <div className="settings-actions">
++        <Button variant="primary" type="button" disabled={!dirty || saving} onClick={() => void save()}>
++          {saving ? "Saving…" : "Save Telegram"}
++        </Button>
++      </div>
++    </section>
++  );
++}
+
+--- apps/desktop/src/assistant/settings/api.ts
+@@ 1,62 @@
++// What Settings → Assistant calls (flow 541, T12). Every call is a bundled `keryx assistant` verb through the
++// host (platform/assistant.ts), so the tab needs no project connection. Tests pass their own implementation.
++import {
++  assistantConfigSet,
++  assistantConfigShow,
++  assistantRightsSet,
++  assistantRightsShow,
++  assistantStart,
++  assistantStatus,
++  assistantStop,
++  assistantTelegramSetChat,
++  assistantTelegramSetToken,
++  assistantTelegramSetTopic,
++  assistantTelegramSetUsers,
++  type AssistantCliOutput,
++  type AssistantConfigView,
++  type AssistantRightsView,
++  type AssistantStatusView,
++} from "../../platform/assistant";
++
++/** The `config set` keys the tab edits (the CLI's SETTABLE_CONFIG_KEYS, src/assistant/config-write.ts). */
++export type AssistantConfigKey = "tiers.triage" | "tiers.judgement" | "deadlineSeconds";
++
++/**
++ * `status --json` with `tokenSet` (flow 541, T12): whether the bot token file holds a usable token, never the
++ * token. Absent from a keryx older than this flow.
++ */
++export type AssistantSettingsStatus = AssistantStatusView & { tokenSet?: boolean };
++
++/** The settings of a config.json the loader accepted. */
++export type AssistantConfigValues = Extract<AssistantConfigView, { outcome: "ok" }>["config"];
++
++/** Each write rejects with an `AssistantCliError` carrying the CLI's own message when the CLI refuses it. */
++export interface AssistantSettingsApi {
++  status(): Promise<AssistantSettingsStatus>;
++  /** `config show --json`: the saved settings, read back after every save. */
++  configShow(): Promise<AssistantConfigView>;
++  start(): Promise<AssistantCliOutput>;
++  stop(): Promise<AssistantCliOutput>;
++  configSet(key: AssistantConfigKey, value: string): Promise<AssistantCliOutput>;
++  /** The token reaches the CLI on stdin only. */
++  setToken(token: string): Promise<AssistantCliOutput>;
++  setChat(chatId: number, userIds: number[]): Promise<AssistantCliOutput>;
++  setUsers(userIds: number[]): Promise<AssistantCliOutput>;
++  setTopic(name: string): Promise<AssistantCliOutput>;
++  rightsShow(): Promise<AssistantRightsView>;
++  rightsSet(document: string): Promise<AssistantCliOutput>;
++}
++
++export const platformAssistantSettingsApi: AssistantSettingsApi = {
++  status: assistantStatus,
++  start: assistantStart,
++  stop: assistantStop,
++  configSet: assistantConfigSet,
++  configShow: assistantConfigShow,
++  setToken: assistantTelegramSetToken,
++  setChat: assistantTelegramSetChat,
++  setUsers: assistantTelegramSetUsers,
++  setTopic: assistantTelegramSetTopic,
++  rightsShow: assistantRightsShow,
++  rightsSet: assistantRightsSet,
++};
+
+--- apps/desktop/src/assistant/settings/rightsDraft.ts
+@@ 1,109 @@
++// The rights editor's working copy of `rights.json` (flow 541, T12, R25). Pure: no I/O, no React.
++//
++// The file's schema and its floor belong to keryx (src/assistant/rights.ts and src/assistant/types.ts).
++// Desktop never decides what is allowed: `keryx assistant rights set` validates every save with the
++// loader's own rules and refuses a floor class set to `answer` by name. The lists below only order the
++// editor's rows and lock the floor rows when the CLI's view does not carry its own floor list (an
++// unusable file); the view's `floorClasses` wins whenever it is there.
++
++export type RightLevel = "never" | "suggest-only" | "answer";
++export type DefaultLevel = Exclude<RightLevel, "answer">;
++export type ClassLevels = Record<string, RightLevel>;
++
++export interface RightsDraft {
++  default: DefaultLevel;
++  /** Levels for every project; a class not listed takes `default`. */
++  classes: ClassLevels;
++  /** Per-project overrides; a class not listed takes the all-projects level. */
++  projects: Record<string, ClassLevels>;
++}
++
++/** The request classes in specification table order (mirrors REQUEST_CLASSES in src/assistant/types.ts). */
++export const REQUEST_CLASSES = [
++  "read-only-tool",
++  "project-write",
++  "project-shell",
++  "question-clarify",
++  "review-confirm",
++  "agent-launch-unbounded",
++  "publish",
++  "destructive",
++  "escalated-by-permission-layer",
++  "self-request",
++  "unknown",
++] as const;
++
++/** The floor (mirrors FLOOR_CLASSES in src/assistant/types.ts); used only when the CLI's view has none. */
++export const FLOOR_CLASSES: readonly string[] = [
++  "agent-launch-unbounded",
++  "publish",
++  "destructive",
++  "escalated-by-permission-layer",
++  "self-request",
++  "unknown",
++];
++
++const LEVELS: readonly RightLevel[] = ["never", "suggest-only", "answer"];
++
++function isLevel(value: unknown): value is RightLevel {
++  return typeof value === "string" && (LEVELS as readonly string[]).includes(value);
++}
++
++function levelsOf(raw: Record<string, string> | undefined): ClassLevels {
++  return Object.fromEntries(Object.entries(raw ?? {}).filter((entry): entry is [string, RightLevel] => isLevel(entry[1])));
++}
++
++/** The editable part of a loaded rights document; `null` (no usable file) is suggest-only everywhere. */
++export function draftOf(rights: { default: string; classes: Record<string, string>; projects: Record<string, Record<string, string>> } | null): RightsDraft {
++  if (rights === null) return { default: "suggest-only", classes: {}, projects: {} };
++  return {
++    default: rights.default === "never" ? "never" : "suggest-only",
++    classes: levelsOf(rights.classes),
++    projects: Object.fromEntries(Object.entries(rights.projects).map(([project, levels]) => [project, levelsOf(levels)])),
++  };
++}
++
++/**
++ * The document `rights set` receives: `version` first, every key of `base` Desktop does not edit (the
++ * breaker, a deadline) kept as it was, and no `revision` (the writer sets it one above the file it replaces).
++ * A project with no override left is not written.
++ */
++export function rightsDocument(draft: RightsDraft, base: object | null): string {
++  const kept = Object.fromEntries(
++    Object.entries(base ?? {}).filter(([key]) => !["version", "revision", "default", "classes", "projects"].includes(key)),
++  );
++  const projects = Object.fromEntries(Object.entries(draft.projects).filter(([, levels]) => Object.keys(levels).length > 0));
++  return JSON.stringify({ version: 1, ...kept, default: draft.default, classes: draft.classes, projects }, null, 2);
++}
++
++/** `draft` with `cls` set to `level` for `scope` ("" is every project); `""` removes the entry. */
++export function withLevel(draft: RightsDraft, scope: string, cls: string, level: RightLevel | ""): RightsDraft {
++  const set = (levels: ClassLevels): ClassLevels => {
++    const { [cls]: _old, ...rest } = levels;
++    return level === "" ? rest : { ...rest, [cls]: level };
++  };
++  if (scope === "") return { ...draft, classes: set(draft.classes) };
++  return { ...draft, projects: { ...draft.projects, [scope]: set(draft.projects[scope] ?? {}) } };
++}
++
++/** The levels a row may offer: a floor class never offers `answer`. */
++export function levelsFor(cls: string, floor: readonly string[]): RightLevel[] {
++  return floor.includes(cls) ? ["never", "suggest-only"] : [...LEVELS];
++}
++
++/** The editor's rows: the known classes in table order, then any other class the floor or the file names. */
++export function classOrder(draft: RightsDraft, floor: readonly string[]): string[] {
++  const named = [...floor, ...Object.keys(draft.classes), ...Object.values(draft.projects).flatMap((levels) => Object.keys(levels))];
++  const known: readonly string[] = REQUEST_CLASSES;
++  const extra = [...new Set(named.filter((cls) => !known.includes(cls)))].sort();
++  return [...known, ...extra];
++}
++
++function escapeRegExp(text: string): string {
++  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++}
++
++/** The classes a CLI refusal names, as a key path (`classes.publish`) or in quotes (`"publish"`). */
++export function classesNamedIn(message: string, classes: readonly string[]): string[] {
++  return classes.filter((cls) => new RegExp(`(?:\\.${escapeRegExp(cls)}(?![A-Za-z0-9_-])|"${escapeRegExp(cls)}")`).test(message));
++}
+
+--- apps/desktop/src/assistant/useAssistantChat.ts
+@@ 1,528 @@
++// The assistant chat's client (flow 541, T11, AC9, AC16): one conversation with the app's single
++// `keryx acp --profile assistant`, over the host channel T10 built (platform/assistant.ts, src-tauri assistant_chat.rs).
++//
++// A thin hook of its own, not `useAcpSession` behind an adapter: that hook is a project window (`session/list` of a
++// cwd, panel MCP servers, delegate terminals, Run results, review drafts, SSH fallback, its own bridge channel and
++// start/stop), none of which the chat has. What the two share is reused as is: `AcpClient`, the session reducer and
++// `shownView` (transcript items, plan, modes, usage), `DialogQueue` and `answerAgentRequest` (approval cards and
++// `ask_user`), and `answerSendToProject`.
++//
++// The chat is a singleton. The host runs one process and hands it to the view that last attached; that view sends
++// `initialize` again and `session/load`s the session id every view shares (`ChatSessionStore`), so a view that comes
++// back finds the same conversation, and nobody starts a second process. Requests nobody answered yet (an approval)
++// come back in the start answer and are handed to the client after the load.
++//
++// The composer queues while a turn runs, with the project sessions' queue (reducer `queueAdd`, `QueuePanel`) and
++// drained as they drain it (`pendingQueueSend`, then `queueShift`). A view that loses the chat keeps its queue with
++// its transcript and sends none of it (its session is released, so `pendingQueueSend` refuses). When that view
++// connects again (Use here, Restart, opening the view again) the queue comes back paused: the chat may have moved on
++// in another window meanwhile, so the operator resumes it (or sends one now) rather than it going out by itself.
++
++import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
++import { AcpClient, RpcError, type Transport } from "../acp/client";
++import { CANCEL_REQUEST, type AskUserResult, type ConfigOption, type InitializeResult, type LoadSessionResult, type NewSessionResult, type PermissionOutcome, type SessionUpdate } from "../acp/types";
++import { errMessage } from "../lib/format";
++import type { Unlisten } from "../platform/backend";
++import {
++  assistantChatStart,
++  assistantChatStop,
++  assistantChatTransport,
++  assistantSendToProject,
++  listenAssistantChat,
++  type AssistantChatListeners,
++  type AssistantStartInfo,
++} from "../platform/assistant";
++import { answerAgentRequest } from "../session/agentRequests";
++import { DialogQueue, type PendingAsk, type PendingPermission } from "../session/dialogQueue";
++import { initialState, pendingQueueSend, reducer, shownView, type Action, type QueueEdit, type RoutedUpdate } from "../session/reducer";
++import { buildUserPrompt } from "../session/userPrompt";
++import {
++  ASSISTANT_CWD,
++  assistantInitializeParams,
++  composerBlock,
++  exitStatus,
++  localChatSessionStore,
++  servesAssistantChat,
++  type ChatSessionStore,
++  type ChatStatus,
++} from "./assistantChatModel";
++import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
++
++/** What the chat needs from the host; the platform by default, a fake in tests. */
++export interface AssistantChatHost {
++  start(): Promise<AssistantStartInfo>;
++  stop(): Promise<void>;
++  transport: Transport;
++  listen(listeners: AssistantChatListeners): Promise<Unlisten>;
++  sendToProject: Forward;
++  sessions: ChatSessionStore;
++}
++
++export const platformChatHost: AssistantChatHost = {
++  start: assistantChatStart,
++  stop: assistantChatStop,
++  transport: assistantChatTransport,
++  listen: listenAssistantChat,
++  sendToProject: assistantSendToProject,
++  sessions: localChatSessionStore,
++};
++
++export interface AssistantChatOptions {
++  /** How long to wait before loading the chat's session again while a turn another view started still runs. */
++  busyRetryMs?: number;
++  /** The longest `initialize` may take before the chat counts as failed. */
++  initializeTimeoutMs?: number;
++}
++
++const BUSY_RETRY_MS = 2000;
++const INITIALIZE_TIMEOUT_MS = 30_000;
++const UNKNOWN_SESSION = -32002;
++
++function isBusyRefusal(e: unknown): boolean {
++  return e instanceof RpcError && (e.data as { condition?: unknown } | undefined)?.condition === "session-busy";
++}
++
++interface Live {
++  client: AcpClient | null;
++  /** Bumped by every connect, restart, detach and unmount: a continuation of an older one does nothing. */
++  gen: number;
++  initialized: boolean;
++  sessionId: string | null;
++  /** This view's own prompt is in flight. */
++  turn: boolean;
++  unlisten: Unlisten | null;
++  retry: number;
++}
++
++export function useAssistantChat(host: AssistantChatHost = platformChatHost, options: AssistantChatOptions = {}) {
++  const busyRetryMs = options.busyRetryMs ?? BUSY_RETRY_MS;
++  const initializeTimeoutMs = options.initializeTimeoutMs ?? INITIALIZE_TIMEOUT_MS;
++  const [win, rawDispatch] = useReducer(reducer, initialState);
++  const winRef = useRef(win);
++  winRef.current = win;
++  const [status, setStatus] = useState<ChatStatus>({ kind: "connecting" });
++  const [dialogVersion, setDialogVersion] = useState(0);
++  const dialogsRef = useRef<DialogQueue | null>(null);
++  if (!dialogsRef.current) dialogsRef.current = new DialogQueue(() => setDialogVersion((v) => v + 1));
++  const dialogs = dialogsRef.current;
++  const live = useRef<Live>({ client: null, gen: 0, initialized: false, sessionId: null, turn: false, unlisten: null, retry: 0 });
++  const sendSequence = useRef(0);
++  /** `connect` itself, for the reload that finds the session gone and opens the chat again. */
++  const connectRef = useRef<(() => Promise<void>) | null>(null);
++
++  // session/update notifications are applied once per animation frame (a timer covers a hidden view), so a replay
++  // or a fast stream is not one render per update; every other action applies the queued ones first.
++  const queue = useRef<RoutedUpdate[]>([]);
++  const timers = useRef({ raf: 0, timeout: 0 });
++  const cancelFlush = useCallback(() => {
++    const t = timers.current;
++    if (t.raf) cancelAnimationFrame(t.raf);
++    if (t.timeout) window.clearTimeout(t.timeout);
++    t.raf = 0;
++    t.timeout = 0;
++  }, []);
++  const flush = useCallback(() => {
++    cancelFlush();
++    const batch = queue.current;
++    if (batch.length === 0) return;
++    queue.current = [];
++    rawDispatch({ t: "updates", updates: batch });
++  }, [cancelFlush]);
++  const enqueue = useCallback((u: RoutedUpdate) => {
++    queue.current.push(u);
++    const t = timers.current;
++    if (t.raf || t.timeout) return;
++    t.raf = requestAnimationFrame(flush);
++    t.timeout = window.setTimeout(flush, 250);
++  }, [flush]);
++  const dispatch = useCallback((a: Action) => {
++    flush();
++    rawDispatch(a);
++  }, [flush]);
++
++  /** This view lost the connection (exit, detach, restart): pending requests are left unanswered for the next owner. */
++  const drop = useCallback((client: AcpClient | null) => {
++    const l = live.current;
++    window.clearTimeout(l.retry);
++    l.retry = 0;
++    // Closed first, so the dialogs dropped below answer nobody: the host hands them to whichever view attaches next.
++    client?.close("the assistant chat left this view");
++    dialogs.dropAll();
++    if (l.client === client) l.client = null;
++    l.initialized = false;
++    l.turn = false;
++    dispatch({ t: "connectionReset" });
++  }, [dialogs, dispatch]);
++
++  /** Load the chat's session; while a turn another view started is still running keryx refuses, so try again later. */
++  const loadSession = useCallback(async (client: AcpClient, gen: number, sessionId: string): Promise<"loaded" | "busy" | "gone"> => {
++    const l = live.current;
++    dispatch({ t: "loadStart", sessionId });
++    try {
++      const r = await client.request<LoadSessionResult>("session/load", { sessionId, cwd: ASSISTANT_CWD, mcpServers: [] });
++      if (l.gen !== gen || l.client !== client) return "gone";
++      dispatch({ t: "loadDone", sessionId, modes: r?.modes, configOptions: r?.configOptions, show: true });
++      return "loaded";
++    } catch (e) {
++      // The connection ended under the load (an exit, a detach): its own handler says so.
++      if (l.gen !== gen || l.client !== client) return "gone";
++      dispatch({ t: "loadFailed", sessionId });
++      if (isBusyRefusal(e)) return "busy";
++      if (!(e instanceof RpcError && e.code === UNKNOWN_SESSION)) {
++        dispatch({ t: "banner", level: "warn", text: `The previous assistant chat could not be opened (${errMessage(e)}). A new chat was started.` });
++      }
++      return "gone";
++    }
++  }, [dispatch]);
++
++  const scheduleReload = useCallback((client: AcpClient, gen: number, sessionId: string) => {
++    const l = live.current;
++    window.clearTimeout(l.retry);
++    l.retry = window.setTimeout(() => {
++      l.retry = 0;
++      if (l.gen !== gen || l.client !== client) return;
++      void loadSession(client, gen, sessionId).then((outcome) => {
++        if (l.gen !== gen || l.client !== client) return;
++        if (outcome === "busy") scheduleReload(client, gen, sessionId);
++        // keryx no longer has the session the turn ran in: open the chat again, which starts a new session.
++        else if (outcome === "gone") void connectRef.current?.();
++      });
++    }, busyRetryMs);
++  }, [busyRetryMs, loadSession]);
++
++  const connect = useCallback(async () => {
++    const l = live.current;
++    const gen = ++l.gen;
++    // The queue this view kept from its last connection: it comes back paused (see the header).
++    const priorId = l.sessionId;
++    const leftover = priorId ? (winRef.current.convs[priorId]?.queue ?? []).map((q) => q.text) : [];
++    l.unlisten?.();
++    l.unlisten = null;
++    drop(l.client);
++    dispatch({ t: "clearBanners" });
++    setStatus({ kind: "connecting" });
++    // Ids of its own: the host forwards keryx's replies to whichever view owns the chat now, and a reply to a request
++    // an earlier owner sent (its prompt, still running) must not resolve one of this client's.
++    const client = new AcpClient(host.transport, undefined, `${crypto.randomUUID()}:`);
++    l.client = client;
++    const current = () => l.gen === gen && l.client === client;
++    let initialized = false;
++
++    client.onNotification = (method, params) => {
++      if (method === "session/update") {
++        const p = params as { sessionId?: unknown; update?: SessionUpdate } | null;
++        if (p?.update && typeof p.sessionId === "string") enqueue({ sessionId: p.sessionId, update: p.update, at: Date.now() });
++      } else if (method === CANCEL_REQUEST) {
++        const id = (params as { requestId?: unknown } | null)?.requestId;
++        if (typeof id === "string" || typeof id === "number") dialogs.dropRequestId(id);
++      }
++    };
++    // Every request for the chat's session raises its card, whoever started the turn (a request handed over from
++    // another view arrives with no turn of this view's running).
++    const admit = {
++      admit: (params: unknown) => {
++        const sid = (params as { sessionId?: unknown } | null)?.sessionId;
++        return typeof sid === "string" && sid === l.sessionId ? sid : null;
++      },
++    };
++    client.onRequest = (method, params, id) => method === SEND_TO_PROJECT_METHOD
++      ? answerSendToProject(params, host.sendToProject)
++      : answerAgentRequest(method, params, admit, dialogs, undefined, id);
++    client.onReplyFailed = (method, error) => {
++      if (current()) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
++    };
++
++    try {
++      const off = await host.listen({
++        onMessage: (line) => {
++          if (current()) client.handleLine(line);
++        },
++        onError: (message) => {
++          if (current()) dispatch({ t: "banner", level: "warn", text: message });
++        },
++        // Read by generation only: a send that failed on the dying process may have ended this connection first,
++        // and the exit still says why (a `--profile` usage error is a keryx too old for the chat).
++        onExit: (info) => {
++          if (l.gen !== gen) return;
++          drop(client);
++          setStatus(exitStatus(info, initialized));
++        },
++        onDetached: (owner) => {
++          if (l.gen !== gen) return;
++          drop(client);
++          setStatus({ kind: "detached", owner });
++        },
++      });
++      if (l.gen !== gen) {
++        off();
++        return;
++      }
++      l.unlisten = off;
++      const start = await host.start();
++      if (!current()) return;
++      const init = await client.request<InitializeResult>("initialize", assistantInitializeParams(), initializeTimeoutMs);
++      if (!current()) return;
++      if (!servesAssistantChat(init)) {
++        drop(client);
++        setStatus({ kind: "tooOld", found: init?.agentInfo?.version ?? null });
++        return;
++      }
++      initialized = true;
++      l.initialized = true;
++
++      let sessionId: string | null = null;
++      // The reducer's load keeps the queue of the session it reloads; any other way in starts with an empty one.
++      let queueKept = false;
++      const stored = host.sessions.read();
++      if (stored) {
++        l.sessionId = stored;
++        const outcome = await loadSession(client, gen, stored);
++        if (!current()) return;
++        if (outcome === "loaded") {
++          sessionId = stored;
++          queueKept = stored === priorId;
++        }
++        else if (outcome === "busy") {
++          // A turn another view started is still running: show what it streams from now, load the whole chat after.
++          sessionId = stored;
++          dispatch({ t: "created", sessionId, show: true });
++          dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
++          dispatch({ t: "notice", sessionId, level: "info", text: "The assistant is still answering a message sent from another window. The whole chat shows once it finishes." });
++          scheduleReload(client, gen, sessionId);
++        }
++      }
++      if (!sessionId) {
++        const r = await client.request<NewSessionResult>("session/new", { cwd: ASSISTANT_CWD, mcpServers: [] });
++        if (!current()) return;
++        if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
++        sessionId = r.sessionId;
++        dispatch({ t: "created", sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
++      }
++      l.sessionId = sessionId;
++      host.sessions.write(sessionId);
++      if (leftover.length > 0) {
++        if (!queueKept) for (const t of leftover) dispatch({ t: "queueAdd", sessionId, text: t });
++        dispatch({ t: "queuePause", sessionId, paused: true });
++      }
++      // Requests the previous owner left unanswered (an approval card): this view answers them now.
++      for (const line of start.pendingRequests) client.handleLine(line);
++      dispatch({ t: "phase", phase: "ready" });
++      setStatus({ kind: "ready" });
++    } catch (e) {
++      if (!current()) return;
++      drop(client);
++      setStatus({ kind: "exited", code: null, detail: errMessage(e) || "The assistant chat could not start." });
++    }
++  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload]);
++  connectRef.current = connect;
++
++  useEffect(() => {
++    void connect();
++    return () => {
++      const l = live.current;
++      l.gen++;
++      cancelFlush();
++      queue.current = [];
++      window.clearTimeout(l.retry);
++      l.unlisten?.();
++      l.unlisten = null;
++      // The process is the app's, not this view's: leaving the view leaves it running for the next one.
++      l.client?.close("the assistant view closed");
++      l.client = null;
++      dialogs.dropAll();
++    };
++    // one chat per mounted view; a new host is a new view
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [host]);
++
++  /** Stop the chat's keryx and start exactly one new one (Restart, and the re-check after a keryx update). */
++  const restarting = useRef(false);
++  const [restartBusy, setRestartBusy] = useState(false);
++  const restart = useCallback(async () => {
++    if (restarting.current) return;
++    restarting.current = true;
++    setRestartBusy(true);
++    const l = live.current;
++    l.gen++;
++    l.unlisten?.();
++    l.unlisten = null;
++    drop(l.client);
++    setStatus({ kind: "connecting" });
++    try {
++      try {
++        await host.stop();
++      } catch (e) {
++        // Starting again still attaches to whatever runs; the stop failure is said, not hidden.
++        dispatch({ t: "banner", level: "warn", text: `The assistant chat could not be stopped first: ${errMessage(e)}` });
++      }
++      await connect();
++    } finally {
++      restarting.current = false;
++      setRestartBusy(false);
++    }
++  }, [host, connect, dispatch, drop]);
++
++  /** Take the chat back from the view that holds it (Use here). */
++  const attach = useCallback(() => {
++    if (restarting.current) return;
++    void connect();
++  }, [connect]);
++
++  /** Start a turn; true only when the prompt went out (the composer clears its draft then). */
++  const sendPrompt = useCallback((text: string): boolean => {
++    const l = live.current;
++    const client = l.client;
++    const sessionId = l.sessionId;
++    if (!client || !l.initialized || !sessionId || l.turn || !text.trim()) return false;
++    if (winRef.current.convs[sessionId]?.busy) return false;
++    const sendId = ++sendSequence.current;
++    l.turn = true;
++    dispatch({ t: "userSent", sessionId, sendId, text });
++    dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
++    void (async () => {
++      try {
++        const r = await client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
++        if (l.client !== client) return;
++        const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
++        if (r?.stopReason === "max_tokens") notice("warn", "Stopped: the model hit its token limit.");
++        else if (r?.stopReason === "max_turn_requests") notice("warn", "Stopped: too many model requests in one turn.");
++        else if (r?.stopReason === "refusal") notice("warn", "The model refused to continue.");
++        else if (r?.stopReason === "cancelled") notice("info", "Stopped.");
++      } catch (e) {
++        if (l.client !== client) return;
++        const busyRefusal = isBusyRefusal(e);
++        dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });
++        dispatch({ t: "notice", sessionId, level: busyRefusal ? "warn" : "error",
++          text: busyRefusal ? "The assistant is already answering. Send again once it finishes." : errMessage(e) });
++      } finally {
++        if (l.client === client) {
++          l.turn = false;
++          dialogs.dropTurn(sessionId);
++          dispatch({ t: "busy", sessionId, busy: false });
++        }
++      }
++    })();
++    return true;
++  }, [dialogs, dispatch]);
++
++  /**
++   * The composer's send: while a turn runs (this view's, or one another window started) the message joins the queue,
++   * which shows it for editing or removal and sends it once the turn ends; otherwise it is sent now.
++   */
++  const submit = useCallback((text: string): boolean => {
++    const l = live.current;
++    const sessionId = l.sessionId;
++    if (!l.client || !l.initialized || !sessionId || !text.trim()) return false;
++    if (l.turn || winRef.current.convs[sessionId]?.busy) {
++      dispatch({ t: "queueAdd", sessionId, text });
++      return true;
++    }
++    return sendPrompt(text);
++  }, [dispatch, sendPrompt]);
++
++  /** Stop the running turn; `pauseQueue` holds the queue too (Stop does, as in project sessions; Send now does not). */
++  const interrupt = useCallback((pauseQueue: boolean) => {
++    const l = live.current;
++    const sessionId = l.sessionId;
++    if (!l.client || !sessionId) return;
++    if (pauseQueue && winRef.current.convs[sessionId]?.queue.length) dispatch({ t: "queuePause", sessionId, paused: true });
++    l.client.notify("session/cancel", { sessionId });
++    dialogs.dropTurn(sessionId);
++  }, [dialogs, dispatch]);
++  const cancel = useCallback(() => interrupt(true), [interrupt]);
++
++  // The queue's arbiter, as a project window's (`useAcpSession`'s `arbitrate`) for its one session: once the turn
++  // ends and the chat is idle and held here, the front message goes out, once. A view that lost the chat is not
++  // ready, and its released session refuses `pendingQueueSend` anyway.
++  useEffect(() => {
++    if (status.kind !== "ready") return;
++    const l = live.current;
++    const sessionId = l.sessionId;
++    const conv = sessionId ? win.convs[sessionId] : undefined;
++    if (!sessionId || !conv) return;
++    const next = pendingQueueSend(conv, l.turn);
++    if (next && sendPrompt(next.text)) dispatch({ t: "queueShift", sessionId });
++  }, [win.convs, status, sendPrompt, dispatch]);
++
++  const queueActions = useMemo(() => {
++    const shown = () => live.current.sessionId;
++    return {
++      editQueued: (id: number, edit: QueueEdit) => {
++        const sessionId = shown();
++        if (sessionId) dispatch({ t: "queueEdit", sessionId, id, edit });
++      },
++      removeQueued: (index: number) => {
++        const sessionId = shown();
++        if (sessionId) dispatch({ t: "queueRemove", sessionId, index });
++      },
++      /** The queued message goes next; a running turn is stopped first, and the queue then sends it. */
++      forceQueued: (index: number) => {
++        const sessionId = shown();
++        const conv = sessionId ? winRef.current.convs[sessionId] : undefined;
++        if (!sessionId || !conv?.queue[index]) return;
++        dispatch({ t: "queueFront", sessionId, index });
++        if (conv.busy) interrupt(false);
++      },
++      resumeQueue: () => {
++        const sessionId = shown();
++        if (sessionId) dispatch({ t: "queuePause", sessionId, paused: false });
++      },
++    };
++  }, [dispatch, interrupt]);
++
++  const setMode = useCallback(async (modeId: string) => {
++    const l = live.current;
++    const client = l.client;
++    const sessionId = l.sessionId;
++    if (!client || !sessionId) return;
++    try {
++      await client.request("session/set_mode", { sessionId, modeId });
++      if (l.client === client) dispatch({ t: "updates", updates: [{ sessionId, at: Date.now(), update: { sessionUpdate: "current_mode_update", currentModeId: modeId } }] });
++    } catch (e) {
++      if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change mode: ${errMessage(e)}` });
++    }
++  }, [dispatch]);
++
++  const setModel = useCallback(async (configId: string, value: string) => {
++    const l = live.current;
++    const client = l.client;
++    const sessionId = l.sessionId;
++    if (!client || !sessionId) return;
++    try {
++      const r = await client.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId, configId, value });
++      if (r?.configOptions && l.client === client) dispatch({ t: "config", sessionId, configOptions: r.configOptions });
++    } catch (e) {
++      if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change model: ${errMessage(e)}` });
++    }
++  }, [dispatch]);
++
++  const state = useMemo(() => shownView(win), [win]);
++  const shownDialogs = useMemo(
++    () => dialogs.forSession(state.sessionId),
++    // dialogVersion changes whenever the queue does
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++    [dialogs, dialogVersion, state.sessionId],
++  );
++
++  return {
++    status,
++    state,
++    disabledReason: composerBlock(status, state.sessionId),
++    permissions: shownDialogs.permissions,
++    asks: shownDialogs.asks,
++    restarting: restartBusy,
++    sendPrompt,
++    submit,
++    cancel,
++    ...queueActions,
++    setMode,
++    setModel,
++    restart,
++    attach,
++    dismissBanner: (id: number) => dispatch({ t: "dismissBanner", id }),
++    answerPermission: (p: PendingPermission, outcome: PermissionOutcome) => dialogs.answerPermission(p, outcome),
++    answerAsk: (a: PendingAsk, result: AskUserResult) => dialogs.answerAsk(a, result),
++  };
++}
++
++export type AssistantChat = ReturnType<typeof useAssistantChat>;
+
+--- apps/desktop/src/assistant/useAssistantDeliveries.ts
+@@ 1,82 @@
++import { useEffect, useRef, useState } from "react";
++import {
++  assistantDeliveryResult,
++  assistantTakeDelivery,
++  onAssistantDelivery,
++} from "../platform/assistant";
++import { deliverToSession, deliveryReadiness, type DeliveryState, type DeliverySurface } from "./sendToProject";
++
++/** The project view's session, as `useAcpSession` returns it (only what a delivery needs). */
++export interface DeliveryHost {
++  state: DeliveryState;
++  fatal: unknown;
++  newSession(): Promise<string | null>;
++  sendPrompt(text: string, target?: string): boolean;
++  queuePrompt(text: string, sessionId: string): boolean;
++}
++
++/**
++ * Takes the texts the assistant chat sends to this project view (`_keryx/assistant/send_to_project`) and submits each to
++ * the view's session once it is ready. The host opened or brought the view forward and waits for the report; a view whose
++ * session never becomes ready is timed out there. One delivery at a time, oldest first: after each report the next
++ * waiting one is taken. A session running a turn takes the text into its queue (`deliverToSession`).
++ */
++export function useAssistantDeliveries(host: DeliveryHost): void {
++  const [nudge, setNudge] = useState(0);
++  const latest = useRef(host);
++  latest.current = host;
++  const running = useRef(false);
++  /** A nudge that arrived while a delivery ran, or a delivery just reported: look again once it ends. */
++  const missed = useRef(false);
++
++  useEffect(() => {
++    let off: (() => void) | null = null;
++    let alive = true;
++    void onAssistantDelivery(() => setNudge((n) => n + 1)).then((unlisten) => {
++      if (alive) off = unlisten;
++      else unlisten();
++    });
++    return () => {
++      alive = false;
++      off?.();
++    };
++  }, []);
++
++  const readiness = deliveryReadiness(host.state, host.fatal);
++  const readinessKey = readiness.kind === "failed" ? `failed:${readiness.reason}` : readiness.kind;
++
++  useEffect(() => {
++    if (readiness.kind === "wait") return;
++    if (running.current) {
++      missed.current = true;
++      return;
++    }
++    running.current = true;
++    void (async () => {
++      try {
++        const delivery = await assistantTakeDelivery();
++        if (!delivery) return;
++        const surface: DeliverySurface = {
++          shownSessionId: () => latest.current.state.sessionId,
++          newSession: () => latest.current.newSession(),
++          sendPrompt: (text, sessionId) => latest.current.sendPrompt(text, sessionId),
++          queuePrompt: (text, sessionId) => latest.current.queuePrompt(text, sessionId),
++        };
++        const report = readiness.kind === "failed" ? { error: readiness.reason } : await deliverToSession(delivery, surface);
++        await assistantDeliveryResult(delivery.id, report);
++        // Another text may be waiting behind this one.
++        missed.current = true;
++      } catch {
++        // The host could not be reached: it times the delivery out and tells the assistant why.
++      } finally {
++        running.current = false;
++        if (missed.current) {
++          missed.current = false;
++          setNudge((n) => n + 1);
++        }
++      }
++    })();
++    // `readinessKey` stands for `readiness`; `nudge` is a new delivery waiting.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [readinessKey, nudge]);
++}
+
+--- apps/desktop/src/main.tsx
+@@ 1,26 @@
+ import { isTauri } from "@tauri-apps/api/core";
+ import { getCurrentWebview } from "@tauri-apps/api/webview";
+ import { MenuDecision } from "./session/MenuDecision";
+ import { createRoot } from "react-dom/client";
+ import { App } from "./App";
+ import { ToastProvider } from "./components/Toasts";
+ import "./styles/tokens.css";
+ import "./styles/themes.css";
+ import "./styles.css";
+ import "./styles/components.css";
+ import "./styles/flows.css";
+ import "./styles/review.css";
+ import "./styles/activity.css";
+ import "./styles/delegate.css";
+ import "./styles/runs.css";
+ import "./styles/feed.css";
+ import "@xterm/xterm/css/xterm.css";
+ import "./styles/panels.css";
++import "./styles/assistant.css";
+ 
+ // No StrictMode: its dev-only double mount would start and stop keryx twice.
+ createRoot(document.getElementById("root")!).render(
+   <ToastProvider>
+     {isTauri() && getCurrentWebview().label.startsWith("decision-") ? <MenuDecision /> : <App />}
+   </ToastProvider>,
+ );
+
+--- apps/desktop/src/platform/assistant.ts
+@@ 1,240 @@
+-import { invoke } from "./backend";
++import type { Transport } from "../acp/client";
++import { invoke, listen, type Unlisten } from "./backend";
++import type { ExitInfo, StartInfo } from "./commands";
+ 
+ /** The shapes `keryx assistant status --json` and `keryx assistant pending --json` print. Field names match the CLI. */
+ export interface PendingView {
+   id: string;
+   sessionId: string;
+   project: string;
+   class: string;
+   kind: string;
+   tool: string;
+   raisedAt: string;
+   status: string;
+ }
+ export interface AssistantSessionView {
+   sessionId: string;
+   name: string;
+   project: string;
+   source: string;
+   pendingCount: number;
+ }
+ export type AssistantTelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
+ export interface AssistantStatusView {
+   running: boolean;
+   pid: number | null;
+   telegram: AssistantTelegramView;
+   sourcesCovered: string[];
+   sessions: AssistantSessionView[];
+   pending: PendingView[];
+ }
+ 
+ export const assistantStatus = () => invoke<AssistantStatusView>("assistant_status");
++
++// ---- the assistant chat's own keryx (flow 541, T10) ------------------------------------------------------------
++//
++// One `keryx acp --profile assistant` process for the whole app, on a host channel apart from project sessions (see
++// src-tauri/src/assistant_chat.rs). The view that last called `assistantChatStart` drives it: it alone receives the
++// `assistant://` events and may send. When another view takes the chat, this one hears `onDetached`.
++
++export interface AssistantStartInfo extends StartInfo {
++  /**
++   * The process was already running (another view, or this one before a reload, drove it). Send `initialize` again,
++   * then `session/load` the chat's session: keryx replays its transcript.
++   */
++  attached: boolean;
++  /** Agent → client requests nobody answered yet, as keryx sent them: hand each line to the client after the load. */
++  pendingRequests: string[];
++}
++
++/** Start the assistant chat's keryx, or attach this view to the running one. */
++export const assistantChatStart = () => invoke<AssistantStartInfo>("assistant_acp_start");
++/** Stop it (Stop, or the first half of a restart: stop, then `assistantChatStart` starts exactly one new process). */
++export const assistantChatStop = () => invoke<void>("assistant_acp_stop");
++
++export const assistantChatTransport: Transport = {
++  send: (message) => invoke<void>("assistant_acp_send", { message }),
++};
++
++export interface AssistantChatListeners {
++  onMessage(line: string): void;
++  onExit(info: ExitInfo): void;
++  onError(message: string): void;
++  /** Another view took the chat; this one no longer receives or sends. */
++  onDetached(owner: string): void;
++}
++
++/** Subscribe this view to the assistant chat's keryx. Returns an unsubscribe function. */
++export async function listenAssistantChat(l: AssistantChatListeners): Promise<Unlisten> {
++  const offs = await Promise.all([
++    listen<string>("assistant://message", l.onMessage),
++    listen<ExitInfo>("assistant://exit", l.onExit),
++    listen<string>("assistant://error", l.onError),
++    listen<{ owner: string }>("assistant://detached", (p) => l.onDetached(p.owner)),
++  ]);
++  return () => offs.forEach((off) => off());
++}
++
++/**
++ * keryx's answer to `_keryx/assistant/send_to_project`. `queued`: the session was running a turn and the text waits in
++ * its queue, sent once that turn ends. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`,
++ * `queue-full`, `not-ready`, `closed` or `timeout`.
++ */
++export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true } | { opened: false; reason: string };
++
++/** Open or bring forward `project` and have its session take `text` (only the view that drives the chat may ask). */
++export const assistantSendToProject = (project: string, text: string, newSession: boolean) =>
++  invoke<SendToProjectAnswer>("assistant_send_to_project", { project, text, newSession });
++
++// ---- the project side of a send ------------------------------------------------------------------------------
++
++/** A text the assistant sent to this project view's session. */
++export interface AssistantDelivery {
++  id: number;
++  text: string;
++  newSession: boolean;
++}
++
++/** The session took the text (`queued`: into its queue, behind the running turn), or why nothing was sent. */
++export type AssistantDeliveryReport = { sessionId: string; queued?: true } | { error: string };
++
++/** The oldest delivery waiting for this view, if any. It stays until `assistantDeliveryResult` reports on it. */
++export const assistantTakeDelivery = () => invoke<AssistantDelivery | null>("assistant_take_delivery");
++export const assistantDeliveryResult = (id: number, report: AssistantDeliveryReport) =>
++  invoke<boolean>("assistant_delivery_result", "sessionId" in report
++    ? { id, sessionId: report.sessionId, ...(report.queued ? { queued: true } : {}) }
++    : { id, error: report.error });
++/** A delivery is waiting for this view. */
++export const onAssistantDelivery = (handler: () => void) => listen<unknown>("assistant://delivery", () => handler());
++
++// ---- Settings → Assistant (the bundled `keryx assistant` verbs) ------------------------------------------------
++
++export type AssistantSettingsAction =
++  | { type: "start" }
++  | { type: "stop" }
++  | { type: "configSet"; key: string; value: string }
++  | { type: "configShow" }
++  | { type: "telegramSetToken"; token: string }
++  | { type: "telegramSetChat"; chatId: number; userIds: number[] }
++  | { type: "telegramSetUsers"; userIds: number[] }
++  | { type: "telegramSetTopic"; name: string }
++  | { type: "rightsShow" }
++  | { type: "rightsSet"; rights: string };
++
++/** What the CLI did. `stdout` and `stderr` never carry the bot token. */
++export interface AssistantCliOutput {
++  ok: boolean;
++  exitCode: number | null;
++  stdout: string;
++  stderr: string;
++}
++
++/**
++ * A verb that failed. `exitCode` is the CLI's (1: refused, 2: cannot tell), or null when it did not run (an input
++ * Desktop refused, no bundled keryx, a timeout). `message` is the CLI's own stderr, for an inline error.
++ */
++export class AssistantCliError extends Error {
++  constructor(message: string, readonly exitCode: number | null, readonly stdout = "") {
++    super(message);
++    this.name = "AssistantCliError";
++  }
++}
++
++function hostMessage(error: unknown): string {
++  if (typeof error === "string") return error;
++  if (error instanceof Error) return error.message;
++  return "The assistant settings command failed.";
++}
++
++/** Run one verb; resolves with its output when it exits 0, else rejects with an `AssistantCliError`. */
++export async function assistantSettings(action: AssistantSettingsAction): Promise<AssistantCliOutput> {
++  let output: AssistantCliOutput;
++  try {
++    output = await invoke<AssistantCliOutput>("assistant_settings", { action });
++  } catch (error) {
++    throw new AssistantCliError(hostMessage(error), null);
++  }
++  if (!output.ok) {
++    const message = output.stderr.trim() || output.stdout.trim() || `keryx assistant exited with code ${output.exitCode ?? "unknown"}.`;
++    throw new AssistantCliError(message, output.exitCode, output.stdout);
++  }
++  return output;
++}
++
++/** `keryx assistant rights show --json` (schemaVersion 1); an unusable file still has a view (`outcome` says why). */
++export type AssistantRightsView =
++  | {
++      schemaVersion: 1;
++      outcome: "ok";
++      path: string;
++      source: "defaults" | "file";
++      revision: number | null;
++      rightsVersion: number;
++      floorClasses: string[];
++      rights: { default: string; classes: Record<string, string>; projects: Record<string, Record<string, string>>; revision?: number };
++    }
++  | { schemaVersion: 1; outcome: "writable" | "invalid" | "unreadable"; path: string; detail: string };
++
++export const assistantStart = () => assistantSettings({ type: "start" });
++export const assistantStop = () => assistantSettings({ type: "stop" });
++export const assistantConfigSet = (key: string, value: string) => assistantSettings({ type: "configSet", key, value });
++/** The token reaches the CLI on stdin only. */
++export const assistantTelegramSetToken = (token: string) => assistantSettings({ type: "telegramSetToken", token });
++export const assistantTelegramSetChat = (chatId: number, userIds: number[]) => assistantSettings({ type: "telegramSetChat", chatId, userIds });
++export const assistantTelegramSetUsers = (userIds: number[]) => assistantSettings({ type: "telegramSetUsers", userIds });
++export const assistantTelegramSetTopic = (name: string) => assistantSettings({ type: "telegramSetTopic", name });
++/** The rights document is piped to the CLI. A refusal (a floor class set to `answer`) names the class in its message. */
++export const assistantRightsSet = (rights: string) => assistantSettings({ type: "rightsSet", rights });
++
++/** The rights view; an unusable rights file resolves too (exit 1 or 2 with its view on stdout), with `outcome` saying why. */
++export async function assistantRightsShow(): Promise<AssistantRightsView> {
++  let stdout: string;
++  try {
++    stdout = (await assistantSettings({ type: "rightsShow" })).stdout;
++  } catch (error) {
++    if (!(error instanceof AssistantCliError) || !error.stdout.trim()) throw error;
++    stdout = error.stdout;
++  }
++  try {
++    return JSON.parse(stdout) as AssistantRightsView;
++  } catch {
++    throw new AssistantCliError("keryx assistant rights show returned an invalid response.", null, stdout);
++  }
++}
++
++/**
++ * `keryx assistant config show --json` (schemaVersion 1): the settings as the assistant loads `config.json`.
++ * Never the bot token (it is not in that file). `chatId`/`topicName` are null and `allowedUserIds` empty when
++ * not set; a null topic means the default `<hostname> assistant`.
++ */
++export type AssistantConfigView =
++  | {
++      schemaVersion: 1;
++      outcome: "ok";
++      path: string;
++      source: "defaults" | "file";
++      config: {
++        deadlineSeconds: number;
++        tiers: { triage: string; judgement: string };
++        breaker: { consecutive: number; flood: number };
++        telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
++      };
++    }
++  | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
++
++/** The config view; a file the loader refuses resolves too (exit 1 or 2 with its view on stdout), `outcome` saying why. */
++export async function assistantConfigShow(): Promise<AssistantConfigView> {
++  let stdout: string;
++  try {
++    stdout = (await assistantSettings({ type: "configShow" })).stdout;
++  } catch (error) {
++    if (!(error instanceof AssistantCliError) || !error.stdout.trim()) throw error;
++    stdout = error.stdout;
++  }
++  try {
++    return JSON.parse(stdout) as AssistantConfigView;
++  } catch {
++    throw new AssistantCliError("keryx assistant config show returned an invalid response.", null, stdout);
++  }
++}
+
+--- apps/desktop/src/session/useAcpSession.ts
+@@ 1556,1605 @@
+     permissions: shownDialogs.permissions,
+     asks: shownDialogs.asks,
+     canAskSide: extensions.includes(SIDE_QUESTION_METHOD) && state.busy && state.held,
+     sideQuestions: sideEntries.filter(entry => entry.sessionId === win.shownId),
+     askSide,
+     dismissSide: (id: number) => setSideEntries(entries => entries.filter(entry => entry.id !== id)),
+     sideQueued: (index: number) => {
+       const sessionId = live.current.reg.shown;
+       if (!sessionId) return;
+       const queued = winRef.current.convs[sessionId]?.queue[index];
+       if (queued && !queued.issueLaunchId && !queued.resumeIssueQuestions && askSide(queued.text)) {
+         dispatch({ t: "queueRemove", sessionId, index });
+       }
+     },
+     /** Busy / waiting / held marks for every session the window has. */
+     marks,
+     fatal,
+     fatalHidden,
+     hideFatal: () => setFatalHidden(true),
+     sendPrompt,
++    /**
++     * Put `text` in `sessionId`'s queue, the one the composer fills while a turn runs: it is sent when the session's
++     * turn slot is free again, once, and shows in the queue where it can be edited or removed. False when the window
++     * does not hold the session.
++     */
++    queuePrompt: (text: string, sessionId: string): boolean => {
++      if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
++      dispatch({ t: "queueAdd", sessionId, text });
++      return true;
++    },
+     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
+     // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
+     sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => {
+       if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
+       if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
+       return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }),
+         ...(options && { reviewOptions: parseDeskReviewOptions(options) }) });
+     },
+     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
+       if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");
+       if (Date.now() >= deadline) throw new Error("The review time limit has expired.");
+       return sendPrompt(text, sessionId, undefined, false, undefined, { reviewDeadline: deadline });
+     },
+     canPrepareIssue,
+     resumeIssuePreparation: (sessionId: string) => {
+       if (live.current.reg.shown !== sessionId || !winRef.current.convs[sessionId]?.pendingIssuePreparation) return;
+       sendPrompt("Resume Flow preparation.", sessionId, undefined, false, undefined, { resumeIssuePreparation: true });
+     },
+     openIssueSession: async (sessionId: string, initialTurn?: { launchId: string; text: string }, pendingQuestions = false, issueScope?: AbortSignal) => {
+       const l = live.current;
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 1,34 @@
+ import { IconButton } from "../components/Button";
+ import { useWindowWidth } from "../lib/useWindowWidth";
+ import { useEffect, useRef, useState, type ReactNode } from "react";
+ import { isTauri, listen } from "../platform/backend";
+ import { basename } from "../lib/format";
+ import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
+ import { SidePanel, type SideGitHubGroup } from "../panels/SidePanel";
+ import { SideRail } from "../panels/SideRail";
+ import { toggleSideGroup } from "../panels/sideGroups";
+ import { slotRef } from "../panels/sideSlots";
+ import { ConsentDialog } from "../panels/ConsentDialog";
+ import { overlayOpen } from "../components/ui";
+ import { Icon, type IconName } from "../components/Icon";
++import { BrandMark } from "../components/BrandMark";
+ import { Menu, type MenuItem } from "../components/Menu";
+ import { Kbd } from "../components/ui";
+ import { projectHue, projectInitials, type ProjectActivity } from "./projectRail";
+ import type { LiveProject } from "../platform/projects";
+ import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
+ 
+ /** `assistant` is global like `settings`: the operator assistant belongs to no project, so the project menu is not drawn there. */
+ export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "settings";
+ /** Views that belong to no project: no rail, no project menu and no project side panel. */
+ export function isGlobalView(view: View | undefined): boolean {
+   return view === "assistant" || view === "settings";
+ }
+ 
+ /**
+  * The project menu in order (spec §3.2, D5): never hidden; `MOD`+digit follows the order. Pull requests and Issues are
+  * not modules: they live in the GitHub side-panel group, with the full boards in the board modal (navigation Stage 4).
+  */
+ export const PROJECT_VIEWS = [
+   { id: "session", label: "Sessions", icon: "chat", shortcut: `${MOD}1` },
+   { id: "flows", label: "Flows", icon: "board", shortcut: `${MOD}2` },
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 344,374 @@
+             <ProjectButton
+               path={path}
+               configuredName={p.projectNames?.get(path)}
+               current={path === cwd}
+               active={path === cwd && !isGlobalView(view)}
+               activity={path === cwd ? activity : (live.find((l) => l.cwd === path)?.activity ?? "idle")}
+               running={path !== cwd && live.some((l) => l.cwd === path)}
+               onOpen={() => (path === cwd ? onView?.("session") : onSwitchProject(path))}
+               onMenu={(anchor) => setMenu({ path, anchor })}
+             />
+           </div>
+         ))}
+         <button className="rail-project rail-add" onClick={onOpenFolder} title={`Add a project (${MOD}O)`} aria-label="Add a project">
+           <Icon name="plus" size={16} />
+         </button>
+       </div>
+       {menu ? <Menu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} label="Project" width={300} /> : null}
+       <div className="grow" />
+       {onView && <button className={`rail-btn${view === "assistant" ? " is-active" : ""}`} onClick={() => onView("assistant")}
+         aria-current={view === "assistant" ? "page" : undefined} title="Assistant">
+-        <Icon name="bell" size={18} />
++        <BrandMark className="rail-mark" />
+         <span className="rail-label">Assistant</span>
+       </button>}
+       {onView && <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
+         aria-current={view === "settings" ? "page" : undefined} title={`Settings (${MOD},)`}>
+         <Icon name="settings" size={18} />
+         <span className="rail-label">Settings</span>
+       </button>}
+     </nav>
+   );
+ }
+
+--- apps/desktop/src/shell/CommandPalette.tsx
+@@ 1,32 @@
+ import { useMemo, useRef, useState, type ReactNode } from "react";
++import { BrandMark } from "../components/BrandMark";
+ import { Icon, type IconName } from "../components/Icon";
+ import { useEscape, useFocusTrap } from "../components/ui";
+ 
+ export interface PaletteItem {
+   id: string;
+   group: string;
+   label: string;
+   detail?: string;
+-  icon: IconName;
++  /** An icon of the set, or `keryx` for the Keryx mark (the Assistant). */
++  icon: IconName | "keryx";
+   hint?: ReactNode;
+   run: () => void;
+ }
+ 
+ function score(item: PaletteItem, q: string): number {
+   if (!q) return 1;
+   const hay = `${item.label} ${item.detail ?? ""} ${item.group}`.toLowerCase();
+   const label = item.label.toLowerCase();
+   if (label.startsWith(q)) return 3;
+   if (label.includes(q)) return 2;
+   // every word of the query appears somewhere
+   return q.split(/\s+/).every((w) => hay.includes(w)) ? 1 : 0;
+ }
+ 
+ export function CommandPalette({ items, onClose, initialQuery = "" }: { items: PaletteItem[]; onClose: () => void; initialQuery?: string }) {
+   const [q, setQ] = useState(initialQuery);
+   const [sel, setSel] = useState(0);
+   const box = useRef<HTMLDivElement>(null);
+   const list = useRef<HTMLUListElement>(null);
+   useFocusTrap(box);
+
+--- apps/desktop/src/shell/CommandPalette.tsx
+@@ 90,127 @@
+             }}
+           />
+         </div>
+         <ul ref={list} id="palette-list" className="palette-list" role="listbox">
+           {results.length === 0 ? <li className="palette-empty">Nothing matches “{q}”</li> : null}
+           {results.map((it, i) => {
+             const header = it.group !== lastGroup ? it.group : null;
+             lastGroup = it.group;
+             return (
+               <li key={it.id} role="presentation">
+                 {header ? <div className="palette-group">{header}</div> : null}
+                 <div
+                   id={`pal-${it.id}`}
+                   role="option"
+                   aria-selected={i === sel}
+                   data-index={i}
+                   className={`palette-item${i === sel ? " is-sel" : ""}`}
+                   onMouseMove={() => i !== sel && setSel(i)}
+                   onClick={() => choose(it)}
+                 >
+-                  <Icon name={it.icon} size={15} />
++                  {it.icon === "keryx" ? <BrandMark className="inline-mark" /> : <Icon name={it.icon} size={15} />}
+                   <span className="palette-label truncate">{it.label}</span>
+                   {it.detail ? <span className="palette-detail truncate">{it.detail}</span> : null}
+                   {it.hint ? <span className="palette-hint">{it.hint}</span> : null}
+                 </div>
+               </li>
+             );
+           })}
+         </ul>
+         <div className="palette-foot">
+           <span>↑↓ to move</span>
+           <span>↵ to run</span>
+           <span>esc to close</span>
+         </div>
+       </div>
+     </div>
+   );
+ }
+
+--- apps/desktop/src/shell/SettingsView.tsx
+@@ 28,68 @@
+ ];
+ 
+ export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: Array<{ id: T; label: string }>; onChange: (v: T) => void; label: string }) {
+   return (
+     <div className="segmented" role="radiogroup" aria-label={label}>
+       {options.map((o) => (
+         <button key={o.id} role="radio" aria-checked={value === o.id} onClick={() => onChange(o.id)}>
+           {o.label}
+         </button>
+       ))}
+     </div>
+   );
+ }
+ 
+ const SETTINGS_TABS = [
+   { id: "appearance", label: "Appearance", icon: "sun" },
+   { id: "projects", label: "Projects", icon: "folder" },
+   { id: "sessions", label: "Sessions", icon: "chat" },
+   { id: "routing", label: "Routing", icon: "branch" },
+   { id: "integrations", label: "Integrations", icon: "globe" },
++  { id: "assistant", label: "Assistant", icon: "sparkle" },
+   { id: "desktop", label: "Desktop", icon: "settings" },
+ ] as const;
+ 
+ export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
+ 
+ function PaletteSwatch({ id, label, checked, canvas, surface, accent, onSelect, accessibleLabel = label }: {
+   id: PaletteId;
+   label: string;
+   checked: boolean;
+   canvas?: string;
+   surface?: string;
+   accent?: string;
+   accessibleLabel?: string;
+   onSelect: (id: PaletteId) => void;
+ }) {
+   return (
+     <button className="palette-swatch" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1}
+       aria-label={accessibleLabel} title={accessibleLabel} onClick={() => onSelect(id)}>
+       <span
+         className="palette-chip"
+
+--- apps/desktop/src/shell/SettingsView.tsx
+@@ 72,125 @@
+         {canvas ? (
+           <>
+             <span className="palette-chip-surface" style={{ background: surface }} />
+             <span className="palette-chip-accent" style={{ background: accent }} />
+           </>
+         ) : null}
+       </span>
+       <span className="palette-label">{label}</span>
+     </button>
+   );
+ }
+ 
+ interface SettingsViewProps {
+   onBack?: () => void;
+   agentVersion?: string | null;
+   integrations?: ReactNode;
+   projects?: ReactNode;
+   /** The Routing tab's form; absent where no keryx is connected to read and save it (no project open). */
+   routing?: ReactNode;
+   telegramIntegration?: ReactNode;
++  /** The Assistant tab's content. It talks to the bundled keryx only, so it needs no project open. */
++  assistant?: ReactNode;
+   initialTab?: SettingsTab;
+ }
+ 
+ function directionalIndex(key: string, index: number, length: number): number {
+   if (key === "Home") return 0;
+   if (key === "End") return length - 1;
+   if (key === "ArrowDown" || key === "ArrowRight") return (index + 1) % length;
+   if (key === "ArrowUp" || key === "ArrowLeft") return (index + length - 1) % length;
+   return -1;
+ }
+ 
+-export function SettingsView({ onBack, agentVersion, integrations, projects, routing, telegramIntegration, initialTab = "appearance" }: SettingsViewProps) {
++export function SettingsView({ onBack, agentVersion, integrations, projects, routing, telegramIntegration, assistant, initialTab = "appearance" }: SettingsViewProps) {
+   const prefs = usePrefs();
+   const appearance = useAppearanceMode(prefs.theme);
+   const palette = appearance === "light" ? prefs.lightPalette : prefs.darkPalette;
+   const [tab, setTab] = useState<SettingsTab>(initialTab);
+   useEffect(() => setTab(initialTab), [initialTab]);
+   const id = useId();
+   const closeButton = useRef<HTMLButtonElement>(null);
+   const tabList = useRef<HTMLDivElement>(null);
+   const content = useRef<HTMLDivElement>(null);
+   const [settings, setSettings] = useState<Settings | null>(null);
+   const [dirty, setDirty] = useState(false);
+   const [saving, setSaving] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [version, setVersion] = useState("…");
+   const [host, setHost] = useState("");
+   const [retention, setRetention] = useState(retentionDays);
+   const toast = useToast();
+ 
+   useEffect(() => {
+     closeButton.current?.focus();
+
+--- apps/desktop/src/shell/SettingsView.tsx
+@@ 418,462 @@
+               </div>
+             </section>
+           </div>
+ 
+           <div {...panel("routing")}>
+             <h2 className="settings-panel-title">Routing</h2>
+             {tab === "routing" ? routing ?? <p className="settings-row-help">Open a project to set up model routing.</p> : null}
+           </div>
+ 
+           <div {...panel("projects")}>
+             {tab === "projects" ? projects : null}
+           </div>
+ 
+           <div {...panel("integrations")}>
+             <h2 className="settings-panel-title">Integrations</h2>
+             {integrations}
+             {tab === "integrations" ? telegramIntegration : null}
+             {tab === "integrations" ? <VoiceIntegration /> : null}
+           </div>
+ 
++          <div {...panel("assistant")}>
++            <h2 className="settings-panel-title">Assistant</h2>
++            {tab === "assistant" ? assistant ?? <p className="settings-row-help">The assistant settings are not available in this window.</p> : null}
++          </div>
++
+           <div {...panel("desktop")}>
+             <h2 className="settings-panel-title">Desktop</h2>
+             <section className="settings-group" aria-labelledby="s-browser">
+               <h2 id="s-browser">Browser panel</h2>
+               <div className="settings-row">
+                 <div className="settings-row-text">
+                   <div className="settings-row-title">Engine</div>
+                   <div className="settings-row-help">
+                     Chromium runs your installed Google Chrome with a profile of its own (not your Chrome profile), so the agent clicks and types for
+                     real and reads the network; WebKit is the built-in fallback. Auto picks Chromium when Chrome is installed. Applies to projects opened
+                     after the change.
+                   </div>
+                 </div>
+                 <Segmented<BrowserEngineSetting>
+                   label="Browser engine"
+                   value={settings?.browserEngine ?? "auto"}
+                   onChange={(v) => void setBrowserEngine(v)}
+                   options={[
+                     { id: "auto", label: "Auto" },
+                     { id: "chromium", label: "Chromium" },
+
+--- apps/desktop/src/shell/Welcome.tsx
+@@ 1,39 @@
+ import { Badge } from "../components/Status";
+ import { Button, IconButton } from "../components/Button";
+ import { useEffect, useRef, useState } from "react";
+ import { BrandMark } from "../components/BrandMark";
+ import { hostKind, settingsGet, type Settings } from "../platform/commands";
+ import { basename, errMessage } from "../lib/format";
+ import { MOD } from "../lib/prefs";
+ import { Icon } from "../components/Icon";
+ import { Kbd } from "../components/ui";
+ 
+ import { hiddenRecentProjects, hideRecentProjects, projectTarget, watchHiddenRecentProjects, type ProjectConfig } from "./projectConfig";
+ 
+ const PREVIEW_COUNT = 5;
+ const COLLAPSED_KEY = "keryx.desktop.recentProjectsCollapsed";
+ 
+-export function Welcome({ onOpen, onSettings, onAddProject, saved, removed = [], onOpenConfigured, modalOpen }: {
++export function Welcome({ onOpen, onSettings, onAssistant, onAddProject, saved, removed = [], onOpenConfigured, modalOpen }: {
+   onOpen: (cwd: string) => Promise<void>; onSettings: () => void; onAddProject: () => void;
++  /** Opens the assistant chat here, with no project (flow 541). */
++  onAssistant?: () => void;
+   saved: ProjectConfig[]; removed?: string[]; onOpenConfigured: (project: ProjectConfig) => Promise<void>; modalOpen: boolean;
+ }) {
+   const [settings, setSettings] = useState<Settings | null>(null);
+   const [error, setError] = useState<string | null>(null);
+   const [host, setHost] = useState<string>("");
+   const [hidden, setHidden] = useState(hiddenRecentProjects);
+   const [collapsed, setCollapsed] = useState(() => {
+     try { return localStorage.getItem(COLLAPSED_KEY) === "true"; } catch { return false; }
+   });
+   const [showAll, setShowAll] = useState(false);
+   const disclosure = useRef<HTMLButtonElement>(null);
+   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
+ 
+   useEffect(() => watchHiddenRecentProjects(setHidden), []);
+ 
+   useEffect(() => {
+     void settingsGet()
+       .then(setSettings)
+       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+     void hostKind().then(setHost);
+
+--- apps/desktop/src/shell/Welcome.tsx
+@@ 144,179 @@
+                       label={`Remove ${target} from recent projects`}
+                       title="Remove from recent projects" onClick={() => {
+                         const nextButton = next ? removeButtons.current.get(next) : null;
+                         removeRecents([key], nextButton ?? disclosure.current);
+                       }}>
+                       <Icon name="x" size={14} />
+                     </IconButton>
+                   </li>;
+                 })}
+               </ul>
+               {olderCount > 0 && (
+                 <Button type="button" variant="ghost" size="sm" className="recents-more" onClick={() => setShowAll(value => !value)}>
+                   {showAll ? "Show less" : `Show ${olderCount} more`}
+                 </Button>
+               )}
+             </> : settings && <p className="recents-empty">Projects you open appear here.</p>}
+           </div>
+         </section>
+ 
+         <footer className="welcome-foot">
+-          <Button variant="ghost" size="sm" onClick={onSettings}>
+-            <Icon name="settings" size={13} /> Settings
+-          </Button>
++          <span className="welcome-foot-actions">
++            <Button variant="ghost" size="sm" onClick={onSettings}>
++              <Icon name="settings" size={13} /> Settings
++            </Button>
++            {onAssistant ? (
++              <Button variant="ghost" size="sm" onClick={onAssistant}>
++                <BrandMark className="inline-mark" /> Assistant
++              </Button>
++            ) : null}
++          </span>
+           {host === "browser-dev" ? <Badge tone="info">Browser dev mode</Badge> : null}
+         </footer>
+       </div>
+     </div>
+   );
+ }
+
+--- apps/desktop/src/shell/paletteNav.ts
+@@ 39,73 @@
+   /**
+    * Opens the side panel on a group, and on one of its sub-tabs when given (`openSideGroup`). A global view (Settings, the
+    * Assistant) has no rail or panel: the window's opener leaves it first (`globalViewExit`).
+    */
+   openSideGroup<G extends SideGroup>(group: G, sub?: SideSubOf<G>): void;
+   /** Opens the board modal on a full board (the window's opener leaves a global view first, as for the side panel). */
+   openBoard(kind: BoardKind): void;
+ }
+ 
+ /**
+  * The palette's navigation items, in order: Go to for each module and then Settings, Show session panel and Show changed
+  * files, then the GitHub lists and boards only while GitHub is connected. Pull requests and Issues are not modules, so
+  * there is no Go to for them (spec AC2).
+  */
+ export function navigationPaletteItems({ project, connected, go, openSideGroup, openBoard }: NavigationPaletteInput): PaletteItem[] {
+   const items: PaletteItem[] = PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => ({
+     id: `v-${id}`, group: project, label: `Go to ${label}`, icon, hint: shortcut, run: () => go(id),
+   }));
+   // Settings right after the modules, where it stood before the side-panel and GitHub groups were added.
+   items.push({ id: "v-settings", group: "Go to", label: "Settings", icon: "settings", hint: `${MOD},`, run: () => go("settings") });
+-  items.push({ id: "v-assistant", group: "Go to", label: "Assistant", detail: "Sessions and pending requests across projects", icon: "bell", run: () => go("assistant") });
++  items.push({ id: "v-assistant", group: "Go to", label: "Assistant", detail: "Chat with the assistant; sessions and pending requests across projects", icon: "keryx", run: () => go("assistant") });
+   items.push(
+     { id: "side-session", group: "Side panel", label: "Show session panel", icon: "activity", run: () => openSideGroup("session") },
+     { id: "side-changes", group: "Side panel", label: "Show changed files", icon: "fileDiff", run: () => openSideGroup("code", "changes") },
+   );
+   if (connected) {
+     items.push(
+       { id: "github-pulls", group: "GitHub", label: "Open pull requests", icon: "pr", run: () => openSideGroup("github", "pulls") },
+       { id: "github-issues", group: "GitHub", label: "Open issues", icon: "circleDot", run: () => openSideGroup("github", "issues") },
+       { id: "github-pull-board", group: "GitHub", label: "Open pull request board", icon: "board", run: () => openBoard("pulls") },
+       { id: "github-issue-board", group: "GitHub", label: "Open issue board", icon: "board", run: () => openBoard("issues") },
+     );
+   }
+   return items;
+ }
+
+--- apps/desktop/src/styles.css
+@@ 716,756 @@
+ .recents ul { list-style: none; margin: 0; padding: 4px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+ .recents li { display: flex; align-items: center; border-radius: var(--r-md); }
+ .recents li:hover { background: var(--bg-hover); }
+ .recent {
+   display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--sp-2);
+   flex: 1; min-width: 0; min-height: 44px; padding: var(--sp-1) var(--sp-2);
+   color: var(--fg); background: none; border: 0; border-radius: var(--r-md); text-align: left; cursor: default;
+ }
+ .recent > .icon:first-child { color: var(--fg-muted); }
+ .recent-info { display: grid; min-width: 0; gap: 2px; }
+ .recent-label { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+ .recent-name, .recent-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .recent-name { font-weight: 600; }
+ .recent-path { color: var(--fg-muted); font-size: var(--fs-sm); }
+ .recent-ssh { flex: none; border-radius: var(--r-sm); padding: 1px var(--sp-1); color: var(--fg-muted); background: var(--bg-sunken); font-size: var(--fs-xs); }
+ .icon-btn.recent-remove { flex: none; width: 30px; height: 30px; margin-inline-end: var(--sp-1); }
+ .recents-more { margin-top: var(--sp-2); }
+ .recents-empty { margin: 0; padding: var(--sp-4); color: var(--fg-muted); text-align: center; background: var(--bg-surface); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); }
+ .recents-empty[role="alert"] { margin-bottom: var(--sp-2); }
+ .welcome-foot { display: flex; align-items: center; justify-content: space-between; }
++.welcome-foot-actions { display: flex; align-items: center; gap: var(--sp-1); }
+ 
+ .settings-view {
+   height: 100%; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
+   background: var(--bg-surface);
+ }
+ .standalone .settings-view { padding-top: var(--titlebar-h); }
+ .settings-head {
+   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+   min-height: 52px; padding: var(--sp-2) var(--sp-4);
+   border-bottom: 1px solid var(--border);
+ }
+ .settings-head h1 { font-size: var(--fs-lg); font-weight: 650; }
+ .settings-layout { display: grid; grid-template-columns: 164px minmax(0, 1fr); min-height: 0; }
+ .settings-tabs {
+   display: grid; align-content: start; gap: var(--sp-1); padding: var(--sp-3);
+   min-height: 0; overflow-y: auto; background: var(--bg-canvas);
+   border-inline-end: 1px solid var(--border);
+ }
+ .settings-tab {
+   display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 36px;
+
+--- apps/desktop/src/styles/assistant.css
+@@ 1,31 @@
++/* ---------------- the Assistant view (flow 541): chat beside the status section ---------------- */
++.assistant-view {
++  height: 100%; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
++  background: var(--bg-surface);
++}
++.standalone .assistant-view { padding-top: var(--titlebar-h); }
++.assistant-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-lg); font-weight: 650; }
++/* The status column's width matches the session side panel's narrowest step, so the chat keeps the measure. */
++.assistant-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
++.assistant-chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
++.assistant-chat-empty { max-width: var(--measure); margin: var(--sp-6) auto; color: var(--fg-muted); text-align: center; }
++.assistant-side {
++  display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0;
++  background: var(--bg-canvas); border-inline-start: 1px solid var(--border);
++}
++.assistant-side-head {
++  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
++  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border);
++}
++.assistant-side-head h2 { font-size: var(--fs-md); font-weight: 600; }
++.assistant-side-body { display: grid; align-content: start; gap: var(--sp-4); padding: var(--sp-3); overflow-y: auto; }
++.assistant-side h3 { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-muted); }
++@media (max-width: 899px) {
++  .assistant-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
++  .assistant-side { max-height: 40vh; border-inline-start: 0; border-top: 1px solid var(--border); }
++}
++
++/* The Keryx mark where an icon would stand: the rail's Assistant item (18, the rail glyph size) and a mark inside a row or a button: the palette and the welcome screen (15). */
++.rail-mark, .inline-mark { display: block; flex: none; object-fit: contain; user-select: none; }
++.rail-mark { width: 18px; height: 18px; }
++.inline-mark { width: 15px; height: 15px; }

@@ -1,0 +1,18 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "slices": [],
+  "summary": "Wave 4 (slice-07) has no frontend hunks. All 28 file headers in the slice name src/acp files: agent-io.ts, assistant-leg.ts, assistant-tools.ts, assistant-workspace.ts, profile.ts, server.ts, session.ts, shell-roster.ts, telegram-approval.ts, and the tests assistant-profile.test.ts, assistant-tools.test.ts and shell-profile.test.ts. That is the keryx ACP server, which is outside this reviewer's lens (apps/desktop/src/** and apps/desktop/dev/bridge.ts). I checked this with a header search over slice-07.diff and against slices/manifest.json. The hunks were not read in full, because none of them is in scope, so slice-07 is not listed under `slices`. The Desktop side of the contracts these files define (send_to_project answers, the assistant profile's initialize meta) was reviewed in wave 3 through useAssistantChat.ts, sendToProject.ts and assistantChatModel.ts at the current worktree. Zero findings.",
+  "findings": [],
+  "needs_context": []
+}
+```
+
+## Frontend Review: wave 4 (slice-07)
+
+- Scope: slice-07 holds only keryx ACP server code (src/acp/**), which is outside the frontend lens.
+- Blockers 0, Major 0, Minor 0, Info 0.

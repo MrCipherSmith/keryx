@@ -64,12 +64,16 @@ const PRESSED_AT = "2026-10-15T18:30:00.000Z";
 /** The test gate: lifts a counter's ceiling. Its card reads "state" the test controls. */
 function testGate(
   state: { ceiling: number; refuse?: string },
-  binding: { allowedUserIds?: () => readonly number[] | undefined; now?: () => Date } = {},
+  binding: { allowedUserIds?: () => readonly number[] | undefined; now?: () => Date; localVia?: "tui-card" | "desktop-card" } = {},
+  autoModeGrant = false,
+  autoModeLimit?: string,
 ) {
   const applied: { input: Record<string, unknown>; confirmation: OperatorConfirmation; prepared: { ceiling: number } | undefined }[] = [];
   const spec: OperatorConfirmSpec<{ ceiling: number }> = {
     name: "test_lift_ceiling",
     description: "Lift the test ceiling.",
+    ...(autoModeGrant ? { autoModeGrant: true } : {}),
+    ...(autoModeLimit === undefined ? {} : { autoModeLimit: () => autoModeLimit }),
     inputSchema: {
       type: "object",
       properties: { to: { type: "integer" } },
@@ -104,8 +108,10 @@ async function turn(options: {
   state?: { ceiling: number; refuse?: string };
   trustedMcpTools?: Map<string, string>;
   allowedUserIds?: readonly number[];
+  autoModeGrant?: boolean;
+  autoModeLimit?: string;
 }) {
-  const gate = testGate(options.state ?? { ceiling: 25 }, { allowedUserIds: () => options.allowedUserIds ?? ALLOWED });
+  const gate = testGate(options.state ?? { ceiling: 25 }, { allowedUserIds: () => options.allowedUserIds ?? ALLOWED }, options.autoModeGrant, options.autoModeLimit);
   const asked: { tool: string; meta: ApprovalMeta | undefined }[] = [];
   const autoApproved: string[] = [];
   const history: NormalizedMessage[] = [];
@@ -155,7 +161,7 @@ afterEach(() => {
   setReviewSystem("inherit");
 });
 
-describe("AC1: the driver asks for an operator-confirm card in every mode", () => {
+describe("AC1: the driver asks for an operator-confirm card in every mode (a card without autoModeGrant)", () => {
   for (const mode of ["auto", "trust", "ask"] as const) {
     test(`under "${mode}" the card is asked, never auto-approved, and "no" applies nothing`, async () => {
       const result = await turn({ mode, answer: () => false });
@@ -227,6 +233,73 @@ describe("AC1: the driver asks for an operator-confirm card in every mode", () =
     expect(result.asked).toEqual([]);
     expect(result.applied).toEqual([]);
     expect(result.toolOutput).toContain("test_lift_ceiling refused: the package has no estimate yet");
+  });
+});
+
+describe("Auto mode answers a card that allows it, and only that card, only in auto", () => {
+  test("auto mode applies an autoModeGrant card without asking, recorded as auto-mode", async () => {
+    const result = await turn({ mode: "auto", autoModeGrant: true, answer: () => false });
+    expect(result.asked).toEqual([]);
+    expect(result.autoApproved).toEqual(["test_lift_ceiling"]);
+    expect(result.applied).toHaveLength(1);
+    expect(result.applied[0]!.confirmation).toMatchObject({
+      quote: "Lift the test ceiling from 25 to 31?: yes (Auto mode)", answer: "yes", confirmedVia: "auto-mode", card: CARD,
+    });
+    expect(result.toolOutput).toContain("ceiling lifted to 31");
+  });
+
+  for (const mode of ["trust", "ask"] as const) {
+    test(`under "${mode}" the same card is still asked`, async () => {
+      const result = await turn({ mode, autoModeGrant: true, answer: () => false });
+      expect(result.asked).toHaveLength(1);
+      expect(result.applied).toEqual([]);
+    });
+  }
+
+  test("a card past the tool's own limit is put to the operator in auto mode, with the reason", async () => {
+    const refused = await turn({ mode: "auto", autoModeGrant: true, autoModeLimit: "31 is more than 30", answer: () => false });
+    expect(refused.asked).toHaveLength(1);
+    expect(refused.asked[0]!.meta?.card).toEqual([...CARD, "Auto mode leaves this to you: 31 is more than 30"]);
+    expect(refused.autoApproved).toEqual([]);
+    expect(refused.applied).toEqual([]);
+    expect(refused.toolOutput).toContain("test_lift_ceiling not confirmed by the operator");
+    const confirmed = await turn({ mode: "auto", autoModeGrant: true, autoModeLimit: "31 is more than 30", answer: yes });
+    expect(confirmed.applied.map((entry) => entry.confirmation.confirmedVia)).toEqual(["tui-card"]);
+  });
+
+  test("such a card nobody answered applies nothing and does not read as the operator's no", async () => {
+    const result = await turn({ mode: "auto", autoModeGrant: true, autoModeLimit: "31 is more than 30", answer: () => ({ approved: false, unanswered: "30 min" }) });
+    expect(result.asked).toHaveLength(1);
+    expect(result.applied).toEqual([]);
+    expect(result.toolOutput).toContain("nobody answered its approval within 30 min");
+    expect(result.toolOutput).toContain("The operator did not refuse it");
+    expect(result.toolOutput).not.toContain("not confirmed by the operator");
+  });
+
+  test("an invoke marked as answered by Auto mode applies nothing past the limit either", async () => {
+    const gate = testGate({ ceiling: 25 }, {}, true, "31 is more than 30");
+    const confirmation = await gate.tool.confirmation!({ to: 31 });
+    if ("error" in confirmation) throw new Error(confirmation.error);
+    const result = await gate.tool.invoke({ to: 31 }, { confirmationToken: confirmation.token!, confirmationVia: "auto" });
+    expect(result.isError).toBe(true);
+    expect(gate.applied).toEqual([]);
+  });
+
+  test("an invoke marked as answered by Auto mode applies nothing for a card that does not allow it", async () => {
+    const gate = testGate({ ceiling: 25 });
+    const confirmation = await gate.tool.confirmation!({ to: 31 });
+    if ("error" in confirmation) throw new Error(confirmation.error);
+    const result = await gate.tool.invoke({ to: 31 }, { confirmationToken: confirmation.token!, confirmationVia: "auto" });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("Auto mode does not answer this card");
+    expect(gate.applied).toEqual([]);
+  });
+
+  test("of the review cards, the GitHub writes and what says the review is not whole keep asking in auto mode", () => {
+    const review = operatorConfirmTools({ projectRoot: "/nonexistent-root" }).filter((tool) => tool.definition.name.startsWith("review_"));
+    const asking = review.filter((tool) => tool.autoModeGrant !== true).map((tool) => tool.definition.name).sort();
+    expect(asking).toEqual(["review_comments_reply", "review_override_reviewers", "review_publish", "review_waive_readiness"]);
+    expect(review.length).toBeGreaterThan(asking.length);
   });
 });
 
@@ -416,6 +489,27 @@ describe("AC2: a remote answer is accepted only for this question, once, within 
     expect(result.isError).toBe(true);
     expect(result.output).toContain("no operator-confirmed card for this request — nothing was changed");
     expect(gate.applied).toEqual([]);
+  });
+});
+
+describe("a card answered in the Desktop app (TM-04 §6c)", () => {
+  test("a host that says its cards are desktop cards records the yes as desktop-card", async () => {
+    const gate = testGate({ ceiling: 25 }, { localVia: "desktop-card" });
+    const asked = await gate.tool.confirmation!({ to: 31 });
+    if ("error" in asked) throw new Error(asked.error);
+    await gate.tool.invoke({ to: 31 }, { confirmationToken: asked.token as string, confirmationVia: "local" });
+    expect(gate.applied).toHaveLength(1);
+    const confirmation = gate.applied[0]!.confirmation;
+    expect(confirmation.confirmedVia).toBe("desktop-card");
+    expect("pressedBy" in confirmation).toBe(false);
+  });
+
+  test("without that, a local answer stays a tui-card", async () => {
+    const gate = testGate({ ceiling: 25 });
+    const asked = await gate.tool.confirmation!({ to: 31 });
+    if ("error" in asked) throw new Error(asked.error);
+    await gate.tool.invoke({ to: 31 }, { confirmationToken: asked.token as string, confirmationVia: "local" });
+    expect(gate.applied[0]!.confirmation.confirmedVia).toBe("tui-card");
   });
 });
 

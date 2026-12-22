@@ -1,0 +1,85 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "slice-02 holds only records of flow 532 (dispatch inputs, resolved rule lists, worker results, flow.json): no executable code. I checked every performance-relevant claim in those records against the code at the head and found none contradicted. Two observations came out of that check, both in feature code outside slice-02 and both below major: one minor (the transcript re-maps and re-renders every loaded line on each further page, with no windowing; cost not measured) and one info (a list re-read after an owner action fetches every loaded list page in sequence). No blocker, no major.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+      "line": null,
+      "quote": "() => (current ?? []).flatMap((page) => toTranscriptEntries(page.generation, page.lines)).map((entry) => toChatEntry(entry, t, language)),",
+      "problem": "The transcript keeps every loaded archive page mounted and rebuilds the whole entry list whenever `query.data` changes. Each press of \"Show more lines\" adds 200 lines and maps all lines loaded so far again into new entry objects with new `render` closures, which are handed to `ChatTranscript` as a new array; nothing windows the list (results/T6.json, decision 10: the inner scroll of the reused transcript is removed and the page scrolls).",
+      "impact": "Hot path: one press of \"Show more lines\" x all lines loaded so far. For a stored session of 4,000 lines the twentieth press maps and reconciles 4,000 entries, assistant lines as Markdown, and all 4,000 stay in the document. The work per press grows with the length already read, so a long session gets slower to page the further a person reads on a phone. Not measured: no timing was run (exec budget 0), and whether Markdown parses unchanged lines again was not established, so this is rated as an inefficiency off a measured hot path, not as a bottleneck.",
+      "suggested_fix": "Measure first on a seeded session of a few thousand lines (the browser test already seeds a long archive). If the later presses are slow: map each archive page to entries once (a memo keyed by the page object, so loaded pages keep their entry identities and only the new page is mapped), and consider `content-visibility: auto` on `.session-message` in the feature stylesheet so off-screen lines are not laid out.",
+      "evidence": "transcript.tsx: the `useMemo` above depends on `[query.data, t, language]` and `query.data` is a new object after every fetched page; `<ChatTranscript entries={entries}>` receives the whole list. apps/hub-web/src/features/remote/session-transcript.tsx:34 builds `new Map(entries.map(...))` over all entries on each change. apps/hub-web/src/features/session-library/api.ts: `ARCHIVE_PAGE_SIZE = 200`. The archive length has no client-side bound; the Hub-side bound was not read.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "dedupe_key": "session-library-transcript-rerender-all-lines",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "line": null,
+      "quote": "const rereadList = () => void client.invalidateQueries({ queryKey: listKey, refetchType: \"all\" });",
+      "problem": "The list is an infinite query, and a re-read of an infinite query fetches every page it holds, one after another. So each confirmed visibility change, each delete and each unknown result sends as many list requests as the person has loaded pages, although `editList` has already written the new state into the cached pages.",
+      "impact": "Frequency: one owner action x the list pages loaded (50 sessions each). With one or two pages this is one or two requests and is not a cost; with ten pages loaded it is ten sequential requests per action. Bounded by what a person has paged through, so no change is asked for. The comment gives the reason for `refetchType: \"all\"` (the list is current when the person goes back) and that reason holds; this only records what the re-read costs.",
+      "suggested_fix": "None required. If lists of several hundred sessions become usual, a `maxPages` limit on the list query or a reset to the first page after an owner action bounds it.",
+      "evidence": "apps/hub-web/node_modules/@tanstack/query-core (5.105.0) src/infiniteQueryBehavior.ts:102-117: `const remainingPages = pages ?? oldPages.length` and the loop `while (currentPage < remainingPages)`. `keryx ctx rg maxPages apps/hub-web/src`: no match. hooks.ts: `sessionChanged`, `sessionDeleted` and `reread` each call `rereadList()`.",
+      "confidence": "high",
+      "reviewer": "review-performance",
+      "dedupe_key": "session-library-list-reread-all-pages",
+      "location_class": "in-diff"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-02"],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+## Performance Review
+
+### Scope
+- Branch `feat-/hss-p4b-session-library-16e68e`, base `f6c2e822a`, head `f8ed34b3c`, diff mode.
+- slice-02 read in full: the records of flow 532 (`dispatch/T5..T13.json`, `flow.json`, `resolved/*.json`, `results/T6,T9,T10,T12,T13.json`). It contains no executable code.
+- Read in addition, to check the records: `apps/hub-web/src/features/session-library/{hooks.ts,api.ts,transcript.tsx,transcript-model.ts,list.tsx}`, and by search `apps/hub-web/src/api/client.ts`, `apps/hub-web/src/app/App.tsx`, `apps/hub-web/src/features/remote/session-transcript.tsx`, and the installed query library's `infiniteQueryBehavior.ts` and `queryClient.ts`.
+
+### Summary
+- blocker: 0 | major: 0 | minor: 1 | info: 1
+
+### Record claims checked against the code (none contradicted)
+- results/T12.json, "the second request is removed": holds. `api.ts` `readSession` makes one `getJson` and reads the tombstone from `error.detail` (`tombstoneOf`); there is no `readTombstone`.
+- results/T13.json, `networkMode: "always"` on the three reads: holds (`ATTEMPT_OFFLINE` spread into `useSyncedSessionList`, `useSyncedSession`, `useSessionArchive`).
+- results/T13.json, no read by itself when the connection returns: consistent with query-core 5.105.0 `queryClient.ts:1110-1111`, where the default of `refetchOnReconnect` follows the network mode. No polling or interval was added.
+- results/T13.json, "requests keep the query's abort signal": holds (`signal` is passed in all three query functions).
+- results/T6.json, the client's 15 s timeout: holds (`client.ts:82`, `AbortSignal.timeout(15000)`).
+- results/T6.json, list and archive read page by page, pages of 50 and 200: holds (`LIST_PAGE_SIZE`, `ARCHIVE_PAGE_SIZE`, both infinite queries). See F-002 for what a re-read of the list costs.
+- results/T6.json, decision 5 (after a confirmed result only the list is re-read): holds (`sessionChanged`, `sessionDeleted`).
+- results/T6.json still describes the second GET for the tombstone and an `AbortSignal.timeout` on it. That is the state at T6, replaced by T12; read as a record of its time, not as a contradiction.
+- Application query defaults (`App.tsx:151`): `retry: false`, `refetchOnWindowFocus: false`, `staleTime: 15000`, so an offline read fails once and is not repeated in a loop.
+
+### Clean areas (checked, nothing found)
+- CLI and TUI hot paths, N+1 queries, database indexes, synchronous blocking: no such code in the slice or in the files read.
+- Memory: no listener, timer or subscription added in the files read; cached data is scoped by `scopeKey`, and the archive of a deleted session is removed (`removeQueries`).
+- Bundle imports: named imports only in the files read.
+- Redundant requests: the one found by T6 (second GET after a 410) is removed.
+
+### Not verified
+- No timing was run; F-001 is a reasoned count, not a measurement.
+- Not read: `owner-controls.tsx`, `session-view.tsx`, `view.tsx`, `facts.tsx`, the stylesheet, the tests, `Markdown.tsx` beyond a search, and the Hub's bound on archive length. They are not in slice-02.
+- The `layers` block of the payload was empty; `keryx gdgraph` and `keryx wiki ask` were not called.
+
+### Routing audit
+- graph_used: no (not-relevant: the slice is flow records, and the files to check were named in them)
+- wiki_used: no (not-relevant: behaviour came from the records and the code)
+- ctx_used: yes (`keryx ctx rg`)
+- raw_rg_used: no

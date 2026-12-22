@@ -1,0 +1,19 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-highload","status":"DONE","findings":[],"slices":["slice-10"]}
+```
+
+## High-Load Review
+Scope: PR 1396, base 9f6f352d7, head 9870d1f3f, diff mode, load profile not provided; concrete triggers used: several shells/sessions in one process, repeated upload outcomes for one session. Files reviewed: slice-10 (src/tui/tui-shell.ts hunk; output/hub-remote-sessions/native-command-coverage.json digest refresh). Context read: src/session/sync/status.ts (the subscribed feed).
+Summary: The only runtime change is a subscription to the process-local sync notice feed, ended in a `finally` around `await done`. No concurrency or resource defects found. Stats: blocker 0 | major 0 | minor 0 | info 0.
+
+Checked:
+- Listener lifetime: `subscribeSessionSyncNotices` is unsubscribed in `finally` after `await done`, so the shell's listener does not outlive the shell. Listeners are held in a Set and iterated over a copy; a throwing listener is swallowed, so it cannot stall the sender.
+- Print after teardown: the callback is guarded by `!destroyed`.
+- Notice rate: the feed notifies only when state or reason changes, so a session retried repeatedly for one reason prints once. The `shown` map holds one small record per session directory this process uploaded; bounded by the process's sessions, no eviction needed.
+- Native-coverage JSON: digest refresh only, no behaviour.
+
+Clean Areas: CLI / Multi-Session, Resources, Retry (no change in this slice), Idempotency.

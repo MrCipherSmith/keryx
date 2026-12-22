@@ -1,0 +1,46 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "summary": "The PR body has no checklist boxes; its claims (docs: guide, CLI reference, spec 7.1; status indicator; sessions sync exit codes and JSON shape; session-sync-off env) match slice-03. One documentation gap outside the diff: the desktop-client specification documents each _keryx extension and was not updated for _keryx/session_sync.",
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "docs/requirements/keryx-desktop-client/specification.md",
+      "line": null,
+      "quote": "#### 3.9.5c Hub share — `_keryx/hub_share`",
+      "problem": "The PR body says 'Status indicator — shell notices, a `_keryx/session_sync` update on the shell profile, a title-bar label in the desktop client', and the diff adds `export const SESSION_SYNC = \"_keryx/session_sync\";` in apps/desktop/src/session/sessionSync.ts, a new extension the client reads from `initialize._meta.keryx.extensions`. The desktop client specification documents every such extension in its own subsection (3.9.5c for `_keryx/hub_share`, 3.9.6 'All new methods join KERYX_ACP_EXTENSION_METHODS ... the client checks for them and hides a feature the connected keryx does not advertise'). A search for `session_sync` over docs finds no section there; the file is not in the diff.",
+      "impact": "A reader of the desktop client specification, the place the shell-profile extension wire contract lives, finds no description of the `_keryx/session_sync` update, its states or the rule that the label is hidden without the extension. The wire is only described in code comments and the P2b notes of the hub-session-sync spec. No runtime effect.",
+      "suggested_fix": "Add a short subsection after 3.9.5c for `_keryx/session_sync` with `{ sessionSync: { state, reason?, message? } }` and the seven states, pointing to the session sync guide, or state in specification 7.1 that the wire is defined only there.",
+      "evidence": "slices/slice-03.diff: apps/desktop/src/session/sessionSync.ts adds SESSION_SYNC; docs/requirements/keryx-desktop-client/specification.md:986-1001 documents _keryx/hub_share in the same way; `keryx ctx rg session_sync docs` lists only docs/requirements/keryx-shell-split/audits-tui-other.md, not the desktop-client specification.",
+      "confidence": "medium",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:desktop-spec-session-sync-extension",
+      "location_class": "in-diff"
+    }
+  ],
+  "slices": ["slice-03"],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+```
+
+## Checklist rows
+
+The PR body has no checkbox list; each claim of the body that slice-03 can settle is one row.
+
+| Claim (quoted) | State | Diff shows | Result |
+|---|---|---|---|
+| "Docs — user guide `docs/docs/guides/team-hub-session-sync.md`, CLI reference, implementation notes in specification 7.1" | stated | guide added (+225), cli-reference.md sessions/hub sections, specification.md 7.1, index.md and mkdocs.yml entries | holds |
+| "`keryx sessions sync [<id>] [--json]` and a `SYNC` column / `sync` field" | stated | CLI reference documents both; src/commands/sessions-sync.ts has `schemaVersion: 1, project, mode, results` and a refusal param, matching the documented `{ schemaVersion, project, mode, results, refusal? }` | holds |
+| "`keryx hub session-sync [off/manual/auto]` ... `off` by default and for any unrecognised value" | stated | cli-reference hub section, `sessionSync?: SessionSyncMode` in connector.ts | holds |
+| "`KERYX_SESSION_SYNC=off` makes the sender inert" | stated | cli-reference and guide both describe it | holds |
+| "a title-bar label in the desktop client" | stated | SessionSyncStatus.tsx, SessionView.tsx, styles.css, tests | holds; guide "Known limits" says the desktop shows the state with no control, consistent |
+| "No slash command for sync; the unencrypted-storage note in `keryx hub status` ... belongs to AC-26" | stated | spec 7.1 last bullet says the same | holds |
+| Doc versions (README 0.3.1, plan 0.2.1, protocol 0.3.2, spec 0.3.2) | n/a | all four bumped with content change | holds |
+| Documentation outside the diff: desktop-client spec for the new extension | n/a | not touched | PC-001 |
+
+Not verified: documents outside slice-03 and the code of other slices beyond the spot checks named above; mkdocs build was not run.

@@ -1,0 +1,30 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": [{ "id": "slice-04", "coverage": "production hunks read in full; the native-command-coverage.json section (line 807 to the end) is a list of source hashes and was read for its first 125 entries only" }],
+  "summary": "Wave 4 (src/lib/hub-machine/live-shell-share.ts, src/tui/*), read against base b3842000. The terminal share behaves as on base: 0 blocker, 0 major, 0 behaviour changes found. One blind-test minor. Verified clean, each by reading head against the base lines in the slice: (1) hubShareMessages('terminal') returns the eight strings the terminal printed inline on base, character for character (turnedOff, on, connecting, off, leaseLost, starting, notEnrolled, localApproval). (2) hubApprovalAnswerable is the base inline expression of hubControls moved unchanged (alwaysAsk, untrustedOrigin, non-empty, approvalSummaryBytes, control and format characters, looksLikeSecret, redaction identity). (3) hubApprovalKindEligible gives the base result at both terminal call sites: patch is refused on destructive, credentials or publishLease; shell also on sacReviewConfirmation, hcLaunch and foreignRoot. The flags are typed boolean | undefined and the typecheck passed, so '=== true' and the base '!flag' agree. (4) The lazily assigned hubApprovalRule and hubApprovalKindRule: the only place the terminal creates a share is handleHubShare (one LiveShellShare.open site in src/tui, found by search), which assigns both before opening, and onSelectReady already returned without an active share on base, so an unassigned rule changes no outcome. The structural cost of that placement is review-architecture's ARCH-W4-001 and is not re-filed here. (5) Transport: the poll delay is pollMs 1500 as before and min(500, 1500) = 500 while streaming; title falls back to the same 'Keryx shell · <8>' text when the host gives none; open() reads keryxConfigDir() when no configDir is passed; onState and title are optional and the terminal passes neither; a throwing observer is caught; the terminal notices are untouched. (6) remote-control-surface.ts only re-exports one more name; parseHubShareCommand and readlineRemoteControlText are unchanged. Not verified: no test or app was run (read-only round); the graph's importer list was not supplied, so the consumers of LiveShellShare, LiveShellHost and the two rules were found by search (search-derived): src/tui/tui-shell.ts and src/acp/hub-share.ts.",
+  "findings": [
+    {
+      "id": "DEG-W4-001",
+      "severity": "minor",
+      "degradation_class": "blind-test",
+      "evidence_kind": "consumer-trace",
+      "file": "src/lib/hub-machine/live-shell-share.ts",
+      "line": null,
+      "quote": "export function hubApprovalKindEligible(",
+      "problem": "AC7 ('the terminal share is unchanged') is verified by the existing tests, and none of them can see a regression in the part that was rewritten. The floors that keep a Hub answer away from a destructive, credential, publish-lease, human-confirmation, agent-launch or linked-project ask were moved out of tui-shell.ts into hubApprovalKindEligible, and the terminal now reaches them through two nullable variables. No test names hubApprovalKindEligible, and no test under src/tui or src/shell-source-audits.test.ts touches hubControls, hubApprovalDock or the two rule variables. The new unit test covers hubApprovalAnswerable only. The agent-server suite reaches the kind rule for two inputs (a destructive push is local-only, a plain command is answerable); humanConfirmation, hcLaunch, foreignRoot, publishLease, credentials and the patch kind have no case, and the terminal's own mapping (humanConfirmation: ev.sacReviewConfirmation, and so on) has none at all.",
+      "impact": "The code is correct today. A later edit that drops or mis-maps one floor at a terminal call site, or changes the rule for one flag, widens what Team Hub may approve in the terminal and every listed suite stays green.",
+      "suggested_fix": "Add a table test for hubApprovalKindEligible in live-shell-share.test.ts with one case per flag and kind (each flag alone refuses; the three shell-only flags do not refuse a patch; no flags allows both kinds). If a terminal-level check is wanted, pin the two call sites in shell-source-audits.test.ts.",
+      "evidence": "Searched every *.test.ts under src for hubApprovalKindEligible, hubApprovalRule, hubApprovalKindRule, hubControls, hubApprovalDock, terminalApprovals and handleHubShare: no match. Read the live-shell-share.test.ts hunk in slice-03 (imports hubApprovalAnswerable, not the kind rule) and src/acp/hub-share.test.ts (cases: COUNTED_COMMAND answerable, 'git push --force origin main' local-only, a command carrying a token local-only through the summary rule). Refute: the base had no terminal test for these floors either, so coverage did not shrink; what changed is that the rule became a shared function claimed as the single source for two surfaces, with the claim checked only by tests that do not exercise it.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+
+Routing audit: graph_used no (no importer list in the dispatch; consumers search-derived), wiki_used no (not-relevant: the flow package states the requirements), ctx_used yes, raw_rg_used no.

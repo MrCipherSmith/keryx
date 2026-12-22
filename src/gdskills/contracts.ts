@@ -1,10 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 
 export type ContractName =
   | "agent-event"
+  | "child-envelope"
+  | "child-message"
+  | "child-report"
+  | "child-task"
   | "flow-orchestrator-input"
   | "review-pr-feedback-input"
   | "review-pr-feedback-output"
@@ -141,6 +145,13 @@ export type JsonSchema = {
    * (`schemasDeclareOnlyImplementedKeywords`) is the structural answer.
    */
   maxItems?: number;
+  /**
+   * At least one array item must match this subschema. Added for the
+   * mandatory agent-conduct entry in `subagent-dispatch.constraints`
+   * (ADR-0001 D2) — the fourth keyword a schema relied on before this
+   * validator read it; `contract-keywords.test.ts` caught it before release.
+   */
+  contains?: JsonSchema;
   /** Strict lower bound on a number. See the `exclusiveMinimum` branch below. */
   exclusiveMinimum?: number;
   /**
@@ -150,6 +161,25 @@ export type JsonSchema = {
    */
   not?: JsonSchema;
   minLength?: number;
+  /**
+   * Upper bound on a string length, exactly one matching branch, and distinct
+   * array items. Added with the four managed-child contracts
+   * (`child-task`, `child-message`, `child-report`, `child-envelope`), which
+   * use all three: bounded free text everywhere, `report: oneOf [report, null]`
+   * on the envelope, and a set of escalation reasons. Implemented here rather
+   * than dropped from those schemas, for the reason `maxItems` above gives.
+   */
+  maxLength?: number;
+  oneOf?: JsonSchema[];
+  uniqueItems?: boolean;
+  /**
+   * Asserted for `date-time` only, and only when the caller opts in
+   * (`validateJson(..., { assertFormats: true })`, or a `child-*` contract in
+   * `validateContractFile`); RFC 3339. Any other format stays an annotation,
+   * as JSON Schema 2020-12 allows. Added with the managed-child contracts
+   * (keryx-external-child-channel D-23), whose envelope carries `timestamp_utc`.
+   */
+  format?: string;
   pattern?: string;
   // Conditional application. Added for the `class_scope` rule on
   // `review-finding`, where a requirement depends on `severity`.
@@ -187,6 +217,50 @@ export const CONTRACTS: ContractInfo[] = [
       kind: "none",
       reason:
         "Events are appended by whichever agent is running, in that agent's own runtime. No keryx process sits between the emitter and the log, so there is no point at which a malformed event could be refused rather than written.",
+    },
+  },
+  {
+    name: "child-envelope",
+    fileName: "child-envelope.schema.json",
+    description:
+      "keryx's record of every ended turn of a managed external child: identity, how the turn ended, the validated report, what keryx measured, and the escalation decision.",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
+    },
+  },
+  {
+    name: "child-message",
+    fileName: "child-message.schema.json",
+    description:
+      "Follow-up message to a managed external child from the parent, the operator or keryx (continue, correct, answer, extend, wrap_up, repair).",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
+    },
+  },
+  {
+    name: "child-report",
+    fileName: "child-report.schema.json",
+    description:
+      "Report a managed external child ends every turn with: status, every acceptance criterion by id, steps, changes, verification, findings, questions, blockers.",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
+    },
+  },
+  {
+    name: "child-task",
+    fileName: "child-task.schema.json",
+    description:
+      "Brief a managed external child is started with: role, objective, acceptance criteria, scope, deliverable, reporting.",
+    enforcement: {
+      kind: "none",
+      reason:
+        "Validated by `src/harness/external/child/` (lane 1A of keryx-external-child-channel), which refuses a value that does not satisfy it. No keryx command reaches that code yet: the channel that calls it (managed start, child_send, the turn loop) is a later lane. Flip this to `production` when that wiring lands and a live-refusal test drives it.",
     },
   },
   /**
@@ -397,6 +471,15 @@ export function normalizeContractName(value: string | undefined): ContractName |
   return CONTRACTS.find((contract) => contract.name === value)?.name;
 }
 
+/**
+ * Validation runs that assert `format: "date-time"` (keyed by the run's schema
+ * cache, so no extra parameter is threaded through the recursion). Opt-in: the
+ * older contracts (`subagent-result`, `agent-event`, ...) declare the format
+ * but were never checked against it, and external children emit timestamps
+ * without an offset. Only the managed-child contracts enforce it.
+ */
+const formatAssertingCaches = new WeakSet<Map<string, JsonSchema>>();
+
 export async function validateContractFile(
   filePath: string,
   schemaName: ContractName,
@@ -406,6 +489,7 @@ export async function validateContractFile(
   const data = JSON.parse(raw) as unknown;
   const errors: ValidationError[] = [];
   const schemaCache = new Map<string, JsonSchema>([[schemaName, schema]]);
+  if (schemaName.startsWith("child-")) formatAssertingCaches.add(schemaCache);
 
   await validateValue(data, schema, "$", errors, schema, schemaCache);
 
@@ -425,9 +509,16 @@ export async function validateContractFile(
  * through a real contract, and would then pass or fail for two reasons at once.
  * This is the seam that lets the keyword be pinned on its own.
  */
-export async function validateJson(value: unknown, schema: JsonSchema): Promise<ValidationError[]> {
+export async function validateJson(
+  value: unknown,
+  schema: JsonSchema,
+  siblings?: ReadonlyMap<string, JsonSchema>,
+  options?: { readonly assertFormats?: boolean },
+): Promise<ValidationError[]> {
   const errors: ValidationError[] = [];
-  await validateValue(value, schema, "$", errors, schema, new Map());
+  const schemaCache = new Map(siblings);
+  if (options?.assertFormats === true) formatAssertingCaches.add(schemaCache);
+  await validateValue(value, schema, "$", errors, schema, schemaCache);
   return errors;
 }
 
@@ -450,27 +541,9 @@ export async function loadSchema(name: ContractName): Promise<JsonSchema> {
  * original `contracts/<fileName>` lookup.
  */
 export function contractPath(contract: ContractInfo): string {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  if (contract.sourcePath) {
-    for (const root of [path.join(here, "..", ".."), path.join(here, ".."), here]) {
-      const candidate = path.resolve(root, contract.sourcePath);
-      if (existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-
-  const directPath = fileURLToPath(new URL(`./contracts/${contract.fileName}`, import.meta.url));
-  if (existsSync(directPath)) {
-    return directPath;
-  }
-
-  const packagedSourcePath = path.join(here, "..", "src", "gdskills", "contracts", contract.fileName);
-  if (existsSync(packagedSourcePath)) {
-    return packagedSourcePath;
-  }
-
-  return directPath;
+  const root = packageAssetRoot();
+  const bundled = contract.sourcePath && path.join(root, contract.sourcePath);
+  return bundled && existsSync(bundled) ? bundled : path.join(root, "src/gdskills/contracts", contract.fileName);
 }
 
 async function validateValue(
@@ -525,6 +598,33 @@ async function validateValue(
     }
   }
 
+  if (schema.oneOf !== undefined) {
+    let matches = 0;
+    for (const branch of schema.oneOf) {
+      const probe: ValidationError[] = [];
+      await validateValue(value, branch, valuePath, probe, rootSchema, schemaCache);
+      if (probe.length === 0) matches += 1;
+    }
+    if (matches !== 1) {
+      errors.push({
+        path: valuePath,
+        message: `Expected exactly one oneOf branch to match, ${matches} matched`,
+      });
+    }
+  }
+
+  if (Array.isArray(value) && schema.uniqueItems === true) {
+    const seen = new Set<string>();
+    for (const [index, item] of value.entries()) {
+      const key = JSON.stringify(item);
+      if (seen.has(key)) {
+        errors.push({ path: `${valuePath}[${index}]`, message: "Expected unique array items" });
+        break;
+      }
+      seen.add(key);
+    }
+  }
+
   if (typeof value === "number" && schema.minimum !== undefined && value < schema.minimum) {
     errors.push({
       path: valuePath,
@@ -544,6 +644,24 @@ async function validateValue(
       path: valuePath,
       message: `Expected array length >= ${schema.minItems}`,
     });
+  }
+
+  if (Array.isArray(value) && schema.contains !== undefined) {
+    let matched = false;
+    for (const [index, item] of value.entries()) {
+      const probe: ValidationError[] = [];
+      await validateValue(item, schema.contains, `${valuePath}[${index}]`, probe, rootSchema, schemaCache);
+      if (probe.length === 0) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      errors.push({
+        path: valuePath,
+        message: "Expected at least one array item to match the `contains` subschema",
+      });
+    }
   }
 
   if (Array.isArray(value) && schema.maxItems !== undefined && value.length > schema.maxItems) {
@@ -584,6 +702,20 @@ async function validateValue(
       errors.push({
         path: valuePath,
         message: `Expected string length >= ${schema.minLength}`,
+      });
+    }
+
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+      errors.push({
+        path: valuePath,
+        message: `Expected string length <= ${schema.maxLength}`,
+      });
+    }
+
+    if (schema.format === "date-time" && formatAssertingCaches.has(schemaCache) && !isRfc3339DateTime(value)) {
+      errors.push({
+        path: valuePath,
+        message: "Expected an RFC 3339 date-time",
       });
     }
 
@@ -665,6 +797,10 @@ async function resolveRef(
     return schema;
   }
 
+  // Callers can bundle a schema together with its trusted sibling documents.
+  const bundled = schemaCache.get(ref);
+  if (bundled) return bundled;
+
   if (ref === "review-finding.schema.json") {
     const cached = schemaCache.get("review-finding");
     if (cached) {
@@ -688,12 +824,7 @@ async function resolveRef(
   // roots; `resolves every sibling ref` in `review-input-fix-round.test.ts`
   // fails if that stops being true.
   if (ref.endsWith(".schema.json") && !ref.includes("..") && !ref.includes("/")) {
-    const cached = schemaCache.get(ref);
-    if (cached) {
-      return cached;
-    }
-
-    for (const dir of SCHEMA_ROOTS) {
+    for (const dir of schemaRoots()) {
       const candidate = path.join(dir, ref);
       if (existsSync(candidate)) {
         const schema = JSON.parse(await readFile(candidate, "utf8")) as JsonSchema;
@@ -707,13 +838,22 @@ async function resolveRef(
 }
 
 /** Directories that hold a resolvable `$ref` target, in precedence order. */
-const SCHEMA_ROOTS: string[] = [
-  fileURLToPath(new URL("./contracts/", import.meta.url)),
-  fileURLToPath(new URL("./bundled/skills/review/review-orchestrator/", import.meta.url)),
-  // the packaged build runs from dist/, with the schemas under src/gdskills/ one level up
-  fileURLToPath(new URL("../src/gdskills/contracts/", import.meta.url)),
-  fileURLToPath(new URL("../src/gdskills/bundled/skills/review/review-orchestrator/", import.meta.url)),
-];
+function schemaRoots(): string[] {
+  const root = packageAssetRoot();
+  return [path.join(root, "src/gdskills/contracts"), path.join(root, "src/gdskills/bundled/skills/review/review-orchestrator")];
+}
+
+const RFC3339_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-](\d{2}):(\d{2}))$/;
+
+/** An RFC 3339 `date-time`: the shape, and fields in range (a leap second's 60 allowed). */
+function isRfc3339DateTime(value: string): boolean {
+  const m = RFC3339_DATE_TIME.exec(value);
+  if (!m) return false;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const offsetOk = m[9] === undefined || (Number(m[9]) <= 23 && Number(m[10]) <= 59);
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth && hour <= 23 && minute <= 59 && second <= 60 && offsetOk;
+}
 
 function matchesType(value: unknown, type: string | string[]): boolean {
   const types = Array.isArray(type) ? type : [type];

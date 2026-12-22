@@ -206,6 +206,31 @@ describe("exit codes", () => {
     expect(kills.length).toBeGreaterThan(0);
   });
 
+  test("4: the final over-budget receipt survives a child that exits before the next poll", async () => {
+    const run = await runAutonomousReview(options(scripted((c) => {
+      writePackage("rv-1", "draft");
+      const identity = { requestId: "a", participant: "coordinator", provider: "fixture" };
+      c.emit({ type: "request_start", ...identity });
+      c.emit({ type: "request_usage", ...identity,
+        usage: { inputTokens: 112, outputTokens: 5, totalTokens: 117, cost: { amount: 0.01, currency: "EUR" } } });
+      return 1;
+    }), { budgetTokens: 100, pollMs: 100 }));
+    expect(run.status).toBe("budget");
+    expect(run.summary.reason).toContain("117 reported tokens used");
+    expect(run.summary.usage).toMatchObject({ total: { totalTokens: 117, cost: { amount: 0.01, currency: "EUR" } } });
+    expect(run.summary.package?.id).toBe("rv-1");
+  });
+
+  test("a worker transport exit below budget is incomplete with the real reported spend", async () => {
+    const run = await runAutonomousReview(options(scripted(c => {
+      c.emit({ type: "usage", usage: { totalTokens: 25 } });
+      return 19;
+    }), { budgetTokens: 100 }));
+    expect(run.status).toBe("incomplete");
+    expect(run.summary.reason).toContain("shell ended (exit 19)");
+    expect(run.summary.tokens).toBe(25);
+  });
+
   test("2: an operator stop ends the child, keeps the package and says it was stopped", async () => {
     const stop = new AbortController();
     const kills: string[] = [];
@@ -290,6 +315,20 @@ describe("exit codes", () => {
     expect(run.status).toBe("stalled");
     expect(run.summary.phase).toBe("review ingest");
     expect(run.summary.reason).toContain("review ingest");
+  });
+
+  test("a reviewer waiting for the operator inside spawn_subagent survives the idle timeout", async () => {
+    let waiting = true;
+    const run = await runAutonomousReview(options(scripted(async c => {
+      c.emit({ type: "tool_call", name: "spawn_subagent", input: "{}" });
+      await c.sleep(160);
+      if (c.killed()) return 143;
+      waiting = false;
+      c.emit({ type: "tool_result", name: "spawn_subagent", output: "Completed" });
+      writePackage("rv-1", "closed");
+      return 0;
+    }), { stallMs: 75, isWaitingForOperator: () => waiting }));
+    expect(run.status).toBe("complete");
   });
 
   test("a child that keeps writing is not stalled", async () => {
@@ -474,6 +513,27 @@ describe("one run per pull request", () => {
     expect(again.summary.target.head).toBe("def456");
   });
 
+  test("resuming a pinned review preserves coordinator history and charges each event once", async () => {
+    const first = await runAutonomousReview(options(scripted(async child => {
+      child.emit(call("keryx review plan"));
+      child.emit({ type: "usage", usage: { totalTokens: 20 } });
+      writePackage("rv-1", "reviewed");
+      return 0;
+    })));
+    const events = path.join(first.runDir, "events.ndjson");
+    const before = readFileSync(events, "utf8");
+    const second = await runAutonomousReview(options(scripted(async child => {
+      child.emit(call("keryx review ingest"));
+      child.emit({ type: "usage", usage: { totalTokens: 30 } });
+      writePackage("rv-1", "closed");
+      return 0;
+    })));
+    expect(before).toContain("keryx review plan");
+    expect(readFileSync(events, "utf8")).toStartWith(before);
+    expect(readFileSync(events, "utf8").slice(before.length)).toContain("keryx review ingest");
+    expect(second.summary.tokens).toBe(50);
+  });
+
   test("an unfinished run on the same head resumes its package", async () => {
     await runAutonomousReview(options(scripted(async () => (writePackage("rv-1", "reviewed"), 0))));
     const seen: ChildSpec[] = [];
@@ -509,6 +569,48 @@ describe("progress file", () => {
     );
     expect(during).toMatchObject({ state: "running", phase: "review start" });
     expect(JSON.parse(readFileSync(path.join(run.runDir, "progress.json"), "utf8"))).toMatchObject({ state: "complete", exitCode: 0 });
+  });
+
+  test("retries a busy checkpoint without stopping the reviewer or discarding its package", async () => {
+    const retry = Promise.withResolvers<void>();
+    const checkpoints: unknown[] = [];
+    const signals: string[] = [];
+    const run = await runAutonomousReview(options(scripted(async () => {
+      await retry.promise;
+      writePackage("rv-1", "closed");
+      return 0;
+    }, undefined, signals), { onProgress(event) {
+      if (event.state !== "running") return;
+      checkpoints.push(event);
+      if (checkpoints.length === 1) throw new Error("database is busy");
+      retry.resolve();
+    } }));
+    expect(checkpoints.length).toBeGreaterThanOrEqual(2);
+    expect(checkpoints[1]).toEqual(checkpoints[0]);
+    expect(signals).toEqual([]);
+    expect(run.summary.package).toMatchObject({ id: "rv-1", status: "closed" });
+  });
+
+  test("awaits the owned child before releasing the run lock after a monitor error", async () => {
+    const exit = Promise.withResolvers<number>();
+    const requested = Promise.withResolvers<string>();
+    const run = runAutonomousReview(options(() => {
+      writePackage("rv-1", "draft");
+      writeFileSync(path.join(cwd, ".metaproject/reviews/rv-1/manifest.json"), JSON.stringify({
+        target: { ref: REF }, updatedAt: { toString: null, valueOf: null },
+      }));
+      return { exited: exit.promise, kill: signal => requested.resolve(signal ?? "SIGTERM") };
+    }, { killGraceMs: 1_000 }));
+    const failure = run.then(() => null, (error: unknown) => error);
+    try {
+      const settled = await Promise.race([requested.promise, failure.then(() => "exited without cleanup")]);
+      expect(settled).toBe("SIGTERM");
+      const concurrent = runAutonomousReview(options(scripted(() => 0)));
+      await expect(concurrent).rejects.toBeInstanceOf(AutonomousRunLockedError);
+    } finally {
+      exit.resolve(128);
+    }
+    expect(await failure).toBeInstanceOf(TypeError);
   });
 });
 

@@ -1,0 +1,62 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": ["slice-03"],
+  "summary": "Wave 3 (agent server, src/acp/*), read against base b3842000. No behaviour a user who never shares would call wrong was found: 0 blocker, 0 major. Three small items: per-turn preview bookkeeping that runs for every turn of every profile although the comments say nothing is built before the opt-in (minor), a kept alias with no production caller (minor), and denial diagnostics that the Hub race path does not write (info, shared sessions only). Verified clean, each traced by reading head against base: (1) askPermissionFor with no share: hubShares.present returns undefined when the session has no entry or the transport was never loaded (hub-share.ts present), askClient then takes the same branch as base: the race only when a Telegram generation and telegramPrompt exist, else the unchanged direct request with its latch and log lines. (2) Telegram-only race after the helper was generalized: project and timeoutMs 300_000 are passed together, the deadline is the same value, ProjectedDecision keeps its timer for a finite deadline, the abort reason is 'shell' only for a desktop answer when no Hub projection exists, current() is the same predicate for 'desktop' and 'telegram', and the desktop-error latch added inside the race is gated on telegramPrompt === undefined so the Telegram race still does not latch, as on base. A Telegram prompt (list_dir root listing) and a Hub-answerable ask (apply_patch or a shell tool) cannot be the same ask, so the three-source race is reachable only in tests. (3) teardownSession with no share: hubShares.release returns an already resolved promise; the lease is still released synchronously. (4) loadHeldSession: onReplied appends to a list (server.ts afterReply), so the added resend does not replace the title, plan or command callbacks; resend sends nothing while the state is off. (5) handleSessionPrompt: the Telegram origin carries the same fields as before plus source; slash-command parsing is skipped only for a Hub origin. (6) /remote-control on the editor profile: hubShare is absent from the command host, so the runner answers the base text; on the shell profile only 'hub on|off|status|<other word>' changed, which is the feature. (7) Connection end: closeAll is a no-op when no share exists. (8) profile.ts and shell-profile.test.ts: one extension name added for the shell profile only. Not verified: no test or server was run (read-only round); the graph's importer list was not supplied in the dispatch, so consumers of raceProjectedApproval, ProjectedDecision, AcpPermissionAsker and the new turn fields were found by search (search-derived): server.ts, hub-share.ts, telegram-approval.ts, agent-io.ts and their tests. Shared-session costs noted but not filed because the code states them as intended: a shared session's teardown (idle cap, trash, connection end) waits up to 2 s for the Hub to take the removal.",
+  "findings": [
+    {
+      "id": "DEG-W3-001",
+      "severity": "minor",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "base-diff",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "appendHubPreview(turn, update.content.text);",
+      "problem": "Every model turn now mints hubTurnId and starts hubPreview at \"\", and turnUpdates appends each assistant text chunk to turn.hubPreview (up to liveShellLimits.messageBytes + 512 characters, reset on each tool call) whether or not the session is shared, and on the editor profile too, which can never share. On base turnUpdates did nothing beyond sendUpdate unless a Telegram generation was attached. The comment above the AcpHubShares construction says 'off until `/remote-control hub on`: nothing is built or sent before that', and hub-share.ts opens with 'Nothing here runs until `/remote-control hub on` is entered for a session'.",
+      "impact": "No user-visible effect: nothing leaves the machine and the copy is bounded at about 33 KB per running turn. The cost is on the reader: the two comments state an invariant the code does not hold, and the next change to the preview path will be made on a false assumption about when it runs.",
+      "suggested_fix": "Either start the preview only while the session has a share (leave hubPreview undefined until AcpHubShares has an entry for the session; appendHubPreview already returns on undefined), or reword both comments to say that nothing is sent before the opt-in and that the preview text is collected per turn regardless.",
+      "evidence": "Read head src/acp/server.ts turn construction (hubTurnId, hubPreview: \"\") and turnUpdates, and src/acp/hub-share.ts appendHubPreview; read the same hunks on base in slice-03 (no such fields, turnUpdates returns right after sendUpdate when outputGeneration is undefined). Refute: looked for a share or profile guard before the append; there is none, the two lines sit before the outputGeneration check and outside any shellProfile test.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "DEG-W3-002",
+      "severity": "minor",
+      "degradation_class": "debt",
+      "evidence_kind": "consumer-trace",
+      "file": "src/acp/telegram-approval.ts",
+      "line": null,
+      "quote": "export const raceTelegramApproval = raceProjectedApproval;",
+      "problem": "The comment says 'The race under its first name; Telegram-only callers keep it', but the only production caller (src/acp/server.ts) was moved to raceProjectedApproval in this change. The alias is now used by telegram-approval.test.ts alone.",
+      "impact": "A leftover of the old surface: two names for one function, one of them kept alive only by a test, and a comment that describes callers that do not exist.",
+      "suggested_fix": "Delete the alias and its comment and let the test import raceProjectedApproval, or keep the old name at the server call site if two names are wanted.",
+      "evidence": "Searched src and apps (non-test files) for raceTelegramApproval: one match, the alias itself at telegram-approval.ts; server.ts imports raceProjectedApproval only. Refute: looked for a re-export or a dynamic import of the old name; none.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "DEG-W3-003",
+      "severity": "info",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "if (telegramPrompt !== undefined || hub?.answerable === true) {",
+      "problem": "A shell or patch ask of a shared session now goes through the race, which returns undefined for a desktop request that was closed or answered with a malformed result without writing the 'went unanswered (...)' or 'answered with a non-object result' line that the direct path writes. On base only the root-listing ask of a Telegram-attached session took the race; with sharing on, the most common asks do. The denial itself is the same.",
+      "impact": "Only diagnostics, and only for a session the operator shared: a denied call leaves no line in the server log saying why.",
+      "suggested_fix": "Log the closed and malformed desktop outcomes inside the race's desktop callback, next to the error latch that was already added there.",
+      "evidence": "Read head server.ts askClient: the race branch returns the race result directly; the log lines sit only after the direct clientRequests.request below it. telegram-approval.ts cancels the decision for any desktop outcome that is not a valid result. Base had the same omission for the Telegram race, so this widens an existing shape rather than adding one.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+
+Routing audit: graph_used no (no importer list in the dispatch; consumers search-derived), wiki_used no (not-relevant: the flow package states the requirements), ctx_used yes, raw_rg_used no.

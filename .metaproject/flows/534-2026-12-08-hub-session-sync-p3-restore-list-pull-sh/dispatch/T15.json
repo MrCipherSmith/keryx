@@ -1,0 +1,94 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T15",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Documentation: plan and specification name P3 as delivered; guide for restore",
+    "description": "Documentation only; no source or test file changes. Three documents. (A) docs/requirements/hub-session-sync/implementation-plan.md: in the phase note of P3 (about line 67) and where AC-26 is mentioned (about lines 14-16 and 45-47) state that P3 delivers restore (AC-8 to AC-12, AC-30) and the `keryx hub status` sentence of AC-26, in a pull request into the integration branch `docs/hub-session-sync`, not released. Change as few existing lines as possible: two sibling phases edit this file in parallel branches, so prefer adding sentences next to the P3 lines over rewording paragraphs. (B) docs/requirements/hub-session-sync/specification.md: add a new section `### 7.3 Delivery state, phase P3` directly after section 7.2 (before `## 8.`), in the style and tense of sections 7.1 and 7.2 (read both first), and change the one sentence in 7.2 (about line 455) that says the `keryx hub status` sentence is assigned to P3 only if it would otherwise contradict 7.3; add a one-line `Delivery state:` pointer under `### 5.4 Restore` and `### 5.5 Reasoning without replay` to section 7.3, as 5.2 has for P2b. Section 7.3 holds, each as its own short subsection or list: (1) what is delivered and where it lives — the commands `keryx sessions list --hub [--json]`, `keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]`, `keryx sessions share <id> --project | --private`, `keryx sessions forget <id> [--yes]`; the restore core (src/session/sync/restore.ts, restore-lines.ts, hub-library.ts); the origin note (restore-note.ts, added once in `runAgentTurn`); the provider case table and the conversion (src/harness/provider/restore-replay-cases.ts, src/session/restored-history.ts); the `restoredFrom` record sent with uploads of a restored session; the `From Hub` group in the full-screen shell picker, the readline shell `/sessions`, and the desktop sidebar over the two agent-server requests `_keryx/hub_sessions` and `_keryx/hub_session_pull` (shell profile only); the `syncedHistory` key of `keryx hub status`, built from the same two clauses the web statement is pinned on (src/hub/session-history-statement.ts). Read the sources named here and describe what they do as they are on HEAD; do not describe from this brief alone. The shell pickers and the agent-server/desktop part are being finished by two other workers right now: describe them from plan.md sections 'Pickers', 'Agent server' and the state x event matrix, and mark nothing about them as verified — the orchestrator adjusts that part afterwards. (2) the provider case table of section 5.5 as fixed by the test: anthropic, openai, openai-codex, gemini and the compatible engine with replay `minimax` tolerate missing replay data; ollama and the compatible engine without a replay setting need none; the compatible engine with replay `deepseek` requires it, so restored tool rounds are sent to it as plain-text records while the stored lines stay structured. (3) `Decisions taken where the specification was silent` — copy the ten decisions of plan.md section of that name, reworded for a reader of the specification, and add these from the implementation: refusals of the four commands exit 1 and under `--json` are also one document on stdout; `forget` reports `already deleted` when the local record already says so; `--into` must name an existing directory; outside a terminal a repository mismatch is confirmed with `--yes`; an identifier longer than the protocol bound is left out of `restoredFrom` instead of being cut; the plain-text record bounds each result at 2000 characters, cuts a tool name at 80, and indents result lines so they cannot pose as record lines; only a turn started by the person takes the origin note; the pending flag is cleared before the current git state is collected, so a crash loses the note and never repeats it; values that come from the Hub are quoted and bounded in the note and escaped in terminal output. (4) `Not verified in P3` — no live Hub and no second real machine (every proof runs against the in-process Hub with two data directories); no real provider endpoint (the case table rests on reading the adapters and a deterministic endpoint; two cases a real endpoint may add are named as unproven: the first adapter with reasoning enabled in the middle of a tool loop, and the newest model family of the fourth); two assistant messages in a row after the conversion not tried against a real endpoint; the real terminal prompt of `pull` and `forget`; the Hub-side `session-deleted` answer to `forget`; the real 50-page bound of the listing; the native desktop window was not clicked through; the call sites in the shell files and the agent server where no behaviour test reaches them. (5) `Known limits` — lines the session store cannot round-trip (a line without a kind, a compaction line, `source` or `terminalContinuation` on a non-user line) hash differently after a restore, so the first sync of such a restored session replaces instead of appending; pruning a restored session drops the `restored` and `outputWithheld` flags of collapsed lines; the request size is measured from the unconverted history while the converted one is sent; rewinding the first turn after a restore in the agent server removes the origin note and it is not given again; a restore into a checkout that is not connected to the Hub is refused. Do not invent anything beyond these lists and what the sources show; where a source contradicts this brief, the source wins and you report the difference. (C) docs/docs/guides/team-hub-session-sync.md: add a section `## Continue a session on another machine` after `## The session library in the Hub web application` (read the whole guide first and match its voice: second person, short task steps, what you will see): list what the Hub holds for you (`keryx sessions list --hub`), pull one (`keryx sessions pull`), continue it (`keryx shell -r <id>` as the command prints), what comes with it and what does not (context and archive yes; file changes, rewind data, full tool outputs and reasoning no), the origin note the model gets, the repository question and `--yes`, sharing and un-sharing (`keryx sessions share`), deleting the Hub copy from the client (`keryx sessions forget`, and adjust the existing `## Deleting a Hub copy` section so it no longer says a client cannot delete, if it says so), that the restored session syncs as a new Hub session that names the one it came from, the picker group `From Hub` in the shell and the desktop application, and the refusals a person can meet with what to do about each (not connected, token missing or refused, another project, upload in progress, changed during download, not found or not shared). Update `## Known limits` with the known limits of (5) that a user can meet. Run `bun run docs:check` and any docs test that reads these files (`keryx ctx rg` for the guide file name under src and scripts to find them) and fix what they flag in your files. Writing rules: plain declarative sentences, present tense, no marketing words, no external product or company names (say 'the compatible engine with replay deepseek' only as the configuration value it is, as the code does), no absolute local paths, no personal data.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC13: The implementation plan and the specification name P3 as the phase that delivers restore and the `keryx hub status` sentence of AC-26, record the choices made where the specification was silent, and state what P3 did not verify. [verify: judged]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T15.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+    ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md",
+    "docs/requirements/hub-session-sync/implementation-plan.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/docs/guides/team-hub-session-sync.md",
+    "src/commands/sessions-hub.ts",
+    "src/session/sync/restore.ts",
+    "src/session/sync/restore-note.ts",
+    "src/session/restored-history.ts",
+    "src/harness/provider/restore-replay-cases.ts",
+    "src/hub/session-history-statement.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T15.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: docs/requirements/hub-session-sync/implementation-plan.md, docs/requirements/hub-session-sync/specification.md, docs/docs/guides/team-hub-session-sync.md. Nothing else.",
+    "Targeted tests: bun run docs:check, plus any test that reads these three files",
+    "This is a documentation task: the tests-first constraint does not apply; say so in the result instead of inventing a red run.",
+    "Two other workers edit src/** , apps/desktop/** , docs/docs/cli-reference.md and docs/requirements/keryx-desktop-client/specification.md at the same time; do not touch them."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T07:39:46.748Z",
+    "created_by": "flow-orchestrator"
+  }
+}

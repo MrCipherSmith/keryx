@@ -61,6 +61,41 @@ export async function subscribeBrowser(fx: { origin: string; cookie: string; pro
   await new Promise<void>((resolve, reject) => { socket.addEventListener("open", () => resolve(), { once: true }); socket.addEventListener("error", () => reject(new Error("browser upgrade failed")), { once: true }); });
   return { socket, frames };
 }
+type MachineCall = (path: string, options?: { method?: string; body?: unknown; key?: string; token?: string; cookie?: string; origin?: string | null }) => Promise<Response>;
+/** Pairs a machine as the person of `cookie` and enrols it. The one enrolment every Hub fixture uses, so the handshake is written once. */
+export async function enrollMachine(call: MachineCall, cookie: string, projectIds: string[], displayName = "Test machine") {
+  const pairing = await success<{ pairingId: string; code: string; expiresAt: string }>(await call("/hub/v2/machines/pairings", { method: "POST", cookie, body: { displayName, projectIds } }));
+  const machine = await success<{ machineId: string; secret: string }>(await call("/hub/v2/machines/enroll", { method: "POST", body: { code: pairing.code, agentVersion: "test-v2", ledgerId: "ledger-1" } }));
+  return { ...machine, pairing };
+}
+/**
+ * The machine peer every Hub fixture uses: a protocol peer over a real network, not a fake native runtime or vendor trial.
+ * `sockets` collects the socket so the fixture that owns it can close it.
+ */
+export async function connectMachine(socketUrl: string, machine: { machineId: string; secret: string }, sockets: WebSocket[]) {
+  const socket = new NativeWebSocket(socketUrl, { protocols: ["keryx.hub.machine.v2"], headers: { Authorization: `Bearer ${machine.secret}` } });
+  sockets.push(socket);
+  const pending: { predicate: (frame: Record<string, unknown>) => boolean; resolve: (frame: Record<string, unknown>) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }[] = [];
+  const frames: Record<string, unknown>[] = [];
+  socket.addEventListener("message", (event) => {
+    const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+    const index = pending.findIndex((waiter) => waiter.predicate(frame));
+    if (index >= 0) { const waiter = pending.splice(index, 1)[0]!; clearTimeout(waiter.timer); waiter.resolve(frame); }
+    else frames.push(frame);
+  });
+  const next = (type: string) => new Promise<Record<string, unknown>>((resolve, reject) => {
+    const index = frames.findIndex((frame) => frame.type === type);
+    if (index >= 0) { resolve(frames.splice(index, 1)[0]!); return; }
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), 1500);
+    pending.push({ predicate: (frame) => frame.type === type, resolve, reject, timer });
+  });
+  await new Promise<void>((resolve, reject) => { socket.addEventListener("open", () => resolve(), { once: true }); socket.addEventListener("error", () => reject(new Error("Machine upgrade failed")), { once: true }); });
+  let epoch = 0;
+  const send = (type: string, payload: unknown) => socket.send(JSON.stringify({ v: 2, type, messageId: randomUUID(), epoch, payload }));
+  send("hello", { machineId: machine.machineId, ledgerId: "ledger-1", daemonId: "daemon-1", agentVersion: "test-v2", capabilities: ["keryx-native-v1"], lastHubSequence: 0, runCursors: [], sessionCursors: [] });
+  const welcome = await next("welcome"); epoch = welcome.epoch as number;
+  return { socket, next, send, epoch, pendingFrames() { return [...frames]; } };
+}
 export async function fixture(overrides:Pick<HubServerConfig,'remoteBudgets'|'observeRemoteTransport'|'workManagement'>={}) {
   const dataDir = mkdtempSync(join(tmpdir(), "hub-remote-v2-"));
   const server = startHub({ dataDir, operatorToken, reviewerToken, agentToken, port: 0, host: "127.0.0.1",...overrides });
@@ -83,36 +118,8 @@ export async function fixture(overrides:Pick<HubServerConfig,'remoteBudgets'|'ob
   };
   const cookie = await login();
   const project = await success<{ id: string; version: number }>(await call("/hub/v1/projects", { method: "POST", cookie, body: { name: "Remote network tests" } }));
-  const enroll = async (projects = [project.id]) => {
-    const pairing = await success<{ pairingId: string; code: string; expiresAt: string }>(await call("/hub/v2/machines/pairings", { method: "POST", cookie, body: { displayName: "Test machine", projectIds: projects } }));
-    const machine = await success<{ machineId: string; secret: string }>(await call("/hub/v2/machines/enroll", { method: "POST", body: { code: pairing.code, agentVersion: "test-v2", ledgerId: "ledger-1" } }));
-    return { ...machine, pairing };
-  };
-  const connect = async (machine: { machineId: string; secret: string }) => {
-    // A protocol peer over a real network, not a fake native runtime or vendor trial.
-    const socket = new NativeWebSocket(`${origin.replace("http", "ws")}/hub/v2/machines/socket`, { protocols: ["keryx.hub.machine.v2"], headers: { Authorization: `Bearer ${machine.secret}` } });
-    sockets.push(socket);
-    const pending: { predicate: (frame: Record<string, unknown>) => boolean; resolve: (frame: Record<string, unknown>) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }[] = [];
-    const frames: Record<string, unknown>[] = [];
-    socket.addEventListener("message", (event) => {
-      const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
-      const index = pending.findIndex((waiter) => waiter.predicate(frame));
-      if (index >= 0) { const waiter = pending.splice(index, 1)[0]!; clearTimeout(waiter.timer); waiter.resolve(frame); }
-      else frames.push(frame);
-    });
-    const next = (type: string) => new Promise<Record<string, unknown>>((resolve, reject) => {
-      const index = frames.findIndex((frame) => frame.type === type);
-      if (index >= 0) { resolve(frames.splice(index, 1)[0]!); return; }
-      const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), 1500);
-      pending.push({ predicate: (frame) => frame.type === type, resolve, reject, timer });
-    });
-    await new Promise<void>((resolve, reject) => { socket.addEventListener("open", () => resolve(), { once: true }); socket.addEventListener("error", () => reject(new Error("Machine upgrade failed")), { once: true }); });
-    let epoch = 0;
-    const send = (type: string, payload: unknown) => socket.send(JSON.stringify({ v: 2, type, messageId: randomUUID(), epoch, payload }));
-    send("hello", { machineId: machine.machineId, ledgerId: "ledger-1", daemonId: "daemon-1", agentVersion: "test-v2", capabilities: ["keryx-native-v1"], lastHubSequence: 0, runCursors: [], sessionCursors: [] });
-    const welcome = await next("welcome"); epoch = welcome.epoch as number;
-    return { socket, next, send, epoch, pendingFrames() { return [...frames]; } };
-  };
+  const enroll = (projects = [project.id]) => enrollMachine(call, cookie, projects);
+  const connect = (machine: { machineId: string; secret: string }) => connectMachine(`${origin.replace("http", "ws")}/hub/v2/machines/socket`, machine, sockets);
   return { dataDir, server, origin, cookie, project, call, login, enroll, connect, async close() { for (const socket of sockets) socket.close(); await server.stop(true); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 export type Fixture = Awaited<ReturnType<typeof fixture>>;

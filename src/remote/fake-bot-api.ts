@@ -38,12 +38,20 @@ import {
   type EditRichMessageParams,
   type GetUpdatesParams,
   type InlineKeyboard,
+  type BotFileInfo,
   type SendMessageParams,
+  type SendVoiceParams,
   type SendRichMessageParams,
+  TELEGRAM_MAX_DOWNLOAD_BYTES,
   TELEGRAM_MAX_TEXT,
 } from "./types";
 import { checkTelegramHtml } from "./format-html";
 import { type InputRichBlock, type InputRichMessage, RICH_LIMITS, type RichText } from "./rich-types";
+
+/** Telegram's cap for a media caption, in characters after entity parsing. */
+export const TELEGRAM_MAX_CAPTION = 1024;
+/** Telegram's cap for a file a bot uploads with sendVoice (50 MB). */
+const TELEGRAM_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export interface FakeTopic {
   messageThreadId: number;
@@ -63,6 +71,8 @@ export interface FakeSentMessage {
   inlineKeyboard?: InlineKeyboard;
   /** Set when the message was sent with `force_reply` (flow 401). */
   forceReply?: { placeholder?: string };
+  /** The message this one answers (`reply_parameters.message_id`). */
+  replyToMessageId?: number;
   at: number;
 }
 
@@ -87,10 +97,34 @@ export interface FakeReaction {
   at: number;
 }
 
+/** One pin or unpin of a message. */
+export interface FakePin {
+  kind: "pin" | "unpin";
+  messageId: number;
+  chatId: number;
+  /** For a pin: whether it was pinned silently. */
+  disableNotification?: boolean;
+  at: number;
+}
+
 export interface FakeChatAction {
   chatId: number;
   action: BotChatAction;
   messageThreadId?: number;
+  at: number;
+}
+
+/** One voice note the bot sent. Only the size of the bytes is kept. */
+export interface FakeSentVoice {
+  messageId: number;
+  chatId: number;
+  messageThreadId?: number;
+  bytes: number;
+  replyToMessageId?: number;
+  filename?: string;
+  caption?: string;
+  parseMode?: "HTML";
+  durationSeconds?: number;
   at: number;
 }
 
@@ -123,6 +157,11 @@ export type FakeMethod =
   | "setMyCommands"
   | "setMessageReaction"
   | "sendChatAction"
+  | "pinChatMessage"
+  | "unpinChatMessage"
+  | "sendVoice"
+  | "getFile"
+  | "downloadFile"
   | "createForumTopic"
   | "deleteForumTopic"
   | "closeForumTopic"
@@ -152,8 +191,16 @@ export class FakeBotApi implements BotApi {
   readonly edits: FakeEdit[] = [];
   /** Every successful reaction call, in order. */
   readonly reactions: FakeReaction[] = [];
+  /** Every successful voice upload, in order. */
+  readonly sentVoices: FakeSentVoice[] = [];
+  /** Files tests registered by `file_id`, served by `getFile` / `downloadFile`. */
+  private readonly files = new Map<string, { filePath: string; bytes: Uint8Array }>();
   /** Every successful chat action, in order. */
   readonly chatActions: FakeChatAction[] = [];
+  /** Every successful pin and unpin, in order. */
+  readonly pins: FakePin[] = [];
+  /** The messages pinned now. */
+  readonly pinned = new Set<number>();
   /** The last command menu the bot set, and every call. */
   myCommands: BotCommandMenuEntry[] = [];
   readonly myCommandsCalls: BotCommandMenuEntry[][] = [];
@@ -178,6 +225,7 @@ export class FakeBotApi implements BotApi {
   private botCanManageTopics = true;
   private botStatus = "administrator";
   private botCanReact = true;
+  private botCanPin = true;
   private richSupport: FakeRichSupport = "allowed";
   private readonly botId: number;
   private readonly botUsername: string;
@@ -210,6 +258,11 @@ export class FakeBotApi implements BotApi {
       setMyCommands: (params) => this.setCommandsFor(label, params),
       setMessageReaction: (params) => this.reactFor(label, params),
       sendChatAction: (params) => this.chatActionFor(label, params),
+      pinChatMessage: (params) => this.pinFor(label, params),
+      unpinChatMessage: (params) => this.unpinFor(label, params),
+      sendVoice: (params) => this.sendVoiceFor(label, params),
+      getFile: (params) => this.getFileFor(label, params),
+      downloadFile: (params) => this.downloadFileFor(label, params),
       createForumTopic: (params) => this.createTopicFor(label, params),
       deleteForumTopic: (params) => this.deleteTopicFor(label, params),
       closeForumTopic: (params) => this.closeTopicFor(label, params),
@@ -219,6 +272,39 @@ export class FakeBotApi implements BotApi {
       getChat: (params) => this.getChatFor(label, params),
       getChatMember: (params) => this.getChatMemberFor(label, params),
     };
+  }
+
+  /** Make `fileId` known to `getFile`; `downloadFile` then serves `bytes` at the returned `file_path`. */
+  registerFile(fileId: string, bytes: Uint8Array, filePath = `voice/${fileId}.oga`): void {
+    this.files.set(fileId, { filePath, bytes });
+  }
+
+  /** Simulate a voice note (or audio file) written in a topic. */
+  pushVoice(input: {
+    fromId: number;
+    fileId: string;
+    duration: number;
+    threadId?: number;
+    chatId?: number;
+    kind?: "voice" | "audio";
+    mimeType?: string;
+    fileSize?: number;
+  }): BotUpdate {
+    const file = {
+      file_id: input.fileId,
+      duration: input.duration,
+      ...(input.mimeType === undefined ? {} : { mime_type: input.mimeType }),
+      ...(input.fileSize === undefined ? {} : { file_size: input.fileSize }),
+    };
+    const message = {
+      message_id: ++this.messageSeq,
+      ...(input.threadId === undefined ? {} : { message_thread_id: input.threadId }),
+      from: { id: input.fromId },
+      chat: { id: input.chatId ?? this.chatId },
+      date: Math.floor(this.now() / 1000),
+      [input.kind ?? "voice"]: file,
+    };
+    return this.enqueueUpdate({ message });
   }
 
   /** A private message to the bot: the chat is the sender's own. */
@@ -278,6 +364,11 @@ export class FakeBotApi implements BotApi {
     this.botCanReact = canReact;
   }
 
+  /** Whether the bot may pin messages. Off: `pinChatMessage` and `unpinChatMessage` are a 400, as for a bot without the right. */
+  setBotCanPin(canPin: boolean): void {
+    this.botCanPin = canPin;
+  }
+
   /** The reaction currently on a message (the last call wins), if any. */
   reactionOn(messageId: number): string | undefined {
     for (let index = this.reactions.length - 1; index >= 0; index -= 1) {
@@ -308,7 +399,7 @@ export class FakeBotApi implements BotApi {
   }
 
   /** Simulate an operator or an attacker writing in a topic. */
-  pushMessage(input: { fromId: number; text: string; threadId?: number; chatId?: number; replyToMessageId?: number; replyToText?: string }): BotUpdate {
+  pushMessage(input: { fromId: number; text: string; threadId?: number; chatId?: number; chatType?: string; replyToMessageId?: number; replyToText?: string }): BotUpdate {
     const message = {
       message_id: ++this.messageSeq,
       ...(input.threadId === undefined ? {} : { message_thread_id: input.threadId }),
@@ -316,7 +407,7 @@ export class FakeBotApi implements BotApi {
         ? {}
         : { reply_to_message: { message_id: input.replyToMessageId, ...(input.replyToText === undefined ? {} : { text: input.replyToText }) } }),
       from: { id: input.fromId },
-      chat: { id: input.chatId ?? this.chatId },
+      chat: { id: input.chatId ?? this.chatId, ...(input.chatType === undefined ? {} : { type: input.chatType }) },
       date: Math.floor(this.now() / 1000),
       text: input.text,
     };
@@ -435,6 +526,26 @@ export class FakeBotApi implements BotApi {
 
   sendChatAction(params: { chatId: number; action: BotChatAction; messageThreadId?: number }): Promise<void> {
     return this.defaultClient.sendChatAction(params);
+  }
+
+  pinChatMessage(params: { chatId: number; messageId: number; disableNotification?: boolean }): Promise<void> {
+    return this.pinFor("default", params);
+  }
+
+  unpinChatMessage(params: { chatId: number; messageId: number }): Promise<void> {
+    return this.unpinFor("default", params);
+  }
+
+  sendVoice(params: SendVoiceParams): Promise<{ message_id: number }> {
+    return this.sendVoiceFor("default", params);
+  }
+
+  getFile(params: { fileId: string }): Promise<BotFileInfo> {
+    return this.getFileFor("default", params);
+  }
+
+  downloadFile(params: { filePath: string }): Promise<Uint8Array> {
+    return this.downloadFileFor("default", params);
   }
 
   createForumTopic(params: { chatId: number; name: string }): Promise<{ message_thread_id: number }> {
@@ -591,6 +702,7 @@ export class FakeBotApi implements BotApi {
       ...(params.parseMode === undefined ? {} : { parseMode: params.parseMode }),
       ...(params.inlineKeyboard === undefined ? {} : { inlineKeyboard: params.inlineKeyboard }),
       ...(params.forceReply === undefined ? {} : { forceReply: params.forceReply }),
+      ...(params.replyToMessageId === undefined ? {} : { replyToMessageId: params.replyToMessageId }),
       at: this.now(),
     });
     return { message_id: messageId };
@@ -792,6 +904,102 @@ export class FakeBotApi implements BotApi {
       ...(params.messageThreadId === undefined ? {} : { messageThreadId: params.messageThreadId }),
       at: this.now(),
     });
+  }
+
+  private async pinFor(label: string, params: { chatId: number; messageId: number; disableNotification?: boolean }): Promise<void> {
+    this.begin("pinChatMessage", label);
+    if (params.chatId !== this.chatId) {
+      throw rejected("pinChatMessage", 400, "Bad Request: chat not found");
+    }
+    if (!this.botCanPin) {
+      throw rejected("pinChatMessage", 400, "Bad Request: not enough rights to manage pinned messages in the chat");
+    }
+    if (params.messageId > this.messageSeq || params.messageId <= 0) {
+      throw rejected("pinChatMessage", 400, "Bad Request: message to pin not found");
+    }
+    this.pinned.add(params.messageId);
+    this.pins.push({ kind: "pin", messageId: params.messageId, chatId: params.chatId, disableNotification: params.disableNotification ?? true, at: this.now() });
+  }
+
+  private async unpinFor(label: string, params: { chatId: number; messageId: number }): Promise<void> {
+    this.begin("unpinChatMessage", label);
+    if (params.chatId !== this.chatId) {
+      throw rejected("unpinChatMessage", 400, "Bad Request: chat not found");
+    }
+    if (!this.botCanPin) {
+      throw rejected("unpinChatMessage", 400, "Bad Request: not enough rights to manage pinned messages in the chat");
+    }
+    this.pinned.delete(params.messageId);
+    this.pins.push({ kind: "unpin", messageId: params.messageId, chatId: params.chatId, at: this.now() });
+  }
+
+  private async sendVoiceFor(label: string, params: SendVoiceParams): Promise<{ message_id: number }> {
+    this.begin("sendVoice", label);
+    if (params.chatId !== this.chatId) {
+      throw rejected("sendVoice", 400, "Bad Request: chat not found");
+    }
+    if (params.voice.byteLength > TELEGRAM_MAX_UPLOAD_BYTES) {
+      throw rejected("sendVoice", 413, "Request Entity Too Large");
+    }
+    if (params.caption !== undefined) {
+      let shownCaption = params.caption;
+      if (params.parseMode === "HTML") {
+        const checked = checkTelegramHtml(params.caption);
+        if (!checked.ok) {
+          throw rejected("sendVoice", 400, `Bad Request: ${checked.reason}`);
+        }
+        shownCaption = checked.text;
+      }
+      if (shownCaption.length > TELEGRAM_MAX_CAPTION) {
+        throw rejected("sendVoice", 400, "Bad Request: message caption is too long");
+      }
+    }
+    if (params.voice.byteLength === 0) {
+      throw rejected("sendVoice", 400, "Bad Request: file must be non-empty");
+    }
+    if (params.messageThreadId !== undefined && !this.liveTopics.has(params.messageThreadId)) {
+      throw rejected("sendVoice", 400, "Bad Request: message thread not found");
+    }
+    const messageId = ++this.messageSeq;
+    this.sentVoices.push({
+      messageId,
+      chatId: params.chatId,
+      ...(params.messageThreadId === undefined ? {} : { messageThreadId: params.messageThreadId }),
+      bytes: params.voice.byteLength,
+      ...(params.replyToMessageId === undefined ? {} : { replyToMessageId: params.replyToMessageId }),
+      ...(params.filename === undefined ? {} : { filename: params.filename }),
+      ...(params.caption === undefined ? {} : { caption: params.caption }),
+      ...(params.parseMode === undefined ? {} : { parseMode: params.parseMode }),
+      ...(params.durationSeconds === undefined ? {} : { durationSeconds: params.durationSeconds }),
+      at: this.now(),
+    });
+    return { message_id: messageId };
+  }
+
+  private async getFileFor(label: string, params: { fileId: string }): Promise<BotFileInfo> {
+    this.begin("getFile", label);
+    const file = this.files.get(params.fileId);
+    if (file === undefined) {
+      throw rejected("getFile", 400, "Bad Request: invalid file_id");
+    }
+    // Real Telegram refuses a file over 20 MB already at getFile ("file is too big").
+    if (file.bytes.byteLength > TELEGRAM_MAX_DOWNLOAD_BYTES) {
+      throw rejected("getFile", 400, "Bad Request: file is too big");
+    }
+    return { file_id: params.fileId, file_path: file.filePath, file_size: file.bytes.byteLength };
+  }
+
+  private async downloadFileFor(label: string, params: { filePath: string }): Promise<Uint8Array> {
+    this.begin("downloadFile", label);
+    for (const file of this.files.values()) {
+      if (file.filePath === params.filePath) {
+        if (file.bytes.byteLength > TELEGRAM_MAX_DOWNLOAD_BYTES) {
+          throw rejected("downloadFile", 400, "file is larger than 20 MB");
+        }
+        return file.bytes.slice();
+      }
+    }
+    throw rejected("downloadFile", 404, "Not Found");
   }
 
   private async createTopicFor(label: string, params: { chatId: number; name: string }): Promise<{ message_thread_id: number }> {

@@ -10,7 +10,7 @@ import {canonicalDigest,type Control} from '../remote-control/protocol';
 import {encodeLocalModelCandidate} from '../lib/hub-machine/model-candidates';
 import {loadShellConfig} from '../lib/shell-config';
 import {readMachinePolicy,writeMachinePolicy} from '../lib/hub-machine/policy';
-import { MachineLedger } from '../lib/hub-machine/ledger';
+import { MachineLedger, setAsideLedger, targetRun } from '../lib/hub-machine/ledger';
 import { MachineError } from '../lib/hub-machine/errors';
 import { ensurePrivateDirectory, protectedRead } from '../lib/hub-machine/secure-state';
 import { enrollMachine } from '../lib/hub-machine/client';
@@ -96,7 +96,10 @@ export async function hubMachineCommand(args: string[], options: CommandOptions 
             throw new MachineError('Pairing environment variable is missing');
         await pairEnrollment(stateDir,required('--url'),async()=>{
             ensurePrivateDirectory(machineStateDir(stateDir,hubId));
-            const ledger=new MachineLedger(path.join(machineStateDir(stateDir,hubId),'control.sqlite'));
+            const file=path.join(machineStateDir(stateDir,hubId),'control.sqlite');
+            const archived=setAsideLedger(file);
+            if(archived)write(`The ledger of the previous enrollment was kept as ${path.join(machineStateDir(stateDir,hubId),archived)}.`);
+            const ledger=new MachineLedger(file);
             try{return await enrollMachine(required('--url'),{code,agentVersion:'keryx-native-v1',ledgerId:ledger.ledgerId});}finally{ledger.close();}
         });
         write('Machine paired. Add an explicit local checkout allowance before execution.');
@@ -160,7 +163,7 @@ export async function hubMachineCommand(args: string[], options: CommandOptions 
     try {
         const unresolved = ledger.unresolved();
         if (command === 'recover') {
-            write(JSON.stringify({ ledgerId: ledger.ledgerId, unresolved:unresolved.map(row=>({commandId:row.id,runId:row.run,checkoutId:row.checkout,phase:row.phase})),localRecovery:ledger.localRecoveryClaims(), next: 'Verify native ownership locally; no lease or command tombstone was changed.' }));
+            write(JSON.stringify({ ledgerId: ledger.ledgerId, unresolved:unresolved.map(row=>({commandId:row.id,runId:row.run??targetRun(row.envelope),checkoutId:row.checkout,phase:row.phase})),localRecovery:ledger.localRecoveryClaims(), next: 'Verify native ownership locally; no lease or command tombstone was changed.' }));
             return;
         }
         if (unresolved.length)

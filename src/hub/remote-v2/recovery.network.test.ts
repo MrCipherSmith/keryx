@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { fixture, admittedSession, appliedController, success, D, type Fixture } from "./fixture.test-support";
+import { fixture, admittedSession, appliedController, subscribeBrowser, success, D, type Fixture } from "./fixture.test-support";
 import { canonicalDigest, validateControl, type Control, type FrameOf } from "../../remote-control/protocol";
+import { openHubStore } from "../store";
+import type { QueueRow, StoredCommand } from "./model";
 let f: Fixture;
 afterEach(async () => { if (f) await f.close(); });
 async function unknownRun() {
@@ -55,7 +57,17 @@ test("a human lost resolution frees its crashed session from the lost run: recov
   const run = await success<{ version: number }>(await f.call(`/hub/v2/projects/${f.project.id}/runs/${turn.runId}`, { cookie: f.cookie }));
   const report: Control["ReconciliationReport"] = { runId: turn.runId!, projectId: f.project.id, checkoutId: "checkout", ledgerId: "ledger-1", daemonId: "daemon-1", commandDigest: start.commandDigest, expectedRunVersion: run.version, observation: "confirmed-stopped", observedAt: new Date().toISOString(), sessionId: s.session.sessionId, turnId: turn.turnId! };
   const receipt = await success<Control["ReconciliationReceipt"]>(await f.call(`/hub/v2/machines/${s.machine.machineId}/reconciliations`, { method: "POST", token: s.machine.secret, origin: null, body: report }));
+  // The queued message carries the claim of an earlier admission that was refused (review r8): it is suspended like any other.
+  const store = openHubStore(f.dataDir); try { store.writeTransaction((_state, repo) => {
+    const refused = repo.all<StoredCommand>("remote_command", { sessionId: s.session.sessionId }).find((command) => command.envelope.kind === "submit-message")!; repo.put("remote_command", refused.envelope.commandId, { ...refused, status: "not-applied" });
+    const row = repo.get<QueueRow>("remote_queue", "crash-queued")!; repo.put("remote_queue", row.item.queueItemId, { ...row, admissionCommandId: refused.envelope.commandId });
+  }); } finally { store.close(); }
+  const browser = await subscribeBrowser(f);
   await success(await f.call(`/hub/v2/machines/${s.machine.machineId}/resolve-run`, { method: "POST", cookie: f.cookie, body: { runId: turn.runId, expectedRunVersion: run.version, localReconciliationId: receipt.reconciliationId, decision: "lost", reason: "Locally confirmed absence" } }));
+  // An open panel learns that the session and its queue changed with the run (review r8): the slot is free, the queue suspended.
+  const announced = (resource: string) => browser.frames.some((frame) => frame.resource === resource && frame.resourceId === (resource === "run" ? turn.runId : s.session.sessionId));
+  for (const end = Date.now() + 5000; !["run", "session", "config", "controller", "queue"].every(announced);) { if (Date.now() > end) throw new Error(`Only ${JSON.stringify(browser.frames)} announced`); await Bun.sleep(5); }
+  browser.socket.close();
   // Released is not resumed: nothing runs the lost turn, so the session is neither busy with it nor idle nor closed, and its controller stays.
   const released = await read();
   expect({ state: released.state, activeRunId: released.activeRunId, activeTurnId: released.activeTurnId, version: released.version }).toEqual({ state: "recovery-required", activeRunId: null, activeTurnId: null, version: busy.version });

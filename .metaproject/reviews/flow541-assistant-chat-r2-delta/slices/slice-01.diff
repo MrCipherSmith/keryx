@@ -1,0 +1,2531 @@
+--- apps/desktop/dev/bridge.ts
+@@ 573,625 @@
+ 
+ const connections = new Set<ServerWebSocket<Conn>>();
+ 
++/** A `send_to_project` the bridge is answering (src-tauri/src/assistant_chat.rs InFlight). */
++type InFlight = { gen: number; id: unknown; delivery: { target: ServerWebSocket<Conn>; id: number } | null; withdrawn: boolean };
++
+ const assistantChat = {
+   proc: null as Subprocess<"pipe", "pipe", "pipe"> | null,
+   gen: 0,
+   owner: null as ServerWebSocket<Conn> | null,
+   pending: new Map<string, string>(),
+   info: null as Json | null,
++  /** By JSON-RPC id key: the sends the bridge answers keryx for itself; never handed to a new driver. */
++  inFlight: new Map<string, InFlight>(),
++  /** Send ids answered or withdrawn lately: a replay of one runs nothing. */
++  settled: [] as string[],
++  /** Ids of the client's session/prompt requests keryx has not answered. */
++  turns: new Set<string>(),
++  attention: { pending: 0, turn: false },
+ };
+ 
++const SEND_TO_PROJECT = "_keryx/assistant/send_to_project";
++const SEND_CANCELLED = "cancelled: the send was withdrawn before the project's session took the text; nothing was sent";
++
++function rememberSettled(key: string): void {
++  if (assistantChat.settled.includes(key)) return;
++  if (assistantChat.settled.length >= 256) assistantChat.settled.shift();
++  assistantChat.settled.push(key);
++}
++
++/** Every connection hears the chat's approvals waiting and running turn (the rail's Assistant item). */
++function assistantAttentionNow(): { pending: number; turn: boolean } {
++  let pending = 0;
++  for (const line of assistantChat.pending.values()) {
++    try {
++      if ((JSON.parse(line) as Json).method !== SEND_TO_PROJECT) pending++;
++    } catch {
++      /* kept lines are JSON */
++    }
++  }
++  return { pending, turn: assistantChat.turns.size > 0 };
++}
++
++function announceAttention(): void {
++  const now = assistantAttentionNow();
++  if (now.pending === assistantChat.attention.pending && now.turn === assistantChat.attention.turn) return;
++  assistantChat.attention = now;
++  for (const c of connections) emit(c, "assistant://attention", now);
++}
++
+ const NOT_ASSISTANT_OWNER = "The assistant chat is open in another view; open it here again to continue.";
+ 
+ function assistantWorkspace(): string {
+
+--- apps/desktop/dev/bridge.ts
+@@ 633,645 @@
+ }
+ 
+ function trackAgentLine(msg: Json | null, line: string): void {
+-  if (!msg || typeof msg.method !== "string") return;
++  if (!msg) return;
++  if (typeof msg.method !== "string") {
++    // An answer: the one to a session/prompt ends the turn.
++    const key = rpcKey(msg);
++    if (key !== null) assistantChat.turns.delete(key);
++    return;
++  }
+   const key = rpcKey(msg);
+   if (key !== null) {
+     assistantChat.pending.delete(key);
+
+--- apps/desktop/dev/bridge.ts
+@@ 647,679 @@
+     assistantChat.pending.set(key, line);
+   } else if (msg.method === "$/cancel_request") {
+     const id = (msg.params as Json | undefined)?.requestId;
+-    if (id !== undefined) assistantChat.pending.delete(JSON.stringify(id));
++    if (id !== undefined) {
++      assistantChat.pending.delete(JSON.stringify(id));
++      withdrawSend(JSON.stringify(id));
++    }
+   }
+ }
+ 
++/** keryx withdrew send `key`: a text no connection took yet is dropped and answered `cancelled`; a taken one stays. */
++function withdrawSend(key: string): void {
++  rememberSettled(key);
++  const flight = assistantChat.inFlight.get(key);
++  if (!flight) return;
++  flight.withdrawn = true;
++  const queued = flight.delivery;
++  if (!queued) return;
++  const delivery = deliveries.get(queued.target)?.find((d) => d.id === queued.id && !d.taken);
++  delivery?.finish({ opened: false, reason: SEND_CANCELLED });
++}
++
+ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
+   const previous = assistantChat.owner;
+   assistantChat.owner = ws;
+   if (previous && previous !== ws) emit(previous, "assistant://detached", { owner: "another browser tab" });
+   if (assistantChat.proc && assistantChat.info) {
+-    return { ...assistantChat.info, attached: true, pendingRequests: [...assistantChat.pending.values()] };
++    // The sends the bridge is answering are not handed over: the new driver would deliver them again.
++    const handed = [...assistantChat.pending].filter(([key]) => !assistantChat.inFlight.has(key)).map(([, line]) => line);
++    return { ...assistantChat.info, attached: true, pendingRequests: handed };
+   }
+   const workspace = assistantWorkspace();
+   mkdirSync(workspace, { recursive: true, mode: 0o700 });
+
+--- apps/desktop/dev/bridge.ts
+@@ 681,690 @@
+   const gen = ++assistantChat.gen;
+   assistantChat.proc = proc;
+   assistantChat.pending.clear();
++  assistantChat.inFlight.clear();
++  assistantChat.settled = [];
++  assistantChat.turns.clear();
++  announceAttention();
+   let stderrTail = "";
+   void pumpLines(proc.stdout, (line) => {
+     if (assistantChat.gen !== gen) return;
+
+--- apps/desktop/dev/bridge.ts
+@@ 707,713 @@
+       return;
+     }
+     trackAgentLine(msg, line);
++    announceAttention();
+     if (assistantChat.owner) emit(assistantChat.owner, "assistant://message", line);
+   });
+   void pumpLines(proc.stderr, (line) => {
+
+--- apps/desktop/dev/bridge.ts
+@@ 718,725 @@
+     if (assistantChat.gen !== gen) return;
+     assistantChat.proc = null;
+     assistantChat.pending.clear();
++    assistantChat.turns.clear();
++    announceAttention();
+     if (assistantChat.owner) emit(assistantChat.owner, "assistant://exit", { code, stderrTail });
+   });
+   assistantChat.info = {
+
+--- apps/desktop/dev/bridge.ts
+@@ 743,753 @@
+     const msg = JSON.parse(message) as Json;
+     const key = rpcKey(msg);
+     if (typeof msg.method !== "string" && key !== null) assistantChat.pending.delete(key);
++    if (msg.method === "session/prompt" && key !== null) assistantChat.turns.add(key);
+   } catch {
+     /* not JSON: nothing to track */
+   }
++  announceAttention();
+   return null;
+ }
+ 
+
+--- apps/desktop/dev/bridge.ts
+@@ 757,777 @@
+   assistantChat.proc?.kill();
+   assistantChat.proc = null;
+   assistantChat.pending.clear();
++  assistantChat.turns.clear();
++  announceAttention();
+   return null;
+ }
+ 
+ // ---- assistant send_to_project: deliveries to the connection showing the project -------------------------------
+ 
+ const DELIVERY_TIMEOUT_MS = 45_000;
++/** How much longer a send waits for the report once the connection took the text (it may be out). */
++const TAKEN_REPORT_TIMEOUT_MS = 120_000;
+ const MAX_DELIVERIES_PER_VIEW = 16;
+ let nextDelivery = 0;
+-type Delivery = { id: number; text: string; newSession: boolean; finish: (answer: Json) => void };
++/** `taken`: the connection took it, so it is never dropped as "nothing was sent". `unknown` answers keryx with an error. */
++type Delivery = { id: number; text: string; newSession: boolean; taken: boolean; finish: (answer: Json, unknown?: boolean) => void };
++type SendAnswer = { result: Json } | { unknown: string };
+ /** By target connection: the texts waiting for it, oldest first (src-tauri/src/assistant_chat.rs ChatInner). */
+ const deliveries = new Map<ServerWebSocket<Conn>, Delivery[]>();
+ 
+
+--- apps/desktop/dev/bridge.ts
+@@ 781,856 @@
+   else deliveries.delete(target);
+ }
+ 
+-async function assistantSendToProject(ws: ServerWebSocket<Conn>, args: Json): Promise<Json> {
++/**
++ * The driver hands send `requestId` to the bridge, which runs it once and answers keryx itself (assistant_chat.rs
++ * assistant_send_to_project). True when this call ran it; false for a replay of a send answered or being answered.
++ */
++async function assistantSendToProject(ws: ServerWebSocket<Conn>, args: Json): Promise<boolean> {
+   if (assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
++  const requestId = args.requestId;
++  const key = JSON.stringify(requestId ?? null);
++  if (assistantChat.inFlight.has(key) || assistantChat.settled.includes(key)) return false;
++  const gen = assistantChat.gen;
++  const flight: InFlight = { gen, id: requestId, delivery: null, withdrawn: false };
++  assistantChat.inFlight.set(key, flight);
++  const answer = await sendClaimed(flight, args);
++  if (assistantChat.gen !== gen || assistantChat.inFlight.get(key) !== flight) return true;
++  assistantChat.inFlight.delete(key);
++  rememberSettled(key);
++  assistantChat.pending.delete(key);
++  const frame = "result" in answer
++    ? { jsonrpc: "2.0", id: requestId, result: answer.result }
++    : { jsonrpc: "2.0", id: requestId, error: { code: -32000, message: answer.unknown } };
++  assistantChat.proc?.stdin.write(`${JSON.stringify(frame)}\n`);
++  assistantChat.proc?.stdin.flush();
++  return true;
++}
++
++async function sendClaimed(flight: InFlight, args: Json): Promise<SendAnswer> {
++  const refused = (reason: string): SendAnswer => ({ result: { opened: false, reason } });
+   const project = typeof args.project === "string" ? args.project : "";
+   const text = typeof args.text === "string" ? args.text : "";
+-  if (!isAbsolute(project)) return { opened: false, reason: "invalid: the project must be an absolute path" };
+-  if (!text.trim()) return { opened: false, reason: "invalid: the text is empty" };
++  if (!isAbsolute(project)) return refused("invalid: the project must be an absolute path");
++  if (!text.trim()) return refused("invalid: the text is empty");
+   let real: string;
+   try {
+     real = realpathSync(project);
+     if (!statSync(real).isDirectory()) throw new Error("not a folder");
+   } catch {
+-    return { opened: false, reason: `path-missing: ${project} is not a folder on this machine` };
++    return refused(`path-missing: ${project} is not a folder on this machine`);
+   }
++  // The driver's own connection already shows the project: it is the target (no second view of it).
+   const target = [...connections].find((c) => c.data.root === real);
+   if (!target) {
+-    return { opened: false, reason: `open-failed: browser dev mode cannot open project windows; open ${project} in another tab and ask again` };
++    return refused(`open-failed: browser dev mode cannot open project windows; open ${project} in another tab and ask again`);
+   }
++  if (flight.withdrawn) return refused(SEND_CANCELLED);
+   const waiting = deliveries.get(target) ?? [];
+   if (waiting.length >= MAX_DELIVERIES_PER_VIEW) {
+-    return { opened: false, reason: `queue-full: ${MAX_DELIVERIES_PER_VIEW} texts already wait for this project; nothing was sent` };
++    return refused(`queue-full: ${MAX_DELIVERIES_PER_VIEW} texts already wait for this project; nothing was sent`);
+   }
+   const id = ++nextDelivery;
+-  const answer = new Promise<Json>((resolve) => {
+-    const timer = setTimeout(() => {
+-      leaveLine(target, id);
+-      resolve({ opened: false, reason: `timeout: the project's session did not take the text within ${DELIVERY_TIMEOUT_MS / 1000} s; nothing was sent` });
+-    }, DELIVERY_TIMEOUT_MS);
+-    deliveries.set(target, [...waiting, {
+-      id, text, newSession: args.newSession === true,
+-      finish: (result) => {
++  flight.delivery = { target, id };
++  const answer = new Promise<SendAnswer>((resolve) => {
++    let timer: ReturnType<typeof setTimeout>;
++    const delivery: Delivery = {
++      id, text, newSession: args.newSession === true, taken: false,
++      finish: (result, unknown) => {
+         clearTimeout(timer);
+         leaveLine(target, id);
+-        resolve(result);
++        resolve(unknown ? { unknown: String(result.reason) } : { result });
+       },
+-    }]);
++    };
++    timer = setTimeout(() => {
++      // A text the connection took may be out: wait for its report, and never say nothing was sent.
++      if (!delivery.taken) {
++        delivery.finish({ opened: false, reason: `timeout: the project's session did not take the text within ${DELIVERY_TIMEOUT_MS / 1000} s; nothing was sent` });
++        return;
++      }
++      timer = setTimeout(() => delivery.finish({ reason: `timeout: the project's session took the text but did not say within ${(DELIVERY_TIMEOUT_MS + TAKEN_REPORT_TIMEOUT_MS) / 1000} s whether it was sent` }, true),
++        TAKEN_REPORT_TIMEOUT_MS);
++    }, DELIVERY_TIMEOUT_MS);
++    deliveries.set(target, [...waiting, delivery]);
+   });
+   emit(target, "assistant://delivery", null);
+   return answer;
+
+--- apps/desktop/dev/bridge.ts
+@@ 887,898 @@
+   switch (action.type) {
+     case "start": return { argv: ["assistant", "start"] };
+     case "stop": return { argv: ["assistant", "stop"] };
+-    case "configSet": return { argv: ["assistant", "config", "set", settingsWord("The setting name", action.key), settingsWord("The value", action.value)] };
++    case "configSet": {
++      const key = settingsWord("The setting name", action.key);
++      // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
++      const value = key.startsWith("chat.") && action.value === "" ? "" : settingsWord("The value", action.value);
++      return { argv: ["assistant", "config", "set", key, value] };
++    }
+     case "configShow": return { argv: ["assistant", "config", "show", "--json"] };
+     case "telegramSetToken": {
+       const token = typeof action.token === "string" ? action.token.trim() : "";
+
+--- apps/desktop/dev/bridge.ts
+@@ 1103,1118 @@
+     case "assistant_send_to_project":
+       return assistantSendToProject(ws, args);
+     case "assistant_take_delivery": {
++      // Taking claims it: one at a time, and a taken text is not handed out again.
+       const delivery = deliveries.get(ws)?.[0];
+-      return delivery ? { id: delivery.id, text: delivery.text, newSession: delivery.newSession } : null;
++      if (!delivery || delivery.taken) return null;
++      delivery.taken = true;
++      return { id: delivery.id, text: delivery.text, newSession: delivery.newSession };
+     }
+     case "assistant_delivery_result":
+       return assistantDeliveryResult(ws, args);
++    case "assistant_attention":
++      return assistantAttentionNow();
+     case "settings_get":
+       return loadSettings();
+     case "settings_set": {
+
+--- apps/desktop/dev/bridge.ts
+@@ 1353,1360 @@
+       // The assistant chat keeps running; this tab only stops driving it, and a text waiting for it fails.
+       if (assistantChat.owner === ws) assistantChat.owner = null;
+       for (const delivery of deliveries.get(ws) ?? []) {
+-        delivery.finish({ opened: false, reason: "closed: the project was closed before its session took the text; nothing was sent" });
++        if (delivery.taken) delivery.finish({ reason: "closed: the project was closed after its session took the text; whether it was sent is unknown" }, true);
++        else delivery.finish({ opened: false, reason: "closed: the project was closed before its session took the text; nothing was sent" });
+       }
+     },
+   },
+
+--- apps/desktop/src-tauri/src/assistant.rs
+@@ 134,144 @@
+         SettingsAction::Stop => call(&["assistant", "stop"]),
+         SettingsAction::ConfigSet { key, value } => {
+             let mut c = call(&["assistant", "config", "set"]);
+-            c.args.push(word("The setting name", key)?);
+-            c.args.push(word("The value", value)?);
++            let key = word("The setting name", key)?;
++            // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
++            let value = if key.starts_with("chat.") && value.is_empty() { String::new() } else { word("The value", value)? };
++            c.args.push(key);
++            c.args.push(value);
+             c
+         }
+         SettingsAction::ConfigShow => call(&["assistant", "config", "show", "--json"]),
+
+--- apps/desktop/src-tauri/src/assistant.rs
+@@ 356,363 @@
+         let refused = |json| settings_call(&action(json)).unwrap_err();
+         assert!(refused(serde_json::json!({"type": "configSet", "key": "--dir", "value": "x"})).contains("--"));
+         assert!(refused(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": ""})).contains("empty"));
++        assert_eq!(settings_call(&action(serde_json::json!({"type": "configSet", "key": "chat.model", "value": ""}))).unwrap().args, ["assistant", "config", "set", "chat.model", ""]);
++        assert!(refused(serde_json::json!({"type": "configSet", "key": "chat.model", "value": "  "})).contains("empty"));
+         assert!(refused(serde_json::json!({"type": "telegramSetTopic", "name": "a\nb"})).contains("control"));
+         assert!(refused(serde_json::json!({"type": "telegramSetChat", "chatId": 0, "userIds": [1]})).contains("chat id"));
+         assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": []})).contains("at least one"));
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 19,60 @@
+ //! `initialize` on a live connection and `session/load` of a session it already
+ //! holds replays its transcript, so the new owner rebuilds the transcript from
+ //! keryx; the agent → client requests nobody has answered yet (an approval
+-//! card, a `send_to_project`) are kept here and handed to the new owner in the
+-//! start answer (`pendingRequests`), so a pending approval is never lost.
++//! card) are kept here and handed to the new owner in the start answer
++//! (`pendingRequests`), so a pending approval is never lost.
+ //!
+-//! **`_keryx/assistant/send_to_project`.** The owner's client answers the agent
+-//! request by calling [`assistant_send_to_project`]: the target project is
+-//! opened, or its view brought forward, through the same path as a rail switch
+-//! (`projects::show_project_for_assistant`), a delivery is queued for that
+-//! view (oldest first), and the view's own session submits the text when it is
+-//! ready (`assistant_take_delivery` / `assistant_delivery_result`). A session
+-//! running a turn takes the text into its queue (the composer's), sent once
+-//! that turn ends. The answer is `{opened: true, sessionId, queued?: true}` or
+-//! `{opened: false, reason}`, where the reason starts with a stable word:
+-//! `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`,
+-//! `closed` or `timeout`. The answer is final: a queued text the view drops
+-//! later (it or its session closed first) is not reported again.
++//! **`_keryx/assistant/send_to_project`.** The owner's client hands the agent
++//! request to [`assistant_send_to_project`] with its JSON-RPC id, and from then
++//! on the host owns it: the id is *claimed* (a second call for it, from a replay
++//! or from a view that took the chat over, runs nothing), it is left out of the
++//! requests handed to a new owner, and the host writes keryx's answer itself, so
++//! the answer does not depend on which view drives the chat when it is ready.
++//! The target project is opened, or its view brought forward, through the same
++//! path as a rail switch (`projects::show_project_for_assistant`); the chat's
++//! own view is reused when it already shows the project. A delivery is queued
++//! for that view (oldest first), and the view's own session submits the text
++//! when it is ready (`assistant_take_delivery`, which marks it taken, then
++//! `assistant_delivery_result`). A session running a turn takes the text into
++//! its queue (the composer's), sent once that turn ends. The answer is
++//! `{opened: true, sessionId, queued?: true}` or `{opened: false, reason}`, where
++//! the reason starts with a stable word: `invalid`, `path-missing`,
++//! `open-failed`, `queue-full`, `not-ready`, `cancelled`, `closed` or
++//! `timeout`; every one of them means nothing was sent. A text the view took
++//! and then never reported on (it closed, or its report did not come) may have
++//! gone out: that is answered with a JSON-RPC error saying so, never with
++//! "nothing was sent". keryx's `$/cancel_request` (a stopped turn, or its own
++//! wait running out) drops a text no view took yet. The answer is final: a
++//! queued text the view drops later (it or its session closed first) is not
++//! reported again.
++//!
++//! **Attention.** While a pending approval or a running turn waits in the chat,
++//! every view hears [`ATTENTION_EVENT`], so the rail's Assistant item can say so
++//! in whichever view is in front, also when the chat's own view is hidden.
+ 
+ use crate::bridge::{self, AppState, ExitPayload, StartInfo};
+ use crate::process::AcpProcess;
+ use serde::{Deserialize, Serialize};
+-use serde_json::Value;
+-use std::collections::{HashMap, VecDeque};
++use serde_json::{json, Value};
++use std::collections::{HashMap, HashSet, VecDeque};
+ use std::path::Path;
+ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+ use std::sync::{Arc, Mutex};
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 71,103 @@
+ pub const DETACHED_EVENT: &str = "assistant://detached";
+ /// To a project view with a delivery waiting: take it with `assistant_take_delivery`.
+ pub const DELIVERY_EVENT: &str = "assistant://delivery";
++/// To every view: the chat's [`Attention`] changed.
++pub const ATTENTION_EVENT: &str = "assistant://attention";
+ 
+ /// How long `send_to_project` waits for the project's session to take the text.
+ /// Below keryx's own 60 s wait (`SEND_TO_PROJECT_TIMEOUT_MS`), so keryx gets a reason, not a silence.
+ pub const DELIVERY_TIMEOUT: Duration = Duration::from_secs(45);
++/// How much longer the send waits for the view's report once the view took the text. The text may be out by
++/// then, so the host never answers "nothing was sent" for it; keryx's own wait usually ends first and says the
++/// outcome is unknown, and the real report still settles the request here.
++pub const TAKEN_REPORT_TIMEOUT: Duration = Duration::from_secs(120);
+ /// Texts that may wait for one project view at a time; more are refused as `queue-full`.
+ pub const MAX_DELIVERIES_PER_VIEW: usize = 16;
+ /// Unanswered agent → client requests kept for a new owner.
+ const MAX_PENDING_REQUESTS: usize = 256;
++/// `send_to_project` ids answered or withdrawn lately, remembered so a replay of one runs nothing.
++const MAX_SETTLED: usize = 256;
+ /// The largest text one `send_to_project` carries.
+ pub const MAX_SEND_TEXT_BYTES: usize = 256 * 1024;
+ const CANCEL_REQUEST_METHOD: &str = "$/cancel_request";
++const SEND_TO_PROJECT_METHOD: &str = "_keryx/assistant/send_to_project";
++const PROMPT_METHOD: &str = "session/prompt";
++/// The JSON-RPC error code of an answer that cannot say whether the text went out.
++const UNKNOWN_OUTCOME_CODE: i64 = -32000;
++
++const CANCELLED: &str = "cancelled: the send was withdrawn before the project's session took the text; nothing was sent";
++const CLOSED_UNTAKEN: &str = "closed: the project was closed before its session took the text; nothing was sent";
++const CLOSED_TAKEN: &str = "closed: the project was closed after its session took the text; whether it was sent is unknown";
+ 
+ /// The top-level fields that tell a request, a response and a notification apart.
+ #[derive(Deserialize)]
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 117,176 @@
+     request_id: Option<Value>,
+ }
+ 
++#[derive(Debug)]
++struct PendingRequest {
++    key: String,
++    method: String,
++    line: String,
++}
++
+ /// The agent → client requests not answered yet, in arrival order, by JSON-RPC id.
+ #[derive(Default, Debug)]
+ pub(crate) struct PendingRequests {
+-    lines: Vec<(String, String)>,
++    lines: Vec<PendingRequest>,
+ }
+ 
+ impl PendingRequests {
+-    /// An agent line: a request is kept until answered; `$/cancel_request` withdraws one.
+-    pub fn note_agent_line(&mut self, line: &str) {
++    /// An agent line: a request is kept until answered; `$/cancel_request` withdraws one, whose id key is returned.
++    pub fn note_agent_line(&mut self, line: &str) -> Option<String> {
+         // Cheap precheck: most lines are notifications without a top-level id.
+         if !line.contains("\"method\"") {
+-            return;
++            return None;
+         }
+-        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
+-        match (envelope.method.as_deref(), envelope.id) {
+-            (Some(_), Some(id)) => {
++        let envelope = serde_json::from_str::<Envelope>(line).ok()?;
++        match (envelope.method, envelope.id) {
++            (Some(method), Some(id)) => {
+                 let key = id.to_string();
+-                self.lines.retain(|(k, _)| *k != key);
++                self.answered(&key);
+                 if self.lines.len() >= MAX_PENDING_REQUESTS {
+                     self.lines.remove(0);
+                 }
+-                self.lines.push((key, line.to_string()));
++                self.lines.push(PendingRequest { key, method, line: line.to_string() });
++                None
+             }
+-            (Some(CANCEL_REQUEST_METHOD), None) => {
+-                let withdrawn = serde_json::from_str::<CancelNotice>(line).ok().and_then(|n| n.params).and_then(|p| p.request_id);
+-                if let Some(id) = withdrawn {
+-                    let key = id.to_string();
+-                    self.lines.retain(|(k, _)| *k != key);
+-                }
++            (Some(method), None) if method == CANCEL_REQUEST_METHOD => {
++                let id = serde_json::from_str::<CancelNotice>(line).ok()?.params?.request_id?;
++                let key = id.to_string();
++                self.answered(&key);
++                Some(key)
+             }
+-            _ => {}
++            _ => None,
+         }
+     }
+ 
+-    /// A client line: a response answers the request with its id.
+-    pub fn note_client_line(&mut self, line: &str) {
+-        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
+-        if let (None, Some(id)) = (envelope.method, envelope.id) {
+-            let key = id.to_string();
+-            self.lines.retain(|(k, _)| *k != key);
+-        }
++    /// The request with id `key` was answered (or withdrawn).
++    pub fn answered(&mut self, key: &str) {
++        self.lines.retain(|r| r.key != key);
++    }
++
++    /// The requests as keryx sent them, without those `skip` names by id key.
++    pub fn snapshot_without(&self, skip: impl Fn(&str) -> bool) -> Vec<String> {
++        self.lines.iter().filter(|r| !skip(&r.key)).map(|r| r.line.clone()).collect()
+     }
+ 
+-    pub fn snapshot(&self) -> Vec<String> {
+-        self.lines.iter().map(|(_, line)| line.clone()).collect()
++    /// Requests waiting for the operator (an approval card, a question): all but `send_to_project`.
++    fn operator_requests(&self) -> usize {
++        self.lines.iter().filter(|r| r.method != SEND_TO_PROJECT_METHOD).count()
+     }
+ 
+     pub fn clear(&mut self) {
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 183,192 @@
+ pub(crate) enum DeliveryReport {
+     /// `queued`: the session was running a turn; the text waits in its queue.
+     Delivered { session_id: String, queued: bool },
++    /// Nothing was sent.
+     Failed { reason: String },
++    /// The view took the text and nobody can say whether it went out.
++    Unknown { reason: String },
+ }
+ 
+ /// What the project view takes from `assistant_take_delivery`.
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 201,211 @@
+ struct Delivery {
+     request: DeliveryRequest,
+     reply: SyncSender<DeliveryReport>,
++    /// The view took it: it may be out, so it is never dropped as "nothing was sent".
++    taken: bool,
+ }
+ 
+-/// The answer to `_keryx/assistant/send_to_project`, exactly as keryx reads it.
++/// The result of `_keryx/assistant/send_to_project`, exactly as keryx reads it.
+ #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+ #[serde(rename_all = "camelCase")]
+ pub struct SendOutcome {
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 229,267 @@
+     }
+ }
+ 
+-/// Maps what the wait for the project view produced to the answer keryx gets.
+-pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendOutcome {
+-    match waited {
++/// What keryx is told about one `send_to_project`.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) enum SendAnswer {
++    Outcome(SendOutcome),
++    /// The view took the text and nobody can say whether it went out: a JSON-RPC error, which keryx reports
++    /// without claiming that nothing was sent.
++    Unknown(String),
++}
++
++impl SendAnswer {
++    /// The JSON-RPC response to request `id`.
++    fn line(&self, id: &Value) -> String {
++        match self {
++            Self::Outcome(outcome) => json!({ "jsonrpc": "2.0", "id": id, "result": outcome }),
++            Self::Unknown(reason) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": UNKNOWN_OUTCOME_CODE, "message": reason } }),
++        }
++        .to_string()
++    }
++}
++
++/// Maps what the wait for the project view produced to the answer keryx gets. A timeout here is for a text the
++/// view never took (a taken one is waited for further, see [`await_report`]).
++pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendAnswer {
++    SendAnswer::Outcome(match waited {
+         Ok(DeliveryReport::Delivered { session_id, queued }) => SendOutcome::opened(session_id, queued),
+         Ok(DeliveryReport::Failed { reason }) => SendOutcome::refused(reason),
++        Ok(DeliveryReport::Unknown { reason }) => return SendAnswer::Unknown(reason),
+         Err(RecvTimeoutError::Timeout) => SendOutcome::refused(format!(
+             "timeout: the project's session did not take the text within {} s; nothing was sent",
+             timeout.as_secs()
+         )),
+-        Err(RecvTimeoutError::Disconnected) => {
+-            SendOutcome::refused("closed: the project was closed before its session took the text; nothing was sent")
+-        }
+-    }
++        Err(RecvTimeoutError::Disconnected) => SendOutcome::refused(CLOSED_UNTAKEN),
++    })
+ }
+ 
+ /// The checks `send_to_project` makes before opening anything.
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 281,308 @@
+     Ok(())
+ }
+ 
++/// A `send_to_project` the host is answering.
++struct InFlight {
++    /// The process it came from ([`ChatInner::generation`]): an answer is written only to that process.
++    generation: u64,
++    /// The JSON-RPC id as keryx sent it, for the answer.
++    id: Value,
++    /// The delivery queued for it, once the project view is known: (view label, delivery id).
++    delivery: Option<(String, u64)>,
++    /// keryx withdrew it before a delivery was queued.
++    withdrawn: bool,
++}
++
++/// What the rail's Assistant item shows while the chat is not on screen.
++#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct Attention {
++    /// Approval cards and questions waiting for the operator.
++    pub pending: usize,
++    /// A turn is running.
++    pub turn: bool,
++}
++
+ #[derive(Default)]
+ struct ChatInner {
+     owner: Option<String>,
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 311,326 @@
+     /// By target project view label: the texts waiting for that view, oldest first.
+     deliveries: HashMap<String, VecDeque<Delivery>>,
+     next_delivery: u64,
++    /// Bumped by every launch.
++    generation: u64,
++    /// By JSON-RPC id key: the `send_to_project` requests the host is answering.
++    in_flight: HashMap<String, InFlight>,
++    /// `send_to_project` id keys answered or withdrawn lately: a replay of one from an older snapshot runs nothing.
++    settled: VecDeque<String>,
++    /// Id keys of the client's `session/prompt` requests keryx has not answered: a turn is running.
++    turns: HashSet<String>,
++    /// What every view was last told.
++    attention: Attention,
+ }
+ 
+ impl ChatInner {
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 329,440 @@
+         self.owner.replace(label.to_string()).filter(|previous| previous != label)
+     }
+ 
++    /// A new process runs: nothing of the last one is answered or handed over.
++    fn launched(&mut self) {
++        self.generation += 1;
++        self.pending.clear();
++        self.in_flight.clear();
++        self.settled.clear();
++        self.turns.clear();
++    }
++
++    /// The process exited or was stopped: no request waits and no turn runs.
++    fn ended(&mut self) {
++        self.pending.clear();
++        self.turns.clear();
++    }
++
++    /// An agent line: requests and withdrawals (see [`PendingRequests`]), and the answer that ends a turn.
++    fn note_agent_line(&mut self, line: &str) {
++        // Only a response can end a turn; most lines are notifications.
++        if !self.turns.is_empty() && (line.contains("\"result\"") || line.contains("\"error\"")) {
++            if let Ok(Envelope { method: None, id: Some(id) }) = serde_json::from_str::<Envelope>(line) {
++                self.turns.remove(&id.to_string());
++            }
++        }
++        if let Some(key) = self.pending.note_agent_line(line) {
++            self.withdraw(&key);
++        }
++    }
++
++    /// A client line: a response answers the request with its id; a `session/prompt` starts a turn.
++    fn note_client_line(&mut self, line: &str) {
++        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
++        match (envelope.method.as_deref(), envelope.id) {
++            (None, Some(id)) => self.pending.answered(&id.to_string()),
++            (Some(PROMPT_METHOD), Some(id)) => {
++                self.turns.insert(id.to_string());
++            }
++            _ => {}
++        }
++    }
++
++    /// The requests a new owner answers: those the host is not answering already.
++    fn handover(&self) -> Vec<String> {
++        self.pending.snapshot_without(|key| self.in_flight.contains_key(key))
++    }
++
++    /// The host takes `send_to_project` request `key` (`id` as keryx sent it). None when it is being answered
++    /// already or was answered or withdrawn: the caller runs nothing. Else the generation to answer under.
++    fn claim_send(&mut self, key: &str, id: Value) -> Option<u64> {
++        if self.in_flight.contains_key(key) || self.settled.iter().any(|k| k == key) {
++            return None;
++        }
++        self.in_flight.insert(key.to_string(), InFlight { generation: self.generation, id, delivery: None, withdrawn: false });
++        Some(self.generation)
++    }
++
++    /// Queue the text of claimed request `key` for `target`, unless keryx withdrew the request meanwhile.
++    fn queue_send(&mut self, key: &str, target: &str, text: String, new_session: bool) -> Result<(u64, Receiver<DeliveryReport>), SendOutcome> {
++        if self.in_flight.get(key).is_some_and(|flight| flight.withdrawn) {
++            return Err(SendOutcome::refused(CANCELLED));
++        }
++        let (id, waiter) = self.queue_delivery(target, text, new_session)?;
++        if let Some(flight) = self.in_flight.get_mut(key) {
++            flight.delivery = Some((target.to_string(), id));
++        }
++        Ok((id, waiter))
++    }
++
++    /// keryx withdrew request `key` (`$/cancel_request`: its turn stopped, or its wait ran out). A text no view
++    /// took yet is dropped and its send answered `cancelled`; a text already taken is reported as it turns out.
++    fn withdraw(&mut self, key: &str) {
++        self.remember_settled(key);
++        let Some(flight) = self.in_flight.get_mut(key) else { return };
++        flight.withdrawn = true;
++        let Some((target, id)) = flight.delivery.clone() else { return };
++        let Some(waiting) = self.deliveries.get_mut(&target) else { return };
++        let Some(at) = waiting.iter().position(|d| d.request.id == id && !d.taken) else { return };
++        if let Some(delivery) = waiting.remove(at) {
++            let _ = delivery.reply.try_send(DeliveryReport::Failed { reason: CANCELLED.into() });
++        }
++        if waiting.is_empty() {
++            self.deliveries.remove(&target);
++        }
++    }
++
++    fn remember_settled(&mut self, key: &str) {
++        if self.settled.iter().any(|k| k == key) {
++            return;
++        }
++        if self.settled.len() >= MAX_SETTLED {
++            self.settled.pop_front();
++        }
++        self.settled.push_back(key.to_string());
++    }
++
++    /// The send of `key` claimed under `generation` is over: the id to answer keryx with, or None when the
++    /// process it came from no longer runs.
++    fn finish_send(&mut self, key: &str, generation: u64) -> Option<Value> {
++        if generation != self.generation || !self.in_flight.get(key).is_some_and(|flight| flight.generation == generation) {
++            return None;
++        }
++        let flight = self.in_flight.remove(key)?;
++        self.remember_settled(key);
++        self.pending.answered(key);
++        Some(flight.id)
++    }
++
+     /// Queue a text for `target`, behind any text already waiting for it.
+     fn queue_delivery(&mut self, target: &str, text: String, new_session: bool) -> Result<(u64, Receiver<DeliveryReport>), SendOutcome> {
+         let waiting = self.deliveries.entry(target.to_string()).or_default();
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 446,463 @@
+         self.next_delivery += 1;
+         let id = self.next_delivery;
+         let (reply, waiter) = mpsc::sync_channel(1);
+-        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply });
++        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply, taken: false });
+         Ok((id, waiter))
+     }
+ 
+-    /// The oldest text waiting for `label`.
+-    fn take_delivery(&self, label: &str) -> Option<DeliveryRequest> {
+-        self.deliveries.get(label).and_then(|waiting| waiting.front()).map(|d| d.request.clone())
++    /// The oldest text waiting for `label`, now taken by it; None while the view still has one taken.
++    fn take_delivery(&mut self, label: &str) -> Option<DeliveryRequest> {
++        let front = self.deliveries.get_mut(label)?.front_mut()?;
++        if front.taken {
++            return None;
++        }
++        front.taken = true;
++        Some(front.request.clone())
+     }
+ 
+     /// The view reported on delivery `id`; false when it is not the oldest one waiting (or was answered already).
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 475,491 @@
+         true
+     }
+ 
+-    /// The sender stopped waiting for delivery `id` (timed out): the view never takes it.
++    /// The sender's first wait for delivery `id` ran out. A text the view took is waited for further (true);
++    /// one it never took leaves the line (false), so the view never takes it.
++    fn expire_delivery(&mut self, label: &str, id: u64) -> bool {
++        let taken = self.deliveries.get(label).and_then(|waiting| waiting.iter().find(|d| d.request.id == id)).is_some_and(|d| d.taken);
++        if !taken {
++            self.drop_delivery(label, id);
++        }
++        taken
++    }
++
++    /// The sender stopped waiting for delivery `id`: it leaves the line, and a late report on it is refused.
+     fn drop_delivery(&mut self, label: &str, id: u64) {
+         if let Some(waiting) = self.deliveries.get_mut(label) {
+             waiting.retain(|d| d.request.id != id);
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 495,571 @@
+         }
+     }
+ 
+-    /// A project view closed: it no longer drives the chat, and every text waiting for it fails.
+-    /// A text its session already queued was answered when it was queued; nothing more is said about it.
++    /// A project view closed: it no longer drives the chat, and every text waiting for it is answered: nothing
++    /// was sent for one it never took, unknown for one it took. A text its session already queued was answered
++    /// when it was queued; nothing more is said about it.
+     fn view_closed(&mut self, label: &str) {
+         if self.owner.as_deref() == Some(label) {
+             self.owner = None;
+         }
+         for delivery in self.deliveries.remove(label).unwrap_or_default() {
+-            let _ = delivery.reply.try_send(DeliveryReport::Failed {
+-                reason: "closed: the project was closed before its session took the text; nothing was sent".into(),
+-            });
++            let report = if delivery.taken {
++                DeliveryReport::Unknown { reason: CLOSED_TAKEN.into() }
++            } else {
++                DeliveryReport::Failed { reason: CLOSED_UNTAKEN.into() }
++            };
++            let _ = delivery.reply.try_send(report);
+         }
+     }
++
++    fn attention_now(&self) -> Attention {
++        Attention { pending: self.pending.operator_requests(), turn: !self.turns.is_empty() }
++    }
++
++    /// The attention state, when it changed since every view was last told.
++    fn attention_change(&mut self) -> Option<Attention> {
++        let now = self.attention_now();
++        (now != self.attention).then(|| {
++            self.attention = now;
++            now
++        })
++    }
++}
++
++/// Blocks until the project view reports on delivery `id` or the waits run out. A text the view never took is
++/// dropped after `untaken` (a timeout: nothing was sent). A taken one is waited for `taken` longer, then dropped
++/// and answered as unknown. A report that lands as a wait runs out is still the answer.
++fn await_report(
++    chat: &Mutex<ChatInner>,
++    target: &str,
++    id: u64,
++    waiter: Receiver<DeliveryReport>,
++    untaken: Duration,
++    taken: Duration,
++) -> Result<DeliveryReport, RecvTimeoutError> {
++    match waiter.recv_timeout(untaken) {
++        Err(RecvTimeoutError::Timeout) => {}
++        other => return other,
++    }
++    {
++        let mut inner = chat.lock().unwrap();
++        // The view answers under this lock, so a report is either here already or not sent yet.
++        if let Ok(report) = waiter.try_recv() {
++            return Ok(report);
++        }
++        if !inner.expire_delivery(target, id) {
++            return Err(RecvTimeoutError::Timeout);
++        }
++    }
++    match waiter.recv_timeout(taken) {
++        Err(RecvTimeoutError::Timeout) => {}
++        other => return other,
++    }
++    let mut inner = chat.lock().unwrap();
++    if let Ok(report) = waiter.try_recv() {
++        return Ok(report);
++    }
++    inner.drop_delivery(target, id);
++    Ok(DeliveryReport::Unknown {
++        reason: format!(
++            "timeout: the project's session took the text but did not say within {} s whether it was sent",
++            (untaken + taken).as_secs()
++        ),
++    })
+ }
+ 
+ #[derive(Default)]
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 584,605 @@
+     }
+ }
+ 
++fn emit_attention(app: &AppHandle, change: Option<Attention>) {
++    if let Some(attention) = change {
++        let _ = app.emit(ATTENTION_EVENT, attention);
++    }
++}
++
+ // ---- process events (from `bridge::spawn_bridge`, Route::Assistant) ----
+ 
+ pub(crate) fn agent_line(app: &AppHandle, line: String) {
+     let chat = app.state::<AssistantChat>();
+-    let owner = {
++    let (owner, change) = {
+         let mut inner = chat.inner.lock().unwrap();
+-        inner.pending.note_agent_line(&line);
+-        inner.owner.clone()
++        inner.note_agent_line(&line);
++        (inner.owner.clone(), inner.attention_change())
+     };
++    emit_attention(app, change);
+     if let Some(owner) = owner {
+         let _ = app.emit_to(owner.as_str(), MESSAGE_EVENT, line);
+     }
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 614,625 @@
+ pub(crate) fn agent_exited(app: &AppHandle, proc: &Arc<AcpProcess>, payload: ExitPayload) {
+     app.state::<AppState>().forget_exited(CHANNEL, proc);
+     let chat = app.state::<AssistantChat>();
+-    let owner = {
++    let (owner, change) = {
+         let mut inner = chat.inner.lock().unwrap();
+-        inner.pending.clear();
+-        inner.owner.clone()
++        inner.ended();
++        (inner.owner.clone(), inner.attention_change())
+     };
++    emit_attention(app, change);
+     if let Some(owner) = owner {
+         let _ = app.emit_to(owner.as_str(), EXIT_EVENT, payload);
+     }
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 652,672 @@
+         }
+         let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || bridge::launch_assistant(&app))?;
+         let mut inner = chat.inner.lock().unwrap();
+-        match launched {
++        let answer = match launched {
+             Some(info) => {
+-                inner.pending.clear();
++                inner.launched();
+                 inner.info = Some(info.clone());
+-                Ok(AssistantStartInfo { start: info, attached: false, pending_requests: Vec::new() })
++                AssistantStartInfo { start: info, attached: false, pending_requests: Vec::new() }
+             }
+             None => {
+                 let info = inner.info.clone().ok_or("The assistant chat is still starting. Try again.")?;
+-                Ok(AssistantStartInfo { start: info, attached: true, pending_requests: inner.pending.snapshot() })
++                AssistantStartInfo { start: info, attached: true, pending_requests: inner.handover() }
+             }
+-        }
++        };
++        let change = inner.attention_change();
++        drop(inner);
++        emit_attention(&app, change);
++        Ok(answer)
+     })
+     .await
+     .map_err(|e| format!("The assistant chat could not start: {e}"))?
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 676,781 @@
+ 
+ /// Queue a message for the assistant chat's keryx. Sync, for send order (see `bridge::acp_send`).
+ #[tauri::command]
+-pub fn assistant_acp_send(webview: Webview, chat: State<'_, AssistantChat>, state: State<'_, AppState>, message: String) -> Result<(), String> {
+-    let mut inner = chat.inner.lock().unwrap();
+-    if inner.owner.as_deref() != Some(webview.label()) {
+-        return Err(NOT_OWNER.into());
+-    }
+-    let proc = state.session(CHANNEL).ok_or("The assistant chat is not running.")?;
+-    proc.send_line(&message)?;
+-    inner.pending.note_client_line(&message);
++pub fn assistant_acp_send(app: AppHandle, webview: Webview, chat: State<'_, AssistantChat>, state: State<'_, AppState>, message: String) -> Result<(), String> {
++    let change = {
++        let mut inner = chat.inner.lock().unwrap();
++        if inner.owner.as_deref() != Some(webview.label()) {
++            return Err(NOT_OWNER.into());
++        }
++        let proc = state.session(CHANNEL).ok_or("The assistant chat is not running.")?;
++        proc.send_line(&message)?;
++        inner.note_client_line(&message);
++        inner.attention_change()
++    };
++    emit_attention(&app, change);
+     Ok(())
+ }
+ 
+ /// Stop the assistant chat's keryx (the owner's Stop or restart).
+ #[tauri::command]
+ pub async fn assistant_acp_stop(app: AppHandle, webview: Webview) -> Result<(), String> {
+-    {
++    let change = {
+         let chat = app.state::<AssistantChat>();
+         let mut inner = chat.inner.lock().unwrap();
+         if inner.owner.as_deref().is_some_and(|owner| owner != webview.label()) {
+             return Err(NOT_OWNER.into());
+         }
+-        inner.pending.clear();
+-    }
++        inner.ended();
++        inner.attention_change()
++    };
++    emit_attention(&app, change);
+     let through = app.state::<AppState>().begin_stop(CHANNEL);
+     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().stop_session(CHANNEL, through))
+         .await
+         .map_err(|e| format!("The assistant chat could not stop: {e}"))
+ }
+ 
+-/// The owner's answer to `_keryx/assistant/send_to_project`: open or bring forward
+-/// the project, wait for its session to take the text, and say what happened.
++/// The chat's attention state now (a view that just mounted; [`ATTENTION_EVENT`] says each change).
+ #[tauri::command]
+-pub async fn assistant_send_to_project(app: AppHandle, webview: Webview, project: String, text: String, new_session: Option<bool>) -> Result<SendOutcome, String> {
+-    if app.state::<AssistantChat>().owner().as_deref() != Some(webview.label()) {
+-        return Err(NOT_OWNER.into());
+-    }
++pub fn assistant_attention(chat: State<'_, AssistantChat>) -> Attention {
++    chat.inner.lock().unwrap().attention_now()
++}
++
++/// The owner hands `_keryx/assistant/send_to_project` request `request_id` to the host, which opens or brings
++/// forward the project, waits for its session to take the text, and answers keryx itself. True when this call
++/// ran the send; false when the request is answered elsewhere (a replay of it): the caller answers nothing.
++#[tauri::command]
++pub async fn assistant_send_to_project(
++    app: AppHandle,
++    webview: Webview,
++    project: String,
++    text: String,
++    new_session: Option<bool>,
++    request_id: Value,
++) -> Result<bool, String> {
++    let key = request_id.to_string();
++    let claimed = {
++        let chat = app.state::<AssistantChat>();
++        let mut inner = chat.inner.lock().unwrap();
++        if inner.owner.as_deref() != Some(webview.label()) {
++            return Err(NOT_OWNER.into());
++        }
++        inner.claim_send(&key, request_id)
++    };
++    let Some(generation) = claimed else { return Ok(false) };
++    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false)).await;
++    answer_keryx(&app, &key, generation, &answer).await;
++    Ok(true)
++}
++
++async fn send_claimed(app: &AppHandle, webview: Webview, key: &str, project: String, text: String, new_session: bool) -> SendAnswer {
+     if let Err(refused) = check_send(&project, &text) {
+-        return Ok(refused);
++        return SendAnswer::Outcome(refused);
+     }
+     let target = match crate::projects::show_project_for_assistant(app.clone(), webview, project.clone()).await {
+         Ok(label) => label,
+-        Err(error) => return Ok(SendOutcome::refused(format!("open-failed: {project} could not be opened: {error}"))),
++        Err(error) => return SendAnswer::Outcome(SendOutcome::refused(format!("open-failed: {project} could not be opened: {error}"))),
+     };
+-    let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_delivery(&target, text, new_session.unwrap_or(false));
++    let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_send(key, &target, text, new_session);
+     let (id, waiter) = match queued {
+         Ok(queued) => queued,
+-        Err(refused) => return Ok(refused),
++        Err(refused) => return SendAnswer::Outcome(refused),
+     };
+     let _ = app.emit_to(target.as_str(), DELIVERY_EVENT, ());
+-    let waited = tauri::async_runtime::spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))
+-        .await
+-        .map_err(|e| format!("The send to {project} could not be awaited: {e}"))?;
+-    if waited.is_err() {
+-        app.state::<AssistantChat>().inner.lock().unwrap().drop_delivery(&target, id);
+-    }
+-    Ok(outcome_of(waited, DELIVERY_TIMEOUT))
++    let waiting = app.clone();
++    let waited = tauri::async_runtime::spawn_blocking(move || {
++        await_report(&waiting.state::<AssistantChat>().inner, &target, id, waiter, DELIVERY_TIMEOUT, TAKEN_REPORT_TIMEOUT)
++    })
++    .await
++    .unwrap_or(Err(RecvTimeoutError::Disconnected));
++    outcome_of(waited, DELIVERY_TIMEOUT)
+ }
+ 
+-/// The delivery waiting for the calling project view, if any (it stays until reported).
++/// Write keryx's answer to the claimed request `key`, unless the process it came from no longer runs.
++async fn answer_keryx(app: &AppHandle, key: &str, generation: u64, answer: &SendAnswer) {
++    let id = app.state::<AssistantChat>().inner.lock().unwrap().finish_send(key, generation);
++    let Some(id) = id else { return };
++    let Some(proc) = app.state::<AppState>().session(CHANNEL) else { return };
++    let line = answer.line(&id);
++    let _ = tauri::async_runtime::spawn_blocking(move || proc.send_response(line)).await;
++}
++
++/// The oldest delivery waiting for the calling project view, now taken by it (it stays until reported).
+ #[tauri::command]
+ pub fn assistant_take_delivery(webview: Webview, chat: State<'_, AssistantChat>) -> Option<DeliveryRequest> {
+     chat.inner.lock().unwrap().take_delivery(webview.label())
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 805,826 @@
+     use super::*;
+     use serde_json::json;
+ 
++    /// The result keryx gets, for a wait that produced one.
++    fn outcome(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendOutcome {
++        match outcome_of(waited, timeout) {
++            SendAnswer::Outcome(outcome) => outcome,
++            unknown => panic!("expected a result, got {unknown:?}"),
++        }
++    }
++
++    fn send_line(id: Value, text: &str) -> String {
++        json!({"jsonrpc":"2.0","id":id,"method":SEND_TO_PROJECT_METHOD,"params":{"sessionId":"chat","project":"/p","text":text}}).to_string()
++    }
++
++    fn permission_line(id: Value) -> String {
++        json!({"jsonrpc":"2.0","id":id,"method":"session/request_permission","params":{}}).to_string()
++    }
++
+     #[test]
+     fn assistant_channel_is_no_view_label() {
+         // Views are `project-N`, host windows `main`/`window-N`: none can take the channel's key.
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 829,851 @@
+ 
+     #[test]
+     fn assistant_pending_requests_are_kept_until_answered_or_withdrawn() {
+-        let mut pending = PendingRequests::default();
+-        let permission = json!({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{}}).to_string();
+-        let send = json!({"jsonrpc":"2.0","id":"s1","method":"_keryx/assistant/send_to_project","params":{"project":"/p","text":"hi"}}).to_string();
+-        pending.note_agent_line(&permission);
+-        pending.note_agent_line(&send);
++        let mut inner = ChatInner::default();
++        let permission = permission_line(json!(7));
++        let send = send_line(json!("s1"), "hi");
++        inner.note_agent_line(&permission);
++        inner.note_agent_line(&send);
+         // Notifications and responses to the client's own requests are not requests.
+-        pending.note_agent_line(&json!({"jsonrpc":"2.0","method":"session/update","params":{"id":3}}).to_string());
+-        pending.note_agent_line(&json!({"jsonrpc":"2.0","id":1,"result":{}}).to_string());
+-        assert_eq!(pending.snapshot(), vec![permission.clone(), send.clone()]);
++        inner.note_agent_line(&json!({"jsonrpc":"2.0","method":"session/update","params":{"id":3}}).to_string());
++        inner.note_agent_line(&json!({"jsonrpc":"2.0","id":1,"result":{}}).to_string());
++        assert_eq!(inner.handover(), vec![permission.clone(), send.clone()]);
+ 
+         // The client's own request with the same id is not an answer.
+-        pending.note_client_line(&json!({"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}).to_string());
+-        assert_eq!(pending.snapshot().len(), 2);
+-        pending.note_client_line(&json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"cancelled"}}}).to_string());
+-        assert_eq!(pending.snapshot(), vec![send.clone()]);
+-        pending.note_agent_line(&json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"s1"}}).to_string());
+-        assert!(pending.snapshot().is_empty());
++        inner.note_client_line(&json!({"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}).to_string());
++        assert_eq!(inner.handover().len(), 2);
++        inner.note_client_line(&json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"cancelled"}}}).to_string());
++        assert_eq!(inner.handover(), vec![send.clone()]);
++        inner.note_agent_line(&json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"s1"}}).to_string());
++        assert!(inner.handover().is_empty());
+     }
+ 
+     #[test]
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 854,862 @@
+         for id in 0..(MAX_PENDING_REQUESTS + 5) {
+             pending.note_agent_line(&json!({"jsonrpc":"2.0","id":id,"method":"x","params":{}}).to_string());
+         }
+-        assert_eq!(pending.snapshot().len(), MAX_PENDING_REQUESTS);
+-        assert!(pending.snapshot()[0].contains("\"id\":5"), "the oldest are dropped first");
++        let all = pending.snapshot_without(|_| false);
++        assert_eq!(all.len(), MAX_PENDING_REQUESTS);
++        assert!(all[0].contains("\"id\":5"), "the oldest are dropped first");
+     }
+ 
+     #[test]
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 881,887 @@
+         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
+         assert!(inner.finish_delivery("project-3", id, sent()));
+         assert!(!inner.finish_delivery("project-3", id, sent()), "answered once");
+-        let outcome = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+         assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, reason: None });
+         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-9" }));
+     }
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 891,897 @@
+         let mut inner = ChatInner::default();
+         let (id, waiter) = inner.queue_delivery("project-3", "after the turn".into(), false).unwrap();
+         assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true }));
+-        let outcome = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true }));
+         // The text now waits in the view's own queue: closing the view drops it and says nothing more.
+         assert_eq!(inner.take_delivery("project-3"), None, "the view does not take it again");
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 907,915 @@
+         assert_eq!(inner.take_delivery("project-3").map(|d| d.id), Some(first));
+         assert!(!inner.finish_delivery("project-3", second, DeliveryReport::Failed { reason: "x".into() }), "only the oldest is answered");
+         assert!(inner.finish_delivery("project-3", first, DeliveryReport::Delivered { session_id: "s".into(), queued: false }));
+-        assert_eq!(inner.take_delivery("project-3").map(|d| d.text), Some("b".into()));
+         assert!(first_waiter.try_recv().is_ok());
+-        // A timed-out text leaves the line; the view never takes it.
+-        inner.drop_delivery("project-3", second);
++        // A timed-out text the view never took leaves the line; the view never takes it.
++        assert!(!inner.expire_delivery("project-3", second));
+         assert_eq!(inner.take_delivery("project-3"), None);
+         assert!(second_waiter.try_recv().is_err());
+ 
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 922,928 @@
+         let waiters: Vec<_> = (0..2).map(|_| inner.queue_delivery("project-5", "x".into(), false).unwrap().1).collect();
+         inner.view_closed("project-5");
+         for waiter in waiters {
+-            assert!(outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
++            assert!(outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
+         }
+     }
+ 
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 932,949 @@
+         // The view reports a failure.
+         let (id, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
+         inner.finish_delivery("project-3", id, DeliveryReport::Failed { reason: "not-ready: no session".into() });
+-        let failed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        let failed = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+         assert_eq!(serde_json::to_value(&failed).unwrap(), json!({ "opened": false, "reason": "not-ready: no session" }));
+ 
+         // The view closes while the text waits.
+         let (_, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
+         inner.view_closed("project-3");
+-        let closed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        let closed = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+         assert!(closed.reason.unwrap().starts_with("closed:"));
+ 
+         // Nobody answers in time; the waiting delivery is dropped so the view never takes it.
+         let (id, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
+-        let timeout = outcome_of(waiter.recv_timeout(Duration::from_millis(1)), DELIVERY_TIMEOUT);
++        let timeout = outcome(waiter.recv_timeout(Duration::from_millis(1)), DELIVERY_TIMEOUT);
+         assert!(!timeout.opened && timeout.reason.unwrap().starts_with("timeout:"));
+         inner.drop_delivery("project-3", id);
+         assert_eq!(inner.take_delivery("project-3"), None);
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 951,957 @@
+         // A dropped reply channel reads as closed.
+         let (tx, rx) = mpsc::sync_channel::<DeliveryReport>(1);
+         drop(tx);
+-        assert!(outcome_of(rx.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
++        assert!(outcome(rx.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
+     }
+ 
+     #[test]
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 966,1144 @@
+         let huge = "x".repeat(MAX_SEND_TEXT_BYTES + 1);
+         assert!(check_send(&project, &huge).unwrap_err().reason.unwrap().starts_with("invalid:"));
+     }
++
++    // ---- review round 1 (flow 541) regressions ----
++
++    /// F-006/F-007/F-008/F-009: a takeover never delivers twice. The send the old owner is running is claimed: it is
++    /// left out of what the new owner is handed, a replay of it (an older snapshot, or the attach window where the
++    /// line also arrived live) runs nothing, and once answered it is never run again. The host answers keryx itself.
++    #[test]
++    fn assistant_send_to_project_is_claimed_so_a_takeover_never_delivers_twice() {
++        let mut inner = ChatInner::default();
++        inner.launched();
++        inner.attach("project-1");
++        let permission = permission_line(json!(9));
++        let send = send_line(json!("100"), "run the tests");
++        inner.note_agent_line(&permission);
++        inner.note_agent_line(&send);
++        // The owner hands the request to the host, which queues one delivery.
++        let key = json!("100").to_string();
++        let generation = inner.claim_send(&key, json!("100")).expect("the first call claims it");
++        let (_, waiter) = inner.queue_send(&key, "project-3", "run the tests".into(), false).unwrap();
++
++        // Another view takes the chat: it is handed the approval, not the send the host is running.
++        assert_eq!(inner.attach("project-2").as_deref(), Some("project-1"));
++        assert_eq!(inner.handover(), vec![permission.clone()]);
++        // A replay of the send (a snapshot taken before the claim, or the same line seen live) runs nothing.
++        assert_eq!(inner.claim_send(&key, json!("100")), None);
++        assert_eq!(inner.deliveries.get("project-3").map(VecDeque::len), Some(1), "one delivery for one request");
++
++        // The project's session takes it; the host answers keryx with the request's own id.
++        let taken = inner.take_delivery("project-3").unwrap();
++        assert!(inner.finish_delivery("project-3", taken.id, DeliveryReport::Delivered { session_id: "p-9".into(), queued: false }));
++        let answer = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        let id = inner.finish_send(&key, generation).expect("the process it came from still runs");
++        let line: Value = serde_json::from_str(&answer.line(&id)).unwrap();
++        assert_eq!(line, json!({"jsonrpc":"2.0","id":"100","result":{"opened":true,"sessionId":"p-9"}}));
++        assert_eq!(inner.finish_send(&key, generation), None, "answered once");
++        // Answered: no longer handed over, and a stale replay still runs nothing.
++        assert_eq!(inner.handover(), vec![permission]);
++        assert_eq!(inner.claim_send(&key, json!("100")), None);
++    }
++
++    #[test]
++    fn assistant_send_claimed_under_an_older_process_is_not_answered_to_a_new_one() {
++        let mut inner = ChatInner::default();
++        inner.launched();
++        let key = json!(4).to_string();
++        let old = inner.claim_send(&key, json!(4)).unwrap();
++        inner.launched();
++        // The new process may reuse the id: it is a new request, claimed and answered on its own.
++        let new = inner.claim_send(&key, json!(4)).unwrap();
++        assert_eq!(inner.finish_send(&key, old), None);
++        assert_eq!(inner.finish_send(&key, new), Some(json!(4)));
++    }
++
++    /// F-018: the view's take claims the delivery. A taken text is not dropped as "nothing was sent" when the first
++    /// wait runs out: the real report, even a late one, is the answer.
++    #[test]
++    fn assistant_taken_delivery_is_answered_from_the_real_report_after_the_first_wait() {
++        let chat = Arc::new(Mutex::new(ChatInner::default()));
++        let (id, waiter) = chat.lock().unwrap().queue_delivery("project-3", "run the tests".into(), true).unwrap();
++        assert_eq!(chat.lock().unwrap().take_delivery("project-3").map(|d| d.id), Some(id));
++        assert_eq!(chat.lock().unwrap().take_delivery("project-3"), None, "a taken text is not handed out again");
++        // The first wait running out leaves a taken text in line, so its report is still accepted.
++        assert!(chat.lock().unwrap().expire_delivery("project-3", id));
++        let waiting = Arc::clone(&chat);
++        // The first wait runs out at once (the view's session/new of a new session takes longer than it).
++        let sender = std::thread::spawn(move || await_report(&waiting, "project-3", id, waiter, Duration::ZERO, Duration::from_secs(5)));
++        assert!(chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-2".into(), queued: false }),
++            "the late report is accepted");
++        let answer = outcome_of(sender.join().unwrap(), DELIVERY_TIMEOUT);
++        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, reason: None }));
++    }
++
++    /// F-018: a taken text whose report never comes, or whose view closes, is answered as unknown: a JSON-RPC error
++    /// that never says nothing was sent. A text no view took still times out as nothing sent.
++    #[test]
++    fn assistant_taken_delivery_without_a_report_is_never_answered_as_nothing_sent() {
++        let chat = Mutex::new(ChatInner::default());
++        let (id, waiter) = chat.lock().unwrap().queue_delivery("project-3", "a".into(), false).unwrap();
++        chat.lock().unwrap().take_delivery("project-3");
++        let silent = outcome_of(await_report(&chat, "project-3", id, waiter, Duration::ZERO, Duration::ZERO), DELIVERY_TIMEOUT);
++        let SendAnswer::Unknown(reason) = &silent else { panic!("expected unknown, got {silent:?}") };
++        assert!(reason.starts_with("timeout:") && !reason.contains("nothing was sent"), "{reason}");
++        assert!(!chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Failed { reason: "late".into() }), "settled");
++        let line: Value = serde_json::from_str(&silent.line(&json!(5))).unwrap();
++        assert_eq!(line["error"]["code"], json!(UNKNOWN_OUTCOME_CODE));
++        assert!(line.get("result").is_none());
++
++        // The view closes after taking it.
++        let (_, waiter) = chat.lock().unwrap().queue_delivery("project-4", "b".into(), false).unwrap();
++        chat.lock().unwrap().take_delivery("project-4");
++        chat.lock().unwrap().view_closed("project-4");
++        let closed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        assert_eq!(closed, SendAnswer::Unknown(CLOSED_TAKEN.into()));
++
++        // Never taken: the first wait drops it and says nothing was sent.
++        let (id, waiter) = chat.lock().unwrap().queue_delivery("project-5", "c".into(), false).unwrap();
++        let untaken = outcome(await_report(&chat, "project-5", id, waiter, Duration::ZERO, Duration::from_secs(5)), DELIVERY_TIMEOUT);
++        assert!(untaken.reason.unwrap().ends_with("nothing was sent"));
++        assert_eq!(chat.lock().unwrap().take_delivery("project-5"), None);
++    }
++
++    /// F-020: keryx's `$/cancel_request` for a send drops a text no view took yet, answered `cancelled`; one already
++    /// taken stays and is answered from its real report. A withdrawal before the delivery is queued queues nothing.
++    #[test]
++    fn assistant_withdrawn_send_drops_its_untaken_delivery_and_reports_a_taken_one_truthfully() {
++        let cancel = |id: &str| json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":id}}).to_string();
++        let mut inner = ChatInner::default();
++        inner.launched();
++
++        // Queued, not taken: withdrawn.
++        inner.note_agent_line(&send_line(json!("1"), "stopped prompt"));
++        let key = json!("1").to_string();
++        inner.claim_send(&key, json!("1")).unwrap();
++        let (_, waiter) = inner.queue_send(&key, "project-3", "stopped prompt".into(), false).unwrap();
++        inner.note_agent_line(&cancel("1"));
++        assert_eq!(inner.take_delivery("project-3"), None, "the project never gets it");
++        let answer = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        assert!(answer.reason.unwrap().starts_with("cancelled:"));
++        assert!(inner.handover().is_empty());
++
++        // Withdrawn while the project still opens: nothing is queued.
++        let key = json!("2").to_string();
++        inner.note_agent_line(&send_line(json!("2"), "too late"));
++        inner.claim_send(&key, json!("2")).unwrap();
++        inner.note_agent_line(&cancel("2"));
++        assert!(inner.queue_send(&key, "project-3", "too late".into(), false).unwrap_err().reason.unwrap().starts_with("cancelled:"));
++        assert_eq!(inner.take_delivery("project-3"), None);
++
++        // Already taken: it stays, and its report is the answer.
++        let key = json!("3").to_string();
++        inner.note_agent_line(&send_line(json!("3"), "on its way"));
++        inner.claim_send(&key, json!("3")).unwrap();
++        let (id, waiter) = inner.queue_send(&key, "project-4", "on its way".into(), false).unwrap();
++        inner.take_delivery("project-4").unwrap();
++        inner.note_agent_line(&cancel("3"));
++        assert!(inner.finish_delivery("project-4", id, DeliveryReport::Delivered { session_id: "s-4".into(), queued: false }));
++        assert!(outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).opened);
++
++        // A withdrawn request never runs from a replay.
++        inner.note_agent_line(&send_line(json!("4"), "never"));
++        inner.note_agent_line(&cancel("4"));
++        assert_eq!(inner.claim_send(&json!("4").to_string(), json!("4")), None);
++    }
++
++    /// F-005: every view hears whether the chat has an approval waiting or a turn running, so the rail can say so
++    /// while the chat's own view is hidden. A send the host is running is not the operator's to answer.
++    #[test]
++    fn assistant_attention_counts_waiting_approvals_and_running_turns() {
++        let mut inner = ChatInner::default();
++        inner.launched();
++        assert_eq!(inner.attention_change(), None, "idle at first, nothing to say");
++        inner.note_agent_line(&send_line(json!("s"), "x"));
++        assert_eq!(inner.attention_change(), None, "a send is not an approval");
++        inner.note_agent_line(&permission_line(json!(7)));
++        assert_eq!(inner.attention_change(), Some(Attention { pending: 1, turn: false }));
++        inner.note_client_line(&json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}).to_string());
++        assert_eq!(inner.attention_change(), Some(Attention { pending: 0, turn: false }));
++
++        inner.note_client_line(&json!({"jsonrpc":"2.0","id":"c:3","method":"session/prompt","params":{}}).to_string());
++        assert_eq!(inner.attention_change(), Some(Attention { pending: 0, turn: true }));
++        // Streaming updates and other answers leave the turn running; its own answer ends it.
++        inner.note_agent_line(&json!({"jsonrpc":"2.0","method":"session/update","params":{"update":{"result":1}}}).to_string());
++        inner.note_agent_line(&json!({"jsonrpc":"2.0","id":"c:2","result":{}}).to_string());
++        assert_eq!(inner.attention_change(), None);
++        inner.note_agent_line(&json!({"jsonrpc":"2.0","id":"c:3","result":{"stopReason":"end_turn"}}).to_string());
++        assert_eq!(inner.attention_change(), Some(Attention::default()));
++
++        // A process that ends leaves nothing waiting.
++        inner.note_agent_line(&permission_line(json!(8)));
++        inner.note_client_line(&json!({"jsonrpc":"2.0","id":"c:4","method":"session/prompt","params":{}}).to_string());
++        assert_eq!(inner.attention_change(), Some(Attention { pending: 1, turn: true }));
++        inner.ended();
++        assert_eq!(inner.attention_change(), Some(Attention::default()));
++        assert_eq!(serde_json::to_value(Attention { pending: 2, turn: true }).unwrap(), json!({ "pending": 2, "turn": true }));
++    }
+ }
+
+--- apps/desktop/src-tauri/src/lib.rs
+@@ 157,163 @@
+             assistant_chat::assistant_send_to_project,
+             assistant_chat::assistant_take_delivery,
+             assistant_chat::assistant_delivery_result,
++            assistant_chat::assistant_attention,
+                 telegram_serve::telegram_serve_status,
+             telegram_serve::telegram_serve_start,
+             telegram_serve::telegram_serve_stop,
+
+--- apps/desktop/src-tauri/src/projects.rs
+@@ 267,277 @@
+             .map(|(l, _)| l.clone())
+     }
+ 
++    /// View `label` already shows project `cwd` (the assistant chat's own view, for `send_to_project`).
++    fn shows(&self, label: &str, cwd: &str) -> bool {
++        self.by_label.get(label).is_some_and(|e| e.cwd.as_deref() == Some(cwd))
++    }
++
+     fn is_front(&self, label: &str) -> bool {
+         self.by_label.get(label).is_some_and(|e| self.front.get(&e.window).map(String::as_str) == Some(label))
+     }
+
+--- apps/desktop/src-tauri/src/projects.rs
+@@ 1022,1039 @@
+ /// The assistant chat's `send_to_project` (see `assistant_chat`): show `project` from the view that
+ /// drives the chat, exactly as a rail switch from that view would (a project in front of another
+ /// window is brought forward there; otherwise it takes the owner's window, opened when closed), and
+-/// return the label of the project view now showing it.
++/// return the label of the project view now showing it. The owner's own project is not switched to:
++/// its view already shows it, and a switch would open a second view (and a second keryx) of it.
+ pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, project: String) -> Result<String, String> {
+     let identity = open_identity(&app, &project);
++    {
++        let state = app.state::<ProjectWindows>();
++        let mut inner = state.inner.lock().unwrap();
++        if inner.shows(owner.label(), &identity) {
++            inner.touch(owner.label());
++            return Ok(owner.label().to_owned());
++        }
++    }
+     let (changed, label, cwd) = project_transition(app.clone(), move |app| {
+         let (changed, label) = switch_project_view(app, &owner, &identity, false)?;
+         Ok((changed, label, identity))
+
+--- apps/desktop/src-tauri/src/projects.rs
+@@ 1449,1465 @@
+         assert_eq!(same_folder("/missing", &open, canonical), "/missing");
+     }
+ 
++    /// F-019 (flow 541 review r1): a send to the project the chat's own view shows reuses that view. `label_of`
++    /// leaves the calling view out, so the switch alone would open a second view (and a second keryx) of it.
++    #[test]
++    fn assistant_send_to_the_chat_views_own_project_reuses_that_view() {
++        let i = inner(&[("project-1", "main", "/dev/alpha", "idle", 1), ("project-2", "main", "/dev/beta", "idle", 2)], &[("main", "project-1")]);
++        assert_eq!(i.label_of("/dev/alpha", "project-1"), None, "the switch's lookup does not see the caller");
++        assert!(i.shows("project-1", "/dev/alpha"));
++        assert!(!i.shows("project-1", "/dev/beta"));
++        assert!(!i.shows("project-9", "/dev/alpha"), "a view that is gone shows nothing");
++    }
++
+     #[test]
+     fn unknown_activity_counts_as_idle() {
+         assert_eq!(normalize_activity("busy"), "busy");
+
+--- apps/desktop/src/App.tsx
+@@ 22,28 @@
+ import { AssistantSettings } from "./assistant/settings/AssistantSettings";
+ import { AssistantView } from "./assistant/AssistantView";
+ import { useAssistantDeliveries } from "./assistant/useAssistantDeliveries";
++import { useAssistantAttention } from "./assistant/useAssistantAttention";
+ import { ProjectsSettings } from "./shell/ProjectsSettings";
+ import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
+ import { Welcome } from "./shell/Welcome";
+
+--- apps/desktop/src/App.tsx
+@@ 274,281 @@
+   const s = useAcpSession(cwd, host, config?.references, identity);
+   // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
+   useAssistantDeliveries(s);
++  // The chat's approvals and running turn, shown on the rail while the chat is not on screen here.
++  const assistantAttention = useAssistantAttention();
+   const [confirmClose, setConfirmClose] = useState(false);
+   const [hasDrafts, setHasDrafts] = useState(false);
+   const flows = useFlows(cwd);
+
+--- apps/desktop/src/App.tsx
+@@ 980,986 @@
+       projectNames={projectNames}
+       view={view}
+       onView={go}
++      assistantAttention={assistantAttention}
+       onProjectSettings={openProjectSettings}
+       onManageProjects={() => openSettings("projects")}
+       title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
+
+--- apps/desktop/src/App.tsx
+@@ 1070,1076 @@
+       </RetainedView>
+       {view === "settings" ? (
+         <div className="view">
+-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
++          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings models={reviewModels} />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
+             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+         </div>
+
+--- apps/desktop/src/acp/client.ts
+@@ 26,37 @@
+ }
+ 
+ export type NotificationHandler = (method: string, params: unknown) => void;
+-/** Return the result, or throw an RpcError to answer with an error response. */
++/**
++ * A request handler's result when someone else answers keryx (the assistant chat's host answers
++ * `send_to_project` itself): the client writes no response.
++ */
++export const NO_REPLY: unique symbol = Symbol("no reply");
++/** Return the result (or `NO_REPLY`), or throw an RpcError to answer with an error response. */
+ export type RequestHandler = (method: string, params: unknown, id: Id) => Promise<unknown>;
+ 
+ export class AcpClient {
+
+--- apps/desktop/src/acp/client.ts
+@@ 126,132 @@
+     let frame: Record<string, unknown>;
+     try {
+       const result = await this.onRequest(method, params, id);
++      if (result === NO_REPLY) return;
+       frame = { jsonrpc: "2.0", id, result: result ?? null };
+     } catch (e) {
+       const err =
+
+--- apps/desktop/src/assistant/AssistantView.tsx
+@@ 1,7 @@
+ import { useEffect, useRef, type ReactNode } from "react";
+ import { BrandMark } from "../components/BrandMark";
++import { Button } from "../components/Button";
++import { Icon } from "../components/Icon";
+ import { AssistantChat } from "./AssistantChat";
+ import { AssistantStatus, type AssistantStatusProps } from "./AssistantStatus";
+ import { platformChatHost, useAssistantChat, type AssistantChatHost, type AssistantChatOptions } from "./useAssistantChat";
+
+--- apps/desktop/src/assistant/AssistantView.tsx
+@@ 35,44 @@
+     <div className="assistant-view">
+       <div className="settings-head">
+         <h1 className="assistant-title"><BrandMark className="agent-mark" /> Assistant</h1>
++        <Button size="sm" onClick={() => void chat.newChat()} disabled={!chat.canStartNewChat}
++          title="Start a new conversation with the assistant. The current one is kept by keryx but no longer opened.">
++          <Icon name="plus" size={13} /> New chat
++        </Button>
+         {actions}
+       </div>
+       <div className="assistant-layout">
+
+--- apps/desktop/src/assistant/sendToProject.ts
+@@ 1,23 @@
+ // `_keryx/assistant/send_to_project` (flow 541, T10, R21): keryx's assistant chat asks Desktop to submit a text to a
+ // project's session. Two halves meet in the host (src-tauri/src/assistant_chat.rs):
+ //
+-//   - the assistant chat's client answers the agent request (`answerSendToProject`): Desktop opens or brings forward
+-//     the project and waits for its session to take the text, then answers `{opened: true, sessionId}` or
+-//     `{opened: false, reason}`;
++//   - the assistant chat's client hands the agent request, with its JSON-RPC id, to the host (`answerSendToProject`).
++//     The host opens or brings forward the project, waits for its session to take the text, and answers keryx
++//     `{opened: true, sessionId}` or `{opened: false, reason}` itself, exactly once per request id: a replay of the
++//     request (a view that took the chat over) runs nothing, and the client writes no answer of its own;
+ //   - the target project view's session takes the text when it is ready (`deliverToSession`, driven by
+ //     `useAssistantDeliveries`) and reports which session took it, or why it could not.
+ //
+ // keryx only sends the request to a client that set `_meta.keryx.assistantSendToProject: true` at `initialize`
+ // (`ASSISTANT_CLIENT_META`), and only after the operator approved the send.
+ 
++import { NO_REPLY } from "../acp/client";
+ import { errMessage } from "../lib/format";
+ import {
+   assistantSendToProject,
+   type AssistantDelivery,
+   type AssistantDeliveryReport,
++  type RequestId,
+   type SendToProjectAnswer,
+ } from "../platform/assistant";
+ 
+
+--- apps/desktop/src/assistant/sendToProject.ts
+@@ 33,40 @@
+   newSession: boolean;
+ }
+ 
+-export type Forward = (project: string, text: string, newSession: boolean) => Promise<SendToProjectAnswer>;
++/** Hands the request to the host, which answers keryx; false when the request is answered elsewhere already. */
++export type Forward = (project: string, text: string, newSession: boolean, requestId: RequestId) => Promise<boolean>;
+ 
+ /** The request's params, or what is wrong with them. */
+ export function parseSendToProject(params: unknown): SendToProjectParams | { invalid: string } {
+
+--- apps/desktop/src/assistant/sendToProject.ts
+@@ 47,63 @@
+ }
+ 
+ /**
+- * The answer to one `send_to_project` request. Never rejects: whatever goes wrong becomes `{opened: false, reason}`,
+- * which keryx turns into a tool error naming the cause.
++ * The client's part of one `send_to_project` request `id`. Once the host took the request it answers keryx itself
++ * (`NO_REPLY` here), so a request handed from view to view is delivered and answered once. Never rejects: invalid
++ * params, and a host that refused the request before taking it, become `{opened: false, reason}`, which keryx turns
++ * into a tool error naming the cause.
+  */
+-export async function answerSendToProject(params: unknown, forward: Forward = assistantSendToProject): Promise<SendToProjectAnswer> {
++export async function answerSendToProject(params: unknown, id: RequestId, forward: Forward = assistantSendToProject): Promise<SendToProjectAnswer | typeof NO_REPLY> {
+   const parsed = parseSendToProject(params);
+   if ("invalid" in parsed) return { opened: false, reason: `invalid: ${parsed.invalid}` };
+   try {
+-    return await forward(parsed.project, parsed.text, parsed.newSession);
++    await forward(parsed.project, parsed.text, parsed.newSession, id);
++    return NO_REPLY;
+   } catch (error) {
+     return { opened: false, reason: `open-failed: ${errMessage(error) || "Desktop could not forward the text"}` };
+   }
+
+--- apps/desktop/src/assistant/sendToProject.ts
+@@ 71,81 @@
+   shownSessionId(): string | null;
+   /** A new session, shown when it opens; null when it could not start. */
+   newSession(): Promise<string | null>;
++  /**
++   * The session's turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
++   * hold the slot) and no load holding it for its caller's own turn. A prompt sent otherwise is refused by keryx.
++   */
++  canStartTurn(sessionId: string): boolean;
+   /** Starts a turn; false when the session cannot take a prompt now (a turn is running, or it is not held). */
+   sendPrompt(text: string, sessionId: string): boolean;
+   /** Puts the text in the session's queue (the composer's): sent once when its turn ends. False when not held. */
+
+--- apps/desktop/src/assistant/sendToProject.ts
+@@ 102,130 @@
+ }
+ 
+ /**
+- * Submit `delivery` to the shown session, or to a new one when it asks for that. A shown session running a turn takes
+- * the text into its queue, as a message typed during a turn does: it goes out once that turn ends, and the answer says
+- * `queued`. The answer is final: a queued text dropped later (the view or session closed first) is not reported again.
++ * Submit `delivery` to the shown session, or to a new one when it asks for that. A session whose turn slot is taken (a
++ * turn running, a keryx command such as /compact in flight, a load holding it) takes the text into its queue, as a
++ * message typed during a turn does: it goes out once the slot is free, and the answer says `queued`. A prompt is sent
++ * only when the slot is free, so "sent" is never said of a turn keryx then refuses. The answer is final: a queued text
++ * dropped later (the view or session closed first) is not reported again.
+  */
+ export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
++  let sessionId: string | null;
+   if (delivery.newSession) {
+-    let sessionId: string | null;
+     try {
+       sessionId = await surface.newSession();
+     } catch (error) {
+       return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
+     }
+     if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
+-    if (!surface.sendPrompt(delivery.text, sessionId)) return { error: "not-ready: the new session did not take the text; nothing was sent" };
+-    return { sessionId };
++  } else {
++    sessionId = surface.shownSessionId();
++    if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
+   }
+-  const sessionId = surface.shownSessionId();
+-  if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
+-  if (surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
+-  if (surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };
+-  return { error: "not-ready: the project's session cannot take or queue the text; nothing was sent" };
++  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
++  // A new session that refused the prompt with its slot free will not take it later either.
++  if ((!delivery.newSession || !surface.canStartTurn(sessionId)) && surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };
++  return { error: delivery.newSession
++    ? "not-ready: the new session did not take the text; nothing was sent"
++    : "not-ready: the project's session cannot take or queue the text; nothing was sent" };
+ }
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.tsx
+@@ 7,14 @@
+ import { Spinner } from "../../components/ui";
+ import { errMessage } from "../../lib/format";
+ import { platformAssistantSettingsApi, type AssistantConfigValues, type AssistantSettingsApi, type AssistantSettingsStatus } from "./api";
++import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
++import { ChatModelSection } from "./ChatModelSection";
+ import { ModelTimingSection } from "./ModelTimingSection";
+ import { RightsEditor } from "./RightsEditor";
+ import { fieldErrorText } from "./SettingsField";
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.tsx
+@@ 66,79 @@
+   );
+ }
+ 
++const NO_MODELS: readonly ReviewLaunchModel[] = [];
++
+ /** The Assistant tab's content. `api` defaults to the bundled CLI; tests pass a fake. */
+-export function AssistantSettings({ api = platformAssistantSettingsApi }: { api?: AssistantSettingsApi }) {
++export function AssistantSettings({ api = platformAssistantSettingsApi, models = NO_MODELS }: {
++  api?: AssistantSettingsApi;
++  /** The model choices the app's model picker offers (a project session's model list); empty on the welcome screen. */
++  models?: readonly ReviewLaunchModel[];
++}) {
+   const [status, setStatus] = useState<AssistantSettingsStatus | null>(null);
+   const [statusError, setStatusError] = useState("");
+   const [config, setConfig] = useState<AssistantConfigValues | null>(null);
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.tsx
+@@ 125,131 @@
+       <ProcessSection api={api} status={status} statusError={statusError} onChanged={readStatus} />
+       <TelegramSection api={api} status={status} config={config} loaded={configLoaded} readConfig={readConfig} readStatus={readStatus} />
+       <ModelTimingSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} />
++      <ChatModelSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} models={models} />
+       <RightsEditor api={api} />
+     </>
+   );
+
+--- apps/desktop/src/assistant/settings/ChatModelSection.tsx
+@@ 1,137 @@
++// The assistant chat's own provider and model (flow 541, review r1 F-064): chosen here, saved in config.json as
++// `chat.provider` and `chat.model`, read when the assistant chat starts a session. A choice made in the chat itself
++// never changes the shell's or a project's saved model.
++import { useEffect, useId, useState } from "react";
++import { Button } from "../../components/Button";
++import { Spinner } from "../../components/ui";
++import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
++import type { AssistantConfigValues, AssistantSettingsApi, ChatConfigKey } from "./api";
++import { fieldErrorText, SettingsField } from "./SettingsField";
++
++type Values = Record<ChatConfigKey, string>;
++
++const EMPTY: Values = { "chat.provider": "", "chat.model": "" };
++const FIELDS: ReadonlyArray<{ key: ChatConfigKey; label: string }> = [
++  { key: "chat.provider", label: "Chat provider" },
++  { key: "chat.model", label: "Chat model" },
++];
++
++function valuesOf(config: AssistantConfigValues): Values {
++  return { "chat.provider": config.chat?.provider ?? "", "chat.model": config.chat?.model ?? "" };
++}
++
++/**
++ * Provider and Model for the assistant's own chat. The choices are the ones the app's model picker offers (`models`,
++ * the session's model list); with no list (the welcome screen has no session) both are typed. A blank field means
++ * "not chosen" and is a real change: the CLI accepts an empty value for these two keys.
++ */
++export function ChatModelSection({ api, config, loaded, readConfig, models }: {
++  api: AssistantSettingsApi;
++  config: AssistantConfigValues | null;
++  loaded: boolean;
++  readConfig: () => Promise<AssistantConfigValues | null>;
++  models: readonly ReviewLaunchModel[];
++}) {
++  const heading = useId();
++  const [draft, setDraft] = useState<Values>(EMPTY);
++  const [initialized, setInitialized] = useState(false);
++  const [errors, setErrors] = useState<Partial<Values>>({});
++  const [saving, setSaving] = useState(false);
++
++  useEffect(() => {
++    if (config && !initialized) {
++      setDraft(valuesOf(config));
++      setInitialized(true);
++    }
++  }, [config, initialized]);
++
++  const saved = config ? valuesOf(config) : EMPTY;
++  const changed = (key: ChatConfigKey) => draft[key].trim() !== saved[key];
++  const dirty = config !== null && FIELDS.some(({ key }) => changed(key));
++  const picking = models.length > 0;
++  const providers = [...new Set([...models.map((choice) => choice.provider), ...[saved["chat.provider"], draft["chat.provider"]].filter(Boolean)])];
++  const ownModels = models.filter((choice) => choice.provider === draft["chat.provider"]);
++  const edit = (key: ChatConfigKey, value: string) => setDraft((current) => ({ ...current, [key]: value }));
++  const hint = (key: ChatConfigKey, help: string) => (config && changed(key) ? `Saved: ${saved[key] || "not chosen"}` : help);
++
++  const save = async () => {
++    const provider = draft["chat.provider"].trim();
++    const model = draft["chat.model"].trim();
++    if (model !== "" && provider === "") {
++      setErrors({ "chat.model": "Chat model: choose a provider for the model first." });
++      return;
++    }
++    setSaving(true);
++    setErrors({});
++    // Provider first: a model is never saved under a provider that was refused.
++    const order: ChatConfigKey[] = provider === "" ? ["chat.model", "chat.provider"] : ["chat.provider", "chat.model"];
++    const done: ChatConfigKey[] = [];
++    try {
++      for (const key of order.filter(changed)) {
++        try {
++          await api.configSet(key, draft[key].trim());
++        } catch (error) {
++          setErrors({ [key]: fieldErrorText(FIELDS.find((field) => field.key === key)!.label, [key], error) });
++          break;
++        }
++        done.push(key);
++      }
++      if (done.length > 0) {
++        const fresh = await readConfig();
++        if (fresh) {
++          const stored = valuesOf(fresh);
++          setDraft((current) => ({ ...current, ...Object.fromEntries(done.map((key) => [key, stored[key]])) }));
++        }
++      }
++    } finally {
++      setSaving(false);
++    }
++  };
++
++  return (
++    <section className="settings-group" aria-labelledby={heading}>
++      <h2 id={heading}>Assistant chat model</h2>
++      <p className="settings-row-help">
++        The provider and model of the assistant's own chat. Saving takes effect on the chat's next session. Choosing a model inside the chat does not change the model of the shell or of your projects.
++      </p>
++      {!loaded ? (
++        <div className="loading-row" role="status" aria-busy="true"><Spinner /> Reading the assistant settings…</div>
++      ) : (
++        <>
++          <SettingsField label="Chat provider" error={errors["chat.provider"]}
++            hint={hint("chat.provider", picking ? "Not chosen: the chat starts on keryx's default model." : "Not chosen: the chat starts on keryx's default model. Start a project session to pick from the model list; here the name is typed.")}>
++            {(control) => picking ? (
++              <select {...control} className="select-compact" value={draft["chat.provider"]} disabled={saving}
++                onChange={(event) => { edit("chat.provider", event.currentTarget.value); edit("chat.model", ""); }}>
++                <option value="">Not chosen</option>
++                {providers.map((name) => <option key={name} value={name}>{name}</option>)}
++              </select>
++            ) : (
++              <input {...control} className="mono" spellCheck={false} maxLength={200} placeholder="Not chosen" value={draft["chat.provider"]} disabled={saving}
++                onChange={(event) => edit("chat.provider", event.currentTarget.value)} />
++            )}
++          </SettingsField>
++          <SettingsField label="Chat model" error={errors["chat.model"]} hint={hint("chat.model", "The model the chat's sessions start on.")}>
++            {(control) => picking ? (
++              <select {...control} className="select-compact" value={draft["chat.model"]} disabled={saving || draft["chat.provider"] === ""}
++                onChange={(event) => edit("chat.model", event.currentTarget.value)}>
++                <option value="">Not chosen</option>
++                {draft["chat.model"] !== "" && !ownModels.some((choice) => choice.model === draft["chat.model"])
++                  ? <option value={draft["chat.model"]}>{draft["chat.model"]}</option> : null}
++                {ownModels.map((choice) => <option key={choice.model} value={choice.model}>{choice.label}</option>)}
++              </select>
++            ) : (
++              <input {...control} className="mono" spellCheck={false} maxLength={200} placeholder="Not chosen" value={draft["chat.model"]} disabled={saving}
++                onChange={(event) => edit("chat.model", event.currentTarget.value)} />
++            )}
++          </SettingsField>
++          <div className="settings-actions">
++            <Button variant="primary" type="button" disabled={!dirty || saving} onClick={() => void save()}>
++              {saving ? "Saving…" : "Save chat model"}
++            </Button>
++          </div>
++        </>
++      )}
++    </section>
++  );
++}
+
+--- apps/desktop/src/assistant/settings/ModelTimingSection.tsx
+@@ 1,7 @@
+ import { useEffect, useId, useState } from "react";
+ import { Button } from "../../components/Button";
+ import { Spinner } from "../../components/ui";
+-import type { AssistantConfigKey, AssistantConfigValues, AssistantSettingsApi } from "./api";
++import type { AssistantConfigValues, AssistantSettingsApi, TimingConfigKey as AssistantConfigKey } from "./api";
+ import { fieldErrorText, SettingsField } from "./SettingsField";
+ 
+ const TIER_LABEL: Readonly<Record<string, string>> = { light: "Light", standard: "Standard" };
+
+--- apps/desktop/src/assistant/settings/ModelTimingSection.tsx
+@@ 51,66 @@
+   }, [config, initialized]);
+ 
+   const saved = config ? valuesOf(config) : EMPTY;
++  // No verb clears a saved deadline, so a blank field keeps it, and the screen says so (review r1 F-010).
+   const changed = (key: AssistantConfigKey) => draft[key].trim() !== "" && draft[key].trim() !== saved[key];
++  const keeps = (key: AssistantConfigKey) => config !== null && draft[key].trim() === "" && saved[key] !== "";
+   const dirty = FIELDS.some(({ key }) => changed(key));
+ 
+   const save = async () => {
+     setSaving(true);
+     setErrors({});
+     const done: AssistantConfigKey[] = [];
++    const untouched = FIELDS.filter(({ key }) => !changed(key)).map(({ key }) => key);
+     try {
+       for (const { key, label } of FIELDS.filter(({ key }) => changed(key))) {
+         try {
+
+--- apps/desktop/src/assistant/settings/ModelTimingSection.tsx
+@@ 75,81 @@
+         const fresh = await readConfig();
+         if (fresh) {
+           const stored = valuesOf(fresh);
+-          setDraft((current) => ({ ...current, ...Object.fromEntries(done.map((key) => [key, stored[key]])) }));
++          setDraft((current) => ({ ...current, ...Object.fromEntries([...done, ...untouched].map((key) => [key, stored[key]])) }));
+         }
+       }
+     } finally {
+
+--- apps/desktop/src/assistant/settings/ModelTimingSection.tsx
+@@ 83,92 @@
+     }
+   };
+ 
+-  const hint = (key: AssistantConfigKey, help: string) => (config && changed(key) ? `Saved: ${shown(key, saved[key])}` : help);
++  const hint = (key: AssistantConfigKey, help: string) => {
++    if (config && changed(key)) return `Saved: ${shown(key, saved[key])}`;
++    return keeps(key) ? `Saved: ${shown(key, saved[key])}. A blank field keeps it.` : help;
++  };
+   const edit = (key: AssistantConfigKey, value: string) => setDraft((current) => ({ ...current, [key]: value }));
+ 
+   return (
+
+--- apps/desktop/src/assistant/settings/ModelTimingSection.tsx
+@@ 102,108 @@
+           {FIELDS.map(({ key, label, help }) => (
+             <SettingsField key={key} label={label} hint={hint(key, help)} error={errors[key]}>
+               {(control) => key === "deadlineSeconds" ? (
+-                <input {...control} type="number" inputMode="numeric" min={1} max={3600} value={draft[key]} disabled={saving}
++                <input {...control} type="number" inputMode="numeric" min={1} max={3600} placeholder={keeps(key) ? saved[key] : undefined} value={draft[key]} disabled={saving}
+                   onChange={(event) => edit(key, event.currentTarget.value)} />
+               ) : (
+                 <select {...control} className="select-compact" value={draft[key]} disabled={saving} onChange={(event) => edit(key, event.currentTarget.value)}>
+
+--- apps/desktop/src/assistant/settings/RightsEditor.tsx
+@@ 16,26 @@
+     : `No rights file yet at ${view.path}: every class is suggest-only.`;
+ }
+ 
++/** What identifies the file a view was read from: its revision, or "unusable" when the loader refuses it. */
++function revisionOf(view: AssistantRightsView): string {
++  return view.outcome === "ok" ? `revision ${view.revision ?? "none"}` : "an unusable file";
++}
++
+ /**
+  * The rights editor (`keryx assistant rights show --json` / `rights set`). Floor classes offer only never and
+  * suggest-only. keryx validates every save with the loader's rules; a refusal is shown with the class it names
+
+--- apps/desktop/src/assistant/settings/RightsEditor.tsx
+@@ 87,115 @@
+     setError("");
+     setRefused([]);
+     setNotice("");
++    // `rights set` replaces the whole file, so the file is re-read first: one that is no longer at the revision this
++    // tab loaded was changed by another window or the CLI, and saving the stale draft would overwrite that
++    // (review r1 F-011). The breaker and deadline keys are carried over from this fresh read.
++    let current: AssistantRightsView;
++    try {
++      current = await api.rightsShow();
++    } catch (cause) {
++      setError(`The rights could not be re-read before saving, so nothing was changed: ${errMessage(cause)}`);
++      setSaving(false);
++      return;
++    }
++    if (revisionOf(current) !== revisionOf(view)) {
++      setError(`The rights changed since this tab loaded (it had ${revisionOf(view)}, keryx now has ${revisionOf(current)}). They are reloaded: check them and save again. Nothing was overwritten.`);
++      try {
++        await read();
++      } catch (cause) {
++        setError((message) => `${message} The reload failed: ${errMessage(cause)}`);
++      }
++      setSaving(false);
++      return;
++    }
+     try {
+-      await api.rightsSet(rightsDocument(draft, view.outcome === "ok" ? view.rights : null));
++      await api.rightsSet(rightsDocument(draft, current.outcome === "ok" ? current.rights : null));
+     } catch (cause) {
+       const message = errMessage(cause);
+       setError(message);
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 65,73 @@
+   const heading = useId();
+   const [token, setToken] = useState("");
+   const [draft, setDraft] = useState<Values>(EMPTY);
++  // What keryx held when this tab last read it (on load, after a save, after a conflict): a write that finds
++  // something else stored refuses instead of overwriting another editor's change (review r1 F-011).
++  const [baseline, setBaseline] = useState<Values>(EMPTY);
+   const [initialized, setInitialized] = useState(false);
+   const [errors, setErrors] = useState<Partial<Record<"token" | Field, string>>>({});
+   const [saving, setSaving] = useState(false);
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 75,81 @@
+   useEffect(() => {
+     if (config && !initialized) {
+       setDraft(valuesOf(config));
++      setBaseline(valuesOf(config));
+       setInitialized(true);
+     }
+   }, [config, initialized]);
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 84,94 @@
+   // A keryx older than flow 541 has no `tokenSet`; a configured bot has a token, the rest cannot be told.
+   const tokenSet = status ? status.tokenSet ?? state?.configured === true : null;
+   const saved = config ? valuesOf(config) : EMPTY;
+-  // A field cannot be cleared with these verbs, so a blank field is not a change.
++  // No verb clears a saved value, so a blank field is not a change: it keeps what is saved, and the screen says so
++  // (review r1 F-010) instead of showing the field as Default or Not set.
+   const changed = (field: Field) => normal(field, draft[field]) !== "" && normal(field, draft[field]) !== normal(field, saved[field]);
+   const dirty = token.trim() !== "" || changed("chat") || changed("users") || changed("topic");
++  const keeps = (field: Field) => config !== null && normal(field, draft[field]) === "" && normal(field, saved[field]) !== "";
+   const edit = (field: Field, value: string) => setDraft((current) => ({ ...current, [field]: value }));
+ 
+   const saveToken = async (): Promise<boolean> => {
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 109,116 @@
+       setErrors({ chat: "Chat id must be a non-zero whole number, such as -1001234567890." });
+       return false;
+     }
+-    const users = userIdsOf(draft.users);
++    // A blank users field keeps the saved list (the chat id verb takes both).
++    const users = userIdsOf(normal("users", draft.users) === "" ? baseline.users : draft.users);
+     if (users === null) {
+       setErrors({ users: "Allowed user ids must be positive whole numbers separated by commas." + (chatChanged ? " They are saved together with the chat id." : "") });
+       return false;
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 138,162 @@
+   const save = async () => {
+     setSaving(true);
+     setErrors({});
++    // The chat id verb writes the allowed users too: re-read first, so a list another editor changed since this tab
++    // loaded is never written back from the stale draft.
++    if (changed("chat") || changed("users")) {
++      const current = await readConfig();
++      if (!current) {
++        setErrors({ chat: "The saved Telegram settings could not be re-read, so nothing was changed. Retry." });
++        setSaving(false);
++        return;
++      }
++      const now = valuesOf(current);
++      if ((["chat", "users", "topic"] as const).some((field) => normal(field, now[field]) !== normal(field, baseline[field]))) {
++        setDraft(now);
++        setBaseline(now);
++        setErrors({ chat: "The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten." });
++        setSaving(false);
++        return;
++      }
++    }
++    const touched = { chat: changed("chat"), users: changed("users"), topic: changed("topic") };
+     const steps: Array<[Step, () => Promise<boolean>]> = [];
+     if (token.trim() !== "") steps.push(["token", saveToken]);
+     if (changed("chat") || changed("users")) steps.push(["chat", saveChatAndUsers]);
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 172,186 @@
+         const [fresh] = await Promise.all([readConfig(), readStatus()]);
+         if (fresh) {
+           const stored = valuesOf(fresh);
++          const refresh = (field: Field, step: Step) => done.includes(step) || !touched[field];
++          // A saved field and any field the operator did not edit show what keryx holds now; a refused edit stays.
+           setDraft((current) => ({
+             ...current,
+-            ...(done.includes("chat") ? { chat: stored.chat, users: stored.users } : {}),
+-            ...(done.includes("topic") ? { topic: stored.topic } : {}),
++            ...(refresh("chat", "chat") ? { chat: stored.chat } : {}),
++            ...(refresh("users", "chat") ? { users: stored.users } : {}),
++            ...(refresh("topic", "topic") ? { topic: stored.topic } : {}),
+           }));
++          setBaseline(stored);
+         }
+       }
+     } finally {
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 188,198 @@
+     }
+   };
+ 
+-  const hint = (field: Field, help: string) => (config && changed(field) ? `Saved: ${saved[field] || "not set"}` : help);
++  const hint = (field: Field, help: string) => {
++    if (config && changed(field)) return `Saved: ${saved[field] || "not set"}`;
++    return keeps(field) ? `Saved: ${saved[field]}. A blank field keeps it: it cannot be cleared here.` : help;
++  };
++  const placeholder = (field: Field, empty: string) => (keeps(field) ? saved[field] : empty);
+ 
+   return (
+     <section className="settings-group" aria-labelledby={heading}>
+
+--- apps/desktop/src/assistant/settings/TelegramSection.tsx
+@@ 227,244 @@
+         <>
+           <SettingsField label="Chat id" error={errors.chat} hint={hint("chat", "The forum supergroup's id. Saved together with the allowed user ids.")}>
+             {(control) => (
+-              <input {...control} className="mono" inputMode="numeric" placeholder="Not set" value={draft.chat} disabled={saving}
++              <input {...control} className="mono" inputMode="numeric" placeholder={placeholder("chat", "Not set")} value={draft.chat} disabled={saving}
+                 onChange={(event) => edit("chat", event.currentTarget.value)} />
+             )}
+           </SettingsField>
+           <SettingsField label="Allowed user ids" error={errors.users} hint={hint("users", "Comma-separated Telegram user ids whose button presses count. Nobody else can answer.")}>
+             {(control) => (
+-              <input {...control} className="mono" placeholder="Not set" value={draft.users} disabled={saving} onChange={(event) => edit("users", event.currentTarget.value)} />
++              <input {...control} className="mono" placeholder={placeholder("users", "Not set")} value={draft.users} disabled={saving} onChange={(event) => edit("users", event.currentTarget.value)} />
+             )}
+           </SettingsField>
+-          <SettingsField label="Topic name" error={errors.topic} hint={hint("topic", "The forum topic the assistant writes in. Blank: the default, <hostname> assistant.")}>
++          <SettingsField label="Topic name" error={errors.topic} hint={hint("topic", "The forum topic the assistant writes in. Not set: the default, <hostname> assistant. A saved name cannot be cleared here.")}>
+             {(control) => (
+-              <input {...control} maxLength={128} placeholder="Default" value={draft.topic} disabled={saving} onChange={(event) => edit("topic", event.currentTarget.value)} />
++              <input {...control} maxLength={128} placeholder={placeholder("topic", "Default")} value={draft.topic} disabled={saving} onChange={(event) => edit("topic", event.currentTarget.value)} />
+             )}
+           </SettingsField>
+         </>
+
+--- apps/desktop/src/assistant/settings/api.ts
+@@ 19,28 @@
+ } from "../../platform/assistant";
+ 
+ /** The `config set` keys the tab edits (the CLI's SETTABLE_CONFIG_KEYS, src/assistant/config-write.ts). */
+-export type AssistantConfigKey = "tiers.triage" | "tiers.judgement" | "deadlineSeconds";
++export type TimingConfigKey = "tiers.triage" | "tiers.judgement" | "deadlineSeconds";
++/** The assistant chat's own provider and model (review r1 F-064). An empty value on the CLI means not chosen. */
++export type ChatConfigKey = "chat.provider" | "chat.model";
++export type AssistantConfigKey = TimingConfigKey | ChatConfigKey;
+ 
+ /**
+  * `status --json` with `tokenSet` (flow 541, T12): whether the bot token file holds a usable token, never the
+
+--- apps/desktop/src/assistant/useAssistantAttention.ts
+@@ 1,40 @@
++// The rail's Assistant item shows the assistant chat's attention state (flow 541, review r1 F-005): a send to a
++// project switches the window to that project, which hides the chat's own view, so an approval card or a running turn
++// in it must still be seen. The host reports the state to every view (src-tauri assistant_chat.rs, `Attention`).
++
++import { useEffect, useState } from "react";
++import { assistantAttention, onAssistantAttention, type AssistantAttention } from "../platform/assistant";
++import type { ProjectActivity } from "../shell/projectRail";
++
++/** `action` while an approval or question waits for the operator, `busy` while a turn runs, else `idle`. */
++export function railAttention(attention: AssistantAttention | null): ProjectActivity {
++  if (!attention) return "idle";
++  if (attention.pending > 0) return "action";
++  return attention.turn ? "busy" : "idle";
++}
++
++/** The assistant chat's attention state as this view last heard it. */
++export function useAssistantAttention(): ProjectActivity {
++  const [attention, setAttention] = useState<AssistantAttention | null>(null);
++  useEffect(() => {
++    let alive = true;
++    let off: (() => void) | null = null;
++    let heard = false;
++    void onAssistantAttention((next) => {
++      heard = true;
++      if (alive) setAttention(next);
++    }).then((unlisten) => {
++      if (alive) off = unlisten;
++      else unlisten();
++    }, () => {});
++    // The state before this view listened; a change heard meanwhile is newer and wins.
++    assistantAttention().then((now) => {
++      if (alive && !heard && now) setAttention(now);
++    }, () => {});
++    return () => {
++      alive = false;
++      off?.();
++    };
++  }, []);
++  return railAttention(attention);
++}
+
+--- apps/desktop/src/assistant/useAssistantChat.ts
+@@ 225,234 @@
+         return typeof sid === "string" && sid === l.sessionId ? sid : null;
+       },
+     };
++    // A send to a project goes to the host with its id: the host runs each request once and answers keryx itself, so
++    // one handed over from a view that took the chat (or seen twice around an attach) is never delivered again.
+     client.onRequest = (method, params, id) => method === SEND_TO_PROJECT_METHOD
+-      ? answerSendToProject(params, host.sendToProject)
++      ? answerSendToProject(params, id, host.sendToProject)
+       : answerAgentRequest(method, params, admit, dialogs, undefined, id);
+     client.onReplyFailed = (method, error) => {
+       if (current()) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
+
+--- apps/desktop/src/assistant/useAssistantChat.ts
+@@ 370,410 @@
+     void connect();
+   }, [connect]);
+ 
++  /**
++   * New chat: a fresh keryx session for the assistant, stored for every view, so a later attach (another window, the
++   * next launch) loads only it instead of replaying the whole history. The old session stays in keryx, no longer
++   * attached. The process, its single owner and the takeover rules are unchanged. Refused while a turn runs.
++   */
++  const startingChat = useRef(false);
++  const [newChatBusy, setNewChatBusy] = useState(false);
++  const newChat = useCallback(async (): Promise<boolean> => {
++    const l = live.current;
++    const client = l.client;
++    const previous = l.sessionId;
++    if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;
++    startingChat.current = true;
++    setNewChatBusy(true);
++    try {
++      const r = await client.request<NewSessionResult>("session/new", { cwd: ASSISTANT_CWD, mcpServers: [] });
++      if (l.client !== client) return false;
++      if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
++      dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
++      if (previous && previous !== r.sessionId) {
++        dialogs.dropSession(previous);
++        dispatch({ t: "removed", sessionId: previous });
++      }
++      l.sessionId = r.sessionId;
++      host.sessions.write(r.sessionId);
++      return true;
++    } catch (e) {
++      if (l.client === client) dispatch({ t: "banner", level: "error", text: `Could not start a new chat: ${errMessage(e)}` });
++      return false;
++    } finally {
++      startingChat.current = false;
++      setNewChatBusy(false);
++    }
++  }, [host, dialogs, dispatch]);
++
+   /** Start a turn; true only when the prompt went out (the composer clears its draft then). */
+   const sendPrompt = useCallback((text: string): boolean => {
+     const l = live.current;
+
+--- apps/desktop/src/assistant/useAssistantChat.ts
+@@ 556,564 @@
+     setModel,
+     restart,
+     attach,
++    newChat,
++    /** New chat can start now: the chat is held here and no turn runs. */
++    canStartNewChat: status.kind === "ready" && !state.busy && !newChatBusy,
+     dismissBanner: (id: number) => dispatch({ t: "dismissBanner", id }),
+     answerPermission: (p: PendingPermission, outcome: PermissionOutcome) => dialogs.answerPermission(p, outcome),
+     answerAsk: (a: PendingAsk, result: AskUserResult) => dialogs.answerAsk(a, result),
+
+--- apps/desktop/src/assistant/useAssistantDeliveries.ts
+@@ 11,32 @@
+   state: DeliveryState;
+   fatal: unknown;
+   newSession(): Promise<string | null>;
++  canStartTurn(sessionId: string): boolean;
+   sendPrompt(text: string, target?: string): boolean;
+   queuePrompt(text: string, sessionId: string): boolean;
+ }
+ 
++/** What `deliverToSession` uses of the view's session, read from `host()` at each call. */
++export function deliverySurface(host: () => DeliveryHost): DeliverySurface {
++  return {
++    shownSessionId: () => host().state.sessionId,
++    newSession: () => host().newSession(),
++    canStartTurn: (sessionId) => host().canStartTurn(sessionId),
++    sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
++    queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),
++  };
++}
++
+ /**
+  * Takes the texts the assistant chat sends to this project view (`_keryx/assistant/send_to_project`) and submits each to
+  * the view's session once it is ready. The host opened or brought the view forward and waits for the report; a view whose
+
+--- apps/desktop/src/assistant/useAssistantDeliveries.ts
+@@ 66,75 @@
+     running.current = true;
+     void (async () => {
+       try {
++        // Taking it claims it: the host no longer drops it as "nothing was sent", and waits for this report.
+         const delivery = await assistantTakeDelivery();
+         if (!delivery) return;
+-        const surface: DeliverySurface = {
+-          shownSessionId: () => latest.current.state.sessionId,
+-          newSession: () => latest.current.newSession(),
+-          sendPrompt: (text, sessionId) => latest.current.sendPrompt(text, sessionId),
+-          queuePrompt: (text, sessionId) => latest.current.queuePrompt(text, sessionId),
+-        };
+-        const report = readiness.kind === "failed" ? { error: readiness.reason } : await deliverToSession(delivery, surface);
++        const report = readiness.kind === "failed" ? { error: readiness.reason } : await deliverToSession(delivery, deliverySurface(() => latest.current));
+         await assistantDeliveryResult(delivery.id, report);
+         // Another text may be waiting behind this one.
+         missed.current = true;
+
+--- apps/desktop/src/platform/assistant.ts
+@@ 25,32 @@
+   running: boolean;
+   pid: number | null;
+   telegram: AssistantTelegramView;
++  /** The Telegram chat id the assistant uses; null when none is set. Absent from a keryx older than review r1. */
++  chatId?: number | null;
+   sourcesCovered: string[];
+   sessions: AssistantSessionView[];
+   pending: PendingView[];
+
+--- apps/desktop/src/platform/assistant.ts
+@@ 81,111 @@
+ /**
+  * keryx's answer to `_keryx/assistant/send_to_project`. `queued`: the session was running a turn and the text waits in
+  * its queue, sent once that turn ends. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`,
+- * `queue-full`, `not-ready`, `closed` or `timeout`.
++ * `queue-full`, `not-ready`, `cancelled`, `closed` or `timeout`.
+  */
+ export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true } | { opened: false; reason: string };
+ 
+-/** Open or bring forward `project` and have its session take `text` (only the view that drives the chat may ask). */
+-export const assistantSendToProject = (project: string, text: string, newSession: boolean) =>
+-  invoke<SendToProjectAnswer>("assistant_send_to_project", { project, text, newSession });
++/** The JSON-RPC id of an agent → client request, as keryx sent it. */
++export type RequestId = string | number;
++
++/**
++ * Hand `send_to_project` request `requestId` to the host: it opens or brings forward `project`, has its session take
++ * `text`, and answers keryx itself, whichever view drives the chat by then (only the view that drives it now may ask).
++ * True when this call ran the send; false when the request is already answered or being answered (a replay of it).
++ */
++export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId) =>
++  invoke<boolean>("assistant_send_to_project", { project, text, newSession, requestId });
++
++/** Approvals and questions waiting in the chat, and whether a turn runs: the rail's Assistant item shows them. */
++export interface AssistantAttention {
++  pending: number;
++  turn: boolean;
++}
++
++export const assistantAttention = () => invoke<AssistantAttention | null>("assistant_attention");
++/** Every view hears each change of the chat's attention state. */
++export const onAssistantAttention = (handler: (attention: AssistantAttention) => void) =>
++  listen<AssistantAttention>("assistant://attention", handler);
+ 
+ // ---- the project side of a send ------------------------------------------------------------------------------
+ 
+
+--- apps/desktop/src/platform/assistant.ts
+@@ 239,246 @@
+         tiers: { triage: string; judgement: string };
+         breaker: { consecutive: number; flood: number };
+         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
++        /** The assistant chat's own provider and model; null: not chosen. Absent from a keryx older than review r1. */
++        chat?: { provider: string | null; model: string | null };
+       };
+     }
+   | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
+
+--- apps/desktop/src/session/useAcpSession.ts
+@@ 633,648 @@
+    * 3. the next prompt the user queued, where neither of those took the slot.
+    * Sending takes the slot at once (`runTurn` registers the turn), so a later step finds it taken. A session
+    * whose load's caller holds its slot for its own turn (`holdForCaller`) is passed over: the results prompt
+-   * refuses it too (`sendTerminalResults`), and the hold's end runs this for it (`releaseHold`). `only` limits
+-   * the pass to one session.
++   * refuses it too (`sendTerminalResults`), and the hold's end runs this for it (`releaseHold`). So is a session
++   * with a keryx command in flight (/compact, /rewind hold its slot): the command's end runs this for it
++   * (`trackCommand`). `only` limits the pass to one session.
+    */
+   const arbitrate = useCallback(
+     (convs: WindowState["convs"], only?: string) => {
+       const l = live.current;
+       const turnRunning = (c: { sessionId: string }) => l.reg.hasTurn(c.sessionId);
+-      const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only) && !l.reg.heldForCaller.has(c.sessionId));
++      const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only)
++        && !l.reg.heldForCaller.has(c.sessionId) && !l.reg.commands.has(c.sessionId));
+       for (const c of free) {
+         const front = pendingQueueSend(c, turnRunning(c));
+         if (front?.resumeIssueQuestions && sendPrompt(front.text, c.sessionId, undefined, false, undefined, { resumeIssueQuestions: true })) dispatch({ t: "queueShift", sessionId: c.sessionId });
+
+--- apps/desktop/src/session/useAcpSession.ts
+@@ 1419,1434 @@
+             const end = l.reg.beginCommand(target);
+             return () => {
+               end();
+-              // Run results that waited for the command go now (a command that ends with no card changes nothing else).
+-              terminalRuns.flush(target);
++              // What waited for the command's slot goes now, in the arbiter's order: Run results, then the queue
++              // (a command that ends with no card changes nothing else that would run it).
++              arbitrate(winRef.current.convs, target);
+             };
+           },
+         },
+         opts,
+       );
+     },
+-    [dispatch, sendPrompt, newSession, cancel, applyEffects, openTerminal, prepareReview, terminalRuns],
++    [dispatch, sendPrompt, newSession, cancel, applyEffects, openTerminal, prepareReview, arbitrate],
+   );
+ 
+   /** Archive/unarchive or pin/unpin a stored session. Errors show as a banner. */
+
+--- apps/desktop/src/session/useAcpSession.ts
+@@ 1576,1590 @@
+     fatalHidden,
+     hideFatal: () => setFatalHidden(true),
+     sendPrompt,
++    /**
++     * `sessionId`'s turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
++     * hold the slot) and no load holding it for its caller's own turn. `sendPrompt` checks only the first two, so a
++     * caller that must not have its prompt refused by keryx (a delivery from the assistant) checks this first.
++     */
++    canStartTurn: (sessionId: string): boolean => {
++      const reg = live.current.reg;
++      return reg.held.has(sessionId) && !reg.hasTurn(sessionId) && !reg.commands.has(sessionId) && !reg.heldForCaller.has(sessionId);
++    },
+     /**
+      * Put `text` in `sessionId`'s queue, the one the composer fills while a turn runs: it is sent when the session's
+      * turn slot is free again, once, and shows in the queue where it can be edited or removed. False when the window
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 81,88 @@
+   projects: string[];
+   /** This window's project's live state. */
+   activity: ProjectActivity;
++  /** The assistant chat's state (an approval waiting, a turn running), shown on the rail's Assistant item. */
++  assistantAttention?: ProjectActivity;
+   /** Every project running in a window of the app, this one and those in the background. */
+   live: LiveProject[];
+   onRemoveProject: (cwd: string) => void;
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 322,341 @@
+   );
+ }
+ 
+-type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject" | "onCloseBackgroundProject" | "projectNames">
++type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject" | "onCloseBackgroundProject" | "projectNames" | "assistantAttention">
+   & Partial<Pick<ShellProps, "view" | "onView">>;
+ 
++const ASSISTANT_ATTENTION_LABEL: Record<ProjectActivity, string> = {
++  action: "an approval waits for you",
++  busy: "answering",
++  idle: "",
++};
++
+ export function ProjectRail(p: RailProps) {
+   const { view, onView, cwd, projects, activity, live, onSwitchProject, onOpenFolder, onNewWindow, onRemoveProject, onCloseBackgroundProject } = p;
++  // Said while the chat is not on screen here: a send to a project may have switched this window away from it.
++  const assistantState = view === "assistant" ? "idle" : (p.assistantAttention ?? "idle");
++  const assistantNote = ASSISTANT_ATTENTION_LABEL[assistantState];
+   const [menu, setMenu] = useState<{ path: string; anchor: HTMLElement } | null>(null);
+   const items: MenuItem[] = menu
+     ? [
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 371,381 @@
+       {menu ? <Menu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} label="Project" width={300} /> : null}
+       <div className="grow" />
+       {onView && <button className={`rail-btn${view === "assistant" ? " is-active" : ""}`} onClick={() => onView("assistant")}
+-        aria-current={view === "assistant" ? "page" : undefined} title="Assistant">
++        aria-current={view === "assistant" ? "page" : undefined} title={assistantNote ? `Assistant · ${assistantNote}` : "Assistant"}
++        aria-label={assistantNote ? `Assistant, ${assistantNote}` : undefined}>
+         <BrandMark className="rail-mark" />
+         <span className="rail-label">Assistant</span>
++        {assistantState !== "idle" ? <span className={`rail-dot rail-dot-${assistantState}`} aria-hidden /> : null}
+       </button>}
+       {onView && <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
+         aria-current={view === "settings" ? "page" : undefined} title={`Settings (${MOD},)`}>
+
+--- apps/desktop/src/styles.css
+@@ 124,131 @@
+ }
+ .rail-dot-busy { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+ .rail-dot-action { background: var(--warn); }
++/* The Assistant item: the chat waits for an approval, or answers, while it is not on screen. */
++.rail-btn .rail-dot { top: 3px; right: 9px; }
+ .app-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-surface); position: relative; }
+ /* The split panel can narrow the project column even in a wide window. Keep every view within reach. */
+ .project-views {

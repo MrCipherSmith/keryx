@@ -56,7 +56,7 @@ describe("reminders for an unanswered prompt", () => {
     const asked = client.askApproval("git push", 30_000);
     await until(() => rig.api.sentTo(threadId).some((m) => m.inlineKeyboard !== undefined), "the buttons");
     const message = rig.api.sentTo(threadId).find((m) => m.inlineKeyboard !== undefined)!;
-    const allow = (message.inlineKeyboard ?? []).flat().find((b) => b.text === "Allow")!.callback_data;
+    const allow = (message.inlineKeyboard ?? []).flat().find((b) => b.text === "Allow")!.callback_data as string;
     rig.api.pushCallback({ fromId: OWNER_ID, data: allow, threadId, messageId: message.messageId });
     expect((await asked).decision).toBe("allow");
     await new Promise((resolve) => setTimeout(resolve, 300));

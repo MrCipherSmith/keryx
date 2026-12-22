@@ -1,0 +1,128 @@
+STATUS: DONE_WITH_CONCERNS
+blocker: 0 | major: 0 | minor: 3 | info: 8
+
+Scope: fix-desktop-r4.diff against the working tree. Read-only trace, nothing was run (no tests, no typecheck).
+Result in one line: I could not break claims 1-7 in any ordering I traced; the concerns are a reload ordering the
+tests model differently from the server, one silent outcome, one unexplained disabled state, and test gaps.
+
+What holds (traced, with the reason)
+- Normal `hub on` / `hub off`, reply arrives: useAcpSession.ts:1309-1313 always ends the record and dispatches
+  pending:false. "Not enrolled" (no state update, reply text) still becomes the note via `on && stillOff` (:1299-1300).
+- Non-timeout error (RPC error, write failure, client.close): `!timedOut` branch ends the record, note "Could not ...".
+- `settled` cannot leak into a later command: it lives on the record, `begin` makes a new object per command.
+- Late reply / late timeout of an old request after release+reload or restart: `owns` compares object identity
+  (hubShare.ts:128), so it returns before touching anything. On restart and on process exit `client.close` rejects
+  and `drop()` runs in the same synchronous block (useAcpSession.ts:819-830, :905-912), so the continuation sees
+  owns=false. The request's own timer is cleared by `close`.
+- View pending with no record: every path that ends a record dispatches to convs[sid] (answer, outcome, backstop)
+  or clears the share (released, connectionReset, removed). During a reload convs[sid].held stays true, so those
+  dispatches land and `loadDone` reads the fresh `before`. I found no ordering that leaves pending with nothing to end it.
+- Ordering of reducer actions: `dispatch` flushes queued updates first (useAcpSession.ts:234-238), so a state update
+  and the command action that follows it are applied in arrival order.
+- Dismissed note: `hubShareFreed` keeps the note as is, `reloadedHubShare` keeps `before.note`, a state update while
+  pending keeps `share.note`. No path re-sets it.
+- Unmount: the `drop()` effect is declared before the connect effect, so cleanup drops records, then closes the
+  client; the rejected request's continuation sees owns=false and schedules nothing. Either order would be safe.
+- Typed union: narrowing in `hubShareLabel`, the two `hubShareCommand` action variants, `hubShareFreed` and the
+  spreads in reducer.ts:565/:1012 look sound by reading. Not compiled.
+
+FINDINGS
+
+1. minor - apps/desktop/src/session/reducer.ts:860-865 and :1043; tests reducer.test.ts ("a reload of a held session
+   keeps its pending command and note, with the state keryx re-sent in the load") and hub-share.fixture.tsx (Rule 4
+   block, `reload` / `reloaded`)
+   The tests model keryx re-sending the share state inside the load. The server sends it after the load's reply and
+   only when the state is not off: src/acp/server.ts:3620 `onReplied(requestId, () => hubShares.resend(sessionId))`,
+   src/acp/hub-share.ts:149-152. So in production `loaded.hubShare` is undefined at `loadDone` for a share that is alive.
+   Ordering: session `shared`, `hub off` clicked, reply lost, held -> /compact -> session/load reply -> loadDone ->
+   (next message) `_keryx/hub_share shared`.
+   User sees: at loadDone the view becomes { state: "off", pending, command: "off" } - aria-pressed flips to false and
+   the group class to is-off while the label says "Stopping…" - until the re-send lands and flips it back. With no
+   command pending (older behaviour, not introduced here) the same gap shows "Off" with the switch enabled, and a click
+   in it sends `hub on` for a session that is shared. The re-send equals the last reported state, so it settles nothing
+   (correct), but the real order is covered by no test: the state merge in `reloadedHubShare` (`loaded?.state`) is
+   only ever exercised with a value the server does not deliver at that moment.
+   Fix: for a reload of a held session keep `before.state` when the replay carried no share state, and make the
+   HUB_SHARE branch materialise `hubShare` on a replaying conv so an `off` during the load is distinguishable from
+   "nothing sent". Add a fixture step that replies to the load first and sends the state after.
+
+2. minor - apps/desktop/src/session/hubShare.ts:137-145 (`report`), useAcpSession.ts:1310-1313
+   `settled` is sticky. Ordering: state off, click -> `hub on` in flight -> keryx `connecting` (settled) -> the share
+   fails or the Hub ends it: keryx `off` -> reply lost (timeout).
+   User sees: the switch freed, label "Off", no note. They asked for on and get off with no word of why. Claim 2 as
+   written holds ("outcome, then lost reply -> no hold, no note"), but the outcome that was reported is no longer the
+   state. If the reply does arrive in this ordering, `on && stillOff` shows the "Connecting to Team Hub…" answer as a
+   warning note next to "Off" (older behaviour).
+   Fix: at the timeout, treat the command as settled only if the last reported state still agrees with its direction
+   (`hubShareOutcome(record.command, last, undefined)`); otherwise end it with a short note that sharing did not stay on.
+
+3. minor - apps/desktop/src/session/HubShareControl.tsx:27-34
+   `blocked = waiting || !held` disables the switch for a session keryx released on its idle cap - a session that is
+   simply idle. Ordering: session idle past the cap -> `_keryx/session_released` -> switch aria-disabled, aria-busy
+   false, label "Off", title still "Share this session to Team Hub: …".
+   User sees: a dead switch whose tooltip invites sharing. The reason is only in the separate "Reopen it to continue"
+   banner (SessionView.tsx:146). Better than the silent dropped click before, and it ends when the session is reopened,
+   so claim 7 holds, but the control itself never says why.
+   Fix: give the disabled-not-busy case its own title / accessible description ("Reopen the session to share it"), or
+   load the session on click and then send the command.
+
+4. info - apps/desktop/src/session/reducer.ts:563
+   With no command pending, any non-off state clears the note. After the backstop frees a timed-out `hub off`, the
+   note "…may still be turning off" is erased by keryx's routine shared<->lost flip, which claim 1 says is no outcome.
+   Same for a "Could not turn … off" failure note. Older rule, only the pending case was protected here.
+
+5. info - apps/desktop/src/session/sessionRegistry.ts:111-116 with useAcpSession.ts:1221-1229
+   A failed reload of a held session runs `loadFailed`, which deletes `hubShares` for a session that is then put back
+   into `held`. `last` becomes unknown and `stillOff` reads "off" for a share that may be on; updates that arrived
+   during the failed load went to the discarded loading conv, so the view can keep a stale state. I found no ordering
+   where this breaks claims 1-7 (a re-sent state never agrees with the one command the stale view allows), only a
+   wrong note in a very narrow case: `hub on` in flight, `connecting` reported, reload fails, reply arrives -> the
+   "Connecting…" answer is shown as a warning.
+
+6. info - apps/desktop/src/session/useAcpSession.ts:446-456 with :1226
+   `reloadSession` removes the session from `reg.held`, so a `_keryx/session_released` that arrives during a reload
+   makes `reg.release` return false: no `drop(sid)`, no `released` dispatch. The record and the view stay consistent
+   with each other and still end by timeout or backstop, but claim 3 ("ends at release") does not hold in that window.
+   Older registry behaviour.
+
+7. info - apps/desktop/src/session/useAcpSession.ts:982-989 (start-failure path, client closed without a reset)
+   With the `l.client !== client` guard gone, an in-flight command there ends through `!timedOut` with a "Could not
+   turn … keryx exited" note; a held one ends by its backstop. Benign, and I see no way to have a held session at that
+   point (everything that can throw runs before a session is held).
+
+8. info - apps/desktop/src/session/useAcpSession.ts:395
+   `useRef(new HubShareCommands())` builds and discards an instance on every render. Harmless; a lazy init avoids it.
+
+9. info - session/load has no timeout, so `loadingIds.includes(sessionId)` can disable the switch for as long as a
+   load hangs. The fixture's `notStuck(1)` counts a pending load as "something that will end it", which is not
+   guaranteed. The whole session is stuck in that case, not only the switch.
+
+10. info - test gaps (each test I read would fail without the code it names; these orderings are not scripted)
+   - the server's real order for a reload (finding 1);
+   - a reply that arrives after its timeout while the command is held (must do nothing);
+   - the Hub ending a share while a command is in flight (finding 2);
+   - a failed reload with a command held or in flight (finding 5);
+   - process exit (`onExit`) with a command; only `restart()` is scripted;
+   - `notStuck` is called at a few points only.
+
+11. info - fake timers in hub-share.fixture.tsx
+   Only the two sentinel delays (15_001, 60_001) are manual; clear removes them, `fire` runs the oldest, which matches
+   a real clock for equal delays. They do not hide the cases I checked: real timers are exercised in hubShare.test.ts
+   (0 ms backstop, cleared timers must not fire), and `manual.size === 0` after unmount would catch a surviving hold.
+   What the scripted clock cannot show is anything that depends on real elapsed time, and the timeout scenario is now
+   long (two restarts, two reloads, three sessions) under the dom test's 15 s `execFileSync` cap - a slow runner would
+   fail with a kill and empty stderr. Not measured.
+
+NOT READ / NOT VERIFIED
+- Nothing was executed: tests, typecheck and lint were not run.
+- hub-share.fixture.tsx lines 310 to the end were read from the diff only, not from the file.
+- reducer.test.ts and hubShare.test.ts were read from the diff only; the unchanged tests around the Team Hub block
+  (including "the pending word follows the command's direction") were not read.
+- useAcpSession.ts was read in the ranges 205-240, 380-464, 690-810, 811-1050, 1200-1245, 1270-1420; runTurn,
+  loadSession, newSession, showLocal and the rest were not read.
+- The server side beyond src/acp/hub-share.ts:100-273 and server.ts:3596-3623 was not read; whether `onReplied`
+  still fires after a failed load, and when `share.close()` emits `off`, were not checked.
+- CSS for the disabled switch and SessionView beyond lines 355-394 were not read.
+
+routing audit: graph_used: no (not-relevant: the files were named) | wiki_used: no (not-relevant: a diff trace) |
+ctx_used: yes (keryx ctx rg) | raw_rg_used: no

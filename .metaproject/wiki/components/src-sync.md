@@ -12,17 +12,15 @@ VerifiedScope: sha256:62c2b11de5c8af27969e5ffbe34783cf1da2eae4bf0bd78ee2fcd1273a
 
 ## Overview
 
-`src/sync` provides the incremental-rebuild layer for tracking whether derived artifacts—such as the code graph, wiki, and memory—are current with respect to git state. It records build provenance for a module and uses that state to identify changed paths.
+`src/sync` is the incremental-rebuild layer that tracks whether derived artifacts — the code graph, wiki, and memory — are current with respect to git state. It records the commit a module was last built from, and later compares that commit against the working tree to identify what changed. It also installs `post-merge`/`post-checkout` git hooks that report a sync may be needed; the hooks only advise, they never block a git operation or run a heavy rebuild on their own.
 
-The module also manages `post-merge` and `post-checkout` git hooks. These hooks report that a sync may be needed; they do not block git operations or automatically apply a rebuild.
+## How it works
 
-## Components
+- **`provenance.ts`** reads and writes `.provenance.json` files under `.metaproject/data/<module>/` (`provenancePath`). A `Provenance` record is `{ commit, branch, builtAt }`. `recordProvenance` stamps a module with the current `gitHead` (commit + branch); `readProvenance` loads and sanity-checks a record (the `commit` must be 4 to 64 hex characters) and returns `null` if it is missing or malformed. Git itself is run through `gitCmdResult`/`gitCmd`, which spawn `git` directly and distinguish a spawn failure from a non-zero exit from a successful-but-empty result; `resolveGitHead` and `findGitEntry` further separate "no repository" from "a repository is present but git could not answer" (an unborn repo with no commits, a corrupted object store, and so on). When the project is not a git repository, provenance operations return `null`, so callers fall back to a full rebuild.
+- **`diff.ts`** computes what changed since a recorded commit. `diffSince` runs `git diff --name-status` against the base commit (via `gitCmd`) and hands the output to `parseNameStatus`, which turns each line into a `SyncDiff` of `added`/`modified`/`deleted` paths: a rename (`R...`) becomes a delete of the old path plus an add of the new one, a copy (`C...`) becomes an add of the new path, everything else (`M`, `T`, `U`, …) is a modification. `codeOnly` filters a `SyncDiff` down to paths matching the `CODE_EXT` extension list (TS/JS variants, Python, Go, Rust, Java, and more) via `isCodeFile`; `emptyDiff` and `totalChanges` are small helpers for an empty diff and its total change count.
+- **`hooks.ts`** installs or removes a managed shell block in the `post-merge` and `post-checkout` hooks (`SYNC_HOOKS`), located through `resolveGitHooksRoot` from `src/lib/git-hooks.ts`. Each block is delimited by `# keryx:keryx-sync:begin` / `# keryx:keryx-sync:end` markers; `writeManagedHook` replaces an existing block in place or appends a new one, preserving any hook content outside the markers, and `stripManagedHook` removes just that block. The installed hook body runs `keryx sync` and always returns success, so a sync failure never fails the git operation; `post-checkout` additionally skips file-only checkouts (its third argument must be `"1"`). `installSyncHooks`/`uninstallSyncHooks` also manage a `commit-msg` hook through `src/lib/managed-git-hook.ts`'s `applyCommitMsgHookSetting`/`removeCommitMsgHookOrWarn`.
 
-- **`provenance.ts`** reads and writes `.provenance.json` files under `.metaproject/data/<module>/`. A provenance record contains a commit SHA, branch name, and build timestamp. Git commands are run through shared helpers. If the project is not a git repository, provenance operations can return `null`, allowing callers to fall back to a full rebuild.
-- **`diff.ts`** compares a provenance commit with the current working tree and parses git name-status output into a `SyncDiff` containing `added`, `modified`, and `deleted` path arrays. Renames are represented as a deletion of the old path and an addition of the new path. The `codeOnly` filter limits a diff to source-code extensions.
-- **`hooks.ts`** installs or removes a managed shell block in `.git/hooks/post-merge` and `.git/hooks/post-checkout`. The block runs `keryx sync` in advisory mode. Managed markers let the installer update or remove its own block while preserving content outside it.
-
-The module also includes tests for diff parsing and hook behavior.
+The module's three `*.test.ts` files cover name-status parsing (including renames and copies) and hook install/remove behavior, including preservation of unrelated hook content.
 
 ## Key concepts
 
@@ -55,7 +53,7 @@ A sync caller can use the saved provenance to identify paths that have changed.
 
 ### Managing git hooks
 
-`installSyncHooks` installs managed blocks in the `post-merge` and `post-checkout` hooks. It replaces an existing managed block or appends one while preserving content outside the markers. The generated block runs `keryx sync` and returns success so that sync-hook failures do not interrupt the git operation.
+`installSyncHooks` installs managed blocks in the `post-merge` and `post-checkout` hooks (`writeManagedHook`), replacing an existing `# keryx:keryx-sync:begin`/`end` block or appending one, preserving content outside the markers, then applies the project's `commit-msg` hook setting. The generated block runs `keryx sync` and returns success so that sync-hook failures do not interrupt the git operation. `uninstallSyncHooks` is the inverse: it strips the managed blocks (`stripManagedHook`) and removes the managed `commit-msg` hook.
 
 `uninstallSyncHooks` removes the managed blocks while leaving unrelated hook content intact.
 

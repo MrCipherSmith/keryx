@@ -3,23 +3,24 @@
 export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
   "schema": 1,
   "generator": "scripts/verify-native-coverage.ts",
-  "registryDigest": "96f6ac176ce1847bcc637495a22b7e217d5f472d7a97651ea1614cfe26bfc27e",
-  "contractDigest": "95fd86252f56e1ddca9e5acc8f3817e1dba30c7a576e7a7130ded3424d23b018",
-  "subjectCatalogueDigest": "f6ed92a8b7d057c867dfe4836a6c385496bd184abc670653d5adf6515277ef3a",
-  "inventoryDigest": "8681bc5f6be3d3b35f0525d392150a66e2001b376087a9b5ec20cd25831d4b21",
+  "registryDigest": "65c6c220e16054b569ed4f904e39185c81b20835c1cf9474ac432db42e305de5",
+  "contractDigest": "ffd7be5ab842b58b0fac7c01ea02f704552a3eac4ba1254d4f4153d50c27df31",
+  "subjectCatalogueDigest": "5b6bb48060fc1ad8a151e1e3f544728121f3c1c6abfb8fea2721beb3b02261db",
+  "inventoryDigest": "8606a3f5f91e090886a933b8163c3563458cc4299d087416d6572f465d5512f4",
   "releaseReady": true,
   "counts": {
-    "registeredCommands": 76,
-    "variants": 263,
-    "required": 147,
-    "earned": 147,
+    "registeredCommands": 81,
+    "variants": 270,
+    "required": 153,
+    "earned": 153,
     "requiredGaps": 0,
-    "boundaries": 116,
+    "boundaries": 117,
     "otherBlockers": 0
   },
   "earned": [
     "ac.cached",
     "ac.check",
+    "add-ref.folder",
     "approvals.allow-once",
     "approvals.deny",
     "approvals.list",
@@ -115,6 +116,11 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
     "reasoning.off",
     "reasoning.show",
     "reasoning.xhigh",
+    "ref-list.default",
+    "ref-remove.name",
+    "ref.add",
+    "ref.list",
+    "ref.remove",
     "resume.picker",
     "review.catch-up",
     "review.layers",
@@ -169,6 +175,7 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
   "requiredGaps": [],
   "boundaries": [
     "ac.navigate",
+    "assistant.default",
     "autoreview.navigate",
     "channels.navigate",
     "ci.detail",
@@ -286,5 +293,5 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
     "workspace.navigate"
   ],
   "otherBlockers": [],
-  "descriptorDigest": "99a1d5ea53204279b2f3f046e93e0212ba5633a02467a7570b7097ff18b49fe5"
+  "descriptorDigest": "c28b227efd8031396e3226bdcaa460abd3bb99c4eecb81a1017e5ee9fae84932"
 };

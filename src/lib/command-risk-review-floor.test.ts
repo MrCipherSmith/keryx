@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { touchesChunkEstimateAnswer, touchesCoverageWaiver, touchesHumanConfirmation, touchesOperatorDecision, touchesReviewPublish } from "./command-risk";
+import { isTrustRoutineCommand } from "./trust-routine-command";
 
 function deepBashC(command: string, levels: number): string {
   let out = command;
@@ -154,6 +155,7 @@ describe("readiness waiver and review publish floors (flow 451)", () => {
   test("`keryx review publish` asks in every mode, in any spelling the shell resolves", () => {
     for (const command of [
       "keryx review publish pr7932-r1 --yes",
+      `keryx review desk-publish --json --request '{"kind":"submit"}'`,
       "keryx review publish pr7932-r1 --partial --yes --event COMMENT",
       "keryx review pub''lish pr7932-r1 --yes",
       "env X=1 keryx review publish pr7932-r1 --yes",
@@ -163,6 +165,12 @@ describe("readiness waiver and review publish floors (flow 451)", () => {
       expect(touchesReviewPublish(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
     }
+  });
+
+  test("a read-only review scope can use desk-publish as the name of a Git ref", () => {
+    const command = "keryx review scope --ref desk-publish";
+    expect(touchesReviewPublish(command)).toBe(false);
+    expect(isTrustRoutineCommand(command)).toBe(true);
   });
 
   test("other review commands and prose that mentions publishing do not ask", () => {
@@ -191,6 +199,30 @@ describe("learn and external-apply floors (flow 456)", () => {
 
   test("read-only learn and external commands and prose do not ask", () => {
     for (const command of ["keryx learn list", "keryx learn review pat-1", "keryx agents external review run-1", "keryx ctx rg learn accept src", "echo keryx learn accept"]) {
+      expect(touchesOperatorDecision(command)).toBe(false);
+    }
+  });
+});
+
+describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
+  test("answering another session's pending request asks in every mode, in any spelling the shell resolves", () => {
+    for (const command of [
+      "keryx assistant answer r1 allow",
+      "echo ok | keryx assistant answer q1 answer --json",
+      "KERYX_ASSISTANT_ANSWER_FROM=desktop keryx assistant answer r1 allow",
+      "bash -c 'keryx assistant answer r1 allow'",
+      "keryx assistant ans''wer r1 allow",
+      "keryx assistant $VERB r1 allow",
+      "keryx assistant config set switches.capabilities off",
+      "keryx assistant config set swit''ches.service on",
+    ]) {
+      expect(touchesOperatorDecision(command)).toBe(true);
+      expect(touchesHumanConfirmation(command)).toBe(true);
+    }
+  });
+
+  test("reading the assistant's state does not ask", () => {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

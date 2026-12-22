@@ -1,0 +1,438 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "540",
+  "slug": "operator-assistant",
+  "title": "Operator assistant: persistent per-machine agent that answers or escalates session requests",
+  "status": "implemented",
+  "createdAt": "2026-12-14T21:14:58.200Z",
+  "updatedAt": "2026-12-14T22:59:00.927Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:05437835ed49627729e40c6510b7013d0c057bdadd0bc0fbf9f8212e223a607c",
+  "acConfirmed": {},
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1529"
+  },
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Superseded by tasks T5-T8 that split the implementation by phase slice"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Tests are written inside each implement task (TDD); verification is task T9"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-14T21:31:52.571Z",
+            "outcome": "started",
+            "detail": "540-T5 dispatched to a sonnet worker (general-purpose with brief)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-14T21:44:32.067Z",
+            "outcome": "started",
+            "detail": "540-T6 dispatched to a sonnet worker"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-14T22:32:30.276Z",
+            "outcome": "started",
+            "detail": "540-T7 dispatched to a sonnet worker; no local tests per operator"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-14T22:49:58.777Z",
+            "outcome": "started",
+            "detail": "540-T8 split into two workers: A (CLI, Shell) and B (Desktop panel)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Verify: focused tests, check:static, AC-to-test table, package and roadmap status (AC16, AC17)",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T8",
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T10",
+      "title": "A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-14T22:49:58.364Z",
+            "outcome": "started",
+            "detail": "540-T10 dispatched to a sonnet worker"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-14T21:14:58.200Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-14T21:15:02.264Z",
+      "event": "origin-set",
+      "detail": "unknown -> human-request; quote: \"Я бы хотел в Keryx Desktop и, возможно, в Keryx Shell внедрить постоянного агента, помощника. ... Допустим, если какая-то сессия, какой-то агент при выполнении задачи просит какой-то апрув, и я дал этому помощнику достаточные права, он бы мог делать это за меня ... у него был бы свой отдельный интерфейс в виде чата плюс каких-то настроек и он бы имел доступ ко всем сессиям Keryx\"; source: helyx-channel msg 317570, 2026-12-14T20:44:22Z (voice, transcribed) (Operator asked for a persistent assistant agent in Desktop and Shell)"
+    },
+    {
+      "at": "2026-12-14T21:21:49.405Z",
+      "event": "frozen",
+      "detail": "17 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-14T21:21:49.809Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-14T21:22:08.110Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-14T21:22:08.508Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-14T21:22:08.896Z",
+      "event": "task-added",
+      "detail": "T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)"
+    },
+    {
+      "at": "2026-12-14T21:22:09.288Z",
+      "event": "task-added",
+      "detail": "T6: A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)"
+    },
+    {
+      "at": "2026-12-14T21:22:09.683Z",
+      "event": "task-added",
+      "detail": "T7: A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)"
+    },
+    {
+      "at": "2026-12-14T21:22:10.098Z",
+      "event": "task-added",
+      "detail": "T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)"
+    },
+    {
+      "at": "2026-12-14T21:22:10.492Z",
+      "event": "task-added",
+      "detail": "T9: Verify: focused tests, check:static, AC-to-test table, package and roadmap status (AC16, AC17)"
+    },
+    {
+      "at": "2026-12-14T21:30:45.242Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-14T21:31:52.572Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 540-T5 dispatched to a sonnet worker (general-purpose with brief)"
+    },
+    {
+      "at": "2026-12-14T21:44:04.523Z",
+      "event": "task-done",
+      "detail": "T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)"
+    },
+    {
+      "at": "2026-12-14T21:44:32.067Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 540-T6 dispatched to a sonnet worker"
+    },
+    {
+      "at": "2026-12-14T21:54:40.903Z",
+      "event": "ac-updated",
+      "detail": "AC18: \"(new)\" -> \"The assistant's Telegram connection uses long polling only, honours HTTPS_PROXY and NO_PROXY, trusts extra root certificates from NODE_EXTRA_CA_CERTS or the system store, and reports a blocked or intercepted connection (proxy-blocked, tls-untrusted) distinctly from an invalid token and from a network outage, naming the host; no code path tunnels around or disables the proxy. [verify: exec `bun test src/assistant/telegram-proxy.test.ts`]\" (Operator asked (msg 317768) to support a work machine behind a TLS-inspecting corporate proxy; added as requirement R19)"
+    },
+    {
+      "at": "2026-12-14T21:54:41.384Z",
+      "event": "task-added",
+      "detail": "T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)"
+    },
+    {
+      "at": "2026-12-14T21:54:52.139Z",
+      "event": "task-depends-set",
+      "detail": "T9: dependsOn T8, T10 (was T8) — T10 (proxy support) must finish before final verification"
+    },
+    {
+      "at": "2026-12-14T22:31:58.967Z",
+      "event": "task-done",
+      "detail": "T6: A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)"
+    },
+    {
+      "at": "2026-12-14T22:32:30.276Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 540-T7 dispatched to a sonnet worker; no local tests per operator"
+    },
+    {
+      "at": "2026-12-14T22:49:06.650Z",
+      "event": "task-done",
+      "detail": "T7: A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)"
+    },
+    {
+      "at": "2026-12-14T22:49:58.364Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 540-T10 dispatched to a sonnet worker"
+    },
+    {
+      "at": "2026-12-14T22:49:58.777Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 540-T8 split into two workers: A (CLI, Shell) and B (Desktop panel)"
+    },
+    {
+      "at": "2026-12-14T22:57:41.169Z",
+      "event": "task-done",
+      "detail": "T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)"
+    },
+    {
+      "at": "2026-12-14T22:57:41.565Z",
+      "event": "task-done",
+      "detail": "T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)"
+    },
+    {
+      "at": "2026-12-14T22:59:00.927Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1529 (warning: PR is not a draft) (base: main)"
+    }
+  ],
+  "origin": {
+    "kind": "human-request",
+    "quote": "Я бы хотел в Keryx Desktop и, возможно, в Keryx Shell внедрить постоянного агента, помощника. ... Допустим, если какая-то сессия, какой-то агент при выполнении задачи просит какой-то апрув, и я дал этому помощнику достаточные права, он бы мог делать это за меня ... у него был бы свой отдельный интерфейс в виде чата плюс каких-то настроек и он бы имел доступ ко всем сессиям Keryx",
+    "source": "helyx-channel msg 317570, 2026-12-14T20:44:22Z (voice, transcribed)"
+  },
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/assistant/process.test.ts src/assistant/session-feed.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/assistant/model-tier.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/assistant/answer-provider.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/assistant/fail-open-to-human.test.ts"
+    },
+    "AC5": {
+      "kind": "invariant",
+      "check": "bun test src/assistant/never-auto-floor.test.ts src/assistant/rights-file.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/assistant/rights-file.test.ts src/assistant/rights-policy.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/assistant/input-minimisation.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/assistant/telegram-escalation.test.ts"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/assistant/telegram-callbacks.test.ts"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "bun test src/assistant/telegram-topic.test.ts"
+    },
+    "AC11": {
+      "kind": "exec",
+      "check": "bun test src/assistant/restart-recovery.test.ts"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "bun test src/assistant/stale-answer.test.ts"
+    },
+    "AC13": {
+      "kind": "exec",
+      "check": "bun test src/assistant/audit-journal.test.ts"
+    },
+    "AC14": {
+      "kind": "exec",
+      "check": "bun test src/commands/assistant.test.ts apps/desktop/src/assistant/"
+    },
+    "AC15": {
+      "kind": "exec",
+      "check": "bun test src/assistant/telegram-live-fake.test.ts"
+    },
+    "AC16": {
+      "kind": "exec",
+      "check": "bun run check:static"
+    },
+    "AC17": {
+      "kind": "judged"
+    },
+    "AC18": {
+      "kind": "exec",
+      "check": "bun test src/assistant/telegram-proxy.test.ts"
+    }
+  },
+  "baseBranch": "main"
+}

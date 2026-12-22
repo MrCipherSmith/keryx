@@ -18,15 +18,11 @@ Summary: "`src/mcp-client` is the client-side facade for MCP server integrations
 
 ## Summary
 
-`src/mcp-client` is the client-side facade for MCP server integrations. It bundles the files used to connect to Codex, HTTP, and stdio MCP servers, convert MCP messages into application-friendly shapes, and manage elicitation prompts that require an approve or deny decision.
+`src/mcp-client` is the client side of MCP server integrations. It opens Codex, stdio and HTTP connections, normalises tool metadata, and turns a server's `elicitation/create` request into an approve or deny answer. It does not implement servers.
 
 ## Overview
 
-The module owns client-side MCP behavior rather than server implementations. It centralizes three responsibilities:
-
-- **Connection management**: Opening MCP connections through SDK-backed helpers such as `connectCodexMcpClient`, `connectStdioMcpServer`, and `connectHttpMcpServer`. The SDK is loaded lazily, so a missing SDK surfaces as `McpClientSdkMissingError` rather than an import failure at startup.
-- **Type normalization**: Converting tool metadata into the stable `McpToolDescriptor` shape, and exposing `McpServerConnection` as the transport-neutral connection that stdio and HTTP servers both return.
-- **Elicitation handling**: Turning a server's approval prompt (`elicitation/create`) into a pending record, correlating it with Codex's own `codex/event` decision vocabulary, and building the approve or deny response.
+The module opens connections, normalises what servers report, and answers approval prompts. The SDK (`@modelcontextprotocol/sdk`) is loaded lazily in `client.ts`, so a missing SDK surfaces as `McpClientSdkMissingError` rather than an import failure at startup. Tool metadata is normalised into `McpToolDescriptor`.
 
 ### Dependencies
 
@@ -36,7 +32,7 @@ The module owns client-side MCP behavior rather than server implementations. It 
 
 ### Consumers
 
-This module is consumed by `src/mcp-servers`, `src/commands`, `src/tui`, and other harness-related code that needs a stable client API for MCP server interactions.
+This module is consumed by `src/mcp-servers`, `src/harness/external` (for `supervise-mcp.ts`), `src/commands` (`shell.ts`), and `src/tui` (`tui-shell.ts`).
 
 ## How it works
 
@@ -54,7 +50,7 @@ The module is organized around four layers:
 | `buildCodexMcpServerArgv` | Shapes arguments for Codex-backed servers |
 | `McpClientSdkMissingError` | Signals missing external SDK prerequisites |
 
-`client.ts` is the only file that loads `@modelcontextprotocol/sdk`, and it does so through separate loaders (`loadCoreSdk`, `loadHttpSdk`, `loadSdk`). Each loader fails independently, so a stdio server does not stop working because the HTTP transport module moved. The Codex path is the only one that reaches into `Protocol.prototype`: it registers the `elicitation/create` handler through the base class to keep the vendor fields the SDK's own `Client` would strip. The stdio and HTTP paths install no such handler. Both bound the handshake and close the transport on timeout or abort, so a timed-out child process is killed rather than left behind. The HTTP path also refuses redirects and rejects empty credential headers.
+`client.ts` is the only file that loads `@modelcontextprotocol/sdk`, and it does so through lazy loaders (`loadCoreSdk`, `loadHttpSdk`, `loadSdk`). `loadHttpSdk` imports the streamable HTTP module on top of `loadCoreSdk`, so the stdio path, which uses only `loadCoreSdk`, does not load it. The Codex path is the only one that reaches into `Protocol.prototype`: it registers the `elicitation/create` handler through the base class to keep the vendor fields the SDK's own `Client` would strip. The stdio and HTTP paths install no such handler. Both bound the handshake and close the transport on timeout or abort, so a timed-out child process is killed rather than left behind. The HTTP path also refuses redirects and rejects empty credential headers.
 
 ### Type contract
 
@@ -80,7 +76,7 @@ The module is organized around four layers:
 - `pickApproveDecision` / `pickDenyDecision` - choose a verdict from that vocabulary. The approve value is `approved` when present, and the deny value prefers `abort`
 - `buildElicitationResponse` - builds the reply. An uncorrelated request, or an unrecognised vocabulary, is declined without a `decision` field
 - `classifyElicitationRisk` - the risk seam. It reuses `isDestructiveCommand` and `touchesAgentCredentials` from `src/lib/command-risk` on the unwrapped command text, and escalates every `patch-approval` elicitation to destructive
-- `describeElicitationPrompt` - turns an approval request into a readable message and command for the operator prompt
+- `describeElicitationPrompt` - reads a tool name that starts with `MCP_ELICITATION_TOOL_PREFIX` and extracts a readable message and command for the operator prompt. The TUI and `commands/shell.ts` both call it.
 
 ### Command parsing helpers
 
@@ -149,7 +145,7 @@ If an external SDK is required but unavailable, the connection path surfaces `Mc
 2. `toPendingElicitation` converts the raw request into a `PendingElicitation`, and `correlateElicitation` matches its `callId` against the recent `exec_approval_request` event, returning a `CorrelationResult`
 3. `pickApproveDecision` or `pickDenyDecision` chooses a value from that correlated vocabulary, and `classifyElicitationRisk` supplies the destructive and credentials flags the approval gate needs
 4. `buildElicitationResponse` turns the `ElicitationVerdict` into the `{action, decision}` payload that codex reads. This payload is returned as the raw JSON-RPC result.
-5. `MCP_ELICITATION_TOOL_PREFIX` names the synthetic approval tool, and `describeElicitationPrompt` reads that name back to render the prompt for the operator. This wiring is not in `src/mcp-client`; it appears to live in `src/harness/external/supervise-mcp.ts` and the two `requestApproval` renderers.
+5. `supervise-mcp.ts` names the synthetic approval tool `MCP_ELICITATION_TOOL_PREFIX` plus the request id. `describeElicitationPrompt` recognises that prefix and extracts the prompt that the TUI (`tui-shell.ts`) and `commands/shell.ts` show the operator.
 
 ## Reference (from code graph)
 

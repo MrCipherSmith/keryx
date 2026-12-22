@@ -4,7 +4,7 @@ import type { SessionHostOperation, SessionHostReceipt } from "../host-types";
 import { createCommandCatalogue } from "./catalogue";
 import { rewindCommands } from "./rewind";
 import type { NativeCommandContribution } from "./handlers";
-import { createTerminalSessionAdapter, type TerminalAuthority, type TerminalSessionReads } from "./terminal-adapter";
+import { createTerminalSessionAdapter, parseTerminalCommand, type TerminalAuthority, type TerminalSessionReads } from "./terminal-adapter";
 import { lifecycleCommands } from "../host-lifecycle";
 
 const digest = "a".repeat(64);
@@ -23,7 +23,7 @@ function recordingHost(options: { results?: Results; queue?: Control["QueueItem"
   const host = {
     inspect: async () => structuredClone(record),
     catalogue: async () => catalogue,
-    queue: async (): Promise<Control["QueuePage"]> => ({ items: structuredClone(options.queue ?? []), queueVersion: 4, cursor: 0, hasMore: false }),
+    pendingQueue: async () => ({ items: structuredClone((options.queue ?? []).filter((item) => item.state === "queued" || item.state === "suspended")), queueVersion: 4 }),
     apply: async (operation: SessionHostOperation): Promise<SessionHostReceipt> => {
       operations.push(operation);
       if (operation.kind !== "command") return { receiptId: "receipt", operationId: operation.operationId, sessionId: record.sessionId, kind: operation.kind === "edit-queue" ? "edit-queue" : "remove-queue", status: "applied", observedSessionVersion: record.version, session: structuredClone(record), reason: "none" };
@@ -60,6 +60,7 @@ test("TUI subcommands map to the dotted handler the catalogue advertises", async
     ["/projectctx refs", "projectctx.refs", {}], ["/remote-control off", "remote-control.off", {}], ["/remote-control fixture-topic", "remote-control.name", { name: "fixture-topic" }], ["/remote-control on", "remote-control.name", {}],
     ["/bus send @peer hello there", "bus.send", { to: "@peer", text: "hello there" }], ["/bus pause @peer --ttl 30m hold on", "bus.pause", { to: "@peer", scope: "turns", ttlMinutes: 30, reason: "hold on" }],
     ["/review parity", "reviews", { section: "parity" }], ["/decisions arms", "decisions", { section: "arms" }],
+    ["/ref-list", "ref-list", {}],
   ] as const) {
     const sent = await sends(line);
     expect(sent.request).toMatchObject({ commandName, arguments: args });
@@ -173,6 +174,11 @@ test("/queue remove|edit N applies the frozen queue operation to the qN pending 
   if (edited.kind !== "edit-queue") throw new Error("not a queue edit");
   expect(edited.request).toMatchObject({ queueItemId: "first", expectedItemVersion: 2, text: "new   text" }); expect(validateControl("QueueEdit", edited.request).ok).toBe(true);
   expect((await sends("/queue remove", { queue })).operations[0]).toMatchObject({ kind: "remove-queue", request: { queueItemId: "first" } });
+  // Review r7: a suspended configuration change is numbered too, and removable; any other suspended item is not.
+  const withSuspended = [{ ...item("held", 0, 1), state: "suspended" as const }, { ...item("change", 1, 7), kind: "config" as const, text: null, state: "suspended" as const }, item("behind", 2, 1)];
+  expect((await sends("/queue remove 1", { queue: withSuspended })).operations[0]).toMatchObject({ kind: "remove-queue", request: { queueItemId: "change", expectedItemVersion: 7 } });
+  expect((await sends("/queue remove 2", { queue: withSuspended })).operations[0]).toMatchObject({ kind: "remove-queue", request: { queueItemId: "behind" } });
+  expect((await sends("/queue remove 3", { queue: withSuspended })).operations).toEqual([]);
   const missing = await sends("/queue remove 3", { queue });
   expect(missing.operations).toEqual([]); expect(missing.receipt).toMatchObject({ status: "rejected", errorCode: "forbidden", commandName: "queue" });
 });
@@ -230,4 +236,15 @@ test("each owner-decided boundary is refused with its own reason, sending nothin
     expect({ line, reason: String((refused.receipt as Control["CommandOutcome"]).result).includes(reason) }).toEqual({ line, reason: true });
   }
   for (const [line, commandName] of [["/guard", "guard"], ["/ci", "ci"], ["/conform", "conform"], ["/triggers nightly", "triggers"]] as const) expect((await sends(line)).request).toMatchObject({ commandName, arguments: commandName === "triggers" ? { name: "nightly" } : {} });
+});
+
+test("linked-project lines parse to the typed ref requests; the writes carry the shell's own arguments", () => {
+  for (const [line, commandName, args] of [
+    ["/ref", "ref", {}], ["/ref list", "ref", {}],
+    ["/ref add ../be --name be --note The API", "ref", { action: "add", target: "../be", name: "be", note: "The API" }],
+    ["/ref rm be", "ref", { action: "remove", target: "be" }], ["/add-ref ../fe", "add-ref", { target: "../fe" }], ["/ref-remove fe", "ref-remove", { target: "fe" }],
+  ] as const) expect(parseTerminalCommand(line)).toEqual({ ok: true, commandName, arguments: args });
+  expect(parseTerminalCommand("/ref add")).toMatchObject({ ok: false });
+  expect(parseTerminalCommand("/ref frob x")).toMatchObject({ ok: false });
+  expect(parseTerminalCommand("/ref-list extra")).toMatchObject({ ok: false });
 });

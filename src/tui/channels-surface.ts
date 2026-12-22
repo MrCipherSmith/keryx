@@ -10,201 +10,21 @@
 // scrollback never see it. It is handed to `client.startPairing` once and dropped; it is
 // never put in a notice, a status line or an error.
 
-import type { ChannelsClient, ChannelsLocalFiles } from "../remote/channels-client";
-import type { ChannelsRendering, PairingResponse } from "../remote/protocol";
+import type { PairingResponse } from "../remote/protocol";
+import type { RevisionedChannelResponse } from "../remote/channels-client";
 import { smallActionButton } from "./action-button";
 import { openModal, type ModalHandle } from "./modal-host";
 import { CONFIRM_MIN_GAP_MS } from "./settings-modal";
-import { getTheme, onThemeChange, type TextRole } from "./theme";
+import { getTheme, onThemeChange } from "./theme";
 import { guardedThemeRepaint, isRenderableGone } from "./theme-repaint";
 import { boldChunk, dimChunk, roleChunk } from "./theme-text";
+export { CHANNELS_COMMAND, CHANNELS_SUMMARY, CHANNELS_USAGE, isChannelsCommand, parseChannelsArgs, loadChannelsSnapshot, projectChannelsRow, renderingLines, channelsStatusLines, readlineChannelsText } from "./channels-text";
+export type { ChannelsRequest, ChannelsApi, ChannelsSnapshotState, ChannelsSnapshot, ChannelsRow } from "./channels-text";
+import { CHANNELS_COMMAND, loadChannelsSnapshot, projectChannelsRow, channelsStatusLines, type ChannelsApi, type ChannelsSnapshot, type ChannelsRow } from "./channels-text";
 
 type OpenTui = typeof import("@opentui/core");
 type Box = InstanceType<OpenTui["BoxRenderable"]>;
 
-export const CHANNELS_COMMAND = "/channels";
-export const CHANNELS_SUMMARY = "Connect, test or disconnect Telegram for this machine: /channels [status]";
-export const CHANNELS_USAGE = `Usage: ${CHANNELS_COMMAND} [status]`;
-
-export function isChannelsCommand(line: string): boolean {
-  return (line.trim().split(/\s+/)[0] ?? "") === CHANNELS_COMMAND;
-}
-
-export type ChannelsRequest = { action: "open" } | { action: "invalid"; message: string };
-
-/** `/channels` and `/channels status` open the modal; anything else is a usage error. */
-export function parseChannelsArgs(line: string): ChannelsRequest {
-  const words = line.trim().split(/\s+/).slice(1);
-  if (words.length === 0 || (words.length === 1 && words[0]!.toLowerCase() === "status")) return { action: "open" };
-  return { action: "invalid", message: CHANNELS_USAGE };
-}
-
-// ---------------------------------------------------------------------------
-// Snapshot: what every surface draws
-// ---------------------------------------------------------------------------
-
-export type ChannelsApi = Pick<
-  ChannelsClient,
-  "localFiles" | "status" | "startPairing" | "pairingStatus" | "cancelPairing" | "connectFinish" | "reload" | "test" | "disconnect"
->;
-
-export type ChannelsSnapshotState = "not-connected" | "pairing" | "connected" | "off" | "serve-down" | "error";
-
-export interface ChannelsSnapshot {
-  state: ChannelsSnapshotState;
-  /** A token or config file is on this machine, whether or not serve could be reached. */
-  configured: boolean;
-  machine?: string;
-  sessions?: number;
-  /** Flow 395: the rendering mode in effect and the last fallback, when serve reported them. */
-  rendering?: ChannelsRendering;
-  /** Serve's or the client's own plain-language reason. */
-  reason?: string;
-}
-
-export async function loadChannelsSnapshot(client: Pick<ChannelsApi, "status" | "localFiles">): Promise<ChannelsSnapshot> {
-  const status = await client.status();
-  const local: ChannelsLocalFiles = client.localFiles();
-  if (status.ok) {
-    const { machine, telegram } = status.value;
-    return {
-      state: telegram.state,
-      // A token or config left on disk counts even when serve says nothing is connected (a crash between the two writes).
-      configured: telegram.state !== "not-connected" || local.tokenFile || local.configFile,
-      machine,
-      sessions: telegram.sessions,
-      ...(telegram.rendering !== undefined ? { rendering: telegram.rendering } : {}),
-      ...(telegram.reason !== undefined ? { reason: telegram.reason } : {}),
-    };
-  }
-  const configured = local.tokenFile || local.configFile;
-  const down = status.code === "serve-down" || status.code === "unsafe-endpoint";
-  return { state: down ? "serve-down" : "error", configured, reason: status.reason };
-}
-
-export interface ChannelsRow {
-  /** The value shown after the "Telegram" label. */
-  readonly text: string;
-  readonly role: TextRole;
-  readonly action: "open";
-}
-
-function fit(text: string, width: number): string {
-  if (width <= 0) return "";
-  return text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`;
-}
-
-/** `Telegram: off | pairing | connected | serve down`, as the value half of the row. */
-export function projectChannelsRow(snapshot: ChannelsSnapshot | undefined, width: number): ChannelsRow {
-  if (snapshot === undefined) return { text: fit("…", width), role: "muted", action: "open" };
-  switch (snapshot.state) {
-    case "connected":
-      return { text: fit("connected", width), role: "ok", action: "open" };
-    case "pairing":
-      return { text: fit("pairing", width), role: "attention", action: "open" };
-    case "off":
-      return { text: fit("off", width), role: "attention", action: "open" };
-    case "serve-down":
-      return snapshot.configured
-        ? { text: fit("serve down", width), role: "attention", action: "open" }
-        : { text: fit("off", width), role: "muted", action: "open" };
-    case "error":
-      return { text: fit("error", width), role: "attention", action: "open" };
-    default:
-      return { text: fit("off", width), role: "muted", action: "open" };
-  }
-}
-
-/** What each mode does, in the words the operator sees next to it. */
-const RENDERING_MEANING: Record<ChannelsRendering["mode"], string> = {
-  auto: "rich for a reply with a table, HTML otherwise",
-  rich: "every reply as a rich message",
-  html: "every reply as Telegram HTML",
-  plain: "every reply as plain text",
-};
-
-/** `HH:MM:SS` UTC of an epoch, the one clock a fallback line needs. */
-function clock(at: number): string {
-  return `${new Date(at).toISOString().slice(11, 19)} UTC`;
-}
-
-/** Flow 395: the rendering mode in effect and the last fallback (step, reason, time). */
-export function renderingLines(rendering: ChannelsRendering | undefined): string[] {
-  if (rendering === undefined) return [];
-  const last = rendering.lastFallback;
-  const step = last?.step === "rich-to-html" ? "rich to HTML" : "HTML to plain text";
-  return [
-    `Rendering: ${rendering.mode} (${RENDERING_MEANING[rendering.mode]}). Change it in /settings.`,
-    last === undefined
-      ? "Last fallback: none since keryx serve started."
-      : `Last fallback: ${step} at ${clock(last.at)}: ${last.reason}`,
-  ];
-}
-
-/** The status block shared by the modal's list view and the readline text. */
-export function channelsStatusLines(snapshot: ChannelsSnapshot): string[] {
-  const machine = snapshot.machine === undefined ? [] : [`Machine: ${snapshot.machine}`];
-  switch (snapshot.state) {
-    case "not-connected":
-      return [
-        "Telegram: not connected",
-        ...machine,
-        ...(snapshot.configured
-          ? ["A bot token is left on this machine from an unfinished connection. Connect starts over; Disconnect erases it."]
-          : [
-              "This machine has no bot yet. Connect it to drive keryx sessions from Telegram topics.",
-              "You need a bot token from @BotFather and a Telegram group with topics turned on.",
-            ]),
-      ];
-    case "pairing":
-      return [
-        "Telegram: pairing in progress",
-        ...machine,
-        "Resume shows the one-time code again, or connects a pairing that already finished; Cancel pairing abandons it and erases the token.",
-      ];
-    case "connected":
-      return [
-        "Telegram: connected",
-        ...machine,
-        `Sessions in Telegram: ${snapshot.sessions ?? 0}`,
-        ...renderingLines(snapshot.rendering),
-        "Test sends one message to the General topic. Disconnect deletes the topics and erases the token.",
-        "Sessions join through /remote-control in each shell.",
-      ];
-    case "off":
-      return [
-        "Telegram: configured, but not running",
-        ...machine,
-        ...(snapshot.reason === undefined ? [] : [`Why: ${snapshot.reason}`]),
-        ...renderingLines(snapshot.rendering),
-        "Retry starts it again from the saved token and config. Disconnect erases them. Test works once Telegram is running.",
-      ];
-    case "serve-down":
-      return [
-        "Telegram: keryx serve is not running",
-        ...(snapshot.reason === undefined ? [] : [snapshot.reason]),
-        snapshot.configured
-          ? "A bot is configured on this machine; it works again once `keryx serve` runs. Disconnect still erases the token."
-          : "Start `keryx serve`, then connect.",
-      ];
-    case "error":
-      return ["Telegram: status unavailable", ...(snapshot.reason === undefined ? [] : [snapshot.reason])];
-  }
-}
-
-/**
- * The readline shell's whole `/channels`. That shell has no hidden input, so it cannot take a
- * bot token: it shows the state and points at the full-screen shell, where Connect is.
- */
-export function readlineChannelsText(line: string, snapshot: ChannelsSnapshot): string {
-  const request = parseChannelsArgs(line);
-  if (request.action === "invalid") return `${request.message}\n`;
-  const how =
-    snapshot.state === "not-connected" || snapshot.state === "serve-down" || snapshot.state === "error"
-      ? "Connecting needs a hidden token entry, which this line-based shell cannot give: run `keryx shell` (the full-screen shell) and use /channels there."
-      : "Test and Disconnect are in the full-screen shell: run `keryx shell` and use /channels there.";
-  return `${[...channelsStatusLines(snapshot), "", how].join("\n")}\n`;
-}
 
 // ---------------------------------------------------------------------------
 // Modal: views and their text
@@ -217,6 +37,7 @@ export type ChannelsView =
   | { kind: "token"; error?: string }
   | { kind: "working"; text: string }
   | { kind: "pairing"; pairing: PairingResponse }
+  | { kind: "activation" }
   | { kind: "connected"; group?: string; test: Notice }
   | { kind: "failed"; title: string; reason: string }
   | { kind: "confirm-disconnect" };
@@ -273,6 +94,20 @@ export function channelsViewLines(
     case "pairing": {
       const { pairing } = view;
       const bot = pairing.botUsername === undefined ? "the bot" : `@${pairing.botUsername}`;
+      if ((pairing.state === "waiting-for-user" || pairing.state === "waiting-for-confirmation" || pairing.state === "waiting-for-group") && pairing.expiresAt <= ctx.now) return [
+        { text: "The pairing code expired", tone: "heading" },
+        { text: "Cancel this pairing and start again.", tone: "attention" },
+      ];
+      if (pairing.state === "waiting-for-confirmation") return [
+        { text: "Confirm your Telegram account", tone: "heading" },
+        { text: `Telegram account ID: ${pairing.userId ?? "unavailable"}`, tone: "text" },
+        { text: "Confirm only if this is your account. Group pairing starts after confirmation.", tone: "attention" },
+      ];
+      if (pairing.state === "ready") return [
+        { text: "Confirm the Telegram connection", tone: "heading" },
+        ...(pairing.chatTitle === undefined ? [] : [{ text: `Group: ${pairing.chatTitle}`, tone: "text" as const }]),
+        { text: "A different bot interrupts existing remote sessions; chats need fresh topics.", tone: "attention" },
+      ];
       if (pairing.state === "waiting-for-user") {
         return [
           { text: "Step 2 of 4 · Send the code to the bot", tone: "heading" },
@@ -293,6 +128,10 @@ export function channelsViewLines(
           : [{ text: "Still missing:", tone: "attention" as const }, ...pairing.problems.map((text): ViewLine => ({ text: `  - ${text}`, tone: "attention" }))]),
       ];
     }
+    case "activation": return [
+      { text: "Confirm the bot token change", tone: "heading" },
+      { text: "Telegram verified the same bot. Confirm to replace its token and keep the connection.", tone: "text" },
+    ];
     case "connected":
       return [
         { text: "Step 4 of 4 · Connected", tone: "heading" },
@@ -305,12 +144,12 @@ export function channelsViewLines(
       return [
         { text: view.title, tone: "error" },
         { text: view.reason, tone: "text" },
-        { text: "Nothing was kept on this machine for the attempt that failed.", tone: "muted" },
+        { text: "Refresh the channel state before retrying; an existing connection may still be active.", tone: "muted" },
       ];
     case "confirm-disconnect":
       return [
         { text: "Disconnect Telegram from this machine?", tone: "heading" },
-        { text: "This deletes every keryx topic in the group, stops polling, and erases the bot token and the config.", tone: "attention" },
+        { text: snapshot?.revisioned ? "This deletes keryx topics, stops polling, and removes the bot token for all chats on this machine." : "This deletes every keryx topic in the group, stops polling, and erases the bot token and the config.", tone: "attention" },
         { text: "The group itself and the bot stay in Telegram.", tone: "muted" },
       ];
   }
@@ -386,18 +225,23 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
   let confirmArmedAt = 0;
   let stopPolling: () => void = () => {};
   let polling = false;
+  let activeOperation: { operationId: string; revision: number | null } | undefined;
+  let revisionedSeen = snapshot?.revisioned !== undefined;
   let body: Box | undefined;
   let blocks: unknown[] = [];
 
   const blocked = (): boolean => closed || options.inputBlocked?.() === true;
 
   const learn = (next: ChannelsSnapshot): void => {
+    if (next.revisioned) revisionedSeen = true;
     snapshot = next;
     options.onChanged?.(next);
   };
   const reload = async (): Promise<void> => {
     try {
-      learn(await loadChannelsSnapshot(client));
+      const next = await loadChannelsSnapshot(client);
+      if (next.revisioned?.revision !== undefined) activeOperation = next.revisioned.pendingOperation;
+      learn(next);
     } catch {
       // The old snapshot stays; the next action reads it again.
     }
@@ -417,12 +261,12 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
               { id: "cancel-pairing", label: "Cancel pairing", tone: "danger", run: () => void cancelPairing() },
             ];
           case "connected":
-            return [{ id: "test", label: "Test", tone: "primary", run: () => void runTest(false) }, disconnectButton];
+            return [{ id: "test", label: "Test", tone: "primary", run: () => void runTest(false) }, ...(snapshot.revisioned ? [{ id: "connect", label: "Change token", tone: "plain" as const, run: () => void beginConnect() }] : []), disconnectButton];
           case "not-connected":
             // Leftover files (a crash between the two writes) can only be erased by Disconnect.
             return [{ id: "connect", label: "Connect", tone: "primary", run: () => void beginConnect() }, ...(snapshot.configured ? [disconnectButton] : [])];
           case "off":
-            return [{ id: "retry-start", label: "Retry", tone: "primary", run: () => void retryStart() }, disconnectButton];
+            return revisionedSeen ? [{ id: "connect", label: "Change token", tone: "primary", run: () => void beginConnect() }, disconnectButton] : [{ id: "retry-start", label: "Retry", tone: "primary", run: () => void retryStart() }, disconnectButton];
           default:
             // serve down, error: Connect and Test cannot work, but what is on disk can still be erased.
             return snapshot.configured ? [disconnectButton] : [];
@@ -435,9 +279,15 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
         ];
       case "pairing":
         return [
+          ...(activeOperation && view.pairing.state === "waiting-for-confirmation" && view.pairing.expiresAt > now() && view.pairing.userId !== undefined ? [{ id: "confirm-account", label: "This is my account", tone: "primary" as const, run: () => void confirmRevisioned("confirm-account") }] : []),
+          ...(activeOperation && view.pairing.state === "ready" ? [{ id: "confirm-activation", label: "Confirm connection", tone: "primary" as const, run: () => void confirmRevisioned("confirm") }] : []),
           { id: "cancel-pairing", label: "Cancel pairing", tone: "danger", run: () => void cancelPairing() },
           { id: "back", label: "Back", tone: "plain", run: () => backToList() },
         ];
+      case "activation": return [
+        { id: "confirm-activation", label: "Confirm connection", tone: "primary", run: () => void confirmRevisioned("confirm") },
+        { id: "cancel-pairing", label: "Cancel", tone: "plain", run: () => void cancelPairing() },
+      ];
       case "connected":
         return [
           { id: "test", label: "Test again", tone: "primary", run: () => void runTest(true) },
@@ -445,7 +295,7 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
         ];
       case "failed":
         return [
-          { id: "retry", label: "Try again", tone: "primary", run: () => void beginConnect() },
+          ...(revisionedSeen && activeOperation ? [{ id: "cancel-pairing", label: "Cancel pairing", tone: "danger" as const, run: () => void cancelPairing() }] : [{ id: "retry", label: "Try again", tone: "primary" as const, run: () => void beginConnect() }]),
           { id: "back", label: "Back", tone: "plain", run: () => backToList() },
         ];
       case "confirm-disconnect":
@@ -512,6 +362,7 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
   }
 
   function go(next: ChannelsView, selection = 0): void {
+    if ((next.kind === "pairing" && (next.pairing.state === "waiting-for-confirmation" || next.pairing.state === "ready") && (view.kind !== "pairing" || view.pairing.state !== next.pairing.state)) || (next.kind === "activation" && view.kind !== "activation")) confirmArmedAt = now();
     epoch += 1;
     stopPolling();
     stopPolling = () => {};
@@ -526,13 +377,14 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
 
   function backToList(notice?: Notice): void {
     secret = "";
+    if (activeOperation && snapshot?.revisioned) learn({ ...snapshot, state: "pairing", revisioned: { ...snapshot.revisioned, pendingOperation: activeOperation } });
     go(notice === undefined ? { kind: "list" } : { kind: "list", notice });
   }
 
   function press(viaKey: boolean): void {
     const action = actions()[selected];
     if (action === undefined) return;
-    if (view.kind === "confirm-disconnect" && action.id === "confirm-disconnect" && viaKey && now() - confirmArmedAt < CONFIRM_MIN_GAP_MS) {
+    if ((action.id === "confirm-disconnect" || action.id === "confirm-account" || action.id === "confirm-activation") && viaKey && now() - confirmArmedAt < CONFIRM_MIN_GAP_MS) {
       // The Enter that opened this view is still auto-repeating: it is not a decision.
       return;
     }
@@ -553,13 +405,21 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
         backToList({ tone: "attention", text: snapshot.reason ?? "keryx serve is not reachable; start it with `keryx serve`." });
         return;
       }
-      if (snapshot?.state === "connected" || snapshot?.state === "off") {
+      if (revisionedSeen && !snapshot?.revisioned) {
+        backToList({ tone: "error", text: "Revisioned channel status is unavailable. Refresh before making changes." });
+        return;
+      }
+      if ((snapshot?.state === "connected" || snapshot?.state === "off") && !snapshot.revisioned) {
         backToList({ tone: "attention", text: "Telegram is already configured on this machine. Disconnect it first to connect a different bot." });
         return;
       }
       if (snapshot?.state === "pairing") {
         busy = false;
         await resume();
+        return;
+      }
+      if (snapshot?.revisioned && snapshot.revisioned.revision === undefined) {
+        backToList({ tone: "error", text: "The channel revision is unavailable. Refresh before making changes." });
         return;
       }
       secret = "";
@@ -578,6 +438,15 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     go({ kind: "working", text: "Checking the token with Telegram…" });
     const mine = epoch;
     try {
+      if (snapshot?.revisioned) {
+        const revision = snapshot.revisioned.revision;
+        if (revision === undefined || !client.beginRevisioned) { backToList({ tone: "error", text: "Revisioned channel control is unavailable; update keryx." }); return; }
+        const result = await client.beginRevisioned(token, revision);
+        if (closed || epoch !== mine) return;
+        if (!result.ok) { await reload(); if (!closed && epoch === mine) backToList({ tone: "error", text: result.reason }); return; }
+        await settleRevisioned(result.value);
+        return;
+      }
       const result = await client.startPairing(token);
       if (closed || epoch !== mine) return;
       if (!result.ok) {
@@ -598,6 +467,15 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     const mine = epoch + 1;
     go({ kind: "working", text: "Reading the pairing…" });
     try {
+      if (snapshot?.revisioned) {
+        activeOperation = snapshot.revisioned.pendingOperation;
+        if (!activeOperation || !client.revisionedOperation) { backToList({ tone: "attention", text: "The pending operation is unavailable. Refresh and try again." }); return; }
+        const result = await client.revisionedOperation("status", activeOperation.operationId, activeOperation.revision);
+        if (closed || epoch !== mine) return;
+        if (!result.ok) { activeOperation = undefined; await reload(); if (!closed && epoch === mine) backToList({ tone: "attention", text: result.reason }); return; }
+        await settleRevisioned(result.value);
+        return;
+      }
       const result = await client.pairingStatus();
       if (closed || epoch !== mine) return;
       if (!result.ok) {
@@ -612,6 +490,41 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     } finally {
       busy = false;
     }
+  }
+
+  async function settleRevisioned(result: RevisionedChannelResponse): Promise<void> {
+    activeOperation = { operationId: result.operationId, revision: result.revision };
+    if (result.state === "same-bot-ready") { go({ kind: "activation" }); return; }
+    if (result.state === "connected") {
+      activeOperation = undefined;
+      const mine = epoch;
+      await reload();
+      if (!closed && epoch === mine) go({ kind: "connected", test: { tone: "ok", text: "Telegram connected. Test sends a message to the General topic." } });
+      return;
+    }
+    if (result.pairing) {
+      const { code, ...rest } = result.pairing;
+      const pairing: PairingResponse = { schemaVersion: "1", ...rest, ...(rest.state === "waiting-for-user" && rest.expiresAt > now() && code !== undefined ? { code } : {}) };
+      if (pairing.state === "ready" && (!Number.isSafeInteger(pairing.userId) || !Number.isSafeInteger(pairing.chatId))) { go({ kind: "failed", title: "Pairing is incomplete", reason: "Telegram did not verify the account and group. Cancel and try again." }); return; }
+      if (["waiting-for-user", "waiting-for-confirmation", "waiting-for-group", "ready"].includes(pairing.state)) { go({ kind: "pairing", pairing }); return; }
+      go({ kind: "failed", title: pairing.state === "expired" ? "The pairing code expired" : "Pairing ended", reason: "Cancel this pairing before starting again." });
+      return;
+    }
+    go({ kind: "failed", title: "Pairing unavailable", reason: "Refresh the channel status before retrying." });
+  }
+
+  async function confirmRevisioned(action: "confirm-account" | "confirm"): Promise<void> {
+    if (busy || !activeOperation || !client.revisionedOperation) return;
+    busy = true;
+    const operation = activeOperation;
+    go({ kind: "working", text: action === "confirm-account" ? "Confirming your account…" : "Connecting Telegram…" });
+    const mine = epoch;
+    try {
+      const result = await client.revisionedOperation(action, operation.operationId, operation.revision);
+      if (closed || epoch !== mine) return;
+      if (!result.ok) { activeOperation = undefined; await reload(); if (!closed && epoch === mine) backToList({ tone: "error", text: `${result.reason} Refresh the channel before retrying.` }); return; }
+      await settleRevisioned(result.value);
+    } finally { busy = false; }
   }
 
   async function settlePairing(pairing: PairingResponse): Promise<void> {
@@ -645,9 +558,22 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
 
   async function pollPairing(): Promise<void> {
     if (polling || closed || view.kind !== "pairing" || busy) return;
+    if (view.pairing.state === "waiting-for-user" && view.pairing.expiresAt <= now()) {
+      const { code: _code, ...expired } = view.pairing;
+      view = { kind: "pairing", pairing: { ...expired, state: "expired" } };
+      paint();
+    }
     polling = true;
     const mine = epoch;
     try {
+      if (activeOperation || snapshot?.revisioned) {
+        if (!activeOperation || !client.revisionedOperation) { backToList({ tone: "error", text: "The pending operation is unavailable." }); return; }
+        const result = await client.revisionedOperation("status", activeOperation.operationId, activeOperation.revision);
+        if (closed || epoch !== mine) return;
+        if (!result.ok) { activeOperation = undefined; await reload(); if (!closed && epoch === mine) backToList({ tone: "attention", text: result.reason }); return; }
+        await settleRevisioned(result.value);
+        return;
+      }
       const result = await client.pairingStatus();
       if (closed || epoch !== mine) return;
       if (!result.ok && result.code === "no-pairing") {
@@ -710,7 +636,7 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     go({ kind: "connected", ...(group === undefined ? {} : { group }), test: testNotice(test) });
   }
 
-  function testNotice(result: Awaited<ReturnType<ChannelsApi["test"]>>): Notice {
+  function testNotice(result: { ok: true; value: { machine: string } } | { ok: false; reason: string }): Notice {
     return result.ok
       ? { tone: "ok", text: `Test message delivered to the General topic (machine: ${result.value.machine}).` }
       : { tone: "error", text: `Test message not delivered: ${result.reason}` };
@@ -723,7 +649,8 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     go({ kind: "working", text: "Sending a test message…" });
     const mine = epoch;
     try {
-      const result = await client.test();
+      const revisioned = snapshot?.revisioned;
+      const result = revisionedSeen ? (revisioned && revisioned.revision !== undefined && client.testRevisioned ? await client.testRevisioned(revisioned.revision) : { ok: false as const, code: "unavailable", reason: "Revisioned channel control is unavailable; refresh or update keryx." }) : await client.test();
       if (closed || epoch !== mine) return;
       const notice = testNotice(result);
       await reload();
@@ -760,10 +687,13 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     go({ kind: "working", text: "Cancelling the pairing…" });
     const mine = epoch;
     try {
-      const result = await client.cancelPairing();
+      const revisioned = snapshot?.revisioned;
+      const operation = activeOperation ?? revisioned?.pendingOperation;
+      const result = revisionedSeen ? (operation && client.revisionedOperation ? await client.revisionedOperation("cancel", operation.operationId, operation.revision) : { ok: false as const, code: "unavailable", reason: "The pending operation is unavailable; refresh the channel." }) : await client.cancelPairing();
+      if (result.ok || result.code === "conflict") activeOperation = undefined;
       await reload();
       if (closed || epoch !== mine) return;
-      backToList(result.ok ? { tone: "ok", text: "Pairing cancelled. The token was erased." } : { tone: "attention", text: result.reason });
+      backToList(result.ok ? { tone: "ok", text: revisionedSeen ? "Pairing cancelled. The staged token was discarded; any existing connection is unchanged." : "Pairing cancelled. The token was erased." } : { tone: "attention", text: result.reason });
     } finally {
       busy = false;
     }
@@ -780,6 +710,17 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     go({ kind: "working", text: "Deleting the topics and erasing the token…" });
     const mine = epoch;
     try {
+      const revisioned = snapshot?.revisioned;
+      if (revisionedSeen) {
+        const result = revisioned && revisioned.revision !== undefined && client.disconnectRevisioned ? await client.disconnectRevisioned(revisioned.revision) : { ok: false as const, code: "unavailable", reason: "Revisioned channel control is unavailable; refresh or update keryx." };
+        await reload();
+        if (closed || epoch !== mine) return;
+        backToList(result.ok ? result.value.hubWasRunning
+          ? { tone: result.value.remaining === 0 ? "ok" : "attention", text: `Telegram disconnected. ${result.value.deleted} topics deleted; ${result.value.remaining} remain.` }
+          : { tone: "attention", text: "Telegram disconnected. The hub was not running, so topics could not be deleted and may remain." }
+          : { tone: "error", text: `Not disconnected: ${result.reason}` });
+        return;
+      }
       const result = await client.disconnect();
       await reload();
       if (closed || epoch !== mine) return;
@@ -884,6 +825,7 @@ export function openChannels(otui: unknown, chrome: unknown, options: OpenChanne
     onClose: () => {
       closed = true;
       secret = "";
+      view = { kind: "list" };
       stopPolling();
       unsubscribeKeys();
       unsubscribePaste?.();

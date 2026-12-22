@@ -1,0 +1,77 @@
+STATUS: DONE
+
+```REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-06 read in full (2524 lines). It holds src/assistant/telegram-config.ts, telegram-lock.ts, telegram-proxy.ts, telegram-topic.ts, telegram.test-helpers.ts and types.ts, the `keryx assistant` CLI (commands/assistant.ts and its test), and the registration seams: cli-registry (route, help line, RICH_GROUP_HELP), group-subcommands, import-zones, help-groups, agent-commands, the readline shell and tui-shell `/assistant` dispatch, and tui/assistant-command.ts. The import directions hold: assistant is a client-zone leaf, it imports remote (client) and lib (shared), and only adapters (commands, acp) and tui (client) import it. The CLI, Shell and help registrations follow the existing patterns. BotApi is reused through createHttpBotApi and isBotTokenShape rather than copied. No blocker or major. Three minor findings and one info finding: the assistant writes its topic record into the serve hub's own service-topics.json, which the hub overwrites from a stale in-memory copy; the full-screen shell's `/assistant` drops the config directory that the readline shell passes; the zone-table rationale for `assistant` says something the code does not do; and the proxy-aware fetch is generic transport placed inside the feature module.",
+  "slices": [{"id": "slice-06", "coverage": "all 2524 lines read", "status": "DONE"}],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/assistant/telegram-topic.ts",
+      "quote": "const store = new ServiceTopics(dir === undefined ? {} : { dir });",
+      "problem": "The assistant keeps its topic id in the serve hub's private store, `<dir>/remote/service-topics.json`. It does this by building its own `ServiceTopics` on the hub's file. The hub (src/remote/hub.ts:360-361) loads that file once at startup, keeps the map in memory, and rewrites the whole file on every `put` (hub.ts:842, when it creates a Digest or Intake service topic) and every `remove` (hub.ts:897). Every hub write therefore erases the assistant's record. The module header admits this. The same assistant's telegram-config.ts header says the assistant 'must not touch' any of RemoteHub's files, yet this code writes into one.",
+      "impact": "Trigger: `keryx serve` is running, the assistant has already created its topic, and the hub then creates or forgets a service topic. Outcome: the assistant's record is gone. Its next send calls `createForumTopic` again and leaves a second `<host> assistant` topic in the forum. The old topic, which still holds earlier escalations, becomes an orphan. Each further hub write repeats this. The shared file also couples two processes with different bots and different lock domains through one unguarded file.",
+      "suggested_fix": "Give the assistant its own topic store under the assistant directory. One option is to let `ServiceTopics` take an explicit file path (`new ServiceTopics({ file: path.join(assistantDirPath(dir), 'topic.json') })`) and keep the remote default. Another is a small one-record file written with `writeOwnerOnlyFileAtomic`. The hub never needs the assistant's topic: its bot neither sends there nor receives presses there. Update specification section 5.1, which records the current choice.",
+      "evidence": "telegram-topic.ts `openStore` / `ensureAssistantTopic` / `forgetAssistantTopic`; src/remote/service-topics.ts constructor `path.join(ensureRemoteDir(options.dir), SERVICE_TOPICS_FILE)` and `save()` writes `[...this.byName.values()]` whole; hub.ts:360-361 loads once, hub.ts:842 put, hub.ts:897 remove. `keryx ctx rg 'new ServiceTopics|serviceTopics\\.(put|remove|...)'` finds exactly two owners: hub.ts and telegram-topic.ts. This is distinct from review-logic-w4 F-001, which is a race between the assistant's own senders.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "slices": ["slice-06"]
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/tui/tui-shell.ts",
+      "quote": "trackCommandWork(() => runAssistantCommand(arg).then((text) => io.onSystem?.(text)));",
+      "problem": "`runAssistantCommand(argText, dir)` reads the assistant directory through its `dir` seam. The readline shell passes its `configDir` (`runAssistantCommand(rest, configDir)` in commands/shell.ts). The full-screen shell has `opts.configDir` and already uses it for provider and catalog reads (tui-shell.ts:3302, 3382, 3416, 3429), but it calls `runAssistantCommand(arg)` with no directory. This is another site of the already-reported 'ACP /assistant runner ignores host.configDir' defect. That report names only the ACP site.",
+      "impact": "A shell started with a non-default config directory, as tests, sandboxes and a second profile do, gets different answers from two surfaces. The readline `/assistant` shows the configured assistant. The full-screen `/assistant` shows the real `~/.keryx/assistant`: another machine-wide process state and another set of pending requests. The 'same state on every surface' promise in tui/assistant-command.ts then breaks.",
+      "suggested_fix": "`trackCommandWork(() => runAssistantCommand(arg, opts.configDir).then((text) => io.onSystem?.(text)));`. Fix it in the same change as the ACP site, so all three callers (readline, full-screen, ACP) pass the directory.",
+      "evidence": "commands/shell.ts hunk @@ 3147 `agentIo.onSystem?.(await runAssistantCommand(rest, configDir));`; tui-shell.ts hunk @@ 10732 shown above; tui-shell.ts:779 `configDir?: string;` and opts.configDir uses at 3302/3382/3416/3429. Sites of the class (callers of runAssistantCommand): src/commands/shell.ts (passes it), src/tui/tui-shell.ts (drops it), src/acp/* runner (drops it, already reported).",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "slices": ["slice-06"]
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/lib/import-zones.ts",
+      "quote": "model turn through harness routing, and reaches the filesystem only through `lib/config-dir`.",
+      "problem": "Other lanes read the zone table as the source of truth for what each segment is (see its header). The new `assistant` entry justifies its zone with two claims the code does not support. (1) 'reaches the filesystem only through lib/config-dir': six production files in src/assistant import node:fs directly (telegram-lock.ts and process.ts use linkSync/renameSync/statSync/unlinkSync; telegram-config.ts and rights.ts use statSync; telegram-proxy.ts uses rmSync; store.ts uses existsSync/readdirSync). (2) 'only the shell and the commands layer import it': src/acp/assistant-leg.ts and apps/desktop also import it.",
+      "impact": "The zone choice itself (client) is correct. The written rationale, though, is the one a later reviewer or a policy lane will trust. A false 'filesystem only through config-dir' line will hide the next unguarded direct fs write. Nothing enforces the claim.",
+      "suggested_fix": "Reword the entry to match the code: 'imported by commands, acp and tui; uses lib/config-dir for owner-only files and node:fs directly for its lock rename/link and directory scans'. Or, if the claim is meant to hold, route those calls through lib/config-dir and add a guard test.",
+      "evidence": "`keryx ctx rg 'fs\"|node:fs' src/assistant` (tests excluded) gives telegram-config.ts:17, store.ts:19, process.ts:25, telegram-proxy.ts:13, rights.ts:22, telegram-lock.ts:12. The importer search `from \"(../)+assistant/` finds src/acp/assistant-leg.ts besides commands/ and tui/.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "slices": ["slice-06"]
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/assistant/telegram-proxy.ts",
+      "quote": "export function createAssistantFetch(env: ProxyEnv, deps: AssistantFetchDeps = {}): typeof fetch {",
+      "problem": "Nearly everything in telegram-proxy.ts is generic Bot API transport: proxy resolution with NO_PROXY, extra CA roots, connection-error and response classification. Only the last-error file is assistant-specific. Yet it lives in the feature module, beside `remote/bot-api-http.ts`, whose `fetchImpl` seam it plugs into.",
+      "impact": "The serve hub's bot runs on the same corporate network and gets none of this. Proxy support for the hub would later need either a second copy or an import from assistant into remote, which reverses today's direction (assistant -> remote).",
+      "suggested_fix": "When convenient, move the proxy/TLS/classifier part to `src/remote/` (next to bot-api-http.ts) or to `src/lib/`. Keep the last-error recorder in src/assistant.",
+      "evidence": "telegram-proxy.ts imports only node built-ins, `./paths` (used only by the last-error helpers) and lib/config-dir; `keryx ctx rg 'NO_PROXY|HTTPS_PROXY|NODE_EXTRA_CA_CERTS' src` outside src/assistant finds no Telegram transport that honours them.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "slices": ["slice-06"]
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 1 }
+}
+```
+
+## Architecture Review (slice-06, wave 4)
+
+- **Scope:** slice-06 read in full: the assistant Telegram modules, types, the CLI verb layer and every registration seam (CLI route, help, group subcommands, import zones, help groups, agent command registry, readline and full-screen shell dispatch). Stack: generic TypeScript (Bun CLI and TUI).
+- **Dependency direction:** sound. `assistant` is client-zone and imports remote (client) and lib (shared). It is imported by commands/acp (adapter) and tui (client). The acp<->assistant cycle is already reported.
+- **Seam reuse:** BotApi (`createHttpBotApi`, `isBotTokenShape`, `isBotApiError`) is reused correctly. ServiceTopics is reused on the hub's own file, which leaves duplicate topics behind (F-001). The registration seams follow the existing patterns.
+- **Findings:** 3 minor (F-001 shared hub store, F-002 the full-screen `/assistant` drops configDir, a sibling of the known ACP site, F-003 the zone-table rationale is not true), 1 info (F-004 placement of the proxy transport).
+- Known items not repeated: deadline stamp, duplicated keys, third poll-lock copy, escalation.json in inbox, display.ts -> process.ts.
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (bounded slice; importers and owners found with ctx rg); wiki_used: not-relevant (spec section 5.1 read directly); ctx_used: yes (keryx ctx rg); raw_rg_used: no.

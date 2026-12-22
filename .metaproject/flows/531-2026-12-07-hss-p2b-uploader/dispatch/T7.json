@@ -1,0 +1,87 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "531",
+  "dispatch_id": "531-T7",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Durable per-session outbox and stop marker in the sync state",
+    "description": "Specification.md section 3.2: a per-installation outbox records sessions with unsent history; it holds identifiers and counters, never history bodies. Build the storage layer only (no network, no signal subscription — later tasks do that). Finish line: (A) new module src/session/sync/outbox.ts. One owner-only JSON file per session under <dataDir>/sync/outbox/, file name derived from a SHA-256 of the session directory path so any session id is safe as input; every read through readConfigFile and every write through the helpers of src/lib/config-dir.ts (the config-dir source guards must pass without a new exemption; removing a file with unlinkSync is fine, as state.ts does). An entry has: schemaVersion, sessionId, sessionDir, projectPath, enqueuedAt (ISO), revision (a value that changes on every enqueue, so a reader can tell the entry was refreshed while it worked), attempts (count), nextAttemptAt (ISO, optional), status (pending | retrying | failing | blocked), lastError { code, message, at } optional. Exported functions (names are yours; keep them few): enqueue a session (creates the entry or refreshes enqueuedAt and revision of an existing one while KEEPING attempts, nextAttemptAt, status and lastError — a new turn must not reset the backoff); list all entries (unusable files are skipped and counted, never thrown); read one entry by session directory; record a failed attempt (increments attempts, sets status, lastError and nextAttemptAt from arguments); record a blocked result (status blocked, lastError, nextAttemptAt, attempts unchanged); remove an entry only if its revision still equals the one the caller read (returns whether it removed; when the revision moved, it instead resets attempts/status to pending so the newer turn is sent); remove unconditionally. Every function takes an optional dataDir override like state.ts does, and a now() where it stamps time. Writes are atomic. lastError.message is stored as given but clipped to 500 characters; the module has no knowledge of tokens. A pure exported function computes the backoff delay for attempt n: base 5 s doubling to a cap of 15 min, with a jitter factor passed in (0..1) so tests are deterministic, plus an exported constant for the bounded number of attempts (5) after which a caller marks the entry failing. (B) src/session/sync/state.ts: SessionSyncState gains an optional `stopped: { code: \"session-deleted\" | \"sync-limit-exceeded\"; message: string; at: string }`; it round-trips through write and read; a file written without it still reads; a present `stopped` that is not a valid record never reads as \"not stopped\" (that could let a stopped session upload again): it reads as `{ code: \"sync-limit-exceeded\", message: \"unreadable stop record\", at: <the file updatedAt> }`, so the session stays stopped until a person retries it explicitly. Add a helper that writes a stop record for a session directory given the identifiers (it must work when a state file already exists — keeping its counters — and when none exists yet, given hubUrl, hubProjectId and hubSessionId), and one that clears only the stop record. Export everything new through src/session/sync/index.ts. (C) Tests: src/session/sync/outbox.test.ts (each function; an entry file contains no key other than the documented ones; enqueue of an existing entry keeps the backoff; conditional remove with moved revision; corrupt file skipped; file mode owner-only; two different session directories with the same session id do not collide; backoff values and cap) and additions to src/session/sync/state.test.ts for the stop record. Keep the header comments of both modules accurate.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC14: An outbox entry holds identifiers, counters and the last error and no history line; it survives a process restart; an upload interrupted between chunks resumes from the last acknowledged line without duplicates; failed attempts back off with a capped delay, and after the bounded number of attempts the entry is marked failing with the last error and stays. [verify: exec `bun test src/session/sync/outbox.test.ts src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]",
+    "AC7: (spec AC-14) After the Hub copy is deleted by its owner or by retention, the next upload is refused, the client records the session as stopped with the deletion as the reason, removes its outbox entry, writes no entry and sends nothing on later turns, and never creates the session again. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/sender.test.ts`]",
+    "AC8: (spec AC-15) A session with a line over the Hub's line limit, more archive lines than the archive limit, or a Hub refusal `sync-limit-exceeded` stops syncing with a reason that names the limit, its maximum and the actual value; no line is shortened and no part of the refused upload is sent after the refusal. [verify: exec `bun test src/session/sync/uploader.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/session/sync/state.ts",
+    "src/session/sync/state.test.ts",
+    "src/session/sync/index.ts",
+    "src/lib/config-dir.ts",
+    "src/lib/config-dir.scan.ts",
+    "docs/requirements/hub-session-sync/specification.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
+    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
+    "Leave `.metaproject/data/**` alone.",
+    "Files you may change: src/session/sync/state.ts, src/session/sync/state.test.ts, src/session/sync/index.ts, and the new src/session/sync/outbox.ts and outbox.test.ts. Do not edit canonical.ts or upload-serializer.ts (another lane is changing them).",
+    "This task delivers storage only; the listed acceptance criteria are completed by later tasks that use it.",
+    "Targeted tests: bun test src/session/sync/outbox.test.ts src/session/sync/state.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts"
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-07T19:05:55.639Z",
+    "created_by": "flow-orchestrator"
+  }
+}

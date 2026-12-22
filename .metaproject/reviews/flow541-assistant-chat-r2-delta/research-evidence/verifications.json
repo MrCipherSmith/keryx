@@ -1,0 +1,58 @@
+{
+ "status": "DONE",
+ "verifier": "review-verifier",
+ "summary": "merged a (keryx side) + b (Desktop side)",
+ "verifications": [
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-006",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f006.test.ts -> 1 pass 0 fail. XDG_DATA_HOME pointed at a temp dir; setAssistantConfigValue chat.provider=test chat.model=x; readAssistantChatSelection() at 'startup' (as acp.ts:561) -> {test,x}; runAcpServer in-process via server-harness with profile 'assistant', rememberModel=rememberModelFor('assistant'). Printed: 'session 1 model: test/x'; after setAssistantConfigValue chat.model=y (the writer behind Settings/`config set`) 'config now says: {\"provider\":\"test\",\"model\":\"y\"}' yet 'session 2 (New chat after save) model: test/x'. Control: an in-chat pick (session/set_config_option test/z) does carry: 'session 3 after in-chat pick z: test/z'; a second Settings save of y afterwards is still ignored: 'session 4 ...: test/z'. Site lines confirmed at head: ChatModelSection.tsx:95 'Saving takes effect on the chat's next session.', assistant.ts:280 'The assistant chat reads it when it starts a chat session.', useAssistantChat.ts:388 newChat sends session/new on the same client; the only production reader of the chat selection is acp.ts:561 (grep over src)."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-020",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f020.test.ts -> 2 pass 0 fail. askViaAssistant(request raisedAt=now, deadlineMs=300 standing for the value read at ask, pollMs 10) -> 'session outcome: {\"kind\":\"fall-back-to-human\",\"reason\":\"deadline\"} row: {\"ok\":true,\"status\":\"pending\"}'; request on disk has no deadline field ('[]'). Then escalatePending({deadlineMs: 600000}) (process.ts:285 passes liveDeadlineMs()) -> 'posted: [\"r1\"] expired: [] record.deadlineMs: 600000'; createCallbackHandler(deadlineMs: () => 600000) press allow -> 'press answer: Allowed. row: {status:answered, decidedBy:operator}', journal '[{r1 escalated assistant},{r1 answered operator}]' for a request whose session had already fallen back. Control: same row with escalatePending deadlineMs=300 (no raise) -> 'control posted: [] expired: [\"r2\"] row: dropped deadline-passed-before-send, sent msgs: 0'. Note: the ACP approval leg (assistant-leg.ts approvalLeg) closes the row only on its abort signal, not on the deadline fall-back, so the row does stay pending in the real path."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-021",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "Part A: bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f021.test.ts -> 1 pass 0 fail: 3 registered projects, `initialized` seam never settles for 2; 5 calls of listProjectsBounded(timeoutMs 20) -> rows '[[\"a\",true],[\"b\",true],[\"c\",false]]' and 'checks started for the 2 hung paths over 5 calls: 10 still in flight: 10' (no in-flight memo; a memo would give 2). Part B (the pool premise, confidence medium in the finding): bun run /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f021-pool.ts, abandoned fs.promises.open on FIFOs with no writer (blocking syscall in a worker, standing in for a stat on a dead hard mount), then an unrelated fs.promises.stat raced against 1.5 s: 'blocked opens in flight=8: ok in 0 ms', '=9: ok in 1 ms', '=10: TIMEOUT in 1501 ms' (hw.ncpu = 10). So on this machine Bun's async fs pool is about 10 threads and abandoned blocked ops starve every later fs.promises call. Caveat: the stand-in is open(FIFO), not stat on an unresponsive NFS mount; no hung mount was available."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-028",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f028.test.ts -> 1 pass 0 fail. Desktop reducer state: conv s1 held, busy, queue ['operator's earlier message'], queuePaused true; deliverToSession with canStartTurn false and queuePrompt dispatching queueAdd -> 'Desktop answer: {\"sessionId\":\"s1\",\"queued\":true}'; 'after queueAdd: queuePaused = true'; turn ends (busy false) -> 'pendingQueueSend: null'. Control: same state not paused -> pendingQueueSend returns the front item. keryx side, assistantTools project_session_send with that answer -> note 'queued behind the running turn in /work/alpha; it is sent when that turn ends, and is lost if the session closes first'. Pause writers enumerated (grep queuePaused/queuePause in apps/desktop/src, non-test): set on Stop with a queue (useAcpSession.ts:1121), cleared only by resume (useAcpSession.ts:1672), queueFront, or emptying via queueRemove; nothing clears it at turn start or end."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-037",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f037.test.ts -> 3 pass 0 fail. auth.json {provider ollama, baseUrls:{deepseek:'https://deepseek.internal.example'}}; rememberModelFor('assistant')(acpModelChoice('deepseek','deepseek-chat', that URL)) -> assistant config written as '{\"chat\":{\"provider\":\"deepseek\",\"model\":\"deepseek-chat\"}}' (no endpoint); restart via resolveAcpProvider({}, {assistantChat: readAssistantChatSelection(dir)}) -> 'make calls: [{\"name\":\"deepseek\",\"model\":\"deepseek-chat\"}]' (baseUrl undefined). Also with auth.json provider deepseek + saved baseUrl and chat.provider deepseek: 'make calls: [{\"name\":\"deepseek\",\"model\":\"deepseek-reasoner\"}]' (saved baseUrl ignored by the flag branch). Control: rememberModelFor('shell') with the same choice, then resolveAcpProvider({}) -> 'make calls: [{...\"baseUrl\":\"https://deepseek.internal.example\"}]'."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-001",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "cd <scratch> && bun test ./f001.dom.test.ts -> 2 pass, 0 fail. The test mounts the real AssistantSettings (worktree apps/desktop/src) with an api whose configShow/configSet call keryx's real loadAssistantConfig/setAssistantConfigValue on a temp assistant dir (config show mapping copied from src/commands/assistant.ts configShowView). Initial config: chat.provider=anthropic, chat.model=opus; models list anthropic/opus, anthropic/sonnet, ollama/qwen. Repro: after the tab loaded, the chat's own model switch is played with the real rememberAssistantChatModel({providerId:'ollama',modelId:'qwen'}); then Chat model -> sonnet, Save chat model. Printed: writes=[[\"configSet\",\"chat.model\",\"sonnet\"]] stored={\"provider\":\"ollama\",\"model\":\"sonnet\"} shownAfter=[\"anthropic\",\"sonnet\"] (readAssistantChatSelection on the dir). Control (no chat switch): same single chat.model write, stored={\"provider\":\"anthropic\",\"model\":\"sonnet\"}. So Settings writes only the key that differs from its load-time snapshot, with no re-read, and the stored pair is one neither surface chose while the tab still shows anthropic. Not executed: that the next chat process then fails its first prompt on the unknown model (needs a live keryx ACP with providers)."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-015",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "First attempt (copy of apps/desktop/src-tauri + full cargo test) failed with ENOSPC (disk full) before compiling assistant_chat.rs; no verdict is built on it and its target dir was deleted. The executed repro: a minimal crate (<scratch>/f015-crate) whose src/chat.rs is lines 1-527 of `git show HEAD:apps/desktop/src-tauri/src/assistant_chat.rs` verbatim (constants, PendingRequests, Delivery, InFlight, ChatInner and its whole impl) with only the three crate::bridge/crate::process/tauri `use` lines removed and a unit stub for StartInfo; deps serde/serde_json. `cargo test --offline -- --nocapture --test-threads=1` -> 3 passed, 0 failed. Printed: (ended path, = agent_exited/assistant_acp_stop) claim_send('7') + queue_send to project-3, then ended(): 'take_delivery after ended = Some((\"run tests\", 1))', 'waiter.try_recv = Err(\"Empty\")' (no cancelled answer), the view's finish_delivery accepted = true, then launched(): 'finish_send(old gen) = None' (the answer to keryx is dropped). (launch/restart path) claim+queue then launched(): 'take_delivery after relaunch = Some(1); in_flight empty = true; waiter = Err(\"Empty\")'. Control: claim+queue then the agent's $/cancel_request line: 'take_delivery after cancel = None; waiter = Ok(Failed { reason: \"cancelled: ...nothing was sent\" })' -- the harness does observe a withdrawal when one happens. Dev bridge mirror is a site-check only (keryx ctx rg over apps/desktop/dev/bridge.ts): assistantChatStop (754-763) and the proc exit handler (717-724) clear pending/turns only, launch (683-686) clears inFlight; none calls withdrawSend (658) or touches deliveries."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-027",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "Scratch copy of apps/desktop/src (byte-identical to HEAD: git diff --quiet HEAD -- apps/desktop/src) plus tauri.conf.json and a node_modules symlink; test src/assistant/f027.dom.test.tsx = the FakeAssistant/mount harness of AssistantChat.dom.test.tsx with a hold on session/new replies and the session id of every prompt recorded. `bun test src/assistant/f027.dom.test.tsx` -> 2 pass, 0 fail. Repro: old topic answered in chat-1, click New chat, while session/new is unanswered type + Enter. Printed: 'during session/new: composerDisabled=false promptsBeforeAnswer=[\"old topic\",\"sent during new chat\"] sessions=[\"chat-1\",\"chat-1\"]'; after release: storedId=chat-2, messageVisible=false (the message is gone from the view), a follow-up in the new chat is not sent but queued (followUpSent=false, followUpQueued=[\"follow-up\"]) because the hidden chat-1 turn holds l.turn. Control (Enter after session/new answered): promptSessions=[\"chat-1\",\"chat-2\"], messageVisible=true. Not executed: the approval-answered-cancelled consequence (no permission request was raised in the repro)."
+  }
+ ],
+ "stats": {
+  "confirmed": 8
+ }
+}

@@ -141,6 +141,25 @@ first session:
   `keryx sessions list` shows them from outside it, and `keryx shell -r <id>`
   resumes one.
 
+### The macOS app (preview)
+
+The same session in a native window, with a Flows board:
+
+```bash
+npm i -g @mrciphersmith/keryx@latest
+keryx app install --relaunch
+```
+
+`keryx app update` installs newer app releases. See
+[Keryx for macOS](docs/docs/desktop-app.md) for requirements, updates and
+removal. Use the [Desktop Metaproject guide](docs/docs/guides/desktop-metaproject.md)
+to set up the code graph, search wiki pages, and follow relationships. The
+[assistant chat](docs/docs/guides/assistant-chat.md) sits above your projects:
+it sees every Keryx project and live session on the machine, you name a project
+with `@`, and after you allow it the chat sends work to that project's session
+and brings the reply back. It works in the app alone; with a Telegram bot of its
+own, its questions and approvals reach your phone too.
+
 ### Where to go next
 
 Full documentation site: **<https://mrciphersmith.github.io/keryx/>**, starting
@@ -184,6 +203,7 @@ alike, whichever agent runtime happens to be open.
 | Coordinate work | Versioned task flows, managed review packages, generated agent skills |
 | Keep agents inside boundaries | Deterministic secret / PII / prompt-injection scanning, redaction, policy gate, OS sandbox |
 | Take work in from GitHub | Tickets assigned to you, review requests, failed CI and PR comments arrive as Telegram cards with buttons, read-only toward GitHub ([guide](docs/docs/guides/work-intake.md)) |
+| Run several projects from one chat | The assistant in Keryx Desktop: name a project with `@`, send it work, answer its questions there or in Telegram ([guide](docs/docs/guides/assistant-chat.md)) |
 | Run an agent at all | A first-party harness on top of all of the above: durable sessions, allow/ask/deny policy, child agents, evidence-gated completion |
 
 ## A typical agent workflow
@@ -397,14 +417,19 @@ What is in it today:
   denied regardless.
 - **Reasoning effort, provider-neutral.** `/reasoning
   [off|minimal|low|medium|high|xhigh|max]` sets the session's thinking effort
-  for the main turn (no argument shows the resolved level and its source);
-  `KERYX_REASONING_EFFORT` and a persisted shell-config setting sit below it
-  in precedence, defaulting to `off`. Anthropic, OpenAI and Gemini each map
-  the level onto their own reasoning knob, clamping a level a model does not
-  support rather than sending it unrecognized. A custom OpenAI-compatible
-  provider ignores this control — its reasoning shape (inline `<think>` tags,
-  an out-of-band field, a gateway-specific request flag) is configured
-  per-provider in `llm-providers.json` instead. Reasoning streams live into
+  for the main turn (no argument shows the resolved level, its source and
+  what the current model gets). Below it in precedence: the model's own
+  default effort (`keryx routing profile set --effort-default`), then
+  `KERYX_REASONING_EFFORT`, then a persisted shell-config setting, defaulting
+  to `off`. Anthropic, OpenAI and Gemini each map the level onto their own
+  reasoning knob, clamping a level a model does not support rather than
+  sending it unrecognized. An OpenAI-compatible provider gets the level when
+  the model's capability profile names its request field — built in for
+  DeepSeek, Z.AI, Moonshot K3, Groq, Cerebras, MiniMax and OpenRouter, or
+  stored by `keryx model probe` / `keryx routing profile set`; otherwise
+  nothing is sent and `/reasoning` says so. Other reasoning shapes (inline
+  `<think>` tags, an out-of-band field, a gateway-specific request flag) are
+  still configured per-provider in `llm-providers.json`. Reasoning streams live into
   the shell and collapses to a `◆ thought for 12s · 1.8k tokens` block;
   `/think auto|expand|hide` chooses how it is shown. See [the CLI
   reference](docs/docs/cli-reference.md#reasoning-effort-and-output-budget).
@@ -413,6 +438,10 @@ What is in it today:
   `/resume`, `/sessions`, `/status`, `/flows`, `/compact`, `/new`, and
   `keryx sessions list|fork|export` — `fork` branches a conversation into a new
   session that keeps its ancestry, without editing a transcript by hand.
+  `keryx sessions sync|list --hub|pull|share|forget` copy sessions to a Team Hub
+  and restore them on another machine
+  ([session sync guide](docs/docs/guides/team-hub-session-sync.md); how the Hub
+  fits together: [Team Hub: how it works](docs/docs/team-hub.md)).
   `/status` is the session inspector (identity, context window and limits when
   the provider reported them); there is no `/session-info` or `/info`.
 - **`/rewind`: undo a turn.** Before the first mutating tool call of a turn,
@@ -627,6 +656,10 @@ Grouped by what you are trying to do, not by internal module layout.
   as-of validity queries, so a lesson learned once stays learned.
 - **gdskills** — bundled and project-generated agent skills with routing,
   verification, learning from reviews, and export to different agent runtimes.
+  UI work has its own set: `ui-direction`, `ui-craft`, `review-ui-ux`, and
+  `ux-guidelines` — 250 research-backed UX guidelines with evidence and a
+  confidence level each. See
+  [Build and review interfaces](https://github.com/MrCipherSmith/keryx/blob/main/docs/docs/guides/build-and-review-ui.md).
 
 **Change with confidence**
 
@@ -1095,6 +1128,12 @@ setup.
 
 ### Remote control from Telegram (opt-in, off by default)
 
+To connect Telegram from the Desktop preview, open **Settings → Integrations →
+Telegram**. The [illustrated setup guide](docs/docs/guides/desktop-telegram.md)
+covers starting the local service, pairing a bot and sharing a session. See the
+[Desktop Telegram module](docs/docs/desktop-telegram-module.md) for the architecture
+and verification.
+
 `/remote-control` in a running shell mirrors that session into its own topic of a
 Telegram supergroup: you send a line from your phone and it runs as if typed
 there, the reply and any approval question come back to the topic. Nothing
@@ -1105,7 +1144,8 @@ user id and the group id are found from a one-time pairing code and from adding
 the bot to the group as an admin with the manage topics right. Test sends a
 message to the group's General topic, Disconnect deletes the topics and erases the
 token. The connection is per machine, so use one bot per machine (Telegram allows
-one poller per token); `/remote-control` then turns individual sessions on. The
+one poller per token) and not the assistant's bot, which is refused here;
+`/remote-control` then turns individual sessions on. The
 files it writes, `remote/bot-token` (mode 600) and `remote/config.json`, can still
 be made by hand. The Telegram transport is the single poller inside `keryx serve` — shells
 talk to `serve` over loopback with a local shell token (new on every `serve`

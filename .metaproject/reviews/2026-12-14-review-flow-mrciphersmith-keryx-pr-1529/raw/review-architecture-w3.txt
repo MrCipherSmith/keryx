@@ -1,0 +1,133 @@
+STATUS: DONE
+
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Slice-05 is the core of src/assistant: the file broker and store, the answer provider, the classifier, config, rights, the journal, Telegram escalation and callbacks, the process loop, the session feed and the display builders. The broker/store split is sound: state is derived from files, resolution is exclusive-create, and the journal has a single writer for operator answers. Escalation and callbacks reuse the remote poller and Bot API seams instead of the hub's. There are no blockers or majors. Four minor structural defects: the session deadline is not part of the request contract, so each side derives it from config separately and the two can drift; rights.json carries deadline and breaker settings that config.json also owns and that nothing reads; the pid-lock algorithm of src/remote/poll-lock.ts is copied a second and a third time inside src/assistant; and the inbox has a third per-request file owned outside store.ts and no retention, while every tick scans it three times. Two info: display.ts reaches its read-only status through the process runtime module, and the process.ts header still says the loop never writes a resolution.",
+  "slices": [{ "id": "slice-05", "coverage": "whole diff read (17 files, 3184 lines); assistant-leg.ts, telegram-lock.ts, types.ts, remote/poll-lock.ts and harness/routing/unattended-adapter.ts read at HEAD for context", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "ARCH-W3-01",
+      "severity": "minor",
+      "file": "src/assistant/answer-provider.ts",
+      "line": null,
+      "quote": "      return (config.ok ? config.config.deadlineSeconds : 120) * 1000;",
+      "problem": "Both sides of the broker channel rely on the request deadline, but it is not part of the row contract. The session reads config.json on every ask (askViaAssistant), and the fallback is a bare 120 instead of DEFAULT_DEADLINE_SECONDS. The assistant process reads config.json once in runAssistant and passes `config.config.deadlineSeconds * 1000` to both escalatePending and startTelegramPoller. callbacks.ts `isExpired` and escalation.ts's pre-send check then compute `raisedAt + deps.deadlineMs`. AssistantRequest has no deadline field, so the two processes each recompute the deadline from their own copy of the setting.",
+      "impact": "Trigger: the operator edits config.json deadlineSeconds while the assistant runs (for example 120 -> 30). Outcome: sessions stop waiting after 30 s, but the assistant still accepts a press up to 120 s. It writes `answered` and journals an operator answer ('allowed by you') that no session will act on. The opposite edit (raising it) makes the assistant expire and close rows with 'Expired' while the session is still waiting. The broker's restart-safe design (AC11) assumes every fact both sides need is on disk with the row, and this one is not.",
+      "suggested_fix": "Have the session stamp the deadline on the row at submit: add `deadlineAt` (ISO) to AssistantRequest and to requestProblems. Have askViaAssistant derive deadlineMs from it, and make callbacks.isExpired and the escalation pre-send check read `request.deadlineAt` instead of a deadlineMs injected at process start. Replace the literal 120 with DEFAULT_DEADLINE_SECONDS.",
+      "evidence": "answer-provider.ts askViaAssistant loads config per call. process.ts runAssistant calls loadAssistantConfig once and passes `deadlineMs: config.config.deadlineSeconds * 1000` twice (startTelegramPoller, escalatePending). callbacks.ts `const isExpired = (request: AssistantRequest): boolean => Date.parse(request.raisedAt) + deps.deadlineMs <= now();`. escalation.ts `if (Date.parse(row.raisedAt) + deps.deadlineMs <= now())`. types.ts AssistantRequest has no deadline field. acp/assistant-leg.ts createAssistantSeam passes no deadlineMs in production (server.ts:469 `createAssistantSeam(options.assistant)`).",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "slices": ["slice-05"],
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W3-02",
+      "severity": "minor",
+      "file": "src/assistant/rights.ts",
+      "line": null,
+      "quote": "    rights.deadlineSeconds = parsed.value;",
+      "problem": "Two files own the same two settings. rights.json accepts and validates `deadlineSeconds` and `breaker`, and so does config.json (config.ts parseAssistantConfig). Only config.json's deadline is ever read. `Rights.deadlineSeconds` and `Rights.breaker` have no consumer: a keryx ctx rg for deadlineSeconds/breaker over src/assistant, src/acp and src/commands, excluding tests, finds reads only in config.ts, answer-provider.ts and process.ts, all on the config object. The two validators also disagree: rights.json requires both breaker keys, and config.json allows either one.",
+      "impact": "Specification section 4's rights.json example sets `\"deadlineSeconds\": 120` and a breaker. An operator who follows it and writes deadlineSeconds: 30 into rights.json passes validation, sees nothing reported, and gets 120. When A2.2 builds the breaker, whoever builds it has to pick between two sources that already disagree on shape.",
+      "suggested_fix": "Give each setting one owner. Either remove `breaker` and `deadlineSeconds` from rights.json (parseRights rejects them as unknown keys) and drop them from specification section 4, or document a precedence and have the loaders apply it. The first fits the rights file's stated purpose, which is the operator's grants.",
+      "evidence": "rights.ts parseRights accepts keys [\"version\",\"default\",\"classes\",\"projects\",\"breaker\",\"deadlineSeconds\"] and stores rights.breaker and rights.deadlineSeconds. config.ts unknownKeys(raw, [\"telegram\",\"deadlineSeconds\",\"breaker\",\"tiers\"]). There is no reader of rights.deadlineSeconds or rights.breaker (search above). The specification.md section 2 layout puts deadlines and breaker limits in config.json, and section 4 shows them in rights.json.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "slices": ["slice-05"],
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W3-03",
+      "severity": "minor",
+      "file": "src/assistant/process.ts",
+      "line": null,
+      "quote": "function acquireLock(dir: string | undefined, pid: number, isAlive: (pid: number) => boolean): LockResult {",
+      "problem": "The pid-lock takeover algorithm of src/remote/poll-lock.ts (create, read holder, empty-lock grace, rename aside, check what moved, link back) has no shared seam. This slice copies it into process.ts, and src/assistant/telegram-lock.ts holds a third copy. processIsAlive, parsePid, readPid and an abortable sleep are copied along with it (sleep is also duplicated in broker.ts). The copies have already drifted from the original. poll-lock's `createWhole` stages the pid in a side file and hard-links it, so the lock never exists empty. The two assistant copies call createOwnerOnlyFileExclusive directly, so they rely on the 5 s empty-lock grace that the original only needs as a backstop.",
+      "impact": "A fix to the takeover race (this algorithm has a history of subtle races) has to be made three times, and the copies already differ in how they create the lock. The next divergence will be a behaviour difference between the serve poller lock and the assistant's two locks.",
+      "suggested_fix": "Extract one `acquirePidLock(file, { pid, isAlive, now, describeHolder })` into src/lib (for example src/lib/pid-lock.ts) with poll-lock's createWhole semantics, export processIsAlive from it, and make acquirePollLock, process.ts acquireLock and acquireTelegramLock thin wrappers that supply their path and refusal text.",
+      "evidence": "src/remote/poll-lock.ts acquirePollLock + createWhole (linkSync from a staging file). src/assistant/process.ts acquireLock and processIsAlive/parsePid/readPid/sleep. src/assistant/telegram-lock.ts acquireTelegramLock with its own processIsAlive/parsePid/readPid. telegram-lock.ts's header says 'Same rules as the other locks of this package (process.ts, src/remote/poll-lock.ts)'. keryx ctx rg for `renameSync(.*stale|.stale-` in non-test src lists exactly those three files plus src/decisions/store.ts.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "slices": ["slice-05"],
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W3-04",
+      "severity": "minor",
+      "file": "src/assistant/escalation.ts",
+      "line": null,
+      "quote": "  return path.join(assistantInboxDir(dir), `${requestId}.escalation.json`);",
+      "problem": "store.ts owns the inbox. Its header states the layout is 'Two files per request', and it alone names the request and resolution files. escalation.ts adds a third per-request file in the same directory and computes its path itself. store.listRequestIds ignores `<id>.escalation.json` only by accident: the leftover name `<id>.escalation` fails ID_PATTERN because '.' is not an id character. Nothing in the channel ever removes a request, resolution or escalation file, and the process tick scans the whole inbox three times: recoverPending, then escalatePending's listPending, then sweep's listPending. Each scan is a readdir plus an existsSync per id.",
+      "impact": "The inbox layout is now split across two modules, held together by an implicit rule. Widening the id alphabet, or adding another sidecar, silently turns sidecars into malformed 'requests'. With no retention, every request ever raised on the machine stays in inbox/. The 1 s loop and every `keryx assistant status`/`pending` call do work that grows with the machine's whole history, not with the pending set.",
+      "suggested_fix": "Move the escalation sidecar into store.ts (escalationFile, readEscalationRecord, writeEscalationRecord). Make listRequestIds filter by an explicit suffix set rather than by the id pattern. Add a retention step to the broker that removes a closed row's request, resolution and escalation files once it is older than a bound (the journal is the durable record). Have the tick compute the pending list once and pass it to escalatePending and sweep.",
+      "evidence": "store.ts header '<id>.json ... <id>.resolution.json'. listRequestIds: `.filter((name) => name.endsWith(\".json\") && !name.endsWith(\".resolution.json\")).map(...).filter(isRequestId)`. escalation.ts escalationFile/readEscalation/writeEscalation. A keryx ctx rg for unlinkSync|rmSync|prune|retention over non-test src/assistant finds only lock and telegram last-error cleanup. process.ts runAssistant tick calls recoverPending, then escalatePending (which calls listPending), then handler.sweep (which calls listPending).",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "slices": ["slice-05"],
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W3-05",
+      "severity": "info",
+      "file": "src/assistant/display.ts",
+      "line": null,
+      "quote": "import { assistantStatus, type AssistantStatusOptions } from \"./process\";",
+      "problem": "The read-only view builder depends on the process runtime module. assistantStatus is a pure read: a pid file, the session feed, listPending and telegramStatus. It lives in process.ts next to runAssistant, spawn, the Telegram poller and model routing. As a result, the Shell /assistant command (src/tui/assistant-command.ts -> display.ts) and `keryx assistant status` import the poller, escalation and the harness routing/provider-catalogue graph just to render a status line.",
+      "impact": "There is no defect today. The read side and the runtime side cannot change or be loaded independently, and a later runtime import that reaches back toward src/tui or src/commands would close a cycle through the view.",
+      "suggested_fix": "Move assistantStatus, runningPid and AssistantStatus into a small src/assistant/status.ts that imports only paths, broker, session-feed, telegram-config and (lazily) model-tier, then have display.ts and process.ts import from it.",
+      "evidence": "The gdgraph affected output for src/assistant/process.ts at the PR head lists display.ts and commands/assistant.ts as dependents, and callbacks, escalation, model-tier and answer-provider among its dependencies. display.ts imports nothing else from process.ts.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "slices": ["slice-05"],
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W3-06",
+      "severity": "info",
+      "file": "src/assistant/process.ts",
+      "line": null,
+      "quote": "// In T5 the loop only RECOVERS and LISTS pending requests. It answers nothing: no resolution file is",
+      "problem": "The module header states the loop's contract as 'no resolution file is ever created here'. The loop in this same file now runs escalatePending and the callback sweep every tick, and both create resolution files: `dropped` (deadline-passed, deadline-passed-before-send) and `undelivered` (send-failed, escalation-record-failed). This is separate from ARCH-W2-01, which covers broker.ts's 'Never writes' line on the session side.",
+      "impact": "A reader who trusts the header gets the process's write surface wrong. That surface is exactly what the fail-open argument (R6) is reviewed against.",
+      "suggested_fix": "Rewrite the paragraph to describe the T7 loop: it recovers, posts escalations, sweeps expired rows, and may close rows as dropped or undelivered, but never as answered (only callbacks.ts commitAnswer writes `answered`).",
+      "evidence": "process.ts runAssistant -> escalatePending (escalation.ts resolveRequest dropped/undelivered) and telegram.started.handler.sweep() (callbacks.ts closeExpired -> resolveRequest dropped).",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "slices": ["slice-05"],
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 4, "info": 2 },
+  "inputs_unreadable": []
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Worktree: `/home/altsay/keryx-assistant`, PR 1529, slice-05 (src/assistant core: answer-provider, broker, callbacks, classifier, config, display, escalation, input-minimisation, journal, model-tier, paths, process, rights-policy, rights, session-feed, stale, store)
+- Stack detected: generic TypeScript (Bun), file-based broker between processes
+
+### Summary
+The broker design holds up:
+- Row state is derived from files, and resolution is exclusive-create.
+- Only callbacks.ts can produce `decidedBy: "operator"`.
+- The decide step is a pure function that the model's proposal cannot steer.
+- Escalation reuses the remote poller and Bot API seams under its own lock and token.
+
+There are no blockers or majors. The structural problems:
+- **ARCH-W3-01:** the session deadline is not on the row, so the two processes derive it from config separately and can drift.
+- **ARCH-W3-02:** rights.json and config.json both own deadline and breaker settings, and the rights.json copy has no reader.
+- **ARCH-W3-03:** the poll-lock algorithm now exists in three copies, and the assistant's two have already drifted from the original.
+- **ARCH-W3-04:** escalation.ts keeps a third inbox file outside store.ts, nothing prunes the inbox, and each tick scans it three times.
+- **Info:** display.ts reaches its read-only status through the process runtime module (ARCH-W3-05), and the process.ts header is stale (ARCH-W3-06).
+
+### Stats
+- blocker: 0 | major: 0 | minor: 4 | info: 2
+
+I did not repeat findings from earlier waves: the display lastError drop, the assistant-leg items, the acp<->assistant cycle through classifier.ts, the unused stateRef/currentStateRef, and the broker header's 'Never writes'.
+
+Routing audit: graph_used: yes (`keryx gdgraph affected` with the package's PR-head graph, for process.ts dependents); wiki_used: not-relevant (the specification and acceptance criteria were the intent source); ctx_used: yes (`keryx ctx rg` for every search); raw_rg_used: no.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

@@ -1,3 +1,18 @@
+import { resolveReviewRoundLimit, roundLimitRefusal, type DeskReviewModel } from "../review/desk-run-options";
+import { deskReviewRoutingRoot, deskReviewOptions, reviewerDispatchCategory, sessionReviewOptions } from "../review/autonomous-profile";
+import { ACCOUNTS_USAGE, runReviewAccounts } from "./review-accounts";
+import { RULES_USAGE, runReviewRules } from "./review-rules";
+import { runReviewWatch, WATCH_USAGE } from "./review-watch";
+import { PR_CONTEXT_USAGE, runPrContext } from "./review-pr-context";
+import { DESK_USAGE, runReviewDesk } from "./review-desk-run";
+import { DESK_PUBLISH_USAGE, runReviewDeskPublish } from "./review-desk-publish";
+import { BOARD_USAGE, runReviewBoard } from "./review-board";
+import { REVIEWS_USAGE, runReviewReviews } from "./review-reviews";
+import { ADVANCE_USAGE, runReviewAdvance } from "./review-advance";
+import { CATCH_UP_HELP, CATCH_UP_USAGE, runReviewCatchUp } from "./review-catch-up";
+import { runReviewState, STATE_USAGE } from "./review-state";
+import { runReviewSessionContext, SESSION_CONTEXT_USAGE } from "./review-session-context";
+import { DOCTOR_USAGE, runReviewDoctor } from "./review-doctor";
 import { reviewCompletionHostAnswer } from "./review-operator";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -33,8 +48,12 @@ import {
   type FindingDispositionRecord,
   type ManagedReviewIngestInput,
 } from "../review/managed";
+import { releaseSessionReview } from "../review/active-review";
 import { parityLines, readReviewParity, renderParityReport } from "../review/parity";
-import type { PrLookup, PrSnapshot } from "../review/complete-head-gate";
+import type { PrLookup } from "../review/complete-head-gate";
+import { defaultGitRunner } from "../review/git-base";
+import { openRoundRefusal } from "../review/open-round";
+import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import { checkFilterStats, renderFilterStatsLine } from "../review/filter-stats";
 import { costFrom, renderCostPerFinding, renderScopeEstimate } from "../review/cost";
 import { auditPackage } from "../review/severity-audit";
@@ -42,12 +61,12 @@ import { type CheckSummary, collectPrContext, parseGhChecks } from "../review/co
 import { unjudgedMutants, runMutation, parseMutantSpec, renderMutationTable, writeMutationEvidence, MUTANTS_SPEC, EVIDENCE_DIR, BaselineError, SCRATCH_MODES, type ScratchMode } from "../review/mutate";
 import { compareReference, loadPackageEvidence, parseReferenceReport, renderComparison } from "../review/compare-reference";
 import { installedRosterRoles } from "../review/roster";
-import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, requiredReviewers, type DepthRequest } from "../review/coverage";
+import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, type DepthRequest } from "../review/coverage";
 import { optInRolesFromArgs, optionalRolesLine, packageEnabledRoles, recordEnabledRoles } from "../review/role-switches";
 import { packageEstimateLine } from "../review/estimate-actual";
 import { CONFIRM_PLAN_TOOL, estimatePackage, planConfirmationFor, planConfirmed, renderEstimate, writePlanConfirmation } from "../review/estimate";
 import { readJsonFileOr } from "../lib/json";
-import type { SliceManifest } from "../review/slice";
+import { structuralJsonPaths, type SliceManifest } from "../review/slice";
 import { printPlanHelp, runPlan } from "./review-plan";
 import { printPlanEvalHelp, runPlanEval } from "./review-plan-eval";
 import { FIRST_FILES } from "../review/coverage-complete";
@@ -65,14 +84,18 @@ import { runReviewAgents, type ReviewAgentCliFactory } from "./review-agents";
 import { runReviewAgentsServeCommand } from "./review-agents-serve";
 import { runJevRisk } from "./review-jev-risk";
 import { printLedgerHelp, runLedger } from "./review-ledger";
+import { printConsolidateHelp, runConsolidate } from "./review-consolidate";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { ENV_REVIEW_CALLER_TOKEN, startOrchestratorLog } from "../review/orchestrator-log";
+import { reviewIdProblem, strayMetaprojectDirs, strayMetaprojectWarning } from "../review/package-location";
 import { parseReviewHost, REVIEW_HOSTS } from "../review/host-profile";
 import { defaultBundledReviewRoot, renderSkillDrift, reviewSkillDrift } from "../review/skill-drift";
 import { buildRunProfile, unattendedStartRefusal, writeRunProfile } from "../review/run-profile";
 import { completeReviewGated } from "../review/complete-gated";
 import { OPERATOR_COMMANDS, printOperatorCommandHelp, runOperatorCommand, type OperatorCommand } from "./review-operator";
+import { CHECKOUTS_FLAGS, CHECKOUTS_HELP, runReviewCheckouts } from "./review-checkouts";
 import { printChunksHelp, printCoverageHelp, runChunks, runCoverage } from "./review-chunks";
 import { ensurePackageLayers, printLayersHelp, resolvePackageDir, runLayers } from "./review-layers";
 import { PackageGraphError, loadPackageGraph, readLayers } from "../review/layers";
@@ -111,11 +134,15 @@ import {
   renderCrossFamilyReviewLine,
 } from "../review/cross-family";
 import type { CrossFamilyReviewDecision } from "../lib/provider-config";
-import { githubAdapter, githubPostReview, githubPrFiles } from "../flow/tracker/github";
+import { githubAdapter, githubPrFiles } from "../flow/tracker/github";
+import { githubFindPublished, githubPostPullReview, githubReviewedHeadInPull } from "../review/session-publish-github";
+import { laterRoundOf, registerSessionPackageForProject, sessionProjectRoot, sessionPublication, type SessionRegistrar } from "../review/session-attempt";
+import { mirrorSessionPackageProgress } from "../review/session-progress-comment";
 import { recordRadiusAndPlan } from "../review/chunks";
 import { READINESS_ITEMS, computeReadiness, readinessDepthLines, recountRefusal, readinessLine, renderReadiness } from "../review/readiness";
-import { publishReview, reviewEvent, type PostResult, type ReviewEvent } from "../review/publish";
-import { findPreviousRound, NOT_REVIEW_PACKAGES, skippedRound, type PriorRoundDeps } from "../review/prior-round";
+import { publishReview, reviewEvent, type HeadInPull, type PostResult, type ReviewEvent } from "../review/publish";
+import { DESK_REVIEW_PASS_ENV } from "../review/round-continuation";
+import { findPreviousRound, NOT_REVIEW_PACKAGES, skippedRound, type PriorRoundDeps, type PriorRoundResult, type PriorRoundTarget } from "../review/prior-round";
 import { recordFinishedRound } from "../review/round-registry";
 import { carryPremiseDecisions } from "../review/premise-question";
 import { renderRoundLine, ROUND_FILE, writeRoundRecord } from "../review/round-record";
@@ -145,10 +172,11 @@ import { detectFloorRegressions, renderFloorMarkdown, floorCannotScan, FLOOR_FIN
 import { loadRouting, readRoutingSettings, ROUTING_NORMALIZATION } from "../harness/routing/settings";
 import { normalizeRoutingConfig, type NormalizedRoutingConfig } from "../harness/routing/config";
 import { loadModelProfiles, profileKey } from "../harness/routing/model-profile";
+import { contextUnknownLines } from "../harness/routing/context-guidance";
 import { resolveRoutingForRuntime, type RoutingDecisionReceipt } from "../harness/routing/routing-runtime";
 import { buildCatalogRoutingSnapshot, catalogRoutingRevision, estimateModelCostUsd } from "../harness/routing/snapshot-adapter";
 import type { RoutingRequest, RoutingRequirements } from "../harness/routing/routing-request";
-import { modelRefKey, type ModelRef } from "../harness/routing/model-class";
+import { MODEL_CLASSES, isModelClass, modelRefKey, type ModelClass, type ModelRef } from "../harness/routing/model-class";
 import { inspectProviderRoutingFacts, routingPolicyRevision } from "../harness/routing/provider-facts";
 import { RoutingBudgetLedger, type RoutingBudgetReservation } from "../harness/routing/routing-budget";
 import { appendRoutingJournal } from "../harness/routing/routing-journal";
@@ -188,6 +216,9 @@ import { withLiveCodexModels } from "./live-codex-models";
 import { detectProviders } from "./select";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
+import { readCallerCatalogue } from "../lib/caller-catalogue";
+import { providerClassIn, resolveChildModel } from "../harness/child/model";
+import { shellChildReadOnlyProfile } from "../harness/policy/profiles";
 import {
   decideDispatchModel,
   type DiscoveredProvider,
@@ -221,6 +252,10 @@ import {
   type GitHubPort,
   type PrCommentState,
 } from "../review/pr-comments";
+import {
+  ensureStartedProgressCommentForReview,
+  finalizeProgressCommentForReview,
+} from "../review/pr-progress-comment";
 import {
   DEFAULT_MAX_FINDINGS_PER_REVIEWER,
   MAX_REVIEWERS_PER_WAVE_FULL,
@@ -328,6 +363,7 @@ import {
   type ConformTarget,
 } from "../review/conform-report";
 import { hasCredential, runModelTurn } from "../harness/provider/single-turn";
+import { providerTypeOf } from "../lib/provider-accounts";
 
 // ---------------------------------------------------------------------------
 // Flags
@@ -393,6 +429,11 @@ export const CREATE_FLAGS = [
   // R5: `start` records the optional roles the round asks for (`--style`: review-clean-code and review-style; `--with-role <name>`: one more) in <package>/round-roles.json. Refused on attach and ingest.
   "--style",
   "--with-role",
+  // `start` on a pull request refuses a round over this many (0 = no limit); it overrides the launch settings' limit.
+  "--max-rounds",
+  // Flow 566 (R1): `start` (and `plan --pass`) plans a later pass of the round its previous package belongs to: round.json
+  // keeps that round's number instead of counting the next round. A Desktop worker gets the same from KERYX_DESK_REVIEW_PASS.
+  "--pass",
 ] as const;
 
 const BUDGET_FLAGS = ["--spent", "--ceiling", "--parallel", "--outstanding", "--reviewers", "--full"] as const;
@@ -585,6 +626,8 @@ const BLAST_RADIUS_FLAGS = [
 ] as const;
 
 const TIER_FLAGS = [
+  "--desk-tier",
+  "--model-class",
   "--help",
   "-h",
   "--scope",
@@ -592,6 +635,7 @@ const TIER_FLAGS = [
   "--forced-strategy-change",
   "--findings",
   "--diff-lines",
+  "--input-tokens",
   "--verifier",
   "--security",
   "--premise",
@@ -652,19 +696,31 @@ function rejectReviewFlags(args: readonly string[], allowed: readonly string[], 
 
 /** Test seam: whether a person is at a terminal. Default: stdin and stdout are both TTYs. */
 export interface ReviewCommandSeams {
+  tierCatalog?: typeof tierCatalog;
+  /**
+   * Test seam: the config dir `review tier` classifies accounts, reads credentials, profiles and the
+   * external policy in, end to end. Default: the user's config dir.
+   */
+  configDir?: string;
   isTerminal?: () => boolean;
   /** Test seam: reads a PR's state and head for `complete`. Default: the GitHub tracker adapter. */
   prLookup?: PrLookup;
   /** Test seam: reads a PR's own file list for the readiness checklist. Default: `gh pr view --json files`. */
   prFiles?: (ref: string) => Promise<string[] | null>;
   /** Test seam: posts the review to GitHub for `publish`. Default: `gh pr review`. */
-  postReview?: (ref: string, event: ReviewEvent, body: string) => Promise<PostResult>;
+  postReview?: (ref: string, event: ReviewEvent, body: string, commitId?: string) => Promise<PostResult>;
+  findPublished?: (ref: string, marker: string) => Promise<string | undefined | null>;
+  reviewedHeadInPull?: (ref: string, reviewed: string, current: string) => Promise<HeadInPull>;
+  /** Registers a session package as a Desktop Attempt; without seams the project's GitHub account is used. */
+  registerSession?: SessionRegistrar;
   /** Test seam: the operator's answer to "post this body?". Default: a prompt on the terminal. */
   confirmPublish?: (body: string, ref: string, event: ReviewEvent) => Promise<boolean>;
   /** Test seam: the previous-round search of `start|attach` (sources, git, the pull request read). Default: the real ones. */
   priorRound?: Partial<Omit<PriorRoundDeps, "cwd" | "forced" | "excludeReviewId">>;
   /** Test seam: a pull request's own base ref for `start|attach|ingest` of a PR target. Default: `gh pr view` (see ghPrBase). */
   prBase?: (ref: string) => Promise<string | undefined>;
+  /** Test seam: a pull request's own head commit for `start` of a PR target. Default: `gh pr view` (see ghPrHead). */
+  prHead?: (ref: string) => Promise<string | undefined>;
   /** Live Review agents host binding. Omitted means fail-closed: no adapter or authority is invented by the CLI. */
   reviewAgentsFactory?: ReviewAgentCliFactory;
 }
@@ -694,10 +750,68 @@ export async function ghPrBase(ref: string): Promise<string | undefined> {
   }
 }
 
-async function trackerPrLookup(ref: string): Promise<PrSnapshot | null> {
-  if (!(await githubAdapter.detect())) return null;
-  return githubAdapter.prStatus(ref);
+/**
+ * The pull request's own head commit, read with `gh pr view`; undefined when gh is missing, signed out or offline, or
+ * prints something that is not a full SHA. Never throws. `KERYX_REVIEW_PR_BASE=off` skips this lookup too.
+ */
+export async function ghPrHead(ref: string): Promise<string | undefined> {
+  if (process.env.KERYX_REVIEW_PR_BASE === "off" || ref.startsWith("-") || Bun.which("gh") === null) return undefined;
+  try {
+    const proc = Bun.spawn(["gh", "pr", "view", ref, "--json", "headRefOid", "--jq", ".headRefOid"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: PR_BASE_TIMEOUT_MS, killSignal: "SIGKILL" });
+    const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    const sha = stdout.trim().toLowerCase();
+    return exitCode === 0 && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
 }
+
+/**
+ * Why a PR round started without `--head` is refused: the checkout is at another commit than the pull request, so the
+ * round would plan, slice and record a commit that is not the one under review, and only the completion gate would say
+ * so. Undefined when the two agree or either is unknown (no checkout, gh unavailable).
+ */
+export function prHeadMismatchRefusal(input: { ref: string; localHead: string | null; prHead: string | undefined }): string | undefined {
+  const { ref, localHead, prHead } = input;
+  if (localHead === null || prHead === undefined || localHead.toLowerCase() === prHead.toLowerCase()) return undefined;
+  return [
+    `This checkout is at ${localHead.slice(0, 12)}, but pull request ${ref} is at ${prHead.slice(0, 12)}: a round started here would review the wrong commit.`,
+    `Pin the pull request's head: \`git fetch origin ${prHead}\`, then run this command again with \`--head ${prHead}\`. Or check the pull request out first (\`gh pr checkout ${ref}\`).`,
+    `To review this checkout as it is, pass \`--head ${localHead}\`.`,
+  ].join("\n");
+}
+
+/** Whether the round detected before the package existed was asked of the same target and head as the package has. */
+function sameRoundQuery(early: { target: PriorRoundTarget; head: string | null }, target: PriorRoundTarget, head: string | null): boolean {
+  const field = (value: PriorRoundTarget, key: string): unknown => (value as Record<string, unknown>)[key];
+  return early.head === head && ["kind", "ref", "base", "prBase", "head"].every((key) => field(early.target, key) === field(target, key));
+}
+
+/**
+ * The round (and its pass) review.json gives `ref` on `head` in this project (or the project a session's worktree belongs
+ * to).
+ */
+async function recordedRoundPass(cwd: string, ref: string, head: string): Promise<{ round: number; pass: number } | undefined> {
+  try {
+    const { pullRequestPath } = await import("../review/session-publish-github");
+    const pr = pullRequestPath(ref);
+    if (pr === undefined) return undefined;
+    const { listReviewStates } = await import("../review/review-state");
+    const { savedRoundPass } = await import("../review/review-state-rows");
+    return savedRoundPass((await listReviewStates(await sessionProjectRoot(cwd) ?? cwd)).reviews, pr.repo, pr.number, head);
+  } catch {
+    return undefined; // The record is optional context: a round is never refused over it.
+  }
+}
+
+/**
+ * The pull request as the tracker reports it; when the tracker has no answer, its head alone from
+ * `git ls-remote origin refs/pull/<n>/head`, so a moved head is still seen before a round completes or publishes.
+ */
+const trackerPrLookup: PrLookup = withGitHeadFallback(
+  async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+  (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
+);
 
 /**
  * Runs one `keryx review <args>` step in this process and returns what it printed, for `review plan`, which reads the
@@ -737,6 +851,58 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
   }
 
   try {
+    if (command === "rules") {
+    await runReviewRules(args.slice(1));
+    return;
+  }
+  if (command === "watch") {
+      await runReviewWatch(args.slice(1));
+      return;
+    }
+    if (command === "pr-context") {
+      await runPrContext(args.slice(1));
+      return;
+    }
+    if (command === "desk-run") {
+      await runReviewDesk(args.slice(1));
+      return;
+    }
+    if (command === "desk-publish") {
+      await runReviewDeskPublish(args.slice(1));
+      return;
+    }
+    if (command === "accounts") {
+      await runReviewAccounts(args.slice(1));
+      return;
+    }
+    if (command === "board") {
+      await runReviewBoard(args.slice(1));
+      return;
+    }
+    if (command === "reviews") {
+      await runReviewReviews(args.slice(1));
+      return;
+    }
+    if (command === "advance") {
+      await runReviewAdvance(args.slice(1));
+      return;
+    }
+    if (command === "catch-up") {
+      await runReviewCatchUp(args.slice(1));
+      return;
+    }
+    if (command === "session-context") {
+      await runReviewSessionContext(args.slice(1));
+      return;
+    }
+    if (command === "state") {
+      await runReviewState(args.slice(1));
+      return;
+    }
+    if (command === "doctor") {
+      await runReviewDoctor(args.slice(1));
+      return;
+    }
     if (command === "attach") {
       await runCreate("attach-review", args.slice(1), seams);
       return;
@@ -763,6 +929,7 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "dispatch-check") {
       await runDispatchCheck(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "retry-plan") {
@@ -770,15 +937,27 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       return;
     }
     if (command === "next") {
-      await runNext(args.slice(1), SLICE_DEPS);
+      // `--run` resolves each reviewer's model with `review tier`, in this process (the code of this build); the wave's
+      // tier lookups share one session and provider catalogue, as `review plan`'s do.
+      let catalog: ReturnType<typeof tierCatalog> | undefined;
+      const nextSeams = { ...seams, tierCatalog: (flags: string[], session: SessionModelContext, dir?: string) =>
+        catalog ??= (seams?.tierCatalog ?? tierCatalog)(flags, session, dir) };
+      await runNext(args.slice(1), { ...SLICE_DEPS, prLookup: nextSeams?.prLookup ?? trackerPrLookup, runReviewStep: (stepArgs) => captureReviewStep(stepArgs, nextSeams) });
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "ledger") {
       await runLedger(args.slice(1), SLICE_DEPS);
       return;
     }
+    if (command === "consolidate") {
+      await runConsolidate(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
+      return;
+    }
     if (command === "readiness") {
       await runReadiness(args.slice(1), seams);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "publish") {
@@ -806,7 +985,13 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       return;
     }
     if (command === "tier") {
-      await runTier(args.slice(1));
+      await runTier(args.slice(1), seams?.tierCatalog, seams?.configDir);
+      return;
+    }
+    if (command === "checkouts") {
+      rejectReviewFlags(args.slice(1), CHECKOUTS_FLAGS, "checkouts");
+      const code = await runReviewCheckouts(args.slice(1));
+      if (code !== 0) process.exitCode = code;
       return;
     }
     if (command === "comments") {
@@ -930,7 +1115,11 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       return;
     }
     if (command === "plan") {
-      await runPlan(args.slice(1), { rejectUnknownFlags: rejectReviewFlags, run: (stepArgs) => captureReviewStep(stepArgs, seams) });
+      // All tier lookups in this plan share one session and provider catalogue.
+      let catalog: ReturnType<typeof tierCatalog> | undefined;
+      const planSeams = { ...seams, tierCatalog: (flags: string[], session: SessionModelContext, dir?: string) =>
+        catalog ??= (seams?.tierCatalog ?? tierCatalog)(flags, session, dir) };
+      await runPlan(args.slice(1), { rejectUnknownFlags: rejectReviewFlags, run: (stepArgs) => captureReviewStep(stepArgs, planSeams) });
       return;
     }
     if (command === "plan-eval") {
@@ -972,6 +1161,10 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "complete") {
       await runComplete(args.slice(1), seams);
+      return;
+    }
+    if (command === "release") {
+      await runRelease(args.slice(1));
       return;
     }
     if ((OPERATOR_COMMANDS as readonly string[]).includes(command)) {
@@ -1091,6 +1284,29 @@ export function resolveTargetRef(args: readonly string[]): string | undefined {
   return optionValue(args as string[], "--ref") ?? optionValue(args as string[], "--target-ref");
 }
 
+/** KER-18: the stage a review command moves a session review to, on its PR progress comment. */
+const SESSION_REVIEW_STAGES: Readonly<Record<string, string>> = {
+  "dispatch-check": "Dispatching reviewers",
+  next: "Collecting reviewer results",
+  consolidate: "Consolidating findings",
+  readiness: "Checking readiness",
+};
+
+/**
+ * After a review command in an agent session's shell: tick the session review's PR progress comment with the stage the
+ * command reached. A session review has no desk worker to do it. Best effort and quiet: the command already succeeded.
+ */
+async function tickSessionReviewStage(command: string, args: string[]): Promise<void> {
+  const stage = SESSION_REVIEW_STAGES[command];
+  if (stage === undefined || !process.env.KERYX_REVIEW_SESSION_ID || process.env.KERYX_DESK_REVIEW_SHELL === "1") return;
+  const ref = optionValue(args, "--package") ?? args.find((argument) => !argument.startsWith("-"));
+  if (ref === undefined) return;
+  try {
+    const progress = await mirrorSessionPackageProgress(await resolveReviewPackagePath(process.cwd(), ref), stage);
+    if (progress.ok) console.error(`progress comment: ${progress.url ?? `#${progress.commentId}`} (${stage})`);
+  } catch { /* The comment is an observation of the review, never a reason to fail it. */ }
+}
+
 async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: ReviewCommandSeams = {}): Promise<void> {
   rejectReviewFlags(args, CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
   if (mode !== "review-flow" && (args.includes("--style") || flagTokens(args).some((token) => token.name === "--with-role"))) {
@@ -1098,6 +1314,9 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   }
   const optIn = optInRolesFromArgs(args);
   const targetKind = targetKindFromArgs(mode, args);
+  if (optionValue(args, "--max-rounds") !== undefined && (mode !== "review-flow" || targetKind !== "pr")) {
+    throw new Error("--max-rounds bounds the review rounds of a pull request, which `keryx review start --target pr` opens. Refused rather than ignored.");
+  }
   const targetRef = resolveTargetRef(args);
   // `--target-ref` is the preferred spelling; `--ref` keeps working (and still wins) with one stderr notice per invocation.
   if (optionValue(args, "--ref") !== undefined) console.error("keryx review: --ref is an alias of --target-ref; prefer --target-ref.");
@@ -1116,14 +1335,35 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   if (mode !== "ingest" && args.includes("--no-prior-round") && optionValue(args, "--prior") !== undefined) {
     throw new Error("--prior and --no-prior-round contradict each other: give one.");
   }
+  if (args.includes("--pass") && (mode !== "review-flow" || args.includes("--no-prior-round"))) {
+    throw new Error("--pass plans a later pass of a round after its previous package, which `keryx review start` finds; it goes neither with `attach`/`ingest` nor with --no-prior-round. Refused rather than ignored.");
+  }
   const cwd = process.cwd();
-  const head = await resolveCreateHead(args, targetKind, targetRef, cwd);
+  const reviewId = optionValue(args, "--review-id");
+  // Refused before any lookup: a path given as the id once made a nested `.metaproject` tree under the reviews root.
+  const reviewIdRefusal = reviewId === undefined ? undefined : reviewIdProblem(reviewId);
+  if (reviewIdRefusal !== undefined) throw new Error(`--review-id: ${reviewIdRefusal}`);
+  if (mode === "ingest" && targetKind === "pr" && reviewId === undefined) {
+    const refusal = await openRoundRefusal(cwd, targetRef, optionValue(args, "--head")?.trim() || undefined);
+    if (refusal !== undefined) throw new Error(refusal);
+  }
+  const namedPrIngest = mode === "ingest" && targetKind === "pr" && reviewId !== undefined;
+  const head = namedPrIngest && optionValue(args, "--head") === undefined
+    ? undefined : await resolveCreateHead(args, targetKind, targetRef, cwd);
+  // A PR round started without --head records the checkout's commit (resolveTargetHead). When that is not the pull
+  // request's head the plan is cut over the wrong commit, so it is refused here instead of at the completion gate.
+  if (mode === "review-flow" && targetKind === "pr" && optionValue(args, "--head") === undefined) {
+    const localHead = await resolveGitHead(cwd);
+    const refusal = localHead === null ? undefined : prHeadMismatchRefusal({ ref: targetRef, localHead, prHead: await (createSeams.prHead ?? ghPrHead)(targetRef) });
+    if (refusal !== undefined) throw new Error(refusal);
+  }
   // Recorded on the target (flow 460): the coverage gate's light recheck diffs against `target.base` before any default.
   // A pull request started without --base records its own base, read from GitHub, so a PR into another branch than main is
   // measured against that branch (review F-004); beside a --base, the PR's base is kept as `prBase`, which the recheck
   // also measures, so a --base the starter chose cannot narrow the diff (SEC-001).
   const givenBase = optionValue(args, "--base")?.trim() || undefined;
-  const prBase = targetKind === "pr" ? await (createSeams.prBase ?? ghPrBase)(targetRef) : undefined;
+  const lookupPrBase = createSeams.prBase ?? ghPrBase;
+  const prBase = targetKind === "pr" && !namedPrIngest ? await lookupPrBase(targetRef) : undefined;
   const base = givenBase ?? prBase;
   const keptPrBase = givenBase !== undefined && prBase !== undefined && prBase !== givenBase ? prBase : undefined;
   const input: ManagedReviewIngestInput = {
@@ -1131,7 +1371,11 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     mode,
     target: { kind: targetKind, ref: targetRef, ...(base === undefined ? {} : { base }), ...(keptPrBase === undefined ? {} : { prBase: keptPrBase }), ...(head === undefined ? {} : { head }) },
     flowId: optionValue(args, "--flow"),
-    reviewId: optionValue(args, "--review-id"),
+    reviewId,
+    ...(namedPrIngest ? {
+      inferPrBase: lookupPrBase,
+      resolveHead: async () => await resolveGitHead(cwd) ?? await resolveCreateHead(args, targetKind, targetRef, cwd) ?? null,
+    } : {}),
     ...(args.includes(AUTOMATIC_REVIEW_FLAG) ? { automatic: true } : {}),
     memoryQuery: optionValue(args, "--memory-query")?.trim() || undefined,
     reviewers,
@@ -1158,6 +1402,54 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
       spentUsd: parseMoney(optionValue(args, "--spent"), "--spent"),
     }),
   };
+  /** This round's record: the previous round's search, raised to review.json's number for the head when that is higher. */
+  const detectRound = async (target: PriorRoundTarget, roundHead: string | null, excludeReviewId: string | undefined, flowPath: string | undefined): Promise<PriorRoundResult> => {
+    const forcedPrior = optionValue(args, "--prior");
+    // review.json may already number this round (`review state open`). With the earlier round's package gone the
+    // search below finds no previous round and says 1; the number then recorded named the wrong round in Desktop.
+    const recorded = targetKind === "pr" && roundHead !== null ? await recordedRoundPass(cwd, targetRef, roundHead) : undefined;
+    // Flow 566 (R1): a later pass of a round keeps the round's number. Asked for with --pass (a session's catch-up), by the
+    // Desktop executor for a pass attempt, or implied when review.json already records this head as a later pass.
+    const pass = args.includes("--pass") || (process.env.KERYX_DESK_REVIEW_SHELL === "1" && process.env[DESK_REVIEW_PASS_ENV] === "1") ||
+      (recorded !== undefined && recorded.pass > 1);
+    const found = args.includes("--no-prior-round")
+      ? skippedRound(roundHead, target)
+      : await findPreviousRound(target, roundHead, {
+          cwd,
+          ...createSeams.priorRound,
+          ...(flowPath === undefined ? {} : { flowDir: path.basename(flowPath) }),
+          ...(excludeReviewId === undefined ? {} : { excludeReviewId }),
+          ...(forcedPrior === undefined ? {} : { forced: forcedPrior }),
+          ...(pass && { pass: true }),
+        });
+    const recordedRound = recorded?.round;
+    if (recordedRound !== undefined && recordedRound > found.round.round) {
+      found.round.warnings = [...(found.round.warnings ?? []),
+        `review.json records this head as round ${recordedRound}, and no package of round ${recordedRound - 1} was found: this is a full review numbered ${recordedRound}`];
+      found.round.round = recordedRound;
+    }
+    return found;
+  };
+  const roundTargetOf = (target: ManagedReviewIngestInput["target"]): PriorRoundTarget => {
+    const base = optionValue(args, "--base");
+    return base === undefined ? target : { ...target, base };
+  };
+  // The round limit is keryx's, not the orchestrator's own count: `--max-rounds`, else the launch settings of the Desktop
+  // review this runs in, else 5. A pull request round over it is refused here, before a package exists, so no reviewer can
+  // be dispatched for it and nothing half-made is left behind. The detection is reused below when the package's target
+  // comes out the same, so the previous-round search still runs once.
+  const roundLimit = mode === "review-flow" && targetKind === "pr"
+    ? resolveReviewRoundLimit({ flag: optionValue(args, "--max-rounds"), launch: deskReviewOptions() ?? sessionReviewOptions() })
+    : undefined;
+  let earlyRound: { target: PriorRoundTarget; head: string | null; detected: PriorRoundResult } | undefined;
+  if (roundLimit !== undefined && roundLimit.limit > 0) {
+    const earlyHead = head ?? await resolveGitHead(cwd);
+    const earlyTarget = roundTargetOf(earlyHead === null ? input.target : { ...input.target, head: earlyHead });
+    const detected = await detectRound(earlyTarget, earlyHead, reviewId, undefined);
+    const refusal = roundLimitRefusal(detected.round.round, roundLimit, targetRef);
+    if (refusal !== undefined) throw new Error(refusal);
+    earlyRound = { target: earlyTarget, head: earlyHead, detected };
+  }
   const result = await createManagedReviewPackage(input);
   console.log(`# managed review: ${result.reviewId}`);
   console.log("");
@@ -1165,7 +1457,25 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   console.log(`status: ${result.manifest.status}`);
   console.log(`path: ${result.path}`);
   console.log(`flow: ${result.manifest.flow?.id ?? "none"}`);
+  for (const stray of await strayMetaprojectDirs(cwd)) console.error(strayMetaprojectWarning(stray, cwd));
   if (result.premisesCarriedForward === true) console.log("premise claims: carried forward, the holds from this package's previous findings.json (no --premises given; the held findings are unchanged)");
+  // KER-18: one PR progress comment at start (status=started). Soft-skips when gh/token/permission is missing.
+  // Stage ticks (in_progress) and terminal statuses land from desk-run-service / review complete.
+  if (mode === "review-flow" && targetKind === "pr") {
+    const progress = await ensureStartedProgressCommentForReview({
+      // In an agent session the comment state lives in the session's project, where its Attempt is recorded and settled.
+      cwd: await sessionProjectRoot(cwd) ?? cwd,
+      targetRef,
+      reviewId: result.reviewId,
+      ...(result.manifest.target.head === undefined ? {} : { headSha: result.manifest.target.head }),
+      packageDir: result.path,
+    });
+    if (progress.ok) {
+      console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+    } else {
+      console.error(`progress comment skipped: ${progress.reason}`);
+    }
+  }
   if (mode !== "ingest") {
     const profile = buildRunProfile({ unattended: args.includes("--unattended"), host: hostArg });
     await writeRunProfile(result.path, profile, { stampManifest: true });
@@ -1180,17 +1490,35 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     console.log(`caller token: export ${ENV_REVIEW_CALLER_TOKEN}=${profile.callerToken} on this session's keryx calls so the readiness check can attribute them`);
     for (const line of renderSkillDrift(reviewSkillDrift({ projectRoot: resolveProjectRoot(cwd), bundledRoot: defaultBundledReviewRoot() }))) console.error(line);
     const roundHead = result.manifest.target.head ?? null;
-    const forcedPrior = optionValue(args, "--prior");
-    const detected = args.includes("--no-prior-round")
-      ? skippedRound(roundHead, result.manifest.target)
-      : await findPreviousRound(optionValue(args, "--base") === undefined ? result.manifest.target : { ...result.manifest.target, base: optionValue(args, "--base") }, roundHead, {
-          cwd,
-          ...createSeams.priorRound,
-          ...(result.manifest.flow?.path === undefined ? {} : { flowDir: path.basename(result.manifest.flow.path) }),
-          excludeReviewId: result.reviewId,
-          ...(forcedPrior === undefined ? {} : { forced: forcedPrior }),
-        });
+    const roundTarget = roundTargetOf(result.manifest.target);
+    const detected = earlyRound !== undefined && result.manifest.flow?.path === undefined && sameRoundQuery(earlyRound, roundTarget, roundHead)
+      ? earlyRound.detected
+      : await detectRound(roundTarget, roundHead, result.reviewId, result.manifest.flow?.path);
+    // Reached only when the package's target is not the one checked before it was created: a --review-id package pinned
+    // to another head. That package existed before this command, so it is refused as it is, with no round record.
+    const lateRefusal = roundLimit === undefined || detected === earlyRound?.detected ? undefined : roundLimitRefusal(detected.round.round, roundLimit, targetRef);
+    if (lateRefusal !== undefined) throw new Error(lateRefusal.replace("no review package was created", `${result.path} was not given a round record`));
     await writeRoundRecord(result.path, detected.round, detected.priorFindings, detected.identity);
+    // Only an ACP-owned shell supplies this child context. Desktop's isolated worker owns its own attempt.
+    const sessionId = process.env.KERYX_REVIEW_SESSION_ID;
+    const sessionRoot = process.env.KERYX_REVIEW_SESSION_PROJECT_ROOT;
+    if (mode === "review-flow" && targetKind === "pr" && sessionId && sessionRoot && process.env.KERYX_DESK_REVIEW_SHELL !== "1" &&
+        // The project itself, or a worktree of it: an agent that reviews a pull request in its own checkout still owns the round.
+        await sessionProjectRoot(cwd) !== undefined &&
+        (await import("../session")).findSession(sessionRoot, sessionId, process.env.KERYX_REVIEW_SESSION_DATA_DIR || undefined)?.id === sessionId) {
+      try {
+        const ownerText = process.env.KERYX_REVIEW_SESSION_OWNER;
+        const owner = ownerText ? JSON.parse(ownerText) as import("../lib/hub-machine/process-identity").ProcessIdentity : undefined;
+        const { readProcessIdentity } = await import("../lib/hub-machine/process-identity");
+        const actual = owner && readProcessIdentity(owner.pid);
+        if (!actual || actual.pgid !== owner?.pgid || actual.startedAt !== owner.startedAt) throw new Error("invalid session owner identity");
+        const taskToken = process.env.KERYX_REVIEW_TASK_TOKEN;
+        if (!taskToken || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(taskToken)) throw new Error("invalid session task identity");
+        await registerSessionPackageForProject(sessionRoot, result.path, undefined, sessionId, owner, taskToken);
+      } catch (error) {
+        console.error(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
     const previousPackage = detected.round.previous?.packagePath;
     if (detected.round.mode === "delta" && previousPackage !== undefined && detected.round.carried.length > 0) {
       const carriedAnswers = await carryPremiseDecisions(result.path, path.resolve(cwd, previousPackage), detected.round.carried.map((entry) => entry.findingId), previousPackage, { projectRoot: cwd });
@@ -1208,6 +1536,14 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     const registered = recordFinishedRound(result.path, "ingest", { cwd });
     if (registered.error !== undefined) console.error(`warning: round not recorded in the local round registry (${registered.error})`);
     if (registered.warning !== undefined) console.error(`warning: ${registered.warning}`);
+    if (targetKind === "pr" && process.env.KERYX_DESK_REVIEW_SHELL !== "1" &&
+        await (await import("../review/session-attempt")).readSessionAttempt(result.path)) {
+      try { await registerSessionPackageForProject(await sessionProjectRoot(cwd) ?? cwd, result.path); }
+      catch (error) { console.error(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`); }
+      // KER-18: ingest moves a running session review on, or (with its report) ends it; the PR comment follows.
+      const progress = await mirrorSessionPackageProgress(result.path, "Recording reviewer findings");
+      if (progress.ok) console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+    }
   }
   await refreshCreatedPackageLayers(result.path, result.manifest.target.head, cwd, { timeoutSeconds: graphTimeout });
   const startRadius = input.blastRadius as { dropped?: unknown } | undefined;
@@ -1601,16 +1937,33 @@ async function resolveReviewRouting(
   task = "review",
   requirements: RoutingRequirements = { capabilities: ["tools"], inputTokensRequired: 4_096, outputTokensReserved: 4_096 },
   sharedBudget?: RoutingBudgetLedger,
+  override?: DeskReviewModel,
+  category: "review" | "subagents" = "review",
+  /** The class the plan already assigned this dispatch; with it nothing is classified here. */
+  planned?: ModelClass,
+  /** `catalog` is the session host's own: a provider it lists is one the host can reach, as the dispatcher reads it. */
+  hostCatalogue = false,
+  /** The config dir the plan classifies and reads credentials in; the user data dir when omitted. */
+  configDir?: string,
 ): Promise<RoutingDecisionReceipt> {
   const observedAt = new Date().toISOString();
-  const env = envWithSavedApiKeys();
-  const external = await resolveExternalSetting({ cwd });
-  const { config: externalConfig } = loadExternalProvidersConfig();
+  const env = envWithSavedApiKeys(process.env, configDir);
+  const external = await resolveExternalSetting({ cwd, ...(configDir === undefined ? {} : { dir: configDir }) });
+  const { config: externalConfig } = loadExternalProvidersConfig(configDir);
+  if (session.providerId === "" || session.modelId === "") {
+    // Routing measures every candidate against the caller's session model; without one the
+    // snapshot is refused with a bare "baseline is invalid" that names neither cause nor fix.
+    throw new Error(
+      "review routing needs the session model as its baseline, and none was named. "
+        + "Pass --from-shell-config (the model `keryx shell` saved; if you already did, `keryx shell` has not saved one yet), "
+        + "or --session-provider <id> --session-model <id>, or set KERYX_SESSION_PROVIDER and KERYX_SESSION_MODEL.",
+    );
+  }
   const baseline = { providerId: session.providerId, modelId: session.modelId };
   const parentConnected = connectedPredicateFrom(catalog, baseline);
-  const policyConnected = externalAllowedConnectedPredicate(parentConnected, external.value === "on", externalConfig);
+  const policyConnected = externalAllowedConnectedPredicate(parentConnected, external.value === "on", externalConfig, configDir);
   const externalPolicyAllowed = (providerId: string, modelId: string): boolean => external.value === "on"
-    || (!isProviderIdExternal(providerId, externalConfig) && !isModelIdExternal(modelId, externalConfig));
+    || (!isProviderIdExternal(providerId, externalConfig, configDir) && !isModelIdExternal(modelId, externalConfig));
   const targetsByKey = new Map<string, ModelRef>();
   for (const provider of catalog) {
     for (const modelId of provider.models) {
@@ -1623,26 +1976,30 @@ async function resolveReviewRouting(
   const providerFacts = inspectProviderRoutingFacts(targets, (target) => makeRoutingProvider(
     target.providerId,
     target.modelId,
-    { fetch, env },
+    { fetch, env, ...(configDir === undefined ? {} : { configDir }) },
   ).describe());
-  const credentialsAvailable = (target: ModelRef): boolean => hasCredential(target.providerId, env);
+  const listed = new Set(catalog.map(provider => provider.name));
+  const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env, configDir);
   const policyAllowed = (target: ModelRef): boolean => externalPolicyAllowed(target.providerId, target.modelId);
-  const parentAllowed = (_target: ModelRef): boolean => true;
+  // Planning for a session's dispatcher: a model it would refuse a child is not offered here either.
+  const parentAllowed = (target: ModelRef): boolean => !hostCatalogue || childModelAuthorized(baseline, listed, target, configDir);
   const policyRevision = routingPolicyRevision(targets, (target) => ({
     credentialsAvailable: credentialsAvailable(target),
     policyAllowed: policyAllowed(target),
     parentAllowed: parentAllowed(target),
     cooldown: false,
   }));
-  const profiles = loadModelProfiles();
+  const profiles = loadModelProfiles(configDir);
   let request: RoutingRequest = {
     requestId: `review:${randomUUID()}`,
-    category: "review",
-    origin: "review",
+    category,
+    origin: category === "review" ? "review" : "subagent",
     baseline,
     requirements,
+    ...(override ? { userOverride: { mode: "model" as const, target: { providerId: override.provider, modelId: override.model } } } : {}),
+    ...(planned ? { recommendation: { modelClass: planned, source: "task-signals" as const } } : {}),
   };
-  if (routingConfig.categories.review.mode === "auto") {
+  if (!override && !planned && routingConfig.categories[category].mode === "auto") {
     const budget = sharedBudget ?? new RoutingBudgetLedger({
       configUsd: routingConfig.execution.maxEstimatedCostUsd,
       unknownCost: routingConfig.execution.unknownCost,
@@ -1707,22 +2064,38 @@ async function applyReviewRoutingCategory(
   routingConfig: NormalizedRoutingConfig,
   routingTask: string,
   routingRequirements: RoutingRequirements,
+  pool: readonly DeskReviewModel[] = [],
+  adaptiveFallback = false,
+  category: "review" | "subagents" = "review",
+  planned?: ModelClass,
+  hostCatalogue = false,
+  configDir?: string,
 ): Promise<ReviewRoutingResult> {
-  const receipt = await resolveReviewRouting(
-    cwd,
-    catalog,
-    session,
-    routingConfig,
-    routingTask,
-    routingRequirements,
+  const resolve = (candidate?: DeskReviewModel) => resolveReviewRouting(
+    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned, hostCatalogue, configDir,
   );
+  let receipt = await resolve(pool[0]);
+  for (let i = 1; i < pool.length && receipt.decision.status !== "selected"; i++) receipt = await resolve(pool[i]);
+  let fallbackNotice: string | undefined;
+  if (adaptiveFallback && pool.length && receipt.decision.status === "blocked" &&
+      ["candidate-unverified", "context-insufficient", "model-unavailable", "credentials-missing"].includes(receipt.decision.reason)) {
+    const fallback = await resolve();
+    if (fallback.decision.status === "selected") {
+      fallbackNotice = `The selected tier could not be verified (${receipt.decision.reason}). Using the project's authorized Review route.`;
+      receipt = fallback;
+    }
+  }
+  const contextLines = [...(fallbackNotice ? [fallbackNotice] : []), ...contextUnknownLines(receipt.decision, "review")];
   if (receipt.decision.status !== "selected") {
     const reason = receipt.decision.status === "blocked" ? receipt.decision.reason : receipt.decision.status;
     return {
       decision,
       routed: false,
       routingRefused: true,
-      notices: [`routing refused review selection: ${reason} (decision ${receipt.decision.decisionId}); no dispatch target was selected`],
+      notices: [
+        `routing refused review selection: ${reason} (decision ${receipt.decision.decisionId}); no dispatch target was selected`,
+        ...contextLines,
+      ],
       routing: receipt,
     };
   }
@@ -1733,12 +2106,12 @@ async function applyReviewRoutingCategory(
       model: receipt.decision.selection.modelId,
     },
     routed: true,
-    notices: [],
+    notices: contextLines,
     routing: receipt,
   };
 }
 
-async function runTier(args: string[]): Promise<void> {
+async function runTier(args: string[], discover = tierCatalog, configDir?: string): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) {
     printTierHelp();
     return;
@@ -1746,26 +2119,79 @@ async function runTier(args: string[]): Promise<void> {
   rejectReviewFlags(args, TIER_FLAGS, "tier");
   const signals = tierSignalsFromArgs(args);
   const { session, source } = sessionModelFromArgs(args);
-  const catalog = await tierCatalog(args, session);
-  const settings = readRoutingSettings({ cwd: process.cwd() });
+  // The model printed here is the one the reviewer is expected to run on, so it is resolved from the category the
+  // dispatcher will resolve for it. Flags that repeat the hosted session still come from that session.
+  const category = reviewerDispatchCategory(source === "env" || resolveCallerSession().source === "env");
+  const catalog = await discover(args, session, configDir);
+  const routingRoot = deskReviewRoutingRoot() ?? process.cwd();
+  const settings = readRoutingSettings({ cwd: routingRoot });
   const routingConfig = normalizeRoutingConfig(settings.layers, ROUTING_NORMALIZATION);
   // The tier is a reporting field: only the routing receipt below selects the
   // dispatch provider/model, so the tier never ranks candidates itself.
+  const requestedTier = optionValue(args, "--desk-tier");
+  const options = deskReviewOptions();
+  if (requestedTier !== undefined && (!options || !["deep", "standard", "light"].includes(requestedTier))) {
+    throw new Error("--desk-tier requires an active Desktop launch and a registered tier.");
+  }
+  // In `auto` the category's model follows a model class. The dispatcher takes that class from the caller
+  // (`spawn_subagent` `model_class`), so a class the plan already assigned (`review next --json` `modelClass`) is
+  // resolved here as given instead of being classified a second time from other inputs.
+  const plannedClass = optionValue(args, "--model-class");
+  if (plannedClass !== undefined && !isModelClass(plannedClass)) {
+    throw new Error(`Invalid --model-class: ${plannedClass}. Expected one of ${MODEL_CLASSES.join(", ")}.`);
+  }
   const tierDecision = decideDispatchModel(session, signals, []);
+  const deskTier = requestedTier === "deep" || requestedTier === "standard" || requestedTier === "light" ? requestedTier : undefined;
+  // A review that runs as a turn in a live session: its host bound the operator's launch settings to this command, and
+  // the pool of the tier computed here is where the model comes from. The caller passes no flag for it and cannot
+  // name a pool of its own.
+  const launch = options ?? (deskTier === undefined ? sessionReviewOptions() : undefined);
+  // The class the plan assigned this reviewer (`review next --json` `modelClass`, passed as `--model-class`) names its
+  // tier: the plan raises a security, premise or high-risk reviewer to Strong and keeps a mechanical one on Light,
+  // which the signals alone do not see. Without it the tier comes from the signals.
+  const plannedTier = plannedClass === undefined ? undefined
+    : plannedClass === "light" ? "light" as const : plannedClass === "standard" ? "standard" as const : "deep" as const;
+  const poolTier = deskTier ?? (launch ? plannedTier ?? tierDecision.tier : undefined);
+  const poolName = poolTier === "deep" ? "strong" : poolTier === "standard" ? "middle" : "light";
+  const pool = poolTier && launch ? launch.modelPools[poolName] : [];
+
   const { decision, routed, routingRefused, notices: routeNotices, routing } = await applyReviewRoutingCategory(
-    tierDecision,
-    process.cwd(),
+    deskTier ? { ...tierDecision, tier: deskTier, tier_reasons: [options?.adaptive ? "desktop:adaptive" : "desktop:fixed"] }
+      : pool.length ? {
+          ...tierDecision,
+          ...(plannedTier === undefined ? {} : { tier: plannedTier }),
+          tier_reasons: [...tierDecision.tier_reasons, ...(plannedTier === undefined ? [] : [`plan:${plannedClass}`]), `launch-pool:${poolName}`],
+        } : tierDecision,
+    routingRoot,
     catalog,
     session,
     routingConfig,
-    JSON.stringify({ category: "review", signals }),
+    JSON.stringify({ category, signals }),
     {
       capabilities: ["tools"],
-      inputTokensRequired: Math.max(2_048, (signals.diffLines ?? 128) * 32),
+      inputTokensRequired: Math.max(2_048, parseNonNegativeInteger(optionValue(args, "--input-tokens"), "--input-tokens") ?? (signals.diffLines ?? 128) * 32),
       outputTokensReserved: 4_096,
     },
+    pool,
+    launch?.adaptive === true,
+    category,
+    plannedClass,
+    discover === tierCatalog && readsHostCatalogue(args),
+    configDir,
   );
-  const notices = [...settings.notices, ...routeNotices];
+  // The class this decision asked for, when a class decided it. The reviewer's `spawn_subagent` call must carry the
+  // same one: without it the dispatcher classifies the task text on its own and may pick another model.
+  const modelClass = routed && routing.decision.recommendationSource !== "none" ? routing.decision.requestedClass : undefined;
+  const notices = [...settings.notices, ...routeNotices,
+    // Said only when it changes the answer: the operator set Review apart from Subagents and this review does not use it.
+    ...(category === "subagents" && JSON.stringify(routingConfig.categories.review) !== JSON.stringify(routingConfig.categories.subagents)
+      ? ["this session's reviewers resolve the Subagents category, so the model above is its model. The Review category's own setting applies to a review started from Keryx Desktop, not to one an agent begins in a session."]
+      : []),
+    // Fixed launch settings: the operator asked for this pool and nothing else stands in for it.
+    ...(routingRefused === true && pool.length && deskTier === undefined
+      ? [`the review's ${poolName} pool (${pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use`
+        + (launch?.adaptive ? "" : ", and the launch settings are not adaptive") + ". Report it to the operator."]
+      : [])];
   // AC11(d): a routed pick is NEVER folded into `dispatchModelBlock`'s
   // `pinsModel`-gated provider/model — that path exists for the TIER's own
   // "discovered" resolution. `routed: true` is an ADDITIVE field on top of
@@ -1779,6 +2205,7 @@ async function runTier(args: string[]): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify({
       model: block,
+      ...(modelClass !== undefined ? { model_class: modelClass } : {}),
       routing,
       ...(notices.length > 0 ? { notices } : {}),
     }, null, 2));
@@ -1802,6 +2229,7 @@ async function runTier(args: string[]): Promise<void> {
     console.log(`provider: ${decision.provider}`);
     console.log(`model: ${decision.model}`);
     console.log(`routed: true (routing decision ${routing.decision.decisionId})`);
+    if (modelClass !== undefined) console.log(`model_class: ${modelClass} (pass it as \`model_class\` on this reviewer's spawn_subagent call)`);
     console.log(`routing_assignment: ${routing.decision.assignmentSource}`);
     console.log(`routing_recommendation: ${routing.decision.recommendationSource}`);
   } else if (routingRefused === true) {
@@ -1904,6 +2332,19 @@ export function sessionModelFromArgs(
     fromShellConfig: args.includes("--from-shell-config"),
     env,
   });
+  // A host that runs this command from a session (keryx shell, the ACP server) names that session in the environment,
+  // and reviewer dispatch routes from the same session. Flags naming another model would produce a block the
+  // dispatcher is certain to refuse: say so here, where the fix is one edit, instead of at the first reviewer.
+  const hosted = resolveCallerSession({ env });
+  if (resolved.source === "flags" && hosted.source === "env" && hosted.providerId !== "" && hosted.modelId !== "" &&
+      (hosted.providerId !== resolved.providerId || hosted.modelId !== resolved.modelId)) {
+    throw new Error(
+      `This session runs on ${hosted.providerId}/${hosted.modelId}, but --session-provider/--session-model name `
+        + `${resolved.providerId || "(none)"}/${resolved.modelId || "(none)"}. Reviewer dispatch routes from the session's own model, `
+        + "so a model block computed for another one is refused when the reviewer starts. Run the command without the two flags. "
+        + "The models a review's launch settings list are not a session model: only the operator switching the session's model changes it.",
+    );
+  }
   return { session: { providerId: resolved.providerId, modelId: resolved.modelId }, source: resolved.source };
 }
 
@@ -1916,7 +2357,30 @@ export function sessionModelFromArgs(
  * anchor whatever the catalogue contains, so a round that cannot use the answer
  * should not pay for the probe.
  */
-async function tierCatalog(args: string[], session: SessionModelContext): Promise<readonly DiscoveredProvider[]> {
+/**
+ * Whether a session's dispatcher would let a read-only child run on `target`: the gates `spawn_subagent` applies to
+ * every candidate (`resolveChildModel`), over the same inputs. The provider is one the host lists (the session's own
+ * when it lists none), it is a provider keryx can classify, and the child's read-only policy permits its class.
+ */
+export function childModelAuthorized(session: ModelRef, listedProviders: ReadonlySet<string>, target: ModelRef, configDir?: string): boolean {
+  return resolveChildModel(
+    session,
+    { kind: "explicit", providerId: target.providerId, modelId: target.modelId },
+    { allowedProviders: listedProviders.size > 0 ? listedProviders : new Set([session.providerId]), policy: shellChildReadOnlyProfile(), providerClass: providerClassIn(configDir) },
+  ).ok;
+}
+
+/**
+ * True when this command plans dispatches for a `keryx acp` session and so reads that session's catalogue: the server
+ * routes the session's reviewers from the shared provider catalogue, and a plan built from another one can name a
+ * model the dispatcher will not select. A caller-supplied `--catalog` and a detached Desktop worker keep their own.
+ */
+function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
+  return optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot(env) === undefined
+    && ((env.KERYX_REVIEW_SESSION_ID ?? "") !== "" || readCallerCatalogue(env) !== undefined);
+}
+
+export async function tierCatalog(args: string[], session: SessionModelContext, configDir?: string): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
   if (file !== undefined) {
     // The two guards below name the flag, the file and the shape. These two
@@ -1963,10 +2427,26 @@ async function tierCatalog(args: string[], session: SessionModelContext): Promis
   if (session.providerId === "" || session.modelId === "") {
     return [];
   }
-  const env = envWithSavedApiKeys();
-  const detected = await detectProviders({ fetch, env });
-  const hasKey = typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.length > 0;
-  return await withLiveCodexModels(detected.filter((d) => d.name !== "anthropic" || hasKey));
+  // `keryx shell` routes from a list it holds in memory and hands it over as a file (`caller-catalogue.ts`).
+  const handed = optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot() === undefined ? readCallerCatalogue() : undefined;
+  if (handed !== undefined) return handed.map(row => ({ ...row, models: [...(row.models ?? [])] }));
+  if (readsHostCatalogue(args)) {
+    // Loaded on demand: only a command inside a keryx acp session reads the shared catalogue.
+    const { loadRoutingProviders, sessionRoutingCatalogue } = await import("./routing-providers");
+    return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
+      .map(row => ({ ...row, models: [...(row.models ?? [])] }));
+  }
+  const env = envWithSavedApiKeys(process.env, configDir);
+  const detected = await detectProviders({ fetch, env, ...(configDir === undefined ? {} : { configDir }) });
+  // Anthropic rows (the first account and every further one) only with their own key.
+  const catalog = detected.filter(d => providerTypeOf(d.name, configDir) !== "anthropic" || hasCredential(d.name, env, configDir));
+  // A Desktop coordinator already authenticated on its own model. Its router
+  // still checks credentials, capabilities and project policy for every request.
+  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId, configDir) === OPENAI_CODEX_TYPE &&
+      !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env, configDir)) {
+    return await withLiveCodexModels([...catalog, { name: session.providerId }], undefined, configDir);
+  }
+  return await withLiveCodexModels(catalog, undefined, configDir);
 }
 
 /**
@@ -2774,7 +3254,10 @@ async function resolveConformExplainModel(cwd: string, routingTask: string): Pro
   {
     const session = resolveCallerSession();
     if (session.providerId === "" || session.modelId === "") {
-      throw new Error("routing requires the caller session provider/model for review explanations");
+      throw new Error(
+        "routing requires the caller session provider/model for review explanations: "
+          + "set KERYX_SESSION_PROVIDER and KERYX_SESSION_MODEL, or run inside `keryx shell`.",
+      );
     }
     const catalog = await tierCatalog([], session);
     const budget = new RoutingBudgetLedger({
@@ -2796,7 +3279,8 @@ async function resolveConformExplainModel(cwd: string, routingTask: string): Pro
     );
     if (receipt.decision.status !== "selected") {
       const reason = receipt.decision.status === "blocked" ? receipt.decision.reason : receipt.decision.status;
-      throw new Error(`routing refused review explanation: ${reason} (decision ${receipt.decision.decisionId})`);
+      const detail = contextUnknownLines(receipt.decision, "review").map((line) => ` ${line}`).join("");
+      throw new Error(`routing refused review explanation: ${reason} (decision ${receipt.decision.decisionId}).${detail}`);
     }
     const selected = receipt.decision.selection;
     const profile = loadModelProfiles()[profileKey(selected.providerId, selected.modelId)];
@@ -3705,7 +4189,11 @@ async function runRequired(args: string[]): Promise<void> {
   if (diffLinesArg !== undefined && !/^\d+$/.test(diffLinesArg)) throw new Error("--diff-lines must be a non-negative integer");
   const retained = (scope?.counts as { changedLinesRetained?: unknown } | undefined)?.changedLinesRetained;
   const changedLines = diffLinesArg !== undefined ? Number(diffLinesArg) : typeof retained === "number" ? retained : scope?.files === undefined ? packageLines : undefined;
-  const files = scope?.files !== undefined ? [...scope.files] : packageFiles;
+  const sliceManifest = packageDir === undefined ? undefined : await readJsonFileOr<SliceManifest | undefined>(path.join(packageDir, "slices", "manifest.json"), undefined);
+  const structured = structuralJsonPaths(sliceManifest);
+  const files = scope?.files !== undefined
+    ? [...new Set([...scope.files, ...structured])]
+    : packageFiles;
   const forceFull = args.includes("--all") ? "--all" : args.includes("--gating") ? "--gating" : undefined;
   const decision = await decideRoundDepth(process.cwd(), depthArg, { files, changedLines, forceFull });
   // The opt-in is the flags plus what the package recorded (`start --style`), so a later `required --package` cannot drop it.
@@ -3723,7 +4211,6 @@ async function runRequired(args: string[]): Promise<void> {
     depth: decision.depth,
   });
   // A delta round's fix slices are read by the reviewers that authored the findings they answer (flow 458): they join the set.
-  const sliceManifest = packageDir === undefined ? undefined : await readJsonFileOr<SliceManifest | undefined>(path.join(packageDir, "slices", "manifest.json"), undefined);
   const fixRoles = sliceManifest !== undefined && Array.isArray(sliceManifest.slices) ? (await installedRosterRoles(process.cwd(), sliceManifest)).filter((role) => !baseSet.required.includes(role)) : [];
   const set = fixRoles.length === 0 ? baseSet : { ...baseSet, required: [...baseSet.required, ...fixRoles].sort() };
   if (packageDir !== undefined) {
@@ -4569,8 +5056,8 @@ const SLICE_DEPS: SliceDeps = { gitDiff, readDiffSource, parseContextLines, reje
  * would make every region report `context_truncated` and hand reviewers less
  * than the configured bound.
  */
-async function gitDiff(ref: string | undefined, contextLines: number, head?: string): Promise<string> {
-  const command = ["git", "diff", "--no-color", `-U${contextLines}`, ...(ref === undefined ? [] : revisionOperand(ref)), ...(ref === undefined || head === undefined ? [] : [assertGitRevision(head)]), "--", ...NOT_REVIEW_PACKAGES];
+async function gitDiff(ref: string | undefined, contextLines: number, head?: string, fullIndex = false): Promise<string> {
+  const command = ["git", "diff", "--no-color", `-U${contextLines}`, ...(fullIndex ? ["--full-index", "--no-ext-diff", "--no-textconv"] : []), ...(ref === undefined ? [] : revisionOperand(ref)), ...(ref === undefined || head === undefined ? [] : [assertGitRevision(head)]), "--", ...NOT_REVIEW_PACKAGES];
   // Committed review/flow packages record a review rather than being reviewed: the same pathspec the delta slicer uses.
   const proc = Bun.spawn(command, { cwd: process.cwd(), stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exitCode] = await Promise.all([
@@ -4912,11 +5399,19 @@ async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<v
     }
     return promptYes(`Post this ${kind} review to ${target}? [y/N] `);
   });
+  const readiness = { prLookup: seams?.prLookup ?? trackerPrLookup, prFiles: seams?.prFiles ?? githubPrFiles };
+  // Flow 521: the package is (re)registered as a Desktop Attempt first, so both publish paths share one receipt.
+  const register = seams === undefined ? async (dir: string) => registerSessionPackageForProject(await sessionProjectRoot(process.cwd()) ?? process.cwd(), dir, readiness) : seams.registerSession;
+  const publication = await sessionPublication(packageDir, register, (text) => console.error(`warning: ${text}`));
   const result = await publishReview(packageDir, {
     event,
     partial,
-    readiness: { prLookup: seams?.prLookup ?? trackerPrLookup, prFiles: seams?.prFiles ?? githubPrFiles },
-    post: seams?.postReview ?? githubPostReview,
+    readiness,
+    publication,
+    ...(publication !== undefined && { laterRound: async () => laterRoundOf(publication.id) }),
+    reviewedHeadInPull: seams?.reviewedHeadInPull ?? ((ref, reviewed, current) => githubReviewedHeadInPull(ref, reviewed, current)),
+    post: seams?.postReview ?? githubPostPullReview,
+    findPublished: seams?.findPublished ?? githubFindPublished,
     confirm,
   });
   console.log(readinessLine(result.readiness));
@@ -4973,6 +5468,22 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
   }
   console.log(`# managed review complete: ${manifest.reviewId}`);
   console.log(`status: ${manifest.status}`);
+  // KER-18: terminal progress comment → completed (PR targets only). Soft-skips; never blocks complete.
+  if (manifest.target.kind === "pr") {
+    const progress = await finalizeProgressCommentForReview({
+      cwd: await sessionProjectRoot(process.cwd()) ?? process.cwd(),
+      targetRef: manifest.target.ref,
+      reviewId: manifest.reviewId,
+      status: "completed",
+      stageLabel: "review complete",
+      ...(manifest.target.head === undefined ? {} : { headSha: manifest.target.head }),
+    });
+    if (progress.ok) {
+      console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+    } else {
+      console.error(`progress comment skipped: ${progress.reason}`);
+    }
+  }
   if (readiness !== undefined) console.log(readinessLine(readiness));
   if (estimateLine !== undefined) console.log(estimateLine);
   const rolesLine = optionalRolesLine(rolesNotRun ?? []);
@@ -5007,6 +5518,14 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
     console.log(
       `${tally.unknown} of ${tally.total} findings read \`unknown\` — nobody recorded an outcome for them.`,
     );
+  }
+  // Flow 521: a session's PR review becomes an Attempt of its Review, listed and publishable in Desktop.
+  const register = seams === undefined
+    ? async (dir: string) => registerSessionPackageForProject(await sessionProjectRoot(process.cwd()) ?? process.cwd(), dir, { prLookup: trackerPrLookup, prFiles: githubPrFiles })
+    : seams.registerSession;
+  if (register !== undefined) {
+    const recorded = await sessionPublication(await resolveReviewPackagePath(process.cwd(), ref), register, (text) => console.error(`warning: ${text}`));
+    if (recorded !== undefined) console.log(`desktop attempt: ${recorded.id}`);
   }
 }
 
@@ -5107,8 +5626,8 @@ function printTierHelp(): void {
   console.log(`keryx review tier — usage:
 
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
-                    [--findings <n>] [--diff-lines <n>]
-                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise]
+                    [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
+                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise] [--model-class <class>]
                     [--session-provider <id>] [--session-model <id>]
                     [--from-shell-config] [--catalog <file|->] [--json]
 
@@ -5225,12 +5744,25 @@ run-scoped bridge grant and cannot combine it with the root environment.
  * subcommand, mutating or not; a subcommand with no entry gets the group help.
  */
 const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
+  ["accounts", () => console.log(ACCOUNTS_USAGE)],
+  ["board", () => console.log(BOARD_USAGE)],
+  ["reviews", () => console.log(REVIEWS_USAGE)],
+  ["advance", () => console.log(ADVANCE_USAGE)],
+  ["catch-up", () => console.log(CATCH_UP_HELP)],
+  ["state", () => console.log(STATE_USAGE)],
+  ["session-context", () => console.log(SESSION_CONTEXT_USAGE)],
+  ["rules", () => console.log(RULES_USAGE)],
+  ["watch", () => console.log(WATCH_USAGE)],
+  ["pr-context", () => console.log(PR_CONTEXT_USAGE)],
+  ["desk-run", () => console.log(DESK_USAGE)],
+  ["desk-publish", () => console.log(DESK_PUBLISH_USAGE)],
   ["agents", printReviewAgentHelp],
   ["start", printStartHelp],
   ["ingest", printIngestHelp],
   ["mutate", printMutateHelp],
   ["blast-radius", printBlastRadiusHelp],
   ["complete", printCompleteHelp],
+  ["release", printReleaseHelp],
   ["status", printStatusHelp],
   ["estimate", printEstimateHelp],
   ["plan", printPlanHelp],
@@ -5242,11 +5774,13 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["retry-plan", printRetryPlanHelp],
   ["next", printNextHelp],
   ["ledger", printLedgerHelp],
+  ["consolidate", printConsolidateHelp],
   ["verdict", printVerdictHelp],
   ["layers", printLayersHelp],
   ["chunks", printChunksHelp],
   ["coverage", printCoverageHelp],
   ["tier", printTierHelp],
+  ["checkouts", () => console.log(CHECKOUTS_HELP)],
   ["comments", printCommentsHelp],
   ["learn", printLearnHelp],
   ["import", printImportHelp],
@@ -5262,7 +5796,7 @@ export function printReviewHelpFor(rest: readonly string[] = []): void {
 }
 
 function printEstimateHelp(): void {
-  console.log("keryx review estimate --package <review-dir> [--manifest <slices/manifest.json>] [--confirm --quote \"<words>\"] [--json]\n\nThe manifest is --manifest, else <review-dir>/slices/manifest.json, else .metaproject/data/review/slices/manifest.json; the output names the one used.\nRoles x slices = assignments (a routed slice is owned by its roles), dispatches (waves) at the slice manifest's wave budget, and an expected duration range.\nNot sliced: assignments = roles. Reads only; the per-dispatch minutes assumption is printed with the result.\nA plan over routing.config.json reviewPlan.maxDispatches (default 40) or reviewPlan.maxMinutes (default 90) is flagged `over threshold`;\ndispatch-check and ledger build refuse it until the operator confirms it: the review_confirm_plan card inside keryx shell, or\n--confirm --quote \"<the operator's words>\" at a terminal (refused without a TTY), which writes <review-dir>/plan-confirmation.json.");
+  console.log("keryx review estimate --package <review-dir> [--manifest <slices/manifest.json>] [--confirm --quote \"<words>\"] [--json]\n\nThe manifest is --manifest, else <review-dir>/slices/manifest.json, else .metaproject/data/review/slices/manifest.json; the output names the one used.\nRoles x slices = assignments (a routed slice is owned by its roles), dispatches (waves) at the slice manifest's wave budget, and an expected duration range.\nNot sliced: assignments = roles. Reads only; the per-dispatch minutes assumption is printed with the result.\nA plan over routing.config.json reviewPlan.maxDispatches (default 160) or reviewPlan.maxMinutes (default 400) is flagged `over threshold`;\ndispatch-check and ledger build refuse it until authorized (bounded project auto-approval requires reviewPlan.autoApprove=true): the review_confirm_plan card inside keryx shell, or\n--confirm --quote \"<the operator's words>\" at a terminal (refused without a TTY), which writes <review-dir>/plan-confirmation.json.");
 }
 
 const GRAPH_TIMEOUT_HELP = `--graph-timeout <seconds> bounds the wait for the graph, wiki and memory refresh of the new package
@@ -5274,7 +5808,15 @@ function printStartHelp(): void {
   console.log(`keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>]
                    [--research <ledger.json>] [--review-id <id>] [--memory-query "<query>"] [--automatic]
                    [--graph-timeout <seconds>] [--unattended] [--host keryx-shell|claude-code|codex|other]
-                   [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>]
+                   [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>] [--max-rounds <n>] [--pass]
+
+--pass (flow 566): this package is a later pass of the previous package's round, the round caught up to a new head
+before it was published; round.json keeps that round's number instead of counting the next round. Refused with
+--no-prior-round and on attach/ingest.
+
+--max-rounds: the round limit of a pull request (default 5, 0 = no limit). A round whose number is over it is refused
+before any package is created, with one line naming the round, the limit and how to raise it. Without the flag the
+limit is the launch settings' of the Desktop review this runs in, else 5.
 
 --style turns on the readability roles (review-clean-code, review-style), which are off by default; --with-role <role>
 turns on any one role that is off (repeatable). The choice is kept in <package>/round-roles.json for the later
@@ -5355,6 +5897,84 @@ neighbouring raw replies. The line is replaced, never repeated, by a later close
 last raw reply, and it says "actual not shown" when the raw files' times cannot be the round's (copied or restored).`);
 }
 
+const RELEASE_USAGE = "Usage: keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]";
+
+function printReleaseHelp(): void {
+  console.log(`keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]
+
+Unbinds a session from an unfinished managed review so the shell completion gate stops holding its turn.
+Does not close or delete the package (it stays draft). Use when \`review complete\` still refuses and you need to
+stop the gate without finishing the round.
+
+The review is a package (its id or path) or a Desktop review (the review.json id \`keryx review state list\` prints,
+such as <owner>-<repo>-<pr>-<viewer>); a Desktop round that never got a package is released by that id.
+
+The session is --session, else KERYX_REVIEW_SESSION_ID (a Desktop / ACP shell sets it), else — at the operator's
+terminal — every session bound to the review: the ones whose binding names the package, and the sessions of the
+Desktop review's current round.`);
+}
+
+/** The Desktop review (review.json) `ref` names, or undefined when it names none. */
+async function desktopReviewNamed(projectRoot: string, ref: string): Promise<import("../review/review-state").ReviewRecord | undefined> {
+  if (!/^[A-Za-z0-9._-]{1,200}$/.test(ref)) return undefined;
+  const { listReviewStates } = await import("../review/review-state");
+  const listing = await listReviewStates(projectRoot).catch(() => undefined);
+  return listing?.reviews.find((review) => review.id === ref);
+}
+
+async function runRelease(args: string[]): Promise<void> {
+  rejectReviewFlags(args, ["--session"], "release <review-id-or-path|desktop-review-id> [--session <session-id>]");
+  const sessionFlag = optionValue(args, "--session");
+  const ref = args.find((arg, at) => !arg.startsWith("--") && args[at - 1] !== "--session");
+  if (!ref) throw new Error(RELEASE_USAGE);
+  if (sessionFlag !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionFlag)) {
+    throw new Error(`--session takes a session id (a UUID), got "${sessionFlag}". ${RELEASE_USAGE}`);
+  }
+  const cwd = process.cwd();
+  const projectRoot = resolveProjectRoot(cwd);
+  // A Desktop review id first: a package of the same name does not shadow it, and its round may have no package.
+  const desktop = await desktopReviewNamed(projectRoot, ref);
+  const round = desktop?.rounds[desktop.rounds.length - 1];
+  const packageRef = desktop === undefined ? ref : round?.package ?? undefined;
+  // A Desktop round whose package was deleted is still released by its id; a package id that names nothing is an error.
+  const packageDir = packageRef === undefined ? undefined : desktop === undefined
+    ? await resolveReviewPackagePath(cwd, packageRef)
+    : await resolveReviewPackagePath(projectRoot, packageRef).catch(() => undefined);
+  let packageId: string | undefined;
+  if (packageDir !== undefined) {
+    const manifest = JSON.parse(await readFile(path.join(packageDir, "manifest.json"), "utf8")) as { reviewId?: unknown; status?: unknown };
+    if (typeof manifest.reviewId !== "string" || manifest.reviewId.trim() === "") {
+      throw new Error(`package at ${packageDir} has no reviewId in manifest.json`);
+    }
+    if (manifest.status === "closed" && desktop === undefined) {
+      console.log(`# managed review released: ${manifest.reviewId}`);
+      console.log("status: already closed");
+      return;
+    }
+    packageId = manifest.reviewId;
+  }
+  const id = packageId ?? desktop!.id;
+  const root = packageDir === undefined ? projectRoot : projectRootOfPackage(packageDir);
+  const envSession = process.env.KERYX_REVIEW_SESSION_ID?.trim() || undefined;
+  const { sessionsBoundTo } = await import("../review/active-review");
+  // At the operator's terminal no session is known: release every session holding this review, which is what the
+  // reminders of those sessions wait on. Before, only the project pointer was cleared and the gate kept going.
+  const sessions = sessionFlag !== undefined ? [sessionFlag] : envSession !== undefined ? [envSession] : [...new Set([
+    ...(packageId === undefined ? [] : await sessionsBoundTo(root, { id: packageId, dir: packageDir })),
+    ...(round === undefined ? [] : [round.sessionId, ...round.sessions.map((session) => session.id)].filter((value): value is string => value !== null)),
+  ])];
+  const review = { id, dir: packageDir, aliases: desktop === undefined ? [] : [desktop.id] };
+  const results = sessions.length === 0
+    ? [await releaseSessionReview(root, review)]
+    : await Promise.all(sessions.map((session) => releaseSessionReview(root, review, session)));
+  if (results.some((ok) => !ok)) throw new Error(`could not release review ${id}`);
+  console.log(`# managed review released: ${id}`);
+  if (desktop !== undefined) console.log(`desktop review: ${desktop.id}${round === undefined ? "" : ` (round ${round.number})`}`);
+  if (packageDir !== undefined) console.log(`path: ${packageDir}`);
+  console.log(`sessions: ${sessions.length === 0 ? "none bound (project pointer cleared)" : sessions.join(", ")}`);
+  console.log(packageDir === undefined ? "status: the round has no package; nothing was closed" : "status: draft (unbound; package not closed)");
+}
+
 function printStatusHelp(): void {
   console.log("keryx review status <review-id-or-path>\n\nPrints the package's mode, status, target, head, flow, coverage, what the round left open and the plan estimate against the time of the raw replies. Takes no flags.");
 }
@@ -5384,6 +6004,30 @@ function reviewHelpText(): string {
   return `keryx review
 
 Usage:
+  ${ACCOUNTS_USAGE}
+                        Chooses the local project GitHub account.
+  ${BOARD_USAGE}
+                        Reads pull requests and discussions of a connected GitHub repository.
+  ${REVIEWS_USAGE}
+                        Lists this account's local Reviews of a connected repository with state, freshness and rounds.
+  ${ADVANCE_USAGE}
+                        Opens the next round of a pull request's Review, only after its round was published (or skipped)
+                        and the author answered with a new head or review request; refuses round-unpublished, awaiting-author, pr-closed.
+  ${CATCH_UP_USAGE}
+                        Catches the latest unpublished round up to the pull request's current head as a new pass of the same round.
+  ${DOCTOR_USAGE}
+                        Shows a pull request's review state across review.json, Desktop, packages and bindings, and what disagrees.
+  keryx review state open|round|publish|mark|note|show|list ... [--json] [--cwd <dir>]
+                        Keeps a pull request review's review.json and journal.md (Desktop review state; see \`keryx review state --help\`).
+  ${WATCH_USAGE}
+  ${RULES_USAGE}
+                        Manages the local macOS pull request watcher.
+  ${DESK_USAGE}
+                        Starts, inspects or cancels a local review of a pull request revision.
+  ${DESK_PUBLISH_USAGE}
+                        Previews, saves or submits a Desktop pull request review.
+  ${PR_CONTEXT_USAGE}
+                        Reads linked Flow evidence and review history for one pull request.
   keryx review agents serve --project <dir> [--runs-root <dir>] --provider <id> --model <id>
                         --config-dir <dir> --cost-mode cost-unknown --permission-mode trust
   keryx review agents <start|plan|capabilities|status|spawn|wait|cancel|result> --run-dir <dir> ...
@@ -5394,12 +6038,17 @@ Usage:
                      [--research <ledger.json>] [--review-id <id>] [--memory-query "<query>"] [--automatic]
                      [--graph-timeout <seconds>] [--unattended] [--host keryx-shell|claude-code|codex|other]
                      [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>]  (writes <package>/round.json)
+                     [--max-rounds <n>]  (a pull request round over the limit is refused; default 5, 0 = no limit)
+                     [--pass]  (a later pass of the previous package's round: round.json keeps its number; flow 566)
   keryx review waive-mutation --package <dir> --reason "<why>"       (terminal; card review_waive_mutation)
   keryx review override-reviewers --package <dir> --reason "<why>"   (terminal; card review_override_reviewers)
   keryx review confirm-plan --package <dir>                          (terminal; card review_confirm_plan)
   keryx review decide-premise --package <dir> --finding <id> --answer uphold|dismiss --reason "<why>"
                                                                      (terminal; card review_decide_premise)
   keryx review verify-run --package <dir> --finding <id> -- <command…>
+  keryx review session-context [--limit <tokens>] [--target <pull request URL or ref>] [--json]
+                                 (how large the current Claude Code session's context is, before a round; writes nothing)
+  keryx review checkouts [--remove] [--include-open] [--include-remnants] [--idle-days <n>] [--json] | --schedule daily [--idle-days <n>] | --unschedule
   keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>]
                       [--research <ledger.json>] [--review-id <id>] [--automatic]
                       [--verifications <file|->] [--premises <file|->]... [--verification-mode ${VERIFICATION_MODES.join("|")}]
@@ -5483,7 +6132,7 @@ Usage:
                         4 in parallel); not sliced: assignments = roles. Over the
                         plan threshold it says so; --confirm --quote at a terminal
                         records the operator's confirmation.
-  keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--json]
+  keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--pass] [--json]
                         The round plan in one command, never dispatching: start (round detection),
                         scope, blast-radius, slice, required and estimate; writes <review-dir>/plan.json
                         (round, fix and new slices, roster, dispatches, minutes, next step).
@@ -5510,11 +6159,12 @@ Usage:
                           nothing new, or 6 failed rounds, are "Not run" — never a clean
                           pass. NEEDS_CONTEXT is not terminal: its questions are answered,
                           the scope stays open. --result is optional with --next-wave.
-  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
                           What is left to dispatch for the whole package at once: every
                           reviewer's next wave (slices, absolute paths, model, reason
                           missing|retry|stalled|escalated), or "done". Run it after each
                           batch instead of polling retry-plan per reviewer.
+  keryx review consolidate --package <review-dir>   (raw/*.txt -> findings.json + dispositions.json, for ledger build)
   keryx review ledger build <input-dir> [--package <review-dir>] [--mode all|diff]
                             [--findings <file>] [--dispositions <file>] [--out <file>]
                             [--dry-run] [--json]
@@ -5548,8 +6198,8 @@ Usage:
   keryx review budget [--spent <usd>] [--ceiling <usd>]
                       [--reviewers a,b] [--parallel <n>] [--outstanding <n>] [--full]
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
-                    [--findings <n>] [--diff-lines <n>]
-                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise]
+                    [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
+                    [--verifier ${VERIFICATION_METHODS.join("|")}] [--security] [--premise] [--model-class <class>]
                     [--session-provider <id>] [--session-model <id>]
                     [--catalog <file|->] [--json]
 ${COMMENTS_USAGE}
@@ -5657,6 +6307,9 @@ ${COMMENTS_USAGE}
                         [--finding <id> --disposition <state> --evidence <text>]...
                         [--waive-coverage "<operator quote>"] [--head <sha>]
                         [--waive <item> "<operator quote>"]...
+  keryx review release <review-id-or-path>
+                        Unbinds this session from an unfinished managed review so the
+                        shell completion gate stops holding the turn (package stays draft).
   keryx review lightweight
 
 An unrecognised option is REFUSED, not ignored. A flag that is silently dropped

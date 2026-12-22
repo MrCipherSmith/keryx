@@ -1,0 +1,406 @@
+{
+  "schemaVersion": 1,
+  "maxBytes": 150000,
+  "waveBytes": 150000,
+  "source": "diff",
+  "slices": [
+    {
+      "id": "slice-01",
+      "path": "slice-01.diff",
+      "bytes": 42129,
+      "contentHash": "df396ec91ddff4fa0908707126848152452b7ff58f3402a695f0a18d0b0dedf0",
+      "files": [
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/description.md",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md"
+      ],
+      "domain": ".metaproject [docs]",
+      "split": "domain",
+      "roles": [
+        "review-logic",
+        "review-style"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-02",
+      "path": "slice-02.diff",
+      "bytes": 149757,
+      "contentHash": "878bd1f936083022f758fe8d94630df0232bea0e25c93dbccabb579a6b8842d7",
+      "files": [
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T10.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T11.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T13.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T5.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T6.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T7.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T8.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T9.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/flow.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T5.implement.json"
+      ],
+      "domain": ".metaproject",
+      "split": "file",
+      "roles": [
+        "review-architecture",
+        "review-highload",
+        "review-logic",
+        "review-regression",
+        "review-security-code"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.3,
+        "why": [
+          "docs, tests, config or generated files only",
+          "audit sample: a light slice read deep to measure light routing"
+        ]
+      },
+      "audit": true
+    },
+    {
+      "id": "slice-03",
+      "path": "slice-03.diff",
+      "bytes": 131455,
+      "contentHash": "06690d5785e58d538d80a08f166d85a4eeb53390b2285bb5f2a928212dcd414a",
+      "files": [
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T6.implement.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T8.implement.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T9.implement.json",
+        ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T11.test.json",
+        "apps/desktop/src/panels/SideTabs.dom.test.tsx",
+        "apps/desktop/src/session/sessionSync.test.ts",
+        "apps/desktop/src/session/SessionSyncStatus.tsx",
+        "apps/desktop/src/session/SessionView.tsx",
+        "apps/desktop/src/session/reducer.ts",
+        "apps/desktop/src/session/sessionSync.ts",
+        "apps/desktop/src/styles.css",
+        "docs/docs/cli-reference.md",
+        "docs/docs/guides/team-hub-session-sync.md",
+        "docs/docs/index.md",
+        "docs/requirements/hub-session-sync/README.md",
+        "docs/requirements/hub-session-sync/implementation-plan.md",
+        "docs/requirements/hub-session-sync/protocol.md",
+        "docs/requirements/hub-session-sync/specification.md",
+        "mkdocs.yml"
+      ],
+      "domain": ".metaproject, .metaproject [test], apps [test] +3 more",
+      "split": "file",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-layout",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices",
+        "review-ui-ux"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: apps/desktop/src/session/SessionSyncStatus.tsx",
+          "risk class auth/permissions: apps/desktop/src/session/SessionView.tsx",
+          "risk class auth/permissions: apps/desktop/src/session/SessionView.tsx",
+          "risk class auth/permissions: apps/desktop/src/session/reducer.ts",
+          "risk class auth/permissions: apps/desktop/src/session/reducer.ts",
+          "risk class auth/permissions: apps/desktop/src/session/reducer.ts",
+          "risk class auth/permissions: apps/desktop/src/session/reducer.ts",
+          "risk class auth/permissions: apps/desktop/src/session/reducer.ts",
+          "risk class auth/permissions: apps/desktop/src/session/reducer.ts",
+          "risk class auth/permissions: apps/desktop/src/session/sessionSync.ts",
+          "source code: apps/desktop/src/session/SessionSyncStatus.tsx, apps/desktop/src/session/SessionView.tsx, apps/desktop/src/session/reducer.ts (+1)"
+        ]
+      }
+    },
+    {
+      "id": "slice-04",
+      "path": "slice-04.diff",
+      "bytes": 146256,
+      "contentHash": "59fde9c93daaee5cf2fad88e9584ae4572c101bb4f2b64d70acafaa6c3e481e3",
+      "files": [
+        "src/acp/profile.ts",
+        "src/acp/protocol.ts",
+        "src/acp/server.ts",
+        "src/acp/session-sync-status.ts",
+        "src/acp/session-sync-status.test.ts",
+        "src/acp/shell-profile.test.ts",
+        "src/cli-registry.ts",
+        "src/cli.test.ts",
+        "src/commands/acp.ts",
+        "src/commands/sessions-sync.ts",
+        "src/commands/sessions.ts",
+        "src/commands/shell.ts",
+        "src/commands/sessions.fork.test.ts",
+        "src/commands/sessions.list.test.ts",
+        "src/commands/sessions.sync.test.ts",
+        "src/commands/shell-session-sync.test.ts"
+      ],
+      "domain": "src/acp, src/acp [test], src +3 more",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: src/acp/session-sync-status.ts",
+          "risk class auth/permissions: src/commands/sessions-sync.ts",
+          "risk class auth/permissions: src/commands/sessions.ts",
+          "risk class auth/permissions: src/commands/sessions.ts",
+          "source code: src/acp/profile.ts, src/acp/protocol.ts, src/acp/server.ts (+6)"
+        ]
+      }
+    },
+    {
+      "id": "slice-05",
+      "path": "slice-05.diff",
+      "bytes": 37066,
+      "contentHash": "b12f7ba0187988abcbc9fa085050b28b59682fed85e6eb5c02b60105122e284a",
+      "files": [
+        "src/hub/client-command.ts",
+        "src/hub/connector.ts",
+        "src/hub/session-sync/digest-vectors.fixture.json",
+        "src/hub/session-sync-mode.test.ts",
+        "src/hub/session-sync/digest-vectors.test.ts",
+        "src/lib/test-preload.ts"
+      ],
+      "domain": "src/hub, src/hub [test], src/lib",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: src/hub/session-sync/digest-vectors.fixture.json",
+          "source code: src/hub/client-command.ts, src/hub/connector.ts, src/lib/test-preload.ts"
+        ]
+      }
+    },
+    {
+      "id": "slice-06",
+      "path": "slice-06.diff",
+      "bytes": 101959,
+      "contentHash": "05063da423d042bec2c061f82a63bb68c9742eb56504e36fb79ed6d310972323",
+      "files": [
+        "src/session/sync/canonical.test.ts",
+        "src/session/sync/digest-vectors.test.ts",
+        "src/session/sync/hub-client.test.ts",
+        "src/session/sync/outbox.test.ts",
+        "src/session/sync/sender.test.ts",
+        "src/session/sync/state.test.ts",
+        "src/session/sync/status.test.ts"
+      ],
+      "domain": "src/session [test]",
+      "split": "file",
+      "roles": [
+        "review-logic",
+        "review-testing-practices"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-07",
+      "path": "slice-07.diff",
+      "bytes": 83630,
+      "contentHash": "14e38099e8e961bfe9fc9eacb107fac5b42e46b91ab77f49df44024e168228ce",
+      "files": [
+        "src/session/sync/sync-integration.test.ts",
+        "src/session/sync/upload-plan.test.ts",
+        "src/session/sync/upload-serializer.test.ts"
+      ],
+      "domain": "src/session [test]",
+      "split": "file",
+      "roles": [
+        "review-logic",
+        "review-testing-practices"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-08",
+      "path": "slice-08.diff",
+      "bytes": 72586,
+      "contentHash": "53d39032e4b663ddba453cdf5d1a99448ed1f29d73012c59459b2dd160f583e9",
+      "files": [
+        "src/session/sync/uploader.test.ts"
+      ],
+      "domain": "src/session [test]",
+      "split": "file",
+      "roles": [
+        "review-logic",
+        "review-testing-practices"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-09",
+      "path": "slice-09.diff",
+      "bytes": 147150,
+      "contentHash": "35ed678aa890b9305ad67193a0a2ead0f5c48d2b00b632ba193d353f27cfe4a3",
+      "files": [
+        "src/session/sync/canonical.ts",
+        "src/session/sync/hub-client.ts",
+        "src/session/sync/index.ts",
+        "src/session/sync/outbox.ts",
+        "src/session/sync/sender.test-support.ts",
+        "src/session/sync/sender.ts",
+        "src/session/sync/state.ts",
+        "src/session/sync/status.ts",
+        "src/session/sync/upload-plan.ts",
+        "src/session/sync/upload-serializer.ts",
+        "src/session/sync/uploader.ts"
+      ],
+      "domain": "src/session",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: src/session/sync/canonical.ts",
+          "risk class auth/permissions: src/session/sync/hub-client.ts",
+          "risk class auth/permissions: src/session/sync/index.ts",
+          "risk class auth/permissions: src/session/sync/outbox.ts",
+          "risk class auth/permissions: src/session/sync/sender.test-support.ts",
+          "risk class auth/permissions: src/session/sync/sender.ts",
+          "risk class auth/permissions: src/session/sync/state.ts",
+          "risk class auth/permissions: src/session/sync/status.ts",
+          "risk class auth/permissions: src/session/sync/upload-plan.ts",
+          "risk class auth/permissions: src/session/sync/upload-serializer.ts",
+          "risk class auth/permissions: src/session/sync/upload-serializer.ts",
+          "risk class auth/permissions: src/session/sync/upload-serializer.ts",
+          "risk class auth/permissions: src/session/sync/uploader.ts",
+          "source code: src/session/sync/canonical.ts, src/session/sync/hub-client.ts, src/session/sync/index.ts (+8)"
+        ]
+      }
+    },
+    {
+      "id": "slice-10",
+      "path": "slice-10.diff",
+      "bytes": 74974,
+      "contentHash": "959d375f21d6d9ee11c0f17734e2496ae20d18c4d72970d6f6dae6b3d5abaf30",
+      "files": [
+        "src/tui/tui-shell.ts",
+        "output/hub-remote-sessions/native-command-coverage.json"
+      ],
+      "domain": "src/tui, output",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: output/hub-remote-sessions/native-command-coverage.json",
+          "source code: src/tui/tui-shell.ts"
+        ]
+      }
+    }
+  ],
+  "omissions": [
+    {
+      "path": "src/session/native-coverage.generated.ts",
+      "reason": "generated",
+      "detail": "generated: filename ends with \".generated.ts\"",
+      "bytes": 0
+    }
+  ],
+  "totals": {
+    "slices": 10,
+    "bytes": 986962,
+    "files": 84,
+    "omittedFiles": 1,
+    "omittedBytes": 0,
+    "droppedBlocks": 0
+  },
+  "host": "claude-code",
+  "structuralJsonFiles": [
+    "output/hub-remote-sessions/native-command-coverage.json"
+  ]
+}

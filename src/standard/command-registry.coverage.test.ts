@@ -63,6 +63,11 @@ const EXCLUSIONS: ReadonlyArray<{ verb: string; reason: string }> = [
     reason:
       "rewrites three files in the Part 1 materials catalog from the repository itself and runs a script and archive tools (flow 404); a scheduled maintenance job for the operator, not an operation an agent calls for a result",
   },
+  {
+    verb: "worktree",
+    reason:
+      "creates and removes git worktrees and branches, copies .env secrets between checkouts and moves memory entries into the user area; an operator lifecycle action on the machine, not a callable operation for an agent",
+  },
   { verb: "dash", reason: "alias of dashboard open; opens a browser, no machine-consumable result" },
   { verb: "dashboard", reason: "build writes a human artifact and open launches a browser; neither is an agent operation" },
   {
@@ -100,6 +105,16 @@ const EXCLUSIONS: ReadonlyArray<{ verb: string; reason: string }> = [
     verb: "acp",
     reason:
       "binds stdio as a JSON-RPC channel and runs until signalled, like serve-mcp and shell; it owns stdout as the protocol wire, so it has no machine-consumable result a descriptor could describe",
+  },
+  {
+    verb: "app",
+    reason:
+      "installs or replaces a macOS application bundle from a network download, or runs a local build; an operator action on the machine, not a project operation an agent should be offered",
+  },
+  {
+    verb: "assistant",
+    reason:
+      "starts and stops the operator's per-machine assistant, lists its pending requests and revokes its answers (flow 540); a consent surface for the operator that must never be a callable operation for the agents whose requests it answers",
   },
   {
     verb: "__sandbox-net-forward",
@@ -149,7 +164,8 @@ const SUBCOMMAND_EXCLUSIONS: ReadonlyArray<{ command: string; reason: string }> 
   },
   {
     command: "hub import",
-    reason: "uploads this checkout's OpenSpec and wiki Markdown to the bound Hub; sending project documents to a remote service is the operator's call",
+    reason:
+      "uploads this checkout's OpenSpec specs and its Metaproject wiki, decision, memory, rule and skill documents to the bound Hub; sending project documents to a remote service is the operator's call",
   },
   {
     command: "hub sync",
@@ -290,6 +306,9 @@ describe("command registry coverage", () => {
       "projects forget",
       "projects list",
       "projects register",
+      "ref add",
+      "ref list",
+      "ref remove",
       "status",
       "version check",
     ]);

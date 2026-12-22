@@ -81,8 +81,15 @@ export function patchPaths(patch: string): string[] {
   return out;
 }
 
+/**
+ * A run of white space as a record line counts it: what `\s` matches and the next-line control
+ * U+0085, which `\s` does not match and which ends a line all the same. One set for every text
+ * that is put on a record line, so that none of them can start a line of its own.
+ */
+export const WHITE_SPACE_RUN = /[\s\u0085]+/g;
+
 function oneLine(text: string, max: number): string {
-  const one = text.replace(/\s+/g, " ").replace(/ → /g, " -> ").trim();
+  const one = text.replace(WHITE_SPACE_RUN, " ").replace(/ → /g, " -> ").trim();
   return one.length <= max ? one : `${one.slice(0, Math.max(1, max - 1))}…`;
 }
 

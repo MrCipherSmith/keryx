@@ -83,11 +83,13 @@ describe("AC14: both skills call the resolver and write the field", () => {
 });
 
 const JOB_ORCHESTRATOR = "orchestration/job-orchestrator/SKILL.md";
+// The step procedures (2.5 waves, 2.7 fix loop) live in the skill's detail document.
+const JOB_STEPS = "orchestration/job-orchestrator/SKILL.detail.md";
 const JOB_PROMPT = "orchestration/job-orchestrator/orchestrator-prompt.md";
 const FLOW_ORCHESTRATOR = "orchestration/flow-orchestrator/SKILL.md";
 
 describe("AC15: orchestrators hand the resolved file to every code-writing dispatch", () => {
-  for (const { tree, text } of trees(JOB_ORCHESTRATOR)) {
+  for (const { tree, text } of trees(JOB_STEPS)) {
     test(`${tree}: job-orchestrator Step A and Step B resolve, dispatch and validate`, () => {
       const stepA = text.slice(text.indexOf("# Step A — tests-creator"), text.indexOf("# Step B — task-implementer"));
       expect(stepA).toContain("keryx skills resolve-context --for test");
@@ -139,7 +141,7 @@ describe("AC15: orchestrators hand the resolved file to every code-writing dispa
 });
 
 describe("installed copies", () => {
-  for (const relative of [IMPLEMENTER, TESTS_CREATOR, JOB_ORCHESTRATOR, JOB_PROMPT, FLOW_ORCHESTRATOR]) {
+  for (const relative of [IMPLEMENTER, TESTS_CREATOR, JOB_ORCHESTRATOR, JOB_STEPS, JOB_PROMPT, FLOW_ORCHESTRATOR]) {
     test(`${relative}: the installed copy is byte-identical to the bundled skill`, () => {
       const [bundled, installed] = trees(relative);
       expect(installed!.text).toBe(bundled!.text);

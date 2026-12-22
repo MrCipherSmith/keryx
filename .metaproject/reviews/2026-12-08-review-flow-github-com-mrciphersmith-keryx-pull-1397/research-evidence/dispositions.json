@@ -1,0 +1,583 @@
+[
+ {
+  "id": "review-architecture-w2:F-001",
+  "status": "finding",
+  "finding": "R1-001",
+  "evidence": "report.md keryx:findings block, finding R1-001",
+  "reason": "carried into the consolidated report as R1-001"
+ },
+ {
+  "id": "review-architecture-w2:F-002",
+  "status": "finding",
+  "finding": "R1-002",
+  "evidence": "report.md keryx:findings block, finding R1-002",
+  "reason": "carried into the consolidated report as R1-002"
+ },
+ {
+  "id": "review-architecture-w3:F-001",
+  "status": "finding",
+  "finding": "R1-003",
+  "evidence": "report.md keryx:findings block, finding R1-003",
+  "reason": "carried into the consolidated report as R1-003"
+ },
+ {
+  "id": "review-architecture-w3:F-002",
+  "status": "finding",
+  "finding": "R1-004",
+  "evidence": "report.md keryx:findings block, finding R1-004",
+  "reason": "carried into the consolidated report as R1-004"
+ },
+ {
+  "id": "review-degradation-w1:F-001",
+  "status": "finding",
+  "finding": "R1-005",
+  "evidence": "report.md keryx:findings block, finding R1-005",
+  "reason": "carried into the consolidated report as R1-005"
+ },
+ {
+  "id": "review-degradation-w1:F-002",
+  "status": "finding",
+  "finding": "R1-006",
+  "evidence": "report.md keryx:findings block, finding R1-006",
+  "reason": "carried into the consolidated report as R1-006"
+ },
+ {
+  "id": "review-degradation-w1:F-003",
+  "status": "finding",
+  "finding": "R1-007",
+  "evidence": "report.md keryx:findings block, finding R1-007",
+  "reason": "carried into the consolidated report as R1-007"
+ },
+ {
+  "id": "review-degradation-w2:DEG-W2-001",
+  "status": "finding",
+  "finding": "R1-008",
+  "evidence": "report.md keryx:findings block, finding R1-008",
+  "reason": "carried into the consolidated report as R1-008"
+ },
+ {
+  "id": "review-frontend-w1:F-001",
+  "status": "finding",
+  "finding": "R1-006",
+  "evidence": "report.md keryx:findings block, finding R1-006 (canonical of the same defect raised by review-degradation-w1)",
+  "reason": "same site and same defect as R1-006; merged as a duplicate"
+ },
+ {
+  "id": "review-frontend-w2:F-001",
+  "status": "finding",
+  "finding": "R1-009",
+  "evidence": "report.md keryx:findings block, finding R1-009",
+  "reason": "carried into the consolidated report as R1-009"
+ },
+ {
+  "id": "review-frontend-w2:F-002",
+  "status": "finding",
+  "finding": "R1-015",
+  "evidence": "report.md keryx:findings block, finding R1-015 (canonical of the same defect raised by review-highload-w2)",
+  "reason": "same site and same defect as R1-015; merged as a duplicate"
+ },
+ {
+  "id": "review-frontend-w2:F-003",
+  "status": "finding",
+  "finding": "R1-010",
+  "evidence": "report.md keryx:findings block, finding R1-010",
+  "reason": "carried into the consolidated report as R1-010"
+ },
+ {
+  "id": "review-frontend-w2:F-004",
+  "status": "finding",
+  "finding": "R1-011",
+  "evidence": "report.md keryx:findings block, finding R1-011",
+  "reason": "carried into the consolidated report as R1-011"
+ },
+ {
+  "id": "review-frontend-w2:F-005",
+  "status": "finding",
+  "finding": "R1-012",
+  "evidence": "report.md keryx:findings block, finding R1-012",
+  "reason": "carried into the consolidated report as R1-012"
+ },
+ {
+  "id": "review-frontend-w3:F-001",
+  "status": "finding",
+  "finding": "R1-004",
+  "evidence": "report.md keryx:findings block, finding R1-004 (canonical of the same defect raised by review-architecture-w3)",
+  "reason": "same site and same defect as R1-004; merged as a duplicate"
+ },
+ {
+  "id": "review-frontend-w4:F-001",
+  "status": "finding",
+  "finding": "R1-013",
+  "evidence": "report.md keryx:findings block, finding R1-013",
+  "reason": "carried into the consolidated report as R1-013"
+ },
+ {
+  "id": "review-frontend-w4:F-002",
+  "status": "finding",
+  "finding": "R1-014",
+  "evidence": "report.md keryx:findings block, finding R1-014",
+  "reason": "carried into the consolidated report as R1-014"
+ },
+ {
+  "id": "review-highload-w2:F-001",
+  "status": "finding",
+  "finding": "R1-015",
+  "evidence": "report.md keryx:findings block, finding R1-015",
+  "reason": "carried into the consolidated report as R1-015"
+ },
+ {
+  "id": "review-highload-w2:F-002",
+  "status": "finding",
+  "finding": "R1-016",
+  "evidence": "report.md keryx:findings block, finding R1-016",
+  "reason": "carried into the consolidated report as R1-016"
+ },
+ {
+  "id": "review-layout-w1:LY-001",
+  "status": "finding",
+  "finding": "R1-017",
+  "evidence": "report.md keryx:findings block, finding R1-017",
+  "reason": "carried into the consolidated report as R1-017"
+ },
+ {
+  "id": "review-layout-w1:LY-002",
+  "status": "finding",
+  "finding": "R1-018",
+  "evidence": "report.md keryx:findings block, finding R1-018",
+  "reason": "carried into the consolidated report as R1-018"
+ },
+ {
+  "id": "review-logic-w1:F-001",
+  "status": "finding",
+  "finding": "R1-019",
+  "evidence": "report.md keryx:findings block, finding R1-019",
+  "reason": "carried into the consolidated report as R1-019"
+ },
+ {
+  "id": "review-logic-w1:F-002",
+  "status": "finding",
+  "finding": "R1-020",
+  "evidence": "report.md keryx:findings block, finding R1-020",
+  "reason": "carried into the consolidated report as R1-020"
+ },
+ {
+  "id": "review-logic-w1:F-003",
+  "status": "finding",
+  "finding": "R1-021",
+  "evidence": "report.md keryx:findings block, finding R1-021",
+  "reason": "carried into the consolidated report as R1-021"
+ },
+ {
+  "id": "review-logic-w1:F-004",
+  "status": "finding",
+  "finding": "R1-022",
+  "evidence": "report.md keryx:findings block, finding R1-022",
+  "reason": "carried into the consolidated report as R1-022"
+ },
+ {
+  "id": "review-logic-w2:F-001",
+  "status": "finding",
+  "finding": "R1-023",
+  "evidence": "report.md keryx:findings block, finding R1-023",
+  "reason": "carried into the consolidated report as R1-023"
+ },
+ {
+  "id": "review-logic-w2:F-002",
+  "status": "finding",
+  "finding": "R1-024",
+  "evidence": "report.md keryx:findings block, finding R1-024",
+  "reason": "carried into the consolidated report as R1-024"
+ },
+ {
+  "id": "review-logic-w2:F-003",
+  "status": "finding",
+  "finding": "R1-025",
+  "evidence": "report.md keryx:findings block, finding R1-025",
+  "reason": "carried into the consolidated report as R1-025"
+ },
+ {
+  "id": "review-logic-w2:F-004",
+  "status": "finding",
+  "finding": "R1-026",
+  "evidence": "report.md keryx:findings block, finding R1-026",
+  "reason": "carried into the consolidated report as R1-026"
+ },
+ {
+  "id": "review-logic-w2:F-005",
+  "status": "finding",
+  "finding": "R1-027",
+  "evidence": "report.md keryx:findings block, finding R1-027",
+  "reason": "carried into the consolidated report as R1-027"
+ },
+ {
+  "id": "review-logic-w3:F-001",
+  "status": "finding",
+  "finding": "R1-015",
+  "evidence": "report.md keryx:findings block, finding R1-015 (canonical of the same defect raised by review-highload-w2)",
+  "reason": "same site and same defect as R1-015; merged as a duplicate"
+ },
+ {
+  "id": "review-logic-w3:F-002",
+  "status": "finding",
+  "finding": "R1-009",
+  "evidence": "report.md keryx:findings block, finding R1-009 (canonical of the same defect raised by review-frontend-w2)",
+  "reason": "same site and same defect as R1-009; merged as a duplicate"
+ },
+ {
+  "id": "review-logic-w3:F-003",
+  "status": "finding",
+  "finding": "R1-010",
+  "evidence": "report.md keryx:findings block, finding R1-010 (canonical of the same defect raised by review-frontend-w2)",
+  "reason": "same site and same defect as R1-010; merged as a duplicate"
+ },
+ {
+  "id": "review-logic-w4:F-001",
+  "status": "finding",
+  "finding": "R1-028",
+  "evidence": "report.md keryx:findings block, finding R1-028",
+  "reason": "carried into the consolidated report as R1-028"
+ },
+ {
+  "id": "review-logic-w4:F-002",
+  "status": "finding",
+  "finding": "R1-051",
+  "evidence": "report.md keryx:findings block, finding R1-051 (canonical of the same defect raised by review-testing-practices-w2)",
+  "reason": "same site and same defect as R1-051; merged as a duplicate"
+ },
+ {
+  "id": "review-logic-w5:F-001",
+  "status": "finding",
+  "finding": "R1-029",
+  "evidence": "report.md keryx:findings block, finding R1-029",
+  "reason": "carried into the consolidated report as R1-029"
+ },
+ {
+  "id": "review-logic-w5:F-002",
+  "status": "finding",
+  "finding": "R1-030",
+  "evidence": "report.md keryx:findings block, finding R1-030",
+  "reason": "carried into the consolidated report as R1-030"
+ },
+ {
+  "id": "review-logic-w5:F-003",
+  "status": "finding",
+  "finding": "R1-031",
+  "evidence": "report.md keryx:findings block, finding R1-031",
+  "reason": "carried into the consolidated report as R1-031"
+ },
+ {
+  "id": "review-logic-w5:F-004",
+  "status": "finding",
+  "finding": "R1-032",
+  "evidence": "report.md keryx:findings block, finding R1-032",
+  "reason": "carried into the consolidated report as R1-032"
+ },
+ {
+  "id": "review-logic-w5:F-005",
+  "status": "finding",
+  "finding": "R1-033",
+  "evidence": "report.md keryx:findings block, finding R1-033",
+  "reason": "carried into the consolidated report as R1-033"
+ },
+ {
+  "id": "review-performance-w1:F-001",
+  "status": "finding",
+  "finding": "R1-034",
+  "evidence": "report.md keryx:findings block, finding R1-034",
+  "reason": "carried into the consolidated report as R1-034"
+ },
+ {
+  "id": "review-performance-w1:F-002",
+  "status": "finding",
+  "finding": "R1-035",
+  "evidence": "report.md keryx:findings block, finding R1-035",
+  "reason": "carried into the consolidated report as R1-035"
+ },
+ {
+  "id": "review-performance-w2:PERF-W2-001",
+  "status": "finding",
+  "finding": "R1-036",
+  "evidence": "report.md keryx:findings block, finding R1-036",
+  "reason": "carried into the consolidated report as R1-036"
+ },
+ {
+  "id": "review-performance-w2:PERF-W2-002",
+  "status": "finding",
+  "finding": "R1-037",
+  "evidence": "report.md keryx:findings block, finding R1-037",
+  "reason": "carried into the consolidated report as R1-037"
+ },
+ {
+  "id": "review-performance-w2:PERF-W2-003",
+  "status": "finding",
+  "finding": "R1-038",
+  "evidence": "report.md keryx:findings block, finding R1-038",
+  "reason": "carried into the consolidated report as R1-038"
+ },
+ {
+  "id": "review-pr-contract-w1:PC-001",
+  "status": "finding",
+  "finding": "R1-039",
+  "evidence": "report.md keryx:findings block, finding R1-039",
+  "reason": "carried into the consolidated report as R1-039"
+ },
+ {
+  "id": "review-pr-contract-w1:PC-002",
+  "status": "finding",
+  "finding": "R1-040",
+  "evidence": "report.md keryx:findings block, finding R1-040",
+  "reason": "carried into the consolidated report as R1-040"
+ },
+ {
+  "id": "review-pr-contract-w2:PC-001",
+  "status": "finding",
+  "finding": "R1-041",
+  "evidence": "report.md keryx:findings block, finding R1-041",
+  "reason": "carried into the consolidated report as R1-041"
+ },
+ {
+  "id": "review-pr-contract-w2:PC-002",
+  "status": "finding",
+  "finding": "R1-042",
+  "evidence": "report.md keryx:findings block, finding R1-042",
+  "reason": "carried into the consolidated report as R1-042"
+ },
+ {
+  "id": "review-pr-contract-w3:PC-001",
+  "status": "finding",
+  "finding": "R1-043",
+  "evidence": "report.md keryx:findings block, finding R1-043",
+  "reason": "carried into the consolidated report as R1-043"
+ },
+ {
+  "id": "review-pr-contract-w4:PC-001",
+  "status": "finding",
+  "finding": "R1-043",
+  "evidence": "report.md keryx:findings block, finding R1-043 (canonical of the same defect raised by review-pr-contract-w3)",
+  "reason": "same site and same defect as R1-043; merged as a duplicate"
+ },
+ {
+  "id": "review-pr-contract-w4:PC-002",
+  "status": "finding",
+  "finding": "R1-044",
+  "evidence": "report.md keryx:findings block, finding R1-044",
+  "reason": "carried into the consolidated report as R1-044"
+ },
+ {
+  "id": "review-pr-contract-w5:PC-1",
+  "status": "finding",
+  "finding": "R1-041",
+  "evidence": "report.md keryx:findings block, finding R1-041 (canonical of the same defect raised by review-pr-contract-w2)",
+  "reason": "same site and same defect as R1-041; merged as a duplicate"
+ },
+ {
+  "id": "review-pr-contract-w5:PC-2",
+  "status": "finding",
+  "finding": "R1-045",
+  "evidence": "report.md keryx:findings block, finding R1-045",
+  "reason": "carried into the consolidated report as R1-045"
+ },
+ {
+  "id": "review-pr-contract-w5:PC-3",
+  "status": "finding",
+  "finding": "R1-046",
+  "evidence": "report.md keryx:findings block, finding R1-046",
+  "reason": "carried into the consolidated report as R1-046"
+ },
+ {
+  "id": "review-security-code-w1:F-001",
+  "status": "finding",
+  "finding": "R1-047",
+  "evidence": "report.md keryx:findings block, finding R1-047",
+  "reason": "carried into the consolidated report as R1-047"
+ },
+ {
+  "id": "review-security-code-w2:SEC-W2-001",
+  "status": "finding",
+  "finding": "R1-009",
+  "evidence": "report.md keryx:findings block, finding R1-009 (canonical of the same defect raised by review-frontend-w2)",
+  "reason": "same site and same defect as R1-009; merged as a duplicate"
+ },
+ {
+  "id": "review-security-code-w2:SEC-W2-002",
+  "status": "finding",
+  "finding": "R1-048",
+  "evidence": "report.md keryx:findings block, finding R1-048",
+  "reason": "carried into the consolidated report as R1-048"
+ },
+ {
+  "id": "review-testing-practices-w1:F-001",
+  "status": "finding",
+  "finding": "R1-049",
+  "evidence": "report.md keryx:findings block, finding R1-049",
+  "reason": "carried into the consolidated report as R1-049"
+ },
+ {
+  "id": "review-testing-practices-w1:F-002",
+  "status": "finding",
+  "finding": "R1-007",
+  "evidence": "report.md keryx:findings block, finding R1-007 (canonical of the same defect raised by review-degradation-w1)",
+  "reason": "same site and same defect as R1-007; merged as a duplicate"
+ },
+ {
+  "id": "review-testing-practices-w1:F-003",
+  "status": "finding",
+  "finding": "R1-050",
+  "evidence": "report.md keryx:findings block, finding R1-050",
+  "reason": "carried into the consolidated report as R1-050"
+ },
+ {
+  "id": "review-testing-practices-w2:F-001",
+  "status": "finding",
+  "finding": "R1-051",
+  "evidence": "report.md keryx:findings block, finding R1-051",
+  "reason": "carried into the consolidated report as R1-051"
+ },
+ {
+  "id": "review-testing-practices-w2:F-002",
+  "status": "finding",
+  "finding": "R1-052",
+  "evidence": "report.md keryx:findings block, finding R1-052",
+  "reason": "carried into the consolidated report as R1-052"
+ },
+ {
+  "id": "review-testing-practices-w2:F-003",
+  "status": "finding",
+  "finding": "R1-004",
+  "evidence": "report.md keryx:findings block, finding R1-004 (canonical of the same defect raised by review-architecture-w3)",
+  "reason": "same site and same defect as R1-004; merged as a duplicate"
+ },
+ {
+  "id": "review-testing-practices-w2:F-004",
+  "status": "finding",
+  "finding": "R1-053",
+  "evidence": "report.md keryx:findings block, finding R1-053",
+  "reason": "carried into the consolidated report as R1-053"
+ },
+ {
+  "id": "review-testing-practices-w3:W3-F-001",
+  "status": "finding",
+  "finding": "R1-054",
+  "evidence": "report.md keryx:findings block, finding R1-054",
+  "reason": "carried into the consolidated report as R1-054"
+ },
+ {
+  "id": "review-testing-practices-w3:W3-F-002",
+  "status": "finding",
+  "finding": "R1-029",
+  "evidence": "report.md keryx:findings block, finding R1-029 (canonical of the same defect raised by review-logic-w5)",
+  "reason": "same site and same defect as R1-029; merged as a duplicate"
+ },
+ {
+  "id": "review-testing-practices-w3:W3-F-003",
+  "status": "finding",
+  "finding": "R1-030",
+  "evidence": "report.md keryx:findings block, finding R1-030 (canonical of the same defect raised by review-logic-w5)",
+  "reason": "same site and same defect as R1-030; merged as a duplicate"
+ },
+ {
+  "id": "review-testing-practices-w3:W3-F-004",
+  "status": "finding",
+  "finding": "R1-055",
+  "evidence": "report.md keryx:findings block, finding R1-055",
+  "reason": "carried into the consolidated report as R1-055"
+ },
+ {
+  "id": "review-testing-practices-w3:W3-F-005",
+  "status": "finding",
+  "finding": "R1-056",
+  "evidence": "report.md keryx:findings block, finding R1-056",
+  "reason": "carried into the consolidated report as R1-056"
+ },
+ {
+  "id": "review-testing-practices-w3:W3-F-006",
+  "status": "finding",
+  "finding": "R1-032",
+  "evidence": "report.md keryx:findings block, finding R1-032 (canonical of the same defect raised by review-logic-w5)",
+  "reason": "same site and same defect as R1-032; merged as a duplicate"
+ },
+ {
+  "id": "review-ui-ux-w1:UX-001",
+  "status": "finding",
+  "finding": "R1-057",
+  "evidence": "report.md keryx:findings block, finding R1-057",
+  "reason": "carried into the consolidated report as R1-057"
+ },
+ {
+  "id": "review-ui-ux-w1:UX-002",
+  "status": "finding",
+  "finding": "R1-058",
+  "evidence": "report.md keryx:findings block, finding R1-058",
+  "reason": "carried into the consolidated report as R1-058"
+ },
+ {
+  "id": "review-ui-ux-w1:UX-003",
+  "status": "finding",
+  "finding": "R1-059",
+  "evidence": "report.md keryx:findings block, finding R1-059",
+  "reason": "carried into the consolidated report as R1-059"
+ },
+ {
+  "id": "review-ui-ux-w1:UX-004",
+  "status": "finding",
+  "finding": "R1-060",
+  "evidence": "report.md keryx:findings block, finding R1-060",
+  "reason": "carried into the consolidated report as R1-060"
+ },
+ {
+  "id": "review-ui-ux-w1:UX-005",
+  "status": "finding",
+  "finding": "R1-061",
+  "evidence": "report.md keryx:findings block, finding R1-061",
+  "reason": "carried into the consolidated report as R1-061"
+ },
+ {
+  "id": "review-ui-ux-w1:UX-006",
+  "status": "finding",
+  "finding": "R1-062",
+  "evidence": "report.md keryx:findings block, finding R1-062",
+  "reason": "carried into the consolidated report as R1-062"
+ },
+ {
+  "id": "review-frontend-w2:fu1",
+  "status": "finding",
+  "finding": "R1-009",
+  "evidence": "report.md finding R1-009; premise judge upheld it",
+  "reason": "the follow-up asks for a failing test of R1-009; it is written first in fix task T14 of flow 532, not in this read-only round"
+ },
+ {
+  "id": "review-frontend-w2:fu2",
+  "status": "finding",
+  "finding": "R1-015",
+  "evidence": "research-evidence/verifications.json: confirmed by site-check",
+  "reason": "the follow-up asks for a failing test of R1-015; it is written first in fix task T14 of flow 532"
+ },
+ {
+  "id": "review-logic-w3:fu1",
+  "status": "finding",
+  "finding": "R1-015",
+  "evidence": "research-evidence/verifications.json: confirmed by site-check against the query library source",
+  "reason": "same follow-up as review-frontend-w2:fu2; the red test is part of fix task T14"
+ },
+ {
+  "id": "review-testing-practices-w1:fu1",
+  "status": "narrowed",
+  "evidence": "research-evidence/mutation-1.md: 26 mutants run by the orchestrator with `keryx review mutate`, 14 killed, 12 survived",
+  "reason": "the mutants this follow-up lists were run",
+  "remains": "the survivors (tombstone shape checks, 410 code check, 5xx bound, paging guard, next-page error split, focus guard, navigation clause) have no assertion until fix task T14 adds one"
+ },
+ {
+  "id": "review-testing-practices-w2:fu1",
+  "status": "narrowed",
+  "evidence": "research-evidence/mutation-1.md: 26 mutants run by the orchestrator with `keryx review mutate`, 14 killed, 12 survived",
+  "reason": "the mutants this follow-up lists were run",
+  "remains": "the survivors (tombstone shape checks, 410 code check, 5xx bound, paging guard, next-page error split, focus guard, navigation clause) have no assertion until fix task T14 adds one"
+ },
+ {
+  "id": "review-testing-practices-w3:fu1",
+  "status": "narrowed",
+  "evidence": "research-evidence/mutation-1.md: 26 mutants run by the orchestrator with `keryx review mutate`, 14 killed, 12 survived",
+  "reason": "the mutants this follow-up lists were run",
+  "remains": "the survivors (tombstone shape checks, 410 code check, 5xx bound, paging guard, next-page error split, focus guard, navigation clause) have no assertion until fix task T14 adds one"
+ }
+]

@@ -1,0 +1,63 @@
+{
+  "task_id": "task-15",
+  "task_name": "Documentation: plan and specification name P3 as delivered; guide for restore",
+  "task_type": "refactoring",
+  "status": "success",
+  "description": "Documentation only. implementation-plan.md: two added paragraphs naming P3 as the phase that delivers restore (AC-8 to AC-12, AC-30) and the `keryx hub status` sentence of AC-26. specification.md: new section 7.3 (delivered state, provider case table, 19 decisions, not verified, known limits), Delivery state pointers under 5.4 and 5.5, one clause added to the P4b sentence in 7.2. team-hub-session-sync.md: new section 'Continue a session on another machine', adjusted intro, Deleting a Hub copy and Known limits. The picker and agent-server items are described from plan.md and are marked unverified in the specification.",
+  "files_modified": [
+    "docs/requirements/hub-session-sync/implementation-plan.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/docs/guides/team-hub-session-sync.md"
+  ],
+  "files_created": [],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run",
+  "type_check_result": "not applicable",
+  "test_result": "bun run docs:check: 67 passed, 0 failed (0 broken links, 0 undeclared retired spellings); no test reads the three files",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "assumptions": [
+    "Tests-first does not apply to a documentation task; no red run exists.",
+    "The shell pickers, the desktop group and the two agent-server requests do not exist on HEAD yet (no source match for From Hub, hub_sessions, hub_session_pull); they are described from plan.md and marked unverified."
+  ],
+  "behavior_changes": [],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "notes": "None of the must_read rules was opened (code rules, not applicable to prose docs); all are marked n/a. Source claims were checked by reading sessions-hub.ts, restore.ts, restore-lines.ts, restore-note.ts, restored-history.ts, restore-replay-cases.ts, hub-library.ts, session-history-statement.ts, upload-plan.ts, client-command.ts and the call sites in agent.ts."
+}

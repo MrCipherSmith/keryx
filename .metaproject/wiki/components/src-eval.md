@@ -10,7 +10,7 @@ Summary: "`src/eval` runs a detector over a labeled fixture corpus (`cases.json`
 
 ## Overview
 
-`src/eval` is the fixture-corpus acceptance harness for detectors. A block names its corpus directory and supplies a `DetectorFn`; `runCorpus` scores that detector against the labeled cases in `cases.json` and returns a `CorpusReport`, and `gateCorpus` turns that report into a pass/fail decision against a maximum false-negative rate. The module contains no per-block code, so the same runner serves every detector.
+`src/eval` is a small, detector-agnostic acceptance harness that checks a detector against labeled fixture data instead of prose claims. A block names a corpus directory holding `cases.json` and supplies a `DetectorFn`. `runCorpus` scores the detector and returns a `CorpusReport`, and `gateCorpus` turns that report into a pass or fail against a maximum false-negative rate. No per-block code lives here, so the same two files serve every detector.
 
 **Primary consumer:** `src/security/detect`
 
@@ -20,28 +20,28 @@ Summary: "`src/eval` runs a detector over a labeled fixture corpus (`cases.json`
 
 ## How it works
 
-The module has three layers over one data contract. The contract is `fixtures/<corpus>/cases.json`, either a bare array or `{ cases: [...] }`, where each entry carries a string `id`, a string `input`, and `expected` set to `"positive"` or `"negative"`.
+The module has three layers over one data contract. The contract is a `cases.json` file in the corpus directory, either a bare array or `{ cases: [...] }`. Each entry has a string `id`, a string `input`, and `expected` set to `"positive"` or `"negative"`.
 
-The loader, `loadCorpusCases` in `src/eval/corpus.ts`, is the only code that validates this contract. It returns `[]` when the file is missing or cannot be parsed, silently drops malformed entries, and sorts the rest by `id` so every run visits cases in the same order.
+The loader, `loadCorpusCases` in `corpus.ts`, is the only code that validates this contract. It returns `[]` when the file is missing or cannot be parsed, drops malformed entries without a warning, and sorts the rest by `id` so every run visits cases in the same order.
 
-The runner, `runCorpus`, scores each case by calling the detector with the raw `input` string and coercing its result to a boolean, then tallies true and false positives and negatives. It computes the rates in the same file, using 0 for any rate whose denominator is zero.
+The runner, `runCorpus` in the same file, calls the detector on each case's `input`, coerces the result to a boolean, and tallies the four confusion counts. A rate whose denominator is zero is reported as 0.
 
-The gate, `gateCorpus` in `src/eval/gate.ts`, is a pure function over a finished report. It reads only `fnRate` and the configured `maxFnRate`, and it has no side effects.
+The gate, `gateCorpus` in `gate.ts`, is an `async` function with no side effects. It reads only `fnRate` from the report and `maxFnRate` from its options.
 
 ## Key concepts
 
-- **CorpusCase**: one labeled item, with `id`, `input` and `expected`.
-- **DetectorFn**: `(input: string) => boolean | Promise<boolean>`. A detector receives only the input text, not the case, so it cannot see the case id or its label.
-- **CorpusReport**: `corpus` (the directory basename), `total`, the four confusion counts (`truePos`, `falseNeg`, `falsePos`, `trueNeg`), and the rates `fnRate` (false negatives over all positives), `precision` (true positives over all flagged cases) and `recall` (true positives over all positives).
-- **GateOptions / GateResult**: the input is `maxFnRate`; the output is `status` (`"pass"` or `"fail"`) plus a list of human-readable `reasons`.
+- **CorpusCase**: one labeled item with `id`, `input` and `expected`.
+- **DetectorFn**: `(input: string) => Promise<boolean> | boolean`. The detector receives only the input text, so it cannot see the case id or its label.
+- **CorpusReport**: `corpus` (the directory basename), `total`, the confusion counts `truePos`, `falseNeg`, `falsePos` and `trueNeg`, and the rates `fnRate` (false negatives over all positives), `precision` (true positives over all flagged cases) and `recall` (true positives over all positives).
+- **GateOptions and GateResult**: the option is `maxFnRate`. The result is `status` (`"pass"` or `"fail"`) plus a list of `reasons`.
 
 ## Main flows
 
-1. **Scoring a corpus.** A caller invokes `runCorpus(dir, detect)` with a directory, not an array of cases. The loader reads `dir/cases.json`, normalizes it and sorts it by id. For each case the runner awaits `detect(input)`. A flagged positive counts as a true positive and an unflagged one as a false negative. A flagged negative counts as a false positive and an unflagged one as a true negative. The runner then returns the report. Because cases are sorted and the report is deterministic, re-running the same corpus with the same detector yields an identical report.
+1. **Scoring a corpus.** A caller invokes `runCorpus(dir, detect)` with a directory, not an array of cases. `loadCorpusCases` reads `dir/cases.json`, normalizes and sorts it. For each case the runner awaits `detect(input)`. A flagged positive is a true positive and an unflagged one a false negative. A flagged negative is a false positive and an unflagged one a true negative. The report is deterministic, so re-running the same corpus with the same detector gives an identical report.
 
-2. **Gating a report.** `gateCorpus(report, { maxFnRate })` checks whether `report.fnRate > maxFnRate`. If it is, the result is `fail` with one reason string that names the corpus, the rate, the maximum, and the count of false negatives out of positives. Otherwise the result is `pass` with no reasons. Only the false-negative rate is gated; precision and recall are reported but not checked.
+2. **Gating a report.** `gateCorpus(report, { maxFnRate })` fails when `report.fnRate > maxFnRate`. The single reason string names the corpus, the rate, the maximum, and the false negatives out of all positives. Otherwise the result is `pass` with no reasons. Precision and recall are reported but not gated.
 
-3. **Empty or missing corpus.** If `cases.json` is missing, unparsable, or contains no valid entries, `runCorpus` returns `total` 0 with every rate at 0. Because `fnRate` is then 0, the gate passes. The gate therefore does not catch an empty corpus on its own.
+3. **Empty or missing corpus.** If `cases.json` is missing, unparsable or has no valid entries, `runCorpus` returns `total` 0 with every rate at 0. Because `fnRate` is then 0, the gate passes, so it does not catch an empty corpus on its own.
 
 ---
 

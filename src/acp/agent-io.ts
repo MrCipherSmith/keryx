@@ -4,9 +4,12 @@
 
 import { randomUUID } from "node:crypto";
 import type { AgentIO, ApprovalMeta, ApprovalResponse } from "../commands/agent";
+import type { PermissionMode } from "../commands/permission-mode";
 import type { InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
-import { approvalFromPermissionResponse, permissionOptionsFor } from "./permission";
+import { acpOperatorCard,
+  acpPermissionReasons, approvalFromPermissionResponse, permissionIsEscalated, permissionOptionsFor } from "./permission";
 import {
+  SYSTEM_NOTE_META,
   textBlock,
   type AcpPermissionOption,
   type AcpRequestPermissionResponse,
@@ -23,6 +26,10 @@ export interface AcpPermissionRequest {
   /** The call being authorised, carrying the id the client was already shown (F-3). */
   readonly toolCall: AcpToolCallUpdate;
   readonly options: readonly AcpPermissionOption[];
+  /** Trusted host classification, never sent to the ACP client. */
+  readonly telegramPrompt?: string;
+  /** The gate's own view of the call, for a host-side projection of the ask. Never sent to the ACP client. */
+  readonly approval?: { readonly tool: string; readonly input: string; readonly meta?: ApprovalMeta };
 }
 
 /**
@@ -32,10 +39,18 @@ export interface AcpPermissionRequest {
  * connection ended with the question open, or it answered something that is
  * not an answer. Every one of those is a denial here (see
  * {@link createAcpAgentIo}); none of them is an approval-by-default.
+ *
+ * {@link AcpPermissionUnanswered} means it was asked and nobody answered in time:
+ * also a denial, but one the model is told apart from the operator's "no".
  */
 export type AcpPermissionAsker = (
   request: AcpPermissionRequest,
-) => Promise<AcpRequestPermissionResponse | undefined>;
+) => Promise<AcpRequestPermissionResponse | AcpPermissionUnanswered | undefined>;
+
+/** The request was withdrawn at its wait limit; `waited` is that limit in words ("30 min"). Built by the host only. */
+export class AcpPermissionUnanswered {
+  constructor(readonly waited: string) {}
+}
 
 /**
  * ACP `kind` per tool name — what the client uses to pick an icon and a
@@ -82,14 +97,60 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   // The client's own MCP servers (flow 287).
   search_tool: "search",
   use_tool: "execute",
+  // `keryx acp --profile shell` (Keryx Desktop Client M1): the rest of keryx shell's roster.
+  shell_task_output: "read",
+  shell_task_wait: "read",
+  shell_task_kill: "execute",
+  shell_job_output: "read",
+  shell_job_kill: "execute",
+  workspace_overview: "read",
+  workspace_read: "read",
+  workspace_list: "read",
+  workspace_show: "read",
+  workspace_create: "edit",
+  workspace_propose: "edit",
+  ask_user: "think",
+  prepare_review: "think",
+  slate_read: "read",
+  slate_write_seed: "edit",
+  slate_note: "edit",
+  slate_trail: "read",
+  recall_step: "read",
+  history_search: "search",
+  spawn_subagent: "think",
+  review_dispatch: "think",
+  plan_get: "think",
+  plan_set: "think",
+  plan_update: "think",
+  // `keryx acp --profile assistant` (flow 541): the assistant's own tools.
+  projects_list: "read",
+  sessions_list: "read",
+  project_requests_list: "read",
+  // Runs one allowlisted read-only keryx command in a project's root (`assistant-keryx.ts`).
+  keryx_query: "execute",
+  // Sends text to another project's session: no ACP kind says that, and `execute` would show it as a shell command.
+  project_session_send: "other",
+  // Answers a request of a project session the assistant drives: no ACP kind says that either.
+  project_request_answer: "other",
+  // Switches another project session's model: it reads, edits and runs nothing itself.
+  project_session_set_model: "other",
 };
 
 /**
- * Tools that are allowed to render as `other` on purpose. Empty: every tool an
- * ACP session is offered has a kind above. A name added here is a decision
- * someone made, which is the point of keeping the list.
+ * Tools that are allowed to render as `other` on purpose. A name added here is
+ * a decision someone made, which is the point of keeping the list:
+ *
+ *   `project_session_send`  relays text to another project's session (flow 542,
+ *                           ledger follow-up review-ui-ux-w1:fu1). It runs no
+ *                           command, so `execute` (a terminal, "run a command")
+ *                           misnamed the approval; Keryx Desktop words it by name.
+ *   `project_request_answer` answers a permission or question of a project session
+ *                           the assistant chat drives (owner decision 2026-12-18): it
+ *                           reads, edits and runs nothing itself.
+ *   `project_session_set_model` switches the model of a project session the assistant
+ *                           chat drives (owner decision 2026-12-18), through Keryx Desktop.
  */
-export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>();
+export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send", "project_request_answer", "project_session_set_model"]);
 
 /**
  * The ACP `kind` for a tool by name, for a `tool_call`/`tool_call_update`.
@@ -145,11 +206,41 @@ export function tryParseJson(text: string): unknown {
  * not executed"). There is no path through this bridge from silence to a
  * running tool.
  */
+export interface AcpAgentIoOptions {
+  /**
+   * The shell profile's live permission mode (`trust`/`auto` skip the ask for
+   * what `resolveApprovalDecision` allows). Absent: `ask`, the editor profile.
+   * When present, a call the mode approved is reported on its own id as a
+   * `tool_call_update` carrying `_meta.keryx.autoApproved: true`.
+   */
+  readonly permissionMode?: () => PermissionMode;
+  /**
+   * Shell profile: each `session/request_permission` says why keryx asks, as
+   * `toolCall._meta.keryx.reasons` (`acpPermissionReasons`; PR #1213 review
+   * security-code-w7 SEC-W7R3-001). Absent: the editor profile's request is
+   * unchanged.
+   */
+  readonly permissionReasons?: boolean;
+}
+
+/** The `AgentIO` of one turn, plus the id the client was shown for a call (see {@link AcpAgentIo.toolCallIdFor}). */
+export type AcpAgentIo = AgentIO & {
+  /**
+   * The `toolCallId` this turn announced for a call of `name` with `input`: the open call whose argument
+   * string parses to the same value, else the oldest one open. `undefined` when none is open. The
+   * shell profile hands it to `spawn_subagent` (`InteractiveToolContext.toolCallId`) so the client can
+   * link a subagent to its `tool_call`. Two concurrent calls with identical input are
+   * indistinguishable and resolve in start order, the same limit the per-name queue has.
+   */
+  toolCallIdFor(name: string, input: Record<string, unknown>): string | undefined;
+};
+
 export function createAcpAgentIo(
   sessionId: AcpSessionId,
   send: AcpUpdateSink,
   askPermission?: AcpPermissionAsker,
-): AgentIO {
+  ioOptions: AcpAgentIoOptions = {},
+): AcpAgentIo {
   /**
    * One entry per ACP tool call that has been ANNOUNCED and not yet closed.
    *
@@ -223,8 +314,10 @@ export function createAcpAgentIo(
    * is left alone (`onToolCall`/`onToolResult` still own it) by only acting
    * when the queue still holds an entry for `toolCallId`.
    */
-  const closePseudoToolCall = (tool: string, toolCallId: string, approved: boolean): void => {
-    if (tool !== "user_prompt") {
+  // A subagent's call asked through this gate (`ApprovalMeta.subagent`) is the same kind of pseudo call:
+  // the child's own io announces and closes its tool calls, never this one, so it is closed here too.
+  const closePseudoToolCall = (tool: string, toolCallId: string, approved: boolean, subagent = false): void => {
+    if (tool !== "user_prompt" && !subagent) {
       return;
     }
     const queue = pendingByName.get(tool);
@@ -253,10 +346,20 @@ export function createAcpAgentIo(
     // `commands/agent.ts` passes verbatim from the same `call.input` that
     // reaches `onToolCall` — precise enough to pair the right call even when
     // several calls to the same tool are open at once.
-    const pending = pendingByName.get(tool)?.find((entry) => entry.input === input);
+    const subagent = meta?.subagent === true;
+    // Never adopt a parent entry for a child's call: the parent's own result closes that one.
+    const pending = subagent ? undefined : pendingByName.get(tool)?.find((entry) => entry.input === input);
     const toolCallId = pending?.toolCallId ?? openToolCall(tool, input, false);
     const options = permissionOptionsFor(meta);
+    // The only projected execution ask is a non-escalated, read-only listing of the project root.
+    // Paths, shell commands, writes, credentials, grants and policy floors stay on Desktop.
+    const parsedInput = tryParseJson(input);
+    const routineRootListing = tool === "list_dir" && meta?.risk === "read" && meta.cause === "mode-ask" && !permissionIsEscalated(meta) &&
+      meta.card === undefined && !meta.mcpTrustAvailable && typeof parsedInput === "object" && parsedInput !== null && !Array.isArray(parsedInput) &&
+      Object.keys(parsedInput).every((key) => key === "path") && ((parsedInput as Record<string, unknown>).path === "." || (parsedInput as Record<string, unknown>).path === undefined);
     const response = await askPermission({
+      ...(routineRootListing ? { telegramPrompt: "Allow listing the project root directory once?" } : {}),
+      approval: { tool, input, ...(meta !== undefined ? { meta } : {}) },
       toolCall: {
         toolCallId,
         title: tool,
@@ -267,24 +370,63 @@ export function createAcpAgentIo(
         // carried is superseded here and again by the result update.
         status: "pending",
         rawInput: tryParseJson(input),
+        // What the call acts on, in keryx's words (`ApprovalMeta.summary`): shown on the card above the raw input.
+        ...(meta?.summary !== undefined ? { content: [{ type: "content", content: { type: "text", text: meta.summary } }] } : {}),
+        ...(ioOptions.permissionReasons === true
+          ? { _meta: { keryx: { reasons: acpPermissionReasons(meta), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
+          : {}),
       },
       options,
     });
     if (response === undefined) {
       // The client could not be asked. A call nobody authorised does not run.
-      closePseudoToolCall(tool, toolCallId, false);
+      closePseudoToolCall(tool, toolCallId, false, subagent);
       return false;
     }
-    const approved = approvalFromPermissionResponse(response, options, meta?.fingerprint);
+    if (response instanceof AcpPermissionUnanswered) {
+      closePseudoToolCall(tool, toolCallId, false, subagent);
+      return { approved: false, unanswered: response.waited };
+    }
+    const approved = approvalFromPermissionResponse(response, options, meta?.fingerprint, meta?.mcpTrustAvailable === true);
     // `ApprovalResponse` is `boolean | {approved, fingerprint?}` (the
     // "allow_always" shape carries a fingerprint for the allowlist match
     // elsewhere) — `closePseudoToolCall` only needs the plain outcome.
-    closePseudoToolCall(tool, toolCallId, typeof approved === "boolean" ? approved : approved.approved);
+    closePseudoToolCall(tool, toolCallId, typeof approved === "boolean" ? approved : approved.approved, subagent);
     return approved;
   };
 
+  /**
+   * A permission mode let this call run unasked. The call was already announced
+   * (`onToolCall` precedes the gate in `runAgentTurn`'s batch loop), so the mark
+   * goes on THAT id; a call with no announced entry is announced here first, so
+   * the client never sees a mark for an id it was not shown.
+   */
+  const onAutoApproved = (tool: string, input: string, meta?: { subagent?: true }): void => {
+    // A subagent's call has no entry of its own here and nothing would close one: the parent's
+    // `spawn_subagent` call stands for the child's work, so its auto-approvals are not announced.
+    if (meta?.subagent === true) return;
+    const pending = pendingByName.get(tool)?.find((entry) => entry.input === input);
+    const toolCallId = pending?.toolCallId ?? openToolCall(tool, input, false);
+    emit({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "in_progress",
+      _meta: { keryx: { autoApproved: true } },
+    });
+  };
+
+  const toolCallIdFor = (name: string, input: Record<string, unknown>): string | undefined => {
+    const open = pendingByName.get(name) ?? [];
+    const wanted = JSON.stringify(input);
+    const exact = open.find((entry) => JSON.stringify(tryParseJson(entry.input)) === wanted);
+    return (exact ?? open[0])?.toolCallId;
+  };
+
+  const permissionMode = ioOptions.permissionMode;
   return {
+    toolCallIdFor,
     ...(askPermission !== undefined ? { requestApproval } : {}),
+    ...(permissionMode !== undefined ? { permissionMode, onAutoApproved } : {}),
     write: (text) => {
       if (text.length === 0) {
         return;
@@ -344,7 +486,9 @@ export function createAcpAgentIo(
       if (text.length === 0) {
         return;
       }
-      emit({ sessionUpdate: "agent_message_chunk", content: textBlock(text) });
+      // keryx's own note, not the model's words: `_meta.keryx.system` lets a client show it apart
+      // from the reply it would otherwise run into. A client that does not know the meta shows the text.
+      emit({ sessionUpdate: "agent_message_chunk", content: textBlock(text), _meta: SYSTEM_NOTE_META });
     },
   };
 }

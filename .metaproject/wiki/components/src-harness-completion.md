@@ -10,30 +10,25 @@ Summary: "`src/harness/completion` groups 3 file(s). Depends on `src/contracts`.
 
 ## Overview
 
-`src/harness/completion` owns completion-gate evaluation for the harness. Its `gate.ts` file exposes `evaluateCompletion`, which takes a `CompletionInput` and `CompletionDeps` and returns a `CompletionGateResult`, an evidence artifact that reports whether a standalone run's completion conditions hold. The result is consumed by Task Manager and never changes managed-flow completion itself.
+`src/harness/completion` decides whether a standalone run's completion conditions hold, and produces the result as evidence. `evaluateCompletion` in `gate.ts` takes a `CompletionInput` and `CompletionDeps` and returns a `CompletionGateResult`, which Task Manager consumes. The gate never changes managed-flow completion itself. `metrics.ts` checks metric reliability; it is a pure helper and is not part of the pass/fail decision.
 
-The companion `metrics.ts` file checks metric reliability with `assessMetricsReliability` and `reduceReliability`. It is a pure helper and is not wired into the pass/fail decision of `evaluateCompletion`.
-
-Callers in `flow`, `child` and `run` use this module so that completion gates are applied consistently, rather than embedding completion logic in execution code.
+`src/harness/flow`, `src/harness/child` and `src/harness/run` import this module.
 
 ## How it works
 
-`evaluateCompletion` is a pure function over its input and injected deps. It builds one blocking check per required gate (`gate:<name>`), then adds three more: `evidence:required-present`, `blockers:none-undisposed` and `final-message:emitted`.
+The module is two small files with no I/O.
 
-The result `status` follows these rules:
+- `gate.ts` holds `evaluateCompletion`. It builds one blocking check per required gate (`gate:<name>`), then adds `evidence:required-present`, `blockers:none-undisposed` and `final-message:emitted`. A `pass` needs every gate to pass, every required evidence ref to be present, no undisposed blocker, and a final message. If blockers remain the status is `blocked`. Otherwise, if anything else fails, it is `fail`. A final message alone never passes.
+- `metrics.ts` holds `assessMetricsReliability`, which flags a metric that claims `exact` with a `null` value, or reports `estimated` or `unknown` without a `source`, and `reduceReliability`, which returns the least reliable level in a record. It is not wired into `evaluateCompletion`.
 
-- `pass` only when all four conditions hold: every required gate reports `pass`, every required evidence ref is present, no undisposed blocker remains, and a final message was emitted.
-- `blocked` when undisposed blockers remain.
-- `fail` when no undisposed blockers remain but at least one of the other conditions does not hold.
-
-A final message alone never passes. Determinism comes from the injected deps: `deps.clock` supplies `evaluatedAt`, and `deps.idSeq` supplies `gateId` and is called exactly once per evaluation. The module has no `Date.now`, randomness, network or filesystem access. `schemaVersion` is always 1.
+`deps.clock` supplies `evaluatedAt`, and `deps.idSeq` supplies `gateId`, called exactly once per evaluation. The module makes no `Date.now` or random calls and does no network or filesystem access. `schemaVersion` is always 1.
 
 ## Key concepts
 
-- `RequiredGate`: a named gate with status `pass`, `fail`, `skipped` or `unknown`. Each one becomes a `gate:<name>` check.
-- `CompletionInput`: the run being evaluated, given as `runId`, `requiredGates`, `requiredEvidenceRefs`, `presentEvidenceIds`, `undisposedBlockerIds` and `finalMessageEmitted`.
-- `CompletionCheck`: one entry in the result, with `checkId`, `status`, `blocking`, `evidenceRefs` and an optional `detail`. `detail` is left out when empty, because the frozen schema rejects an explicit undefined key.
-- `CompletionGateResult`: the evidence artifact, with `schemaVersion`, `gateId`, `runId`, `status`, `checks`, `evaluatedAt`, `evidenceRefs` and `unresolvedBlockerIds`.
+- `RequiredGate`: a named gate whose status is `pass`, `fail`, `skipped` or `unknown`. Each one becomes a `gate:<name>` check, and only `pass` satisfies it.
+- `CompletionInput`: the run being evaluated, with its required gates, required and present evidence refs, undisposed blocker ids, and whether the final message was emitted.
+- `CompletionCheck`: one entry in the result. `detail` is omitted when it is `undefined`, because the frozen schema rejects an explicit undefined key.
+- `CompletionGateResult`: the evidence artifact. Its `status` is `pass`, `fail`, `blocked` or `unknown` in the type, though `evaluateCompletion` itself only returns `pass`, `fail` or `blocked`. It lists `unresolvedBlockerIds`, which is empty on a `pass`.
 - `CompletionDeps`: the injected `clock` and `idSeq` sources.
 
 ## Public API
@@ -61,7 +56,7 @@ A final message alone never passes. Determinism comes from the injected deps: `d
 3. `evaluateCompletion` runs the per-gate, evidence, blocker and final-message checks and returns a `CompletionGateResult`.
 4. Task Manager consumes the result as evidence. Managed-flow completion is unchanged.
 
-A second flow covers metric reliability. `assessMetricsReliability` flags any metric that reports `exact` with a `null` value, or reports `estimated` or `unknown` without a `source`. `reduceReliability` returns the worst reliability across a record, so an aggregate is only as trustworthy as its least reliable member.
+A second flow covers metric reliability. `assessMetricsReliability` walks the metric names in sorted order and records a flag for each violation. `reduceReliability` returns the worst reliability across a record, so an aggregate is only as trustworthy as its least reliable member. An empty record reduces to `exact`.
 
 ## Key Files
 

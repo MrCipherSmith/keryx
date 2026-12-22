@@ -31,6 +31,8 @@ describe("SAC confirm-review floor is decided on parsed words (review-security-c
 describe("credential markers are matched on the unquoted spelling", () => {
   for (const command of [
     "cat ~/.config/ke''ryx/permissions.json",
+    "touch /custom/data/keryx/menu-decisions/id.json",
+    "tee id.answer.json",
     "cat ~/.config/keryx/perm\\issions.json",
     "cat ~/.config/keryx/\"auth\".json",
     "cat ~/.local/share/ker\\yx/x",

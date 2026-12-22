@@ -1,0 +1,79 @@
+STATUS: DONE
+
+## Frontend Review
+
+Scope: slice-01, `apps/hub-web/src/features/context.tsx`, `apps/hub-web/src/i18n/context.{en,ru}.ts`, `apps/hub-web/tests/context.case.tsx`; read `apps/hub-web/CONTRACTS.md` and the surrounding component at the head. Rules applied: `code-style-patterns` (layers, keys, a11y, TypeScript), `error-handling`. No MobX store is in the diff. Tests were not run (exec budget 0).
+
+Summary: blockers 0, major 0, minor 1, info 1.
+
+### [F-001] A document kind outside `KIND_LABELS` crashes the whole documents view
+- Severity: minor
+- File: apps/hub-web/src/features/context.tsx
+- Problem: `t(KIND_LABELS[doc.kind].one)` is evaluated for every loaded document, in the search predicate of `filtered` and in `DocumentDetail`. `KIND_LABELS` is typed `Record<DocumentKind, ...>`, which is enforced only at build time. The old code mapped every non-`spec` kind to the `wiki` label and could not throw. Now a kind the bundle does not know (a browser holding an older cached bundle against a Hub that later adds a kind) gives `undefined.one` and a TypeError during render, with no error boundary visible in this file.
+- Impact: the Documents list and the document reader go blank for the whole project, not just for the unknown document. Reachable only with a bundle/Hub version skew, which this change does not create (the Hub's kind set is closed), so the severity is low.
+- Suggested fix: fall back to the raw kind: `const label = (kind: string) => KIND_LABELS[kind as DocumentKind]?.one ?? kind;` and use it at both sites. Filter buttons are built from `KIND_ORDER`, so they are not affected.
+- Evidence: quote `${t(KIND_LABELS[doc.kind].one)} ${t(\`common:status.${doc.approval}\`)}` in `DocumentsView` and `{t(KIND_LABELS[doc.kind].one)} · {t('version')} {doc.version}` in `DocumentDetail`.
+- Confidence: medium
+
+### [F-002] Web import form still offers only `spec` and `wiki`; the new kinds are CLI-only (not a defect)
+- Severity: info
+- File: apps/hub-web/src/features/context.tsx
+- Problem: `ImportForm` keeps `kind: 'spec' as 'spec' | 'wiki'` and a two-option select, while the list, filters and labels now cover six kinds. The i18n keys `memory`, `rule`, `skill`, `decision` are used only as labels and filters.
+- Impact: none found. The narrow form fits the secret-scan placement, because the scan runs in the CLI and the web form uploads unscanned text. Noted so the limit is a decision and not an oversight. Neither `CONTRACTS.md` nor the docs in the slice say the web form is intentionally limited to the earlier two kinds.
+- Suggested fix: none required; optionally one sentence in the documents section of the Hub docs.
+- Evidence: quote `setDraft({ ...draft, kind: event.target.value === 'wiki' ? 'wiki' : 'spec' })`.
+- Confidence: medium
+
+### Clean areas (checked, no findings)
+- Filters: `kinds = KIND_ORDER.filter(value => value === kind || documents.some(...))` keeps the pressed button visible after its last document goes, and "Reset" returns to `all`. `aria-pressed` and the `role="group"` label are kept. Keys are stable (`value`).
+- `KIND_LABELS` is complete for the six kinds in `src/hub/document-kinds.ts` (`HubDocument['kind']` comes from `src/hub/contracts.ts` through `api/types.ts`); the `Record` fails the build when a kind is added.
+- i18n: every new key (`memory`, `rule`, `rules`, `skill`, `skills`, `decision`, `decisions`) exists in both `context.en.ts` and `context.ru.ts`; `wiki` and `specifications` are reused for the filter labels. `documentsDescription` was updated in both languages.
+- Search by translated kind name is covered, including `ru`.
+- Tests: the list order assertion matches `KIND_ORDER`; the open-document case is covered for all six kinds; the "earlier Hub with only spec and wiki" case is covered. Their assertions can fail.
+- `workflow.tsx` selects specs with `doc.kind === 'spec'`, so the new kinds do not leak into the Flow specification picker.
+- Direct `getJson`/`postJson` use, drafts and `clear(submitted)` are unchanged and follow `CONTRACTS.md`.
+- Not reviewed for this lens: the docs, `src/commands/hub*.ts` and openapi parts of slice-01 (other reviewers' subjects). They were read; nothing frontend-relevant.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "The documents view change is correct and complete for the six kinds. One minor hardening point (a kind unknown to the bundle would throw during render) and one info note (web import form still limited to spec and wiki).",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/context.tsx",
+      "line": null,
+      "quote": "{t(KIND_LABELS[doc.kind].one)} · {t('version')} {doc.version}",
+      "problem": "KIND_LABELS[doc.kind].one is read for every loaded document in the search predicate and in DocumentDetail; the Record type guarantees the key only at build time, so a kind the running bundle does not know gives undefined.one and a TypeError during render. The previous code mapped any non-spec kind to the wiki label and could not throw.",
+      "impact": "With a bundle/Hub version skew the Documents list and reader go blank for the whole project. Not created by this change (the Hub kind set is closed), so low severity.",
+      "suggested_fix": "Use a lookup with a fallback to the raw kind, e.g. KIND_LABELS[kind as DocumentKind]?.one ?? kind, at both call sites.",
+      "evidence": "apps/hub-web/src/features/context.tsx: the filtered predicate in DocumentsView and the kind span in DocumentDetail both index KIND_LABELS[doc.kind] without a guard.",
+      "confidence": "medium",
+      "reviewer": "review-frontend"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/context.tsx",
+      "line": null,
+      "quote": "setDraft({ ...draft, kind: event.target.value === 'wiki' ? 'wiki' : 'spec' })",
+      "problem": "ImportForm still offers only spec and wiki while the list, filters and labels cover six kinds; nothing in CONTRACTS.md or the slice's docs says this is intended.",
+      "impact": "None found; consistent with the secret scan living in the CLI. Recorded so the limit is a decision.",
+      "suggested_fix": "None required; optionally state in the Hub docs that web import is limited to spec and wiki.",
+      "evidence": "ImportForm draft type 'spec' | 'wiki' and the two-option Select in the slice-01 diff of context.tsx.",
+      "confidence": "medium",
+      "reviewer": "review-frontend"
+    }
+  ],
+  "stats": {
+    "blocker": { "count": 0 },
+    "major": { "count": 0 },
+    "minor": { "count": 1 },
+    "info": { "count": 1 }
+  }
+}
+```

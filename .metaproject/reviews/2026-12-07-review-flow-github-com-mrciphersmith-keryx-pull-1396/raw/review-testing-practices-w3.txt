@@ -1,0 +1,165 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "Mutation pass not run (exec_budget_s 0, no run-tests). 6 mutant_candidates listed, 0 run, 6 not reached. Slices 05 and 06 read in full; no blocker or major. Test run output was not available.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/session/sync/sender.test.ts",
+      "line": null,
+      "quote": "expect(broken.wire.log).toEqual([]);\n    expect(throwing.wire.log).toEqual([]);",
+      "problem": "The 'data directory that cannot be written / resolver that throws' part asserts only falsy state (no wire traffic, no unhandled rejection) with no positive artifact that the failing path was entered.",
+      "impact": "If the sender never subscribed, or the signal never reached it, `escaped` stays empty and both wire logs stay empty: the block passes with the containment code absent.",
+      "suggested_fix": "Count calls of the throwing `resolveBinding` (expect it to be >= 1 after idle()), and assert the blocked enqueue was attempted for `broken` (e.g. a spy dataDir or an onOutcome/log hook), before the negative assertions.",
+      "evidence": "Read the two rigs in the 'emit returns at once' test; nothing observes that the resolver or enqueue ran.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/session/sync/sender.test.ts",
+      "line": null,
+      "quote": "expect(process.env[SESSION_SYNC_SWITCH_ENV]).toBe(\"off\");",
+      "problem": "The last assertion of the KERYX_SESSION_SYNC=off test pins the ambient environment set by src/lib/test-preload.ts, not behaviour of the unit under test.",
+      "impact": "A developer or CI job that exports KERYX_SESSION_SYNC=on (the preload only fills it when undefined) fails an otherwise correct test, and the preload default is not itself pinned anywhere else if the preload line is deleted in a run without that export being absent.",
+      "suggested_fix": "Move the preload guarantee to a test of the preload (or drop it); keep the test about the sender's own switch.",
+      "evidence": "preload sets `if (process.env.KERYX_SESSION_SYNC === undefined)`; the test reads the same variable back.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/session/sync/status.test.ts",
+      "line": null,
+      "quote": "const hostile = sessionSyncStatusText({ state: \"failing\", reason: \"unknown\", detail: \"first\\nsecond \\u001b[31mred\" });\n      expect(hostile).not.toContain(\"\\n\");",
+      "problem": "The hostile-input check asserts only absence of newline and ESC, with no positive assertion on what survives.",
+      "impact": "A mutant that drops the whole detail (or the line) passes; the sanitiser is pinned only against 'contains control characters'.",
+      "suggested_fix": "Add expect(hostile).toContain(\"first second\") (or the exact expected line).",
+      "evidence": "Read the test; the same file asserts exact text for every other state.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/session/sync/sender.test.ts",
+      "line": null,
+      "quote": "const bind = (cwd: string, sessionSync: unknown): void => {",
+      "problem": "The first test redefines inline the helper that the module already provides as `bindingStore` (cache root, hashed file name, binding JSON).",
+      "impact": "Two copies of the on-disk binding layout in one file: a layout change must be edited twice and one copy is read as the other.",
+      "suggested_fix": "Use `bindingStore(ws, w)` in the first test.",
+      "evidence": "Compare the inline block with `function bindingStore` below it in the same file.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "src/session/sync/hub-client.test.ts",
+      "line": null,
+      "quote": "test(\"settings, create, append, replace, context and the reads round-trip\"",
+      "problem": "One test walks six routes and about a dozen behaviours in sequence, each step depending on the previous.",
+      "impact": "A failure at step two hides steps three to six and the name does not say which behaviour broke.",
+      "suggested_fix": "Split into one test per route sharing a created session via beforeAll.",
+      "evidence": "Read the test body.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-006",
+      "severity": "info",
+      "file": "src/session/sync/state.test.ts",
+      "line": null,
+      "quote": "prefixDigest: \"sha256:abc\"",
+      "problem": "The shared INPUT fixture (a context line of this diff, now reused by the new stop-record tests) carries a prefixDigest the Hub cannot emit (a 64-hex sha256, per canonical.test and the vectors).",
+      "impact": "The new stop tests pin state shape with a value the producer never writes; they cannot catch a digest-format check if one is added.",
+      "suggested_fix": "Use 'a'.repeat(64) as the other new tests (status.test.ts SYNCED) already do.",
+      "evidence": "state.test.ts INPUT vs status.test.ts SYNCED; digest-vectors.fixture.json shows 64-hex values.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "location_class": "pre-existing"
+    },
+    {
+      "id": "F-007",
+      "severity": "info",
+      "file": "src/hub/connector.ts",
+      "line": null,
+      "quote": "throw Error(status.error === \"unreadable-binding\" ? \"Cannot read Hub connection binding.\" : \"Invalid Hub connection binding.\");",
+      "problem": "Candidate mutant, not run: setSessionSyncMode's two refusal messages for an unreadable and an invalid binding have no test; session-sync-mode.test.ts exercises only the not-connected refusal.",
+      "impact": "Not executed (exec_budget_s 0, no run-tests): this is a prediction, not a result.",
+      "suggested_fix": "Add a test that damages the trusted copy and expects each message, then run the mutant.",
+      "evidence": "Read of session-sync-mode.test.ts: 'a checkout that is not connected refuses...' is the only refusal case.",
+      "confidence": "low",
+      "reviewer": "review-testing-practices",
+      "location_class": "in-diff"
+    }
+  ],
+  "mutant_candidates": [
+    {
+      "id": "M1",
+      "file": "src/hub/connector.ts",
+      "anchor": "return value === \"manual\" || value === \"auto\" ? value : \"off\";",
+      "replacement": "return value === \"manual\" || value === \"auto\" || value === \"AUTO\" ? value : \"off\";",
+      "kind": "behavior"
+    },
+    {
+      "id": "M2",
+      "file": "src/hub/connector.ts",
+      "anchor": "if (keptSessionSync !== \"off\")\n            binding.sessionSync = keptSessionSync;",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "M3",
+      "file": "src/hub/client-command.ts",
+      "anchor": "if (args.length > 1 || !mode)",
+      "replacement": "if (!mode)",
+      "kind": "behavior"
+    },
+    {
+      "id": "M4",
+      "file": "src/hub/client-command.ts",
+      "anchor": "if (mode !== \"off\")\n        console.log(",
+      "replacement": "if (true)\n        console.log(",
+      "kind": "behavior"
+    },
+    {
+      "id": "M5",
+      "file": "src/hub/connector.ts",
+      "anchor": "if (!status.connection)\n            throw Error(\"This checkout is not connected",
+      "replacement": "if (false)\n            throw Error(\"This checkout is not connected",
+      "kind": "behavior"
+    },
+    {
+      "id": "M6",
+      "file": "src/hub/connector.ts",
+      "anchor": "const binding: HubBinding = { ...await this.binding(), sessionSync: mode };",
+      "replacement": "const binding: HubBinding = { ...await this.binding(), sessionSync: mode, lastRevisionId: undefined };",
+      "kind": "behavior"
+    }
+  ],
+  "slices": [
+    "slice-05",
+    "slice-06"
+  ]
+}
+```
+
+## Summary
+
+- Mutation pass: not run (allowed_tools read-only, exec_budget_s 0). 6 candidates listed, 0 run, 6 not reached; no mutation table is published because none was observed.
+- No blocker or major. 2 minor (F-001 falsy-only containment assertions in sender.test.ts; F-002 preload-dependent env assertion), 5 info.
+- Checked and found sound: shared digest vectors read by both sides from one fixture with fixed expected values; Hub-client tests run against the real in-process Hub, with stand-ins only between client and Hub; outbox, status feed and sender tests carry positive artifacts paired with their negatives in most places (the sender 'off/bad/unbound' test pairs with an `auto` checkout); the session-sync-mode test binding path (XDG_CONFIG_HOME) matches the connector's trusted binding path.
+- Not verified: the listed tests' output at head; production code of slices outside 05/06.

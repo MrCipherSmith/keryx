@@ -1,0 +1,187 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "Wave 4, slice-09 (src/session/sync/*). One major: every exit of `keryx shell` and `keryx acp` can now wait 3 s on the network, on every exit, with no backoff written by short-lived processes. Three minors (duplicated rules, comments that contradict the code, a SYNC column for checkouts that never sync), two questions (synchronous whole-archive work per turn; sender started outside the try that stops it). Read-only round: nothing was run. Consumers traced: the six production importers of the slice's modules; the 40-entry graph list mostly names importers of exports from other slices and was not walked here.",
+  "slices": ["slice-09"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "if (outcome.kind === \"failed\" && options.discardFailure?.() === true) return { outcome: total, requeued: false };",
+      "problem": "Every exit path of `keryx shell` and `keryx acp` now awaits `sessionSync.flush(3000)`, and the flush drains the whole outbox of the data directory (every project, not the session being closed). When an `auto` checkout has a due entry and the Hub neither answers nor refuses within 3 s (dropped packets: VPN off, firewalled or sleeping host, slow proxy; also a first upload that takes longer than 3 s), the exit waits the full 3 s. Then `stop()` (or `process.exit` on the signal path) abandons the request, and the abandoned failure is discarded before `recordOutcome`, so no attempt is counted and no `nextAttemptAt` is written: the entry stays due, and the next process pays the same 3 s. A failure is only recorded after a request times out by itself, 30 s x 3 sends = 90 s into a drain, so a process that lives less than that never writes a backoff. On the base branch no exit waited on the network. The wait also applies to runs the sender is said to ignore: a `keryx shell --print` or piped run starts the sender (shell.ts, before mode selection) and flushes in the readline `finally`; its own session is `unattended` and is never recorded, so the flush there can only upload other sessions.",
+      "impact": "With one unsent session of any `auto` checkout and a Hub that hangs, every shell exit on the machine, in any project, interactive or scripted, and every Ctrl-C of the readline shell, takes 3 s longer than on base, repeatedly, until some process stays alive about 90 s past its drain. On the signal path the session lease and bus presence are also held for those 3 s, because `release()` runs after `preserve`. Scripted `keryx shell --print` loops pay it per invocation.",
+      "suggested_fix": "When the flush deadline passes with a request still unanswered, write the retry bookkeeping before abandoning (count the attempt, or at least set `nextAttemptAt`), so the next process finds the entry not due. Separately, do not drain on exit in a process whose run is not interactive (or flush only the sessions this process recorded), and correct the comment at the start site.",
+      "evidence": "Read, not run. Trace: src/commands/shell.ts `const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)(...)` sits before mode selection; flush sites `await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS)` in the full-screen `finally`, in `preserveThenFlushSessionSync` (the SIGINT/SIGTERM `preserve`, awaited before `release()` in `makeSignalShutdown`) and in the readline `finally` that also ends a `--print` run; src/commands/acp.ts the same in its `finally`. sender.ts: `flush` -> `settle` -> `requestDrain` -> `drainOnce` iterates `listOutboxEntries(this.deps.dataDir).entries` with no filter on project or session; `isDue` is true for an entry without `nextAttemptAt`; `syncSession(..., { discardFailure: () => this.halted })` returns before `recordOutcome` once halted. hub-client.ts `HUB_SYNC_REQUEST_TIMEOUT_MS = 30_000`, uploader.ts `TRANSPORT_RESENDS = 2`. Base: the same hunks are additions in `git diff 9f6f352d..9870d1f3 -- src/commands/shell.ts src/commands/acp.ts`; base `preserve` was `async () => { await finalizerBox.current?.(); }`. Refute: looked for a guard that skips the exit drain in a non-interactive run or when the entry belongs to another project: none (`flush` returns early only on `halted`; `startSessionSyncSender` is inert only for `KERYX_SESSION_SYNC=off`). Looked for a stated reason: specification 7.1 documents the 3 s bound and shell-session-sync.test.ts pins the flush for a one-prompt run, sender.test.ts pins that an abandoned request is not counted; each piece is deliberate, but neither text states the repeat without backoff or the wait in runs whose own session is never synced, and the comment at the start site says the sender 'ignores every run that is not interactive'. A refused or unresolvable connection fails fast and is recorded, so this does not trigger there.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-exit-flush-no-backoff",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace",
+      "class_scope": {
+        "sites": [
+          "src/commands/shell.ts: full-screen shell finally (`await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS)` then `if (!fallsThroughToReadline) sessionSync.stop()`)",
+          "src/commands/shell.ts: preserveThenFlushSessionSync, used as `preserve` of makeSignalShutdown (SIGINT/SIGTERM, no stop, process.exit)",
+          "src/commands/shell.ts: readline finally (interactive, piped and --print runs)",
+          "src/commands/acp.ts: acpCommand finally",
+          "src/session/sync/sender.ts: syncSession discardFailure return",
+          "src/session/sync/sender.ts: Sender.drainOnce (no project or session filter)"
+        ],
+        "enumeration_method": "`keryx ctx rg --all \"startSessionSyncSender|SESSION_SYNC_EXIT_FLUSH_MS|preserveThenFlushSessionSync|\\.flush\\(\" src` excluding tests and src/session/sync: two starters (shell.ts, acp.ts); then `keryx ctx rg --all \"sessionSync\\b|sessionSync\\.\" src/commands/shell.ts src/commands/acp.ts`: four flush sites, three stop sites. Every flush site waits; none records a backoff."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/session/sync/upload-plan.ts",
+      "line": null,
+      "quote": "const BOUNDS = {",
+      "problem": "The change adds second copies of rules that already have one home. (1) The metadata bounds: `BOUNDS` (title 2000, provider/model/head/parentSessionId 200, machineLabel/branch 500, projectPath 4096, remote 2000, time 64) restates the Hub's private `ID_MAX`, `LABEL_MAX`, `PATH_MAX`, `TITLE_MAX`, `TEXT_MAX` and the literal 64 in src/hub/session-sync/requests.ts; the two agree today and nothing ties them. (2) `MODE_RANK` is declared identically in sender.ts and uploader.ts. (3) `SESSION_SYNC_EXIT_FLUSH_MS = 3_000` is exported from shell.ts and declared again in acp.ts. (4) The default token variable `KERYX_HUB_TOKEN` is a new literal in sender.ts (`DEFAULT_TOKEN_ENV`) and inside a sentence in status.ts, beside the two literals connector.ts already had.",
+      "impact": "A Hub bound that moves makes the client clip too little; the create or the closing append is then refused as `invalid-request`, which the client records as a non-retryable failure, and the session never syncs. Nothing fails at build time when the copies drift.",
+      "suggested_fix": "Export the bounds from src/hub/session-sync/contract.ts (the module both sides already share) and read them in requests.ts and upload-plan.ts; export `MODE_RANK` from uploader.ts; import the flush constant in acp.ts; export the default token variable name from connector.ts.",
+      "evidence": "Read both sides at head: upload-plan.ts `BOUNDS`, requests.ts `parseMeta`/`parseCreate` with `ID_MAX = 200`, `LABEL_MAX = 500`, `PATH_MAX = 4096`, `TITLE_MAX = 2000`, `TEXT_MAX = 2000`. Field by field the bounds are the same (title, provider, model, createdAt, updatedAt, parentSessionId, git.remote, git.branch, git.head, machineLabel, projectPath), so there is no behaviour difference today. On base requests.ts held the only copy; upload-plan.ts, sender.ts, uploader.ts and status.ts are new files in this change.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-duplicated-rules",
+      "location_class": "in-diff",
+      "degradation_class": "debt",
+      "evidence_kind": "base-diff",
+      "class_scope": {
+        "sites": [
+          "src/session/sync/upload-plan.ts: BOUNDS",
+          "src/hub/session-sync/requests.ts: ID_MAX, LABEL_MAX, PATH_MAX, TITLE_MAX, TEXT_MAX",
+          "src/session/sync/sender.ts: MODE_RANK",
+          "src/session/sync/uploader.ts: MODE_RANK",
+          "src/commands/shell.ts: SESSION_SYNC_EXIT_FLUSH_MS",
+          "src/commands/acp.ts: SESSION_SYNC_EXIT_FLUSH_MS",
+          "src/session/sync/sender.ts: DEFAULT_TOKEN_ENV",
+          "src/session/sync/status.ts: UNNAMED_TOKEN_ENV"
+        ],
+        "enumeration_method": "read of every constant declared in the slice's files against `keryx ctx rg` for the same value or name in src/hub/session-sync/requests.ts, src/hub/connector.ts, src/commands/shell.ts and src/commands/acp.ts"
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/session/sync/outbox.ts",
+      "line": null,
+      "quote": "/** After this many failed attempts a caller marks the entry `failing` and stops retrying. */",
+      "problem": "Four comments added by the change state something the code does not do. (1) outbox.ts: `failing` 'stops retrying'; the sender writes a capped `nextAttemptAt` for a failing entry and `drainOnce` sends it again when due (specification 7.1 says the same). (2) outbox.ts header: 'the single background sender and the turn hook are the only writers'; there is one sender per process, so several shells, `keryx acp` and `keryx sessions sync` all write the same entry files without a lock. (3) shell.ts at the sender start: 'It ignores every run that is not interactive'; such a run still drains and flushes (F-001). (4) uploader.ts header, step 5: the sentence breaks off ('or nothing. The' followed by '(`upload-plan.ts`). The loop performs it').",
+      "impact": "The next person who changes the retry rule or the outbox writes reads a single-writer, stop-on-failing design that is not the one in the code; the unlocked read-modify-write is safe only by the revision check, and the comment hides that it is cross-process.",
+      "suggested_fix": "Reword the four comments to what the code does: failing entries are retried at the capped interval; writers are every sender process and the command; the sender records nothing for a non-interactive run but still drains; restore the broken sentence.",
+      "evidence": "Read: sender.ts `recordOutcome` writes `recordOutboxFailure(sessionDir, \"failing\", { ..., nextAttemptAt: after(cappedDelayMs()) }, ...)` and `drainOnce` skips an entry only by `isDue`; `startSessionSyncSender` is called in src/commands/shell.ts and src/commands/acp.ts, and src/commands/sessions-sync.ts calls `syncSession` in a third process; uploader.ts header lines around 'Converge.'.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-comments-contradict-code",
+      "location_class": "in-diff",
+      "degradation_class": "debt",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/commands/sessions.ts",
+      "line": null,
+      "quote": "pad(\"ID\", 10) + pad(\"UPDATED\", 22) + pad(\"MSGS\", 6) + pad(\"LIVE\", 7) + pad(\"MODEL\", 24) + pad(\"SYNC\", 10) + \"TITLE\",",
+      "problem": "`keryx sessions list` now prints a 10-column SYNC field before TITLE for every checkout, including one that is not connected to a Hub or has sync off, where it is always blank. TITLE starts at column 79 instead of 69.",
+      "impact": "A user who never syncs loses ten columns of title in every row (on an 80-column terminal the title starts at the last column), and anything that reads the text table by position reads the wrong field. `--json` only gains a key.",
+      "suggested_fix": "Print the SYNC column only when at least one listed session has a state other than `none`, or place it after TITLE.",
+      "evidence": "Base and head of the same line, from `git diff 9f6f352d..9870d1f3 -- src/commands/sessions.ts`: base `pad(\"ID\", 10) + pad(\"UPDATED\", 22) + pad(\"MSGS\", 6) + pad(\"LIVE\", 7) + pad(\"MODEL\", 24) + \"TITLE\"`, head adds `pad(\"SYNC\", 10)`; the row adds `pad(sync.state === \"none\" ? \"\" : sync.state, 10)`. `sessionSyncStatus` returns `none` when there is neither a sync state nor an outbox entry.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "sessions-list-sync-column-always-shown",
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "publication": "question",
+      "file": "src/session/sync/uploader.ts",
+      "line": null,
+      "quote": "const upload = serializeSessionForUpload(env.sessionDir, env.git !== undefined ? { git: env.git } : undefined);",
+      "problem": "In `auto` mode every completed turn leads, 500 ms later, to a synchronous pass over the whole session inside the interactive process (the full-screen shell, the readline shell, the agent server the desktop app talks to): both transcript files are read and parsed, every line's text goes through the path withholder and through `redactSensitiveText` until it stops changing (two passes or more for a line the first pass changed), every line is canonicalised and stringified again for its size, and the prefix digest chain is hashed three times per request (`prefixDigest`, `decideArchiveUpload`, `withLines`). The work grows with the archive, not with the turn, and nothing is cached between turns; a chunked upload repeats the hash chain per chunk. The start drain does the same for every pending session 1.5 s after a shell starts. On base no per-turn work of this kind ran. How long it takes on a real long session was not measured (no run allowed). If true: major, the shell or the desktop stream stalls after every turn of a long session for as long as the pass takes.",
+      "impact": "Unmeasured. A stall of the event loop delays keystrokes, rendering and the agent server's stream.",
+      "suggested_fix": "Check: time `serializeSessionForUpload` plus `materialOf` and one `nextStep` on a session with a 20 MB archive (and on one at the default `maxArchiveLines`, 100000) and compare with the frame budget of the full-screen shell.",
+      "evidence": "Read: uploader.ts `runUpload` calls `serializeSessionForUpload` on every call, with no cache; sender.ts `syncSession` calls it per round (up to `MAX_UPLOAD_ROUNDS`); upload-serializer.ts `toUploadLines` -> `toUploadLine` -> `scrub` -> `redactToFixedPoint` (synchronous, up to `MAX_REDACTION_PASSES`); upload-plan.ts `materialOf` (`archiveBytes: upload.archive.lines.map(bytesOf)`), `nextStep` -> `decideArchiveUpload`, `withLines` -> `prefixDigestAt`. Refute: looked for a size cut-off, a worker or a yield between lines: none.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-sync-serialization-per-turn",
+      "location_class": "in-diff",
+      "degradation_class": "performance",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-006",
+      "severity": "info",
+      "publication": "question",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)({ onOutcome: sessionSyncOutcomeObserver() });",
+      "problem": "The sender is started about 430 lines before the first `try` whose `finally` flushes and stops it. Awaited calls in between (`refreshSavedGrants`, `buildOrientation`, `loadLinkedProjectsPromptBlock`, `resolveTuiStartup`) can reject; then nothing calls `stop()`. src/cli.ts sets `process.exitCode` and does not call `process.exit`, so an upload the start drain began (1.5 s after start, `auto` with a pending entry) keeps the process alive until its requests end. Which of those calls rejects in practice was not established. If true: minor, a failed start leaves the process running until the in-flight upload ends or times out.",
+      "impact": "Unshown. At worst a shell that failed to start does not return to the prompt for the length of one request timeout chain.",
+      "suggested_fix": "Check: in shell-session-sync.test.ts make `checkVersion` or the startup resolution reject after the sender was started and assert `stop` was called; or start the sender inside the first try.",
+      "evidence": "Read: shell.ts start site and the list of awaits between it and the full-screen `try` (`keryx ctx rg \"throw |process\\.exit|await \" src/commands/shell.ts`, lines between the start and the try); src/cli.ts has `process.exitCode = ...` only. The sender's timers are unreferenced; its requests are not.",
+      "confidence": "low",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-sender-started-outside-try",
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace"
+    }
+  ],
+  "follow_ups": [
+    "Outside this lens (new behaviour, no base to compare; belongs to review-logic): `keryx sessions sync <id>` on a session that has no outbox entry. `recordOutcome` calls `recordOutboxFailure` / `recordOutboxBlocked`, which return `undefined` and write nothing when the entry is absent (outbox.ts), so a failed or blocked by-id upload leaves no entry. The command still prints `failed (...): ... It is tried again later.` (sessions-sync.ts `outcomeWords`), and nothing retries it until a new turn of that session. When the failure comes after the create step, `acknowledgedState` has already written sync-state.json, and `sessionSyncStatus` (state present, no entry) reports `synced` in `keryx sessions list` for a session whose Hub copy holds no or only part of the lines. Read, not run; confirm with a test that calls `sessionsSyncCommand([id])` on a never-queued session with a transport fault after the create request."
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 3, "info": 2 }
+}
+```
+
+## Summary
+
+Read in full: slice-09 (canonical.ts, hub-client.ts, index.ts, outbox.ts, sender.test-support.ts, sender.ts, state.ts, status.ts, upload-plan.ts, upload-serializer.ts, uploader.ts). Nothing was run (exec budget 0); every claim is a read, and each finding says so.
+
+**Findings**
+
+- F-001 major, behaviour-delta: the exit flush waits up to 3 s on every exit of `keryx shell` and `keryx acp` while a Hub hangs, for every project of the data directory, including `--print` runs, and an abandoned request writes no backoff, so the wait repeats.
+- F-002 minor, debt: second copies of the metadata bounds, `MODE_RANK`, the flush constant and the default token variable name.
+- F-003 minor, debt: four comments that contradict the code.
+- F-004 minor, behaviour-delta: a blank SYNC column in `keryx sessions list` for checkouts that never sync.
+
+**Suspicions**
+
+- F-005: synchronous whole-archive serialization, redaction and hashing after every turn in the interactive process; cost not measured.
+- F-006: the sender is started outside the try that stops it.
+
+**Pre-existing**: none found in the contract this slice touches.
+
+**Verified clean**
+
+- `EMPTY_PREFIX_DIGEST` seed change, `contextDigest`, `sortKeysDeep` (null prototype, `undefined` dropped): `keryx ctx rg "EMPTY_PREFIX_DIGEST|prefixDigest\(|contextDigest\(|canonicalLine\(|decideArchiveUpload\(|writeSessionSyncState\(|readSessionSyncState\(|serializeSessionForUpload\("` over src and apps shows every production user is a file this change adds (uploader.ts, upload-plan.ts, sender.ts, status.ts) or state.ts itself; on base nothing wrote a sync state, so no stored digest is invalidated. `JSON.stringify` already dropped `undefined` properties, so the canonical text of an existing line is unchanged.
+- `src/session/sync/index.ts` barrel: no importer (`keryx ctx rg` for `session/sync"`, `session/sync/index` over src and apps), so the wider export set loads into nothing new.
+- `readSessionSyncState` with the new `stopped` field: read by uploader.ts, sender.ts, status.ts only; an invalid stop record reads as a limit stop, which a by-id retry sends to the same Hub session, never to a new one.
+- Binding lookup path: the sender resolves the binding at `signal.projectPath`, which is `resolveProjectRoot(cwd)` (src/session/store.ts `createSession`), the same root src/commands/sessions-sync.ts uses; the description's 'looked up at the checkout root' holds.
+- Client metadata against the Hub's validators (src/hub/session-sync/requests.ts `parseMeta`, `parseCreate`, `parseAppend`): every bound and every allowed key is the same on both sides today.
+- `sessionDir(cwd, id)` in src/commands/sessions.ts resolves the project root itself (src/session/paths.ts), so the SYNC column reads the right directory from a subdirectory; the listing adds two small file reads per session.
+- src/acp/session-sync-status.ts and the src/tui/tui-shell.ts hunk: subscribe and unsubscribe only; no upload, no file write.
+- An unbound checkout or mode `off`: `record` returns before any write; `drainOnce` removes an entry of such a checkout; the per-turn cost is one read of the trusted binding file (`HubConnector.status`, no network).
+
+**Not traced, not verified**
+
+- The graph's consumer list (40 shown, 127 dropped by the cap) is one budget for all 50 changed exports of the pull request; most entries import src/acp/protocol.ts, apps/desktop/src/session/reducer.ts, src/acp/server.ts or src/hub/connector.ts, which are not in this slice. Traced here: src/commands/shell.ts, src/commands/acp.ts, src/commands/sessions.ts, src/commands/sessions-sync.ts, src/acp/session-sync-status.ts, src/tui/tui-shell.ts (the production importers of the slice's modules per `layers.affected`). The other consumers were not traced in this wave.
+- Tests of the slice (uploader.test.ts, sender.test.ts and the rest) are not in slice-09; only test names of shell-session-sync.test.ts and three lines of sender.test.ts were read, for the refutation of F-001. The `blind-test` class was not assessed.
+- The round's test output was not available ('Not run'). No head-versus-base run was made.
+- No open pull request was compared (`cross-pr` not assessed).
+- No acceptance criterion was checked for completeness; that is not this lens.
+
+Routing audit: graph_used: payload `layers` and the brief's consumer list only (no new graph query); wiki_used: not-relevant (the specification was read directly); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no. Two `git diff` outputs were written to the session scratch directory and read from there.

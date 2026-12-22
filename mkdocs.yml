@@ -82,6 +82,8 @@ nav:
       - Give an agent context: guides/give-an-agent-context.md
       - Diagnose shell startup: guides/shell-startup.md
       - Make agents follow my project rules: guides/apply-project-rules.md
+      - Build and review interfaces with UX guidelines: guides/build-and-review-ui.md
+      - What every agent is told (agent conduct): guides/agent-conduct.md
       - Choose an approval mode (ask, trust, auto): guides/permission-modes.md
       - "Undo a turn with /rewind": guides/rewind.md
       - "Keep a record of what an agent recommended and what you chose": guides/recommendation-journal.md
@@ -93,14 +95,19 @@ nav:
       - Agent web search: guides/web-search.md
       - Use local SearXNG for web search: guides/use-local-searxng.md
       - Drive keryx from a bot: guides/drive-keryx-remotely.md
+      - Use Keryx Desktop from Telegram: guides/desktop-telegram.md
+      - Use the assistant chat in Desktop: guides/assistant-chat.md
       - Answer a remote approval from a bot: guides/answer-remote-approvals.md
       - "Run Keryx sessions on your machines from Team Hub (beta)": guides/team-hub-remote-sessions.md
+      - Session sync to the Team Hub: guides/team-hub-session-sync.md
       - Review with a durable record: guides/review-with-a-record.md
       - Review as a pull request bot: guides/review-as-a-pr-bot.md
       - Review a pull request with nobody at the keyboard: guides/autonomous-review.md
       - Let the review arbiter answer policy questions: guides/review-arbiter.md
       - Jev in the delivery loop: guides/jev-in-the-delivery-loop.md
       - Get a GitHub and board digest on a schedule: guides/scheduled-digest.md
+      - Work on a GitHub issue in Desktop: guides/desktop-issues.md
+      - Explore project knowledge in Desktop: guides/desktop-metaproject.md
       - Take work in from GitHub as cards in Telegram: guides/work-intake.md
       - Shared Agent Context (experimental): guides/shared-agent-context.md
       - "/goal: deterministic starts, autonomous continuation": guides/goal.md
@@ -111,6 +118,8 @@ nav:
       - Write a rubric (judge) eval scenario: guides/write-a-rubric-scenario.md
   - Architecture: architecture.md
   - The agent harness: harness.md
+  - Keryx for macOS (desktop app): desktop-app.md
+  - Desktop Telegram module: desktop-telegram-module.md
   - Shell exit preservation: shell-preservation.md
   - Interactive shell recovery: shell-recovery.md
   - Integrations: integrations.md
@@ -121,6 +130,8 @@ nav:
   - CLI reference: cli-reference.md
   - Commands by task: commands-by-task.md
   - Workspace and lifecycle: workspace-and-lifecycle.md
+  - "Team Hub: how it works": team-hub.md
+  - "Team Hub: как он устроен (RU)": team-hub.ru.md
   - Self-hosting the Team Hub: team-hub-deployment.md
   - Limitations: limitations.md
   - Complete setup and agent workflows: complete-setup-and-agent-workflows.md

@@ -1,0 +1,106 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-07 is the agent side of the assistant chat in src/acp: the `assistant` ACP profile, its pinned workspace (assistant-workspace.ts, AcpSessionRegistry.pinnedRoot, server.ts storeCwd), the three assistant tools (assistant-tools.ts) wired through the shell roster seam, the relay mode of the assistant leg, and the DESKTOP_ANSWERED abort reason in the approval race. The structure is sound. The tools receive their I/O as injected ports (listProjects, listSessions, sendToProject), and server.ts composes the real sources. The profile reuses shell behaviour through one predicate instead of a third branch. The registry gets the pin as a function, not as a profile check. No blocker or major. One minor: the workspace pin is applied handler by handler. The shell extensions the assistant profile inherits through `profile !== \"editor\"` that read a client `cwd` (hub_sessions, hub_session_pull, routing get/set) bypass it. Two info notes cover the new dependency of the ACP leg on the assistant daemon's lifecycle module, and the send tool parsing the raw JSON-RPC outcome itself. Already filed, not refiled: the hand-copied keryx<->Desktop contract (wave 3). This slice holds only the agent-side originals (profile.ts assistantSendToProject, assistant-tools.ts ASSISTANT_SEND_TO_PROJECT_CAPABILITY, isShellBehaviourProfile), no further copy. Also already filed: telegram-approval importing DESKTOP_ANSWERED from assistant-leg (wave 1 F-002). Test evidence: research-evidence/verify-tests-to-run-1.txt has 98 `(fail)` lines. The ones I sampled are commit refusals from the local git template hook. None names an assistant, profile, project_session_send or relay suite. The file has no final summary line, so I did not confirm a pass count for this slice's suites.",
+  "slices": ["slice-07"],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/acp/server.ts",
+      "line": 487,
+      "quote": "function storeCwd(requested: string): string {",
+      "problem": "The assistant profile's rule that every session is bound to the workspace whatever `cwd` the client sends is not applied at one boundary. It is threaded into individual handlers: AcpSessionRegistry.rootFor (session.ts:128-129, via pinnedRoot from server.ts:483), and storeCwd (server.ts:487-488) at session/list (3717), the organise requests (3750) and loadHeldSession (4111). The profile inherits every shell extension through the open predicate `isShellBehaviourProfile` (profile.ts:41, `return profile !== \"editor\";`). That includes four advertised requests (profile.ts:232-235) whose handlers live in other modules and take the client's cwd unpinned. `_keryx/hub_sessions` connects the Hub library for resolveProjectRoot(cwd) (hub-sessions.ts:258). `_keryx/hub_session_pull` restores into `sourceCwd: cwd` (hub-sessions.ts:295, :319). `_keryx/routing/get|set` read and write the project routing file at resolve(cwd) or process.cwd() (shell-routing.ts:42-47, harness/routing/settings.ts:123, :195). The session layer now has two root policies: the pinned one inside server.ts/session.ts, and the client's cwd everywhere else.",
+      "impact": "Trigger: a `--profile assistant` client calls `_keryx/routing/set` or `_keryx/hub_session_pull`. Desktop's chat sends cwd \"~/.keryx/assistant\" literally (apps/desktop/src/assistant/assistantChatModel.ts:13). Outcome: routing resolves that tilde path against the process cwd and writes tier settings to a directory the assistant's turns never read. A pull refuses the non-absolute cwd, or, given an absolute one, writes the restored session into another project's store, where the pinned session/load cannot find it. No shipping Desktop path calls these requests from the assistant chat today (apps/desktop/src/assistant has no hub_session or routing call), so the cost is structural: every new cwd-taking shell extension must remember storeCwd, and the type system does not say so.",
+      "suggested_fix": "Make the pin a single boundary. Give the server one `rootFor(cwd)` (the pinned workspace, or resolveProjectRoot(cwd)), and pass it to AcpSessionRegistry instead of pinnedRoot and to createHubSessionsHandlers and createRoutingHandlers as a host function, replacing their own resolveProjectRoot(cwd)/resolve(cwd). Alternatively, if the assistant chat should not offer Hub restore or per-project routing at all, replace `profile !== \"editor\"` with an explicit per-profile extension list and leave hub_sessions, hub_session_pull and routing get/set out of the assistant profile's list and wiring.",
+      "evidence": "keryx ctx rg for client-cwd reads in src/acp (requireCwd, obj[\"cwd\"], requireStringField(..., \"cwd\")) outside tests: server.ts:2261 (session/new -> registry.create, pinned), :3713 and :3746 (storeCwd), :4000 (session/load -> registry.load, pinned), hub-sessions.ts:168 (used at :275 and :295, unpinned), shell-routing.ts:42 (unpinned), child-channel-gate-codex.ts:106 (a child's own cwd, not a session root, so out of class). The handlers are created under `shellProfile` (server.ts:4200 hubSessions, :4234 routing), and shellProfile is isShellBehaviourProfile(profile) (server.ts:475).",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": ["src/acp/hub-sessions.ts:258", "src/acp/hub-sessions.ts:319", "src/acp/shell-routing.ts:47"],
+        "enumeration_method": "keryx ctx rg over src/acp (tests excluded) for every handler that reads a client cwd: requireCwd(, obj[\"cwd\"], [\"cwd\"], requireStringField(obj, \"cwd\"; 8 hits, 5 pinned via registry/storeCwd, 1 out of class (child-channel-gate-codex: a child process cwd), 3 unpinned listed here"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/acp/assistant-leg.ts",
+      "line": 44,
+      "quote": "import { assistantRelayAvailable } from \"../assistant/process\";",
+      "problem": "The ACP assistant leg is loaded by every `keryx acp` connection, any profile (server.ts imports it). It now imports the read-only relay probe from src/assistant/process.ts, the assistant daemon's lifecycle module. That module holds the foreground loop, the lock takeover and detached spawn (node:child_process), and it imports the Telegram poller (./callbacks), model-tier resolution and the session feed. Before this change none of assistant-leg's imports (answer-provider, broker, classifier, escalation, journal, types) reached process.ts. Only display.ts imports it among non-test assistant modules.",
+      "impact": "Structural only: the ACP adapter's import graph now includes the daemon runtime for a two-file probe (the pid file and the Telegram config state). A later import-time effect or heavy dependency added to process.ts reaches every ACP connection.",
+      "suggested_fix": "Move assistantRelayAvailable, with runningPid/readPid, into a small status module (for example src/assistant/presence.ts) that depends only on paths.ts and telegram-config.ts. Have process.ts and assistant-leg.ts both import it from there.",
+      "evidence": "src/assistant/process.ts:23-37 (imports), :328-335 (assistantRelayAvailable). grep for imports of ./process and ./callbacks among src/assistant/*.ts (tests excluded): only display.ts and process.ts. git diff base..head of src/assistant/process.ts: +14 lines, the probe only.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/acp/assistant-tools.ts",
+      "line": 49,
+      "quote": "export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSignal) => Promise<AcpClientRequestOutcome>;",
+      "problem": "The send port hands the tool the raw JSON-RPC outcome type, and the tool decodes Desktop's answer shape ({ opened, reason, sessionId }) itself (sendResult, assistant-tools.ts:128-150). The sibling client requests map the transport answer in server.ts before it reaches the tool side: askClientFor maps it to an AskUserAnswer, and reviewDraftFor (server.ts:1126-1139) to a boolean. Here the request is emitted in server.ts (sendToProjectFor) while its answer is decoded in assistant-tools.ts, so one wire contract is split across two files.",
+      "impact": "No defect. A change to the `_keryx/assistant/send_to_project` answer shape has to be made in the tool module, not beside the request emitter where the other extension answers are decoded.",
+      "suggested_fix": "Optional: have sendToProjectFor return a typed `{ kind: \"opened\", sessionId? } | { kind: \"refused\", reason } | { kind: \"error\", ... } | { kind: \"unknown\", timedOut }` and keep only the wording in sendResult.",
+      "evidence": "slice-07 hunks of src/acp/assistant-tools.ts (sendResult) and src/acp/server.ts (sendToProjectFor, reviewDraftFor, askClientFor).",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 2 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: explicit-hash-range, slice-07 only (read in full)
+- Stack detected: generic TS (Node/Bun ACP agent server)
+
+### Summary
+slice-07 adds the `assistant` ACP profile as shell behaviour with a pinned workspace root. It adds three tools behind injected ports, and the relay mode of the assistant leg. Dependencies point the right way: the tools take their sources as ports and server.ts composes the real ones. There is no new cycle (src/assistant imports from src/acp only via classifier -> acp/permission, which predates this change, and via tests). The one structural gap: the workspace pin is applied per handler, and three inherited shell requests that read a client cwd do not get it.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 1  |  info: 2
+
+### Layer Violations
+None detected.
+
+### Dependency Direction
+F-002 (info): the ACP assistant leg now imports the assistant daemon's lifecycle module (src/assistant/process.ts) for a read-only probe. Already filed in wave 1, not refiled: telegram-approval.ts imports DESKTOP_ANSWERED from assistant-leg.ts.
+
+### Module Boundary Violations
+F-001 (minor): the assistant profile's root pin lives in server.ts (storeCwd) and session.ts (pinnedRoot). The hub-sessions and routing handlers, which the profile inherits via `profile !== "editor"`, still resolve the client's cwd: hub-sessions.ts:258 and :319, shell-routing.ts:47.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected. AcpAssistantToolsInput is a proper I/O port: listProjects, listSessions and sendToProject are injected, and the tests drive them as seams. F-003 (info): the send port carries the transport's outcome type, and the tool decodes the wire answer itself, unlike the sibling client requests.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A. There is no NestJS or React code in this slice.
+
+### Other observations
+- The hand-copied keryx<->Desktop contract (wave 3) gets no new copy from this slice. Its agent-side originals are here: profile.ts assistantSendToProject and isShellBehaviourProfile, and assistant-tools.ts ASSISTANT_SEND_TO_PROJECT_CAPABILITY.
+- `ASSISTANT_SEND_TO_PROJECT_METHOD` (assistant-tools.ts:249) has no reader in src. This is for review-clean-code, not filed here.
+- Test evidence: verify-tests-to-run-1.txt lists 98 `(fail)` lines. Those I sampled are git template hook commit refusals. None names this slice's suites. The file has no summary line, so I have not verified a pass count for them.
+
+### Routing audit
+- graph_used: no. I enumerated by direct `keryx ctx rg`, because the project memory records that gdgraph returns wrong answers on this repo.
+- wiki_used: no (not-relevant; the requirements and flow docs were covered by slice-01).
+- ctx_used: yes (keryx ctx rg).
+- raw_rg_used: no. I made a few raw `grep`/`head` calls on package files and for line anchors, each with a `# keryx:raw` marker.

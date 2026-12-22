@@ -55,7 +55,7 @@ test("with the optional roles off too, the estimate line stays right after the e
   await rm(path.join(pkg, "round-roles.json"));
   await completeManagedReview(dir, ref);
   const report = await readFile(path.join(pkg, "report.md"), "utf8");
-  expect(report).toMatch(/Evidence level: ran — bun test\nPlan estimate vs actual: [^\n]*\nопциональные роли не запускались: review-clean-code, review-style/);
+  expect(report).toMatch(/Evidence level: ran — bun test\nPlan estimate vs actual: [^\n]*\nOptional roles not run: review-clean-code, review-style/);
 });
 
 test("a package with neither a plan nor a raw reply gets no line and its report is untouched", async () => {

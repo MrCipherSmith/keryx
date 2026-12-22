@@ -1,0 +1,197 @@
+STATUS: DONE_WITH_CONCERNS
+
+review-testing-practices, wave 2. Slice read in full: slice-03 (`src/acp/agent-io.ts`, `hub-share.ts`, `profile.ts`, `protocol.ts`, `server.ts` hunks, `shell-command-runners.ts`, `telegram-approval.ts`, `telegram-decision.ts`, and the tests `hub-share.network.test.ts`, `hub-share.test.ts`, `shell-profile.test.ts`, `telegram-approval.test.ts`, `src/lib/hub-machine/live-shell-share.test.ts`). Read at the head beyond the slice: `src/lib/hub-machine/live-shell-share.ts` (whole), `src/tui/remote-control-text.ts` (whole), `src/acp/server.ts` 1040-1075 (idle cap), `apps/desktop/src/session/useAcpSession.ts` 1262-1292.
+
+Concerns:
+- Mutation pass NOT run: `allowed_tools: read-only`, `exec_budget_s: 0`. The 54 candidates below are proposals, none has a result. 0 of 54 run, 54 not reached. Every finding below rests on reading which inputs the tests build, not on a mutant result.
+- I ran no test. The brief reports the server suites at 1213 pass, 5 todo, 0 fail.
+- `src/tui/tui-shell.ts` (the terminal's use of the shared eligibility rule, AC7) is in slice-04, not dispatched to this lens; I confirmed only that it references `hubApprovalKindEligible` (lines 4624, 11857).
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "The server tests pin the main claims with assertions that can fail: AC1 through a real Hub and its human routes, opt-in default off with a request counter that has a positive control, both orders of the approval race with a counted side effect (`runs.log` is exactly `ran\\n` or absent), loss and recovery during a pending ask, and reasoning kept out of every request body with the thought chunk shown to the client as the positive artifact. No sleep stands in for a condition: the two `Bun.sleep(POLL_MS * 6)` calls prove an absence (no further poll) after the DELETE was awaited, and the transport awaits its in-flight poll before the DELETE, so they cannot flake red. Gaps, all `minor`: one clause of AC2 (session release) and one of AC4 (unreachable Hub) have no test; the eligibility rule AC3 and AC7 name is exercised for two of its reasons; the Hub-message gate is reached by no test and one assertion about it passes without the code running; the state-before-reply order the desktop depends on is asserted only against the desktop's fake.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "TP-W2-001",
+      "severity": "minor",
+      "file": "src/acp/hub-share.test.ts",
+      "line": null,
+      "quote": "test(\"the end of the connection ends the share: the Hub is told and the client sees off\", async () => {",
+      "problem": "AC2 says \"releasing the session or stopping the server ends the share\". Only the end of the connection is tested (this test and its twin in hub-share.network.test.ts). At the end of the connection two lines both end the share: `const hubRelease = hubShares.release(sessionId);` in `teardownSession` and `teardowns.push(hubShares.closeAll());` in the shutdown block. So neither line is observable on its own, and the per-session release that the idle cap (`enforceIdleCap`), `_keryx/session_trash` and a failed open rely on is reached by no test. The flow journal records this gap as accepted for T6.",
+      "impact": "A later edit that drops the release from `teardownSession` keeps every suite green while a session released by the idle cap or moved to the trash stays advertised in the Hub until the heartbeat timeout. The clause is part of a frozen criterion whose verify command is these two files.",
+      "suggested_fix": "In hub-share.test.ts add one test on a connection that stays open: `shareOn(s)`, then release that session without ending the connection (`_keryx/session_trash` for it, or open sessions past `MAX_HELD_SESSIONS` so the idle cap picks it), then `await s.hub.until(() => s.hub.state.deletes === 1)` and assert `s.states().at(-1)` is `off` and the request count stops moving.",
+      "evidence": "src/acp/server.ts: `const hubRelease = hubShares.release(sessionId);` (teardownSession) and `teardowns.push(hubShares.closeAll());` (shutdown `finally`); src/acp/server.ts:1061 `track(teardownSession(victim, IDLE_CAP_RELEASE_REASON));`. hub-share.test.ts and hub-share.network.test.ts contain no `session_trash`, no second `newSession` and no `_keryx/session_released` wait. Journal, 2026-12-07 T6: \"Idle-cap release, session trash and stop-by-signal closing the share are not tested in-process\". Mutants W2-S01 and W2-S02 are the two lines.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "hub-share-session-release-untested"
+    },
+    {
+      "id": "TP-W2-002",
+      "severity": "minor",
+      "file": "src/acp/hub-share.test.ts",
+      "line": null,
+      "quote": "expect(submitted).toEqual([]);",
+      "problem": "The comment above it says \"A message that arrives with the lease gone is not delivered either\", but the assertion passes without the host's gate running. Once `owned` is false the host's `sessionId()` returns \"\", so `LiveShellShare.active` is false: `start()` closes the share instead of polling, and a reply already in flight is dropped by `if (!this.active) { void this.close(); return; }` before `#accept`. `submit` is never called, so `if (!current() || deps.stopping() || busy()) return false;` in src/acp/hub-share.ts is reached by no test. The same holds for its other two clauses: no test sends a Hub message while a desktop turn is running, while a session is opening, or while the server is stopping. The only two Hub messages in the suite are this one and the idle-session `/mode trust`.",
+      "impact": "\"Refused while busy, opening, stopping or without the lease\" is the plan's statement of when a Hub message may start a turn. A second turn started beside a running one is the failure this gate exists for, and the suite would not see the gate removed. The assertion reads as coverage of the lease clause.",
+      "suggested_fix": "Add a test in the `AC3` or `a message from the Hub` block: with a turn held on a pending ask (`pendingAsk()`), `s.hub.send({ id, kind: \"message\", text: \"second\" })`, wait for `ackOf(s.hub, id)`, assert `rejected`, no `_keryx/hub_share/turn` update and no second `user_message_chunk`. For the lease clause, drive `submit` through the transport while it is still active: keep `session()` and `owns` true for `sessionId()` but make `this.#entries.get(sessionId) === entry` false (turn the share off and on again and deliver the message to the old share), or drop the comment and the `submitted` assertion.",
+      "evidence": "src/lib/hub-machine/live-shell-share.ts: `get active(): boolean { return this.#active && this.host.sessionId() === this.#sessionId; }`, `if (!this.active) { void this.close(); return; }` in `start()` and again in `#poll` before `if (command !== null) this.#accept(command);`. src/acp/hub-share.ts: `sessionId: () => (owned() ? sessionId : \"\"),`. `keryx ctx rg --all 'kind: \"message\"' src/acp/hub-share.test.ts` lists lines 256 and 392 only. Mutants W2-M20a/b/c and W2-M23.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "hub-share-submit-gate-unreached"
+    },
+    {
+      "id": "TP-W2-003",
+      "severity": "minor",
+      "file": "src/lib/hub-machine/live-shell-share.test.ts",
+      "line": null,
+      "quote": "test(\"approval eligibility accepts one exact plain summary and refuses every other shape\", () => {",
+      "problem": "AC7 names \"one shared function\" for approval eligibility and AC3 requires an ineligible ask to be advertised with `canAnswer: false`. The rule is two exported functions. `hubApprovalAnswerable` gets this table test. `hubApprovalKindEligible`, new in this change, is named in no test file. Through `exactSummary` in src/acp/hub-share.ts two reasons are exercised end to end: a destructive shell command (`git push --force origin main`) and a summary holding a credential. Not exercised by any input: the `credentials` and `publishLease` floors separately from `destructive`, `humanConfirmation`, `hcLaunch`, `foreignRoot`, a subagent's ask, `alwaysAsk` and `untrustedOrigin` as passed from `meta`, the `apply_patch` branch in either direction, and an ask for a tool that is neither a patch nor a shell command.",
+      "impact": "Each of those conditions decides whether the Hub may answer an approval. An edit that drops one, in the shared function or in the flags `exactSummary` passes to it, changes what a phone can approve with every suite green.",
+      "suggested_fix": "Add a table test for `hubApprovalKindEligible` beside this one: each floor alone refuses both kinds; `humanConfirmation`, `hcLaunch` and `foreignRoot` refuse `shell` and not `patch`; no flags accepts both. For the agent-server mapping, call `AcpHubShares.present` on the instance the lease-loss test already builds (after `on()` and the first poll) with rows of `{ tool, input, meta }`, and assert `answerable` and `prompt` through `inspect` or the next post: `apply_patch` plain, a subagent's `shell_exec`, `alwaysAsk`, `untrustedOrigin`, `hcLaunch`, `foreignRoot`, and a `write_file` ask.",
+      "evidence": "`keryx ctx rg --all \"hubApprovalKindEligible\" src` lists src/acp/hub-share.ts:289, :293, src/tui/tui-shell.ts:4624, :11857 and the definition at src/lib/hub-machine/live-shell-share.ts:64; no test file. hub-share.test.ts builds asks from `shell_exec` only (`COUNTED_COMMAND`, `git push --force origin main`, `echo <token>`). Journal, T6: \"No `apply_patch` ask in-process\". Mutants W2-M29 to W2-M34.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "hub-approval-eligibility-partly-tested"
+    },
+    {
+      "id": "TP-W2-004",
+      "severity": "minor",
+      "file": "src/acp/hub-share.test.ts",
+      "line": null,
+      "quote": "  expect(reply.result?.[\"text\"]).toBe(`${text.starting}\\n`);\n  await s.h.waitFor(stateIs(\"shared\"));",
+      "problem": "The desktop decides whether `hub on` failed by reading the state it has when the command reply arrives: `const stillOff = (l.reg.hubShares.get(sessionId) ?? \"off\") === \"off\"` then `(on && stillOff)` makes the reply text a warning note. Its comment states the contract: \"keryx sends the state before the answer\". The server keeps it (`this.deps.sendState(sessionId, share.state);` runs before `return this.#text.starting;`), but no server test asserts the order: `shareOn` awaits the reply and then any later `shared` frame, and the `states()` equalities ignore where the reply sits. The order is asserted only in apps/desktop/src/test/hub-share.fixture.tsx, which scripts it by hand (\"keryx sends the state, then the answer\").",
+      "impact": "A server change that reports `connecting` after the reply (for example from the transport's first poll) passes both suites, and the desktop then shows \"Connecting to Team Hub and sharing this session's recent messages…\" as a failure banner on every successful opt-in. The fake proves the client against an order nothing holds the server to.",
+      "suggested_fix": "In `shareOn` (both hub-share.test.ts and hub-share.network.test.ts), after the reply arrives assert that a `connecting` update is already in `s.h.frames` at a lower index than the reply frame: `expect(s.h.frames.findIndex(stateIs(\"connecting\"))).toBeLessThan(s.h.frames.indexOf(reply))` with the first index not -1.",
+      "evidence": "apps/desktop/src/session/useAcpSession.ts:1268 and :1280-1281; src/acp/hub-share.ts `this.deps.sendState(sessionId, share.state);` before `share.start();` and `return this.#text.starting;`; apps/desktop/src/test/hub-share.fixture.tsx `await shareState(\"s1\", \"connecting\");` then `await reply(on.id, { text: STARTING });`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "hub-share-state-before-reply-order-unpinned"
+    },
+    {
+      "id": "TP-W2-005",
+      "severity": "minor",
+      "file": "src/acp/hub-share.test.ts",
+      "line": null,
+      "quote": "if (failing) return new Response(\"unavailable\", { status: 500 });",
+      "problem": "AC4 reads \"With the Hub unreachable or failing during a turn\". The fake Hub can only fail by answering HTTP 500; the transport's own state test uses 503. No test, here or in live-shell-share.test.ts, makes the request itself reject (refused connection, reset, or the 4 s `AbortSignal.timeout`). The flow journal records this for T6: \"AC4 covered with HTTP 500 only; a closed socket is not tested\".",
+      "impact": "Both failures reach the same `catch` in `LiveShellShare.start()` today, so the gap is in what the suite would notice, not in behaviour: a change that handles a non-OK status and a thrown `fetch` differently would leave the unreachable case of a frozen criterion unpinned. A hung Hub is also the case that bounds a session release (`RELEASE_WAIT_MS`), which no test reaches either.",
+      "suggested_fix": "Give `fakeHub` a second failure mode that drops the connection: stop the server with `server.stop(true)` and serve again on the same port for recovery, then repeat the AC4 sequence (pending ask, `lost`, desktop answers, turn ends `end_turn`, `shared` returns). A third mode that never answers the DELETE lets one test assert that `s.h.end()` returns within the release bound.",
+      "evidence": "src/lib/hub-machine/live-shell-share.ts: `this.#inFlight = this.#poll().catch((cause: unknown) => {` sets `lost` for any throw; `throw new MachineError(`hub-http-${response.status}`);` is the only failure the tests produce. src/acp/hub-share.ts `const timer = setTimeout(resolve, RELEASE_WAIT_MS);` (mutant W2-M07).",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "hub-share-unreachable-hub-untested"
+    },
+    {
+      "id": "TP-W2-006",
+      "severity": "info",
+      "file": "src/acp/telegram-approval.test.ts",
+      "line": null,
+      "quote": "test(\"a Hub-only race has no deadline of its own\", async () => {",
+      "problem": "The test moves the injected clock ten hours and claims synchronously, with no turn of the event loop between creating the race and the claim. It therefore sees the `deadline` arithmetic (`Number.POSITIVE_INFINITY`) but cannot see the timer branch added in telegram-decision.ts (`Number.isFinite(options.deadline) ? setTimeout(…) : undefined`), whose comment says an infinite delay \"would fire at once\". Not run: this is a reading of the test, and the in-process suite (hub-share.test.ts, where an ask stays pending across polls) may well catch that branch.",
+      "impact": "None shown. If mutant W2-D01 survives the nearest suite, the unit test's name claims more than it pins.",
+      "suggested_fix": "No change requested. If W2-D01 survives telegram-approval.test.ts, let one macrotask pass before the claim (`await new Promise((resolve) => setImmediate(resolve))`) so an immediately firing timer would expire the decision.",
+      "evidence": "src/acp/telegram-decision.ts constructor; telegram-approval.test.ts: `now += 10 * 60 * 60 * 1000;` followed directly by `expect(hubClaim(\"allow\")).toBe(true);`.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "publication": "omit",
+      "dedupe_key": "hub-only-race-timer-branch-unit-test"
+    }
+  ],
+  "mutant_candidates": [
+    { "id": "W2-M01", "file": "src/acp/hub-share.ts", "anchor": "if (this.#entries.has(sessionId) || this.#opening.has(sessionId)) return this.status(sessionId);", "replacement": "" },
+    { "id": "W2-M02", "file": "src/acp/hub-share.ts", "anchor": "if (session === undefined || !this.deps.owns(sessionId, session.lease)) return this.#text.leaseLost;", "replacement": "if (session === undefined) return this.#text.leaseLost;" },
+    { "id": "W2-M03", "file": "src/acp/hub-share.ts", "anchor": "if (pending.aborted) return this.#text.off;", "replacement": "" },
+    { "id": "W2-M04", "file": "src/acp/hub-share.ts", "anchor": "if (this.deps.stopping() || this.deps.session(sessionId)?.lease !== session.lease || !this.deps.owns(sessionId, session.lease)) {", "replacement": "if (false) {" },
+    { "id": "W2-M05", "file": "src/acp/hub-share.ts", "anchor": "this.deps.sendState(sessionId, share.state);", "replacement": "" },
+    { "id": "W2-M06", "file": "src/acp/hub-share.ts", "anchor": "if (opening !== undefined) opening.aborted = true;", "replacement": "" },
+    { "id": "W2-M07", "file": "src/acp/hub-share.ts", "anchor": "const timer = setTimeout(resolve, RELEASE_WAIT_MS);", "replacement": "const timer = setTimeout(() => undefined, RELEASE_WAIT_MS);" },
+    { "id": "W2-M08", "file": "src/acp/hub-share.ts", "anchor": "if (state !== \"off\") this.deps.sendState(sessionId, state);", "replacement": "this.deps.sendState(sessionId, state);" },
+    { "id": "W2-M09", "file": "src/acp/hub-share.ts", "anchor": "if (entry?.share?.active !== true || transport === undefined) return undefined;", "replacement": "if (entry?.share === undefined || transport === undefined) return undefined;" },
+    { "id": "W2-M10", "file": "src/acp/hub-share.ts", "anchor": "const answerable = exact !== undefined && remoteOptions && turn.hubTurnId !== undefined && this.deps.turn(sessionId) === turn;", "replacement": "const answerable = exact !== undefined && turn.hubTurnId !== undefined && this.deps.turn(sessionId) === turn;" },
+    { "id": "W2-M11", "file": "src/acp/hub-share.ts", "anchor": "const answerable = exact !== undefined && remoteOptions && turn.hubTurnId !== undefined && this.deps.turn(sessionId) === turn;", "replacement": "const answerable = exact !== undefined && remoteOptions && this.deps.turn(sessionId) === turn;" },
+    { "id": "W2-M12", "file": "src/acp/hub-share.ts", "anchor": "const answerable = exact !== undefined && remoteOptions && turn.hubTurnId !== undefined && this.deps.turn(sessionId) === turn;", "replacement": "const answerable = exact !== undefined && remoteOptions && turn.hubTurnId !== undefined;" },
+    { "id": "W2-M13", "file": "src/acp/hub-share.ts", "anchor": "summary: answerable ? exact : this.#text.localApproval,", "replacement": "summary: exact ?? this.#text.localApproval," },
+    { "id": "W2-M14", "file": "src/acp/hub-share.ts", "anchor": "if (!answerable || signal.aborted) return;", "replacement": "if (signal.aborted) return;" },
+    { "id": "W2-M15", "file": "src/acp/hub-share.ts", "anchor": "!signal.aborted && !turn.cancelled && this.deps.turn(sessionId) === turn && claim(decision);", "replacement": "claim(decision);" },
+    { "id": "W2-M16", "file": "src/acp/hub-share.ts", "anchor": "signal.addEventListener(\"abort\", close, { once: true });", "replacement": "" },
+    { "id": "W2-M17", "file": "src/acp/hub-share.ts", "anchor": "if (pending.answer !== undefined) return pending;", "replacement": "" },
+    { "id": "W2-M18", "file": "src/acp/hub-share.ts", "anchor": "sessionId: () => (owned() ? sessionId : \"\"),", "replacement": "sessionId: () => sessionId," },
+    { "id": "W2-M19", "file": "src/acp/hub-share.ts", "anchor": "return turn === undefined || turn.cancelled ? undefined : turn.hubPreview;", "replacement": "return turn?.hubPreview;" },
+    { "id": "W2-M20a", "file": "src/acp/hub-share.ts", "anchor": "if (!current() || deps.stopping() || busy()) return false;", "replacement": "if (deps.stopping() || busy()) return false;" },
+    { "id": "W2-M20b", "file": "src/acp/hub-share.ts", "anchor": "if (!current() || deps.stopping() || busy()) return false;", "replacement": "if (!current() || busy()) return false;" },
+    { "id": "W2-M20c", "file": "src/acp/hub-share.ts", "anchor": "if (!current() || deps.stopping() || busy()) return false;", "replacement": "if (!current() || deps.stopping()) return false;" },
+    { "id": "W2-M23", "file": "src/acp/hub-share.ts", "anchor": "entry.starting = true;", "replacement": "" },
+    { "id": "W2-M24", "file": "src/acp/hub-share.ts", "anchor": "if (!current() || turn === undefined || turn.hubTurnId !== turnId) return false;", "replacement": "if (turn === undefined) return false;" },
+    { "id": "W2-M25", "file": "src/acp/hub-share.ts", "anchor": "const phase = waiting ? \"waiting-input\" : busy() ? \"working\" : undefined;", "replacement": "const phase = waiting ? \"waiting-input\" : undefined;" },
+    { "id": "W2-M26", "file": "src/acp/hub-share.ts", "anchor": "return current() && entry.share?.active === true && pending?.prompt.id === approvalId && pending.answer?.(decision) === true;", "replacement": "return current() && entry.share?.active === true && pending?.answer?.(decision) === true;" },
+    { "id": "W2-M27", "file": "src/acp/hub-share.ts", "anchor": "if (state === \"off\" && this.#entries.get(sessionId) === entry) this.#entries.delete(sessionId);", "replacement": "" },
+    { "id": "W2-M28", "file": "src/acp/hub-share.ts", "anchor": "if (remaining > 0) turn.hubPreview += text.slice(0, remaining);", "replacement": "turn.hubPreview += text;" },
+    { "id": "W2-M29", "file": "src/acp/hub-share.ts", "anchor": "if (meta === undefined || meta.subagent === true) return undefined;", "replacement": "if (meta === undefined) return undefined;" },
+    { "id": "W2-M30", "file": "src/acp/hub-share.ts", "anchor": "if (!transport.hubApprovalKindEligible(\"patch\", floors)) return undefined;", "replacement": "" },
+    { "id": "W2-M31", "file": "src/acp/hub-share.ts", "anchor": "if (!eligible) return undefined;", "replacement": "" },
+    { "id": "W2-M32", "file": "src/acp/hub-share.ts", "anchor": "humanConfirmation: touchesHumanConfirmation(summary),", "replacement": "humanConfirmation: false," },
+    { "id": "W2-M33", "file": "src/acp/hub-share.ts", "anchor": "return transport.hubApprovalAnswerable(summary, { alwaysAsk: meta.alwaysAsk, untrustedOrigin: meta.untrustedOrigin }) ? summary : undefined;", "replacement": "return transport.hubApprovalAnswerable(summary) ? summary : undefined;" },
+    { "id": "W2-M34", "file": "src/acp/hub-share.ts", "anchor": "} else if (SHELL_TOOL_NAMES.has(tool)) {", "replacement": "} else if (true) {" },
+    { "id": "W2-M35", "file": "src/acp/hub-share.ts", "anchor": "return state === \"off\" && !this.#opening.has(sessionId) ? this.#text.off : this.#text.connecting;", "replacement": "return this.#text.off;" },
+    { "id": "W2-R01", "file": "src/acp/telegram-approval.ts", "anchor": "hubProjection.abort();", "replacement": "" },
+    { "id": "W2-R02", "file": "src/acp/telegram-approval.ts", "anchor": "projection.abort(outcome.kind === \"answered\" ? \"shell\" : \"cancelled\");", "replacement": "projection.abort(outcome.kind === \"answered\" && outcome.source === \"desktop\" ? \"shell\" : \"cancelled\");" },
+    { "id": "W2-R03", "file": "src/acp/telegram-approval.ts", "anchor": "if (answer !== \"allow\" && answer !== \"deny\") return false;", "replacement": "" },
+    { "id": "W2-R04", "file": "src/acp/telegram-approval.ts", "anchor": "const choice = options.choices.find((item) => item.kind === (allow ? \"allow_once\" : \"reject_once\"));", "replacement": "const choice = options.choices.find((item) => item.kind === (allow ? \"allow_always\" : \"reject_once\"));" },
+    { "id": "W2-R05", "file": "src/acp/telegram-approval.ts", "anchor": "deadline: options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : now() + options.timeoutMs,", "replacement": "deadline: now() + (options.timeoutMs ?? 300_000)," },
+    { "id": "W2-D01", "file": "src/acp/telegram-decision.ts", "anchor": "this.timer = Number.isFinite(options.deadline)", "replacement": "this.timer = true" },
+    { "id": "W2-S01", "file": "src/acp/server.ts", "anchor": "const hubRelease = hubShares.release(sessionId);", "replacement": "const hubRelease = Promise.resolve();" },
+    { "id": "W2-S02", "file": "src/acp/server.ts", "anchor": "teardowns.push(hubShares.closeAll());", "replacement": "" },
+    { "id": "W2-S03", "file": "src/acp/server.ts", "anchor": "if (outcome.kind === \"error\" && telegramPrompt === undefined) {", "replacement": "if (false) {" },
+    { "id": "W2-S04", "file": "src/acp/server.ts", "anchor": "(source !== \"telegram\" || (generation !== undefined && telegramBindings.isCurrent(sessionId, generation))),", "replacement": "true," },
+    { "id": "W2-S05", "file": "src/acp/server.ts", "anchor": "const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined", "replacement": "const hub = ask.approval === undefined" },
+    { "id": "W2-S06", "file": "src/acp/server.ts", "anchor": "hub?.close();", "replacement": "" },
+    { "id": "W2-S07", "file": "src/acp/server.ts", "anchor": "const command = terminalResults === undefined && !resumePreparation && hubText === undefined ? parseAcpSlashPrompt(promptField) : undefined;", "replacement": "const command = terminalResults === undefined && !resumePreparation ? parseAcpSlashPrompt(promptField) : undefined;" },
+    { "id": "W2-S08", "file": "src/acp/server.ts", "anchor": "if (update.sessionUpdate === \"tool_call\") turn.hubPreview = \"\";", "replacement": "if (false) turn.hubPreview = \"\";" },
+    { "id": "W2-S09", "file": "src/acp/server.ts", "anchor": "else if (update.sessionUpdate === \"agent_message_chunk\" && update.content.type === \"text\" && update._meta === undefined) appendHubPreview(turn, update.content.text);", "replacement": "else if (update.sessionUpdate === \"agent_message_chunk\" && update.content.type === \"text\") appendHubPreview(turn, update.content.text);" },
+    { "id": "W2-S10", "file": "src/acp/server.ts", "anchor": "else if (update.sessionUpdate === \"agent_message_chunk\" && update.content.type === \"text\" && update._meta === undefined) appendHubPreview(turn, update.content.text);", "replacement": "else if ((update.sessionUpdate === \"agent_message_chunk\" || update.sessionUpdate === \"agent_thought_chunk\") && update.content.type === \"text\" && update._meta === undefined) appendHubPreview(turn, update.content.text);" },
+    { "id": "W2-S11", "file": "src/acp/server.ts", "anchor": "onReplied(requestId, () => hubShares.resend(sessionId));", "replacement": "" },
+    { "id": "W2-S12", "file": "src/acp/server.ts", "anchor": "if (hubText !== undefined) sendUpdate(sessionId, { sessionUpdate: KERYX_HUB_SHARE_TURN_UPDATE, phase: \"finished\", turnId: hubTurnId });", "replacement": "" },
+    { "id": "W2-C01", "file": "src/acp/shell-command-runners.ts", "anchor": "if (hub === \"usage\") return text(`${hubShareUsage}\\n`);", "replacement": "" }
+  ],
+  "follow_ups": [
+    "Run the mutant_candidates with `keryx review mutate`: nearest suite `bun test src/acp/hub-share.test.ts src/acp/telegram-approval.test.ts` for W2-M*, W2-R*, W2-D01, W2-S*, W2-C01; add `src/acp/hub-share.network.test.ts` for W2-S01 and W2-S02. Reading alone suggests these have no input that separates them and should be looked at first: W2-S01, W2-S02 (TP-W2-001); W2-M20a, W2-M20b, W2-M20c, W2-M23 (TP-W2-002); W2-M29 to W2-M34 (TP-W2-003); W2-M03, W2-M04, W2-M06, W2-M07, W2-M11, W2-M12, W2-M17, W2-M19, W2-M25, W2-M28, W2-M35, W2-R02, W2-S03, W2-S08, W2-S09."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 5, "info": 1 }
+}
+```
+
+## Mutation table
+
+Not run (read-only dispatch, no execution budget). 0 of 54 run, 54 not reached. The candidates are in `mutant_candidates` above: 35 for the changed branches of `src/acp/hub-share.ts` (W2-M01 to W2-M35, with M20 in three variants and no M21/M22), 5 for the race helper `src/acp/telegram-approval.ts` (W2-R01 to W2-R05), 1 for `src/acp/telegram-decision.ts` (W2-D01), 12 for the `src/acp/server.ts` wiring (W2-S01 to W2-S12) and 1 for the command runner (W2-C01). Nearest suites: `src/acp/hub-share.test.ts`, `src/acp/telegram-approval.test.ts`, `src/acp/hub-share.network.test.ts`.
+
+## Acceptance criteria against the tests
+
+| AC | Test that fails if the behaviour breaks | Verdict |
+|---|---|---|
+| AC1 | hub-share.network.test.ts: "hub on puts the session in the project's live list…", "a message sent through the Hub starts a turn, and its reply reaches the Hub transcript", "an approval answered allow through the Hub runs the tool call once…" (`runs.log` is `ran\n`, read twice) | covered, against the real Hub server and its human routes |
+| AC2 | Default off: hub-share.test.ts "a new and a reloaded session send nothing until hub on…" (`requests` is 0), network "a new, prompted and reloaded session with no share sends the Hub no request" (counter with a positive control). Off: same in-process test (`deletes === 1`, count stops) and network "hub off removes the session…". Server stop: "the end of the connection…" in both files. Editor: "the editor profile does not advertise the share and never opens one". Not enrolled: "a folder that is not enrolled…" | partly: releasing a session without ending the connection has no test (TP-W2-001). The "loaded" case is a reload of a held session; a load of a session the connection does not hold is not driven, and nothing in the diff runs on that path |
+| AC3 | hub-share.test.ts: "the Hub answers first…" (late desktop reject changes nothing, second Hub answer `rejected`), "the Hub denies…", "the desktop answers first…" (later Hub allow `rejected`, command never runs, no closed update), "an ask the Hub cannot be shown exactly…"; telegram-approval.test.ts: "Hub allow selects exactly allow-once…", "Hub deny selects exactly reject-once", "a Hub answer cannot settle a request that offers no one-time option", "Desktop winner keeps its own option…", "three sources race on one decision…" | covered for the race in both orders and for the two reachable options; `canAnswer: false` is shown for two of the ineligibility reasons (TP-W2-003) |
+| AC4 | hub-share.test.ts: "the turn completes while the Hub fails, the client sees lost, and shared returns with no new opt-in" (states are exactly connecting, shared, lost, shared) | covered for a failing Hub (HTTP 500); an unreachable one is not driven (TP-W2-005) |
+| AC5 | hub-share.test.ts: "no request to the Hub carries the reasoning text or the credential…": exact preview text, thought chunk reaches the client, every request body checked for the token and the reasoning string | covered. The approval in this test is local-only because its command holds the token, so the redaction of an answerable summary is not exercised here; live-shell-share.test.ts covers it at the transport |
+| AC6 (server half) | State on every change: the `states()` equalities in AC2 and AC4 tests; re-send on reload: "a reload of the held session is told the state again" inside the first AC2 test | covered; the order of the state update against the command reply is not (TP-W2-004) |
+| AC7 | live-shell-share.test.ts existing tests plus "approval eligibility accepts one exact plain summary…", "reports connecting, shared, lost, shared and off…", "ends in off when the Hub revokes the share", "uses a host title…", "open reads enrollment from the given config directory" | covered for unchanged behaviour as far as this slice shows; the kind half of the shared rule has no direct test (TP-W2-003). The terminal's use of it is slice-04 |
+| AC8 | shell-profile.test.ts extension list now includes `_keryx/hub_share` | covered by the existing suites (not re-run by me) |
+| AC9 | invariant command, no test | not a test matter; slice-03 touches no file under `src/hub`, `src/session/sync` or `src/remote` |
+
+## Named negative cases
+
+- Opt-in default off: pinned in both suites, with a positive control on the counter.
+- Turn-off: pinned (DELETE awaited, then a window of six poll intervals with no request). The window is an absence check after the proving signal, not a wait for work.
+- Connection loss during a turn: pinned for HTTP 500 during a pending ask; not for a dropped connection (TP-W2-005).
+- Remote/local approval race, both orders: pinned in-process with a counted side effect and at the helper with three sources.
+- Redaction of reasoning text: pinned, with the positive artifact that the reasoning was produced and shown locally.
+- Not pinned: a Hub message while the session is busy, opening or stopping (TP-W2-002); a session released while the connection stays open (TP-W2-001).
+
+## Smaller observations, not filed
+
+- live-shell-share.test.ts "reports connecting, shared, lost, shared and off once per change…" runs on the default 1500 ms poll although `pollMs` is a constructor option, so it takes about three seconds of wall clock and never sees two equal states in a row; "once per change" is in practice pinned by the 20 ms polls of hub-share.test.ts.
+- hub-share.test.ts `expect((await s.command("hub")).result?.["text"]).not.toContain("Hub sharing is on")` is a negative-only assertion; the following `hub sideways` line carries the positive check.

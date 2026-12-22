@@ -1,0 +1,53 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Wave 4 (slice-04: src/lib/hub-machine/live-shell-share.ts, src/tui/remote-control-text.ts, remote-control-surface.ts, tui-shell.ts, native-command-coverage.json). No blocker, major or minor. The extracted rules are behaviour-identical to the terminal's inline conditions on the base: `hubApprovalAnswerable` is the removed expression verbatim, `hubApprovalKindEligible` reproduces the patch floors (destructive, credentials, publish lease) and the shell floors (those plus human confirmation, hc launch, foreign root). In the terminal both rule references are `undefined` until the transport is loaded and every use is `?.(...)` compared to true or used in a conjunction, so a missing rule means not answerable (fails closed). The transport additions (`title`, `onState`, `state`, `configDir`, `pollMs`) send nothing new except the host title, which goes through `sharedText` with the title byte limit; an observer that throws is swallowed; `configDir` and `pollMs` come from server options, not from the client or the Hub. One observation for the owner, `info`.",
+  "slices": [
+    { "id": "slice-04", "coverage": "Lines 1-1052 and 1490-1510 read. Lines 1053-1489 are the same generated file's digest pointers (output/hub-remote-sessions/native-command-coverage.json, sha256 / receiptDigest pairs) and were not read line by line." }
+  ],
+  "findings": [
+    {
+      "id": "SEC-W4-001",
+      "severity": "info",
+      "file": "src/lib/hub-machine/live-shell-share.ts",
+      "line": null,
+      "quote": "if (flags.destructive === true || flags.credentials === true || flags.publishLease === true) return false;",
+      "problem": "The shared eligibility rule has no `hookAsk` floor: a shell command or patch that a PreToolUse policy hook tightened to `ask` can be answered allow-once from the Hub. The Telegram projection treats the same flag as local-only. This is the terminal's existing rule, now also reached by the desktop agent server, which wires a real hook runtime.",
+      "impact": "A hook's `ask` is answered by whoever holds the Hub control of the shared session instead of the person at the machine. The Hub is shown the exact command or patch, so the answer is informed; whether a hook's ask may be answered remotely is a policy choice, not a fault in the code.",
+      "suggested_fix": "Owner decision. To align the two remote surfaces, add `hookAsk` to the flags of `hubApprovalAnswerable` (beside `alwaysAsk` and `untrustedOrigin`) and pass `meta.hookAsk` from both callers (src/tui/tui-shell.ts `hubControls`, src/acp/hub-share.ts `exactSummary`).",
+      "evidence": "src/remote/telegram-permission.ts:76 excludes `ev.hookAsk` from a remote answer; `hubApprovalKindEligible` and `hubApprovalAnswerable` do not take it. The base terminal condition (removed lines in slice-04) did not check it either, so the terminal's behaviour is unchanged; the reason for the difference between Hub and Telegram is not written down in the code read.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "publication": "question",
+      "dedupe_key": "hub-approval-hookask-not-a-floor"
+    }
+  ],
+  "follow_ups": [],
+  "needs_context": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## Security Review — wave 4
+
+### Scope
+- Branch: `feat-/hss-p6a-desktop-share-38935a`, base `b3842000058d480b5498c8f73312d3456941d05e`, head `284766ac7fd1774a981595418f7df3efc566cb85`
+- Scope mode: diff (slice-04; coverage as stated in `slices`)
+- Surrounding code read at the head: `src/lib/hub-machine/live-shell-share.ts` lines 112-211 and 366-433, `src/tui/tui-shell.ts` 6868-6942 and 7328-7339, `src/commands/shell-approval.ts` 20-210.
+
+### Summary
+- Blockers: 0, Major: 0, Minor: 0, Info: 1
+
+### Clean areas (checked, no finding)
+- Terminal share unchanged in effect: same answerable condition, same floors, same texts (`hubShareMessages("terminal")` reproduces the removed literals); `race === undefined` and the turn check stay with the caller.
+- One share-open site in the terminal (`handleHubShare`), and it sets both rules before the share exists.
+- Transport: state changes are local notifications only; revocation (401/403/404/410) still closes; redirect stays `error`; reply validation untouched.
+- No secrets, injection, path or crypto concerns in the changed lines.
+
+### Not verified
+- No tests run (read-only dispatch).
+- Routing audit: graph_used no (not-relevant: slices supplied), wiki_used no (not-relevant), ctx_used yes, raw_rg_used no.

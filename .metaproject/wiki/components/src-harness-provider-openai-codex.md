@@ -10,30 +10,30 @@ Status: accepted
 
 ## Overview
 
-The `openai-codex` module owns the path that lets Keryx run models through a user's ChatGPT subscription instead of a Platform API key. It does not implement request serialization or stream parsing itself; it delegates those to the shared `OpenAiProvider` and adds the credential handling that is specific to the subscription backend. Its job is to make sure every model turn runs with a currently valid grant and that auth failures surface as actionable login guidance.
+`src/harness/provider/openai-codex` is the ChatGPT-subscription provider. It lets Keryx run models through a user's ChatGPT subscription instead of a Platform API key. It does not serialize requests or parse streams; the shared `OpenAiProvider` does that. This module owns the credential lifecycle: each model turn runs with a valid grant, and auth failures become login guidance.
 
 ## How it works
 
-`OpenAiCodexProvider` implements `ProviderPort` and is constructed from `OpenAiCodexProviderDeps`, which carries an injected `fetch` and an optional `authorize` callback typed as `OpenAiCodexAuthorize`. The callback is the only route to the credential: it returns an access token and account id, and it is invoked again for every turn rather than cached on the provider. `describe()` delegates to a throwaway `OpenAiProvider` so the descriptor stays identical to the Platform provider's.
+`OpenAiCodexProvider` implements `ProviderPort` and takes `OpenAiCodexProviderDeps`, which holds an injected `fetch` and an optional `authorize` callback of type `OpenAiCodexAuthorize`. The callback is the only route to the credential. It returns `{ access, accountId }`, and the provider calls it again for each turn instead of caching the result. `describe()` delegates to a throwaway `OpenAiProvider`, so the descriptor matches the Platform provider's.
 
-`stream()` is a thin lifecycle layer. Before calling the shared provider it checks cancellation, then checks that `authorize` exists. Each turn builds a fresh `OpenAiProvider` with the grant's access token as the network API key and the account id in `codex`, so the shared code sends the subscription headers. Errors from the auth boundary are never relayed verbatim: a thrown `authorize` becomes a generic authentication failure that points to `keryx auth login openai-codex`.
+`stream()` checks cancellation first, then that `authorize` exists. It then makes at most two attempts. Each attempt builds a fresh `OpenAiProvider` with the access token as its API key and the `accountId` in `codex`, so the shared code sends the subscription headers. Errors from `authorize` are never relayed. A thrown error becomes a generic authentication failure that carries the login hint.
 
-The retry policy is the core design decision. The loop runs at most twice. If the shared provider reports an authentication error on the first attempt and nothing has been emitted yet, the module discards that attempt and re-runs `authorize` with `forceRefresh`. Once any event has reached the caller, an auth error is passed through with the login hint instead, because replaying a turn after text or tool calls have left the module could duplicate side effects.
+The retry is the key decision. If the first attempt returns an `authentication` error before any event has reached the caller, the module discards that attempt and calls `authorize` again with `forceRefresh`. Once an event has been emitted, an auth error passes through with the login hint instead. Replaying a turn after text or tool calls have left the module could duplicate side effects.
 
 ## Key concepts
 
-- **Grant**: the `{ access, accountId }` pair returned by `OpenAiCodexAuthorize`. An empty value on either field is treated as no credential.
-- **Authorize callback**: the injected seam that resolves a grant, with an optional abort signal and a `forceRefresh` flag. The module does not know where grants are stored; the wiring supplies that.
-- **Auth failure vs. cancellation**: both are reported as `provider_error` events. Cancellation uses the `cancelled` kind; credential problems use the `authentication` kind with `retryable: false`.
-- **Login hint**: the fixed message `Run \`keryx auth login openai-codex\`.` appended to every user-facing authorization failure.
+- **Grant**: the `{ access, accountId }` pair. An empty value in either field counts as no credential.
+- **Authorize callback**: the injected seam. It takes an abort signal and a `forceRefresh` flag. The module does not know where grants are stored.
+- **Auth failure vs. cancellation**: both are `provider_error` events. Cancellation uses kind `cancelled`. Credential failures use kind `authentication` with `retryable: false`.
+- **Login hint**: the fixed text ``Run `keryx auth login openai-codex`.`` appended to user-facing authorization failures.
 
 ## Main flows
 
-1. **Normal turn.** `stream()` calls `authorize(signal, false)`, builds an `OpenAiProvider` with the grant, and forwards each event from its `stream()` unchanged. The shared provider sends the request to the subscription Responses endpoint with the bearer token and `chatgpt-account-id` header. The provider test exercises this path end to end with synthetic SSE fixtures, including a tool-call round trip.
-2. **Expired token, recovered on retry.** The shared provider yields an `authentication` error before emitting anything. The module breaks out of the inner loop, sets `attempt` to 1, calls `authorize(signal, true)` to force a refresh, and runs the turn again. The caller sees only the successful stream.
-3. **Rejected after retry, or rejected mid-stream.** If the second attempt fails, or the error arrives after events were emitted, the module yields the `authentication` event with its message replaced by `ChatGPT subscription authorization was rejected.` plus the login hint, then returns without further attempts.
+1. **Normal turn.** `stream()` calls `authorize(signal, false)`, builds the provider with the grant, and forwards each event unchanged.
+2. **Expired token, recovered.** The shared provider yields an `authentication` error before any event. The module calls `authorize(signal, true)` and runs the turn again. The caller sees only the successful stream.
+3. **Rejected.** If the second attempt fails, or the error comes after events were emitted, the module yields an `authentication` event whose message is "ChatGPT subscription authorization was rejected." plus the login hint, and stops.
 
-The `authorize`-missing and empty-grant cases short-circuit with the unavailable-authorization message, and no network call is made.
+The missing-`authorize` and empty-grant cases return the "unavailable" message before any network call.
 
 ---
 

@@ -12,8 +12,13 @@
 // scrubbed of the credential before it leaves this module, and nothing is ever
 // persisted (storage-off).
 
+import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
+import type { ModelCapabilityProfile, ReasoningWire } from "../../routing/model-capability";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import { bindingAfter, bindThinking, replayItemsByData, type ThinkingBinding } from "../bound-thinking";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
+import { budgetTokens, nativeReasoningProfile, planNativeEffort, profileWire, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
 import type {
@@ -26,6 +31,7 @@ import type {
   ProviderDescription,
   ProviderErrorKind,
   ProviderPort,
+  ProviderReplayItem,
   StreamOptions,
 } from "../types";
 import { AnthropicSSEParser } from "./sse";
@@ -42,6 +48,12 @@ export interface AnthropicProviderDeps {
   readonly fetch: typeof fetch;
   readonly grant?: AnthropicCapabilityGrant;
   readonly clock?: () => number;
+  /**
+   * The profile of a model on this provider (ADR-0001), which names the reasoning levels
+   * it takes and the wire that carries them. Absent, or answering nothing, the curated
+   * profile is used; a throw reads as no answer. The request never fails on it.
+   */
+  readonly reasoningProfile?: NativeReasoningProfileResolver;
   /**
    * Deadline (ms) for the first stream byte to arrive after the response
    * headers resolve. Guards a connection the API accepted but never started
@@ -116,38 +128,14 @@ interface BlockState {
 /** This adapter's own `providerId`, stamped on every `reasoning_replay` item it emits. */
 const PROVIDER_ID = "anthropic";
 
-/** Thinking-request family (Anthropic 2026 thinking API) a model id belongs to. */
-export type AnthropicModelFamily = "adaptive" | "budget";
-
 /**
- * `-4-5` generation marker (Haiku 4.5, Sonnet 4.5, Opus 4.5): these, plus any
- * `claude-3*`/`claude-2*` id, are the "budget" family (`thinking: { type:
- * "enabled", budget_tokens }`). Everything else — Opus 5, Sonnet 5, Fable,
- * Mythos, Opus 4.6/4.7/4.8, Sonnet 4.6, and any unrecognized future claude id
- * — defaults to "adaptive" (`thinking: { type: "adaptive" }` +
- * `output_config.effort`), matching the newer models' behavior of thinking
- * by default even when no reasoning effort was requested.
+ * The room an adaptive-family model gets in `max_tokens` for its thinking, per effort
+ * level. An adaptive model takes no budget, so the profile holds no figure for it: this
+ * is the adapter's own. A budget-family model takes its `budget_tokens` from the profile's
+ * wire instead; the curated figures (`ANTHROPIC_BUDGET_TOKENS`) are the same numbers, so
+ * retune both together.
  */
-const BUDGET_FAMILY_PATTERN = /(^|\D)4-5(\D|$)/;
-/** Any Claude 3.x or 2.x generation id (`claude-3-5-sonnet-...`, `claude-2.1`, ...). */
-const OLD_GENERATION_PATTERN = /claude-[23](\D|$)/;
-/** Opus/Sonnet 4.6: adaptive family, but WITHOUT an `xhigh` effort level. */
-const NO_XHIGH_PATTERN = /(^|\D)4-6(\D|$)/;
-
-/**
- * Classify `modelId` into its thinking-request family. Pure and exported so
- * request-building logic and tests share one source of truth.
- */
-export function anthropicModelFamily(modelId: string): AnthropicModelFamily {
-  const id = modelId.toLowerCase();
-  if (BUDGET_FAMILY_PATTERN.test(id) || OLD_GENERATION_PATTERN.test(id)) {
-    return "budget";
-  }
-  return "adaptive";
-}
-
-/** `budget_tokens` for each reasoning effort level on a "budget"-family model. */
-const BUDGET_TOKENS_BY_EFFORT: Record<string, number> = {
+const ADAPTIVE_ROOM_TOKENS: Readonly<Partial<Record<ReasoningEffortLevel, number>>> = {
   low: 2048,
   medium: 4096,
   high: 8192,
@@ -155,8 +143,39 @@ const BUDGET_TOKENS_BY_EFFORT: Record<string, number> = {
   max: 16000,
 };
 
-/** Fallback `budget_tokens` for an effort string outside the documented set. */
-const DEFAULT_BUDGET_TOKENS = BUDGET_TOKENS_BY_EFFORT.medium!;
+/**
+ * The room for a level outside the table, and the room an adaptive-family model gets
+ * when no effort was requested (it thinks by default).
+ */
+const DEFAULT_ROOM_TOKENS = ADAPTIVE_ROOM_TOKENS.medium!;
+
+/**
+ * At or below this a caller is bounding a short reply (a classifier asking for 16 tokens,
+ * a title, a probe asking for exactly this figure and reserving spend for it), not running
+ * a turn: its `max_tokens` is sent as asked, with no thinking room added, exactly as before
+ * the room existed.
+ */
+const ADAPTIVE_ROOM_MIN_OUTPUT_TOKENS = 1024;
+
+/**
+ * The most `max_tokens` the thinking room may raise a request to: the default output
+ * budget (8192) plus the largest room (16000). An operator's `maxOutputTokens` has no
+ * upper bound and may already sit at the model's own output maximum; adding room on
+ * top of that would send a value the API rejects on every request. So the room only
+ * ever fills the gap up to this ceiling, and a budget already at or above it is sent
+ * unchanged.
+ */
+const ADAPTIVE_ROOM_CEILING_TOKENS = 8192 + 16000;
+
+/**
+ * `max_tokens` for an adaptive-family request: the requested output budget plus `room`
+ * for thinking, never above {@link ADAPTIVE_ROOM_CEILING_TOKENS} and never below the
+ * requested budget. Exported for tests.
+ */
+export function adaptiveMaxTokens(maxOutputTokens: number, room: number): number {
+  if (maxOutputTokens <= ADAPTIVE_ROOM_MIN_OUTPUT_TOKENS) return maxOutputTokens;
+  return Math.max(maxOutputTokens, Math.min(maxOutputTokens + room, ADAPTIVE_ROOM_CEILING_TOKENS));
+}
 
 /** The request-body fields a reasoning effort setting contributes (`thinking` shape and `max_tokens`). */
 interface ThinkingRequestParams {
@@ -165,54 +184,65 @@ interface ThinkingRequestParams {
   maxTokens: number;
 }
 
+/** The path a budget wire must name for this adapter to build its `thinking.budget_tokens`. */
+const BUDGET_WIRE_PATH = "thinking.budget_tokens";
+
+/** True when this adapter can build the wire for `level`: the adaptive shape, or a budget with a figure for it. */
+function canBuildThinkingWire(wire: ReasoningWire, level: ReasoningEffortLevel): boolean {
+  if (wire.kind === "adaptive") return true;
+  return wire.kind === "budget" && wire.path === BUDGET_WIRE_PATH && budgetTokens(wire, level) !== undefined;
+}
+
 /**
- * Anthropic has no "minimal" effort level (flow 268 T16): the nearest level
- * it DOES support is "low", so a caller-requested "minimal" is clamped up
- * before either family's mapping runs. Every other level ("low" through
- * "max") is Anthropic's own documented vocabulary and passes through
- * unclamped here — `xhigh`'s own further per-model clamp (Opus/Sonnet 4.6
- * have no `xhigh`) stays a SEPARATE, later step (see `NO_XHIGH_PATTERN`
- * below), not folded into this one.
+ * What this adapter sends for `requested` on `modelId` (flow 550, ADR-0001 P4): the plan
+ * {@link planNativeEffort} makes from the model's profile, which the request builder
+ * follows too. `resolve` is the dependency's profile resolver; absent, the curated one.
  */
-function clampAnthropicEffort(effort: string): string {
-  return effort === "minimal" ? "low" : effort;
+export function anthropicReasoningEffortSent(modelId: string, requested: ReasoningEffortLevel, resolve?: NativeReasoningProfileResolver): ReasoningEffortSupport {
+  return planNativeEffort(nativeReasoningProfile(PROVIDER_ID, modelId, resolve), requested, canBuildThinkingWire).support;
 }
 
 /**
  * Resolve the `thinking`/`output_config`/`max_tokens` request fields for a
  * given model + reasoning effort. `effort` absent or `"off"` means the user
- * did not ask for reasoning: no `thinking` param is sent at all (an
- * "adaptive"-family model may still think by default — that is fine, it is
- * captured and replayed regardless of whether it was requested).
+ * did not ask for reasoning: no `thinking` param is sent at all. An
+ * "adaptive"-family model still thinks by default; that thinking is captured
+ * and replayed regardless, and because it is charged to `max_tokens` the
+ * request gets room for it ({@link adaptiveMaxTokens}) in both cases.
  */
 function buildThinkingParams(
-  modelId: string,
+  profile: ModelCapabilityProfile,
   effort: string | undefined,
   maxOutputTokens: number,
 ): ThinkingRequestParams {
-  if (effort === undefined || effort === "off") {
-    return { maxTokens: maxOutputTokens };
+  const plan = planNativeEffort(profile, effort, canBuildThinkingWire);
+  const { level, wire } = plan;
+  if (level === undefined || wire === undefined) {
+    // An adaptive-family model thinks even when nobody asked it to, and that thinking is
+    // charged to `max_tokens`. Without room for it a long step (a multi-file patch) is cut
+    // off before its tool call. The budget family does not think unasked: no room needed.
+    return { maxTokens: profileWire(profile)?.kind === "adaptive" ? adaptiveMaxTokens(maxOutputTokens, DEFAULT_ROOM_TOKENS) : maxOutputTokens };
   }
-  const clampedEffort = clampAnthropicEffort(effort);
-  const family = anthropicModelFamily(modelId);
-  if (family === "adaptive") {
-    const resolvedEffort =
-      clampedEffort === "xhigh" && NO_XHIGH_PATTERN.test(modelId.toLowerCase()) ? "high" : clampedEffort;
+  if (wire.kind === "adaptive") {
     return {
       // "summarized" display is REQUIRED: these models default to "omitted",
       // which arrives with an EMPTY thinking text (the round is still valid
       // and replayed, but the user sees nothing).
       thinking: { type: "adaptive", display: "summarized" },
-      outputConfig: { effort: resolvedEffort },
-      maxTokens: maxOutputTokens,
+      outputConfig: { effort: level },
+      // Adaptive thinking has no budget of its own: it is charged to `max_tokens`. Reserve
+      // the room for this effort, so the requested output budget is still there for the
+      // reply once the thinking is done. Bounded: see `adaptiveMaxTokens`.
+      maxTokens: adaptiveMaxTokens(maxOutputTokens, ADAPTIVE_ROOM_TOKENS[level] ?? DEFAULT_ROOM_TOKENS),
     };
   }
-  const budgetTokens = BUDGET_TOKENS_BY_EFFORT[clampedEffort] ?? DEFAULT_BUDGET_TOKENS;
+  // `canBuildThinkingWire` let only a budget wire with a figure for this level through.
+  const budget = wire.kind === "budget" ? budgetTokens(wire, level) ?? DEFAULT_ROOM_TOKENS : DEFAULT_ROOM_TOKENS;
   return {
-    thinking: { type: "enabled", budget_tokens: budgetTokens },
+    thinking: { type: "enabled", budget_tokens: budget },
     // budget_tokens must be < max_tokens; raise max_tokens to make room for
     // both the thinking budget and the requested output budget.
-    maxTokens: budgetTokens + maxOutputTokens,
+    maxTokens: budget + maxOutputTokens,
   };
 }
 
@@ -321,6 +351,16 @@ export function toAnthropicMessages(messages: readonly NormalizedMessage[]): Rec
       out.push({ role: "assistant", content: blocks });
       continue;
     }
+    const previous = out[out.length - 1];
+    if (message.requestNote === true && previous?.role === "user") {
+      // A request-only note joins the user turn before it, after that turn's `tool_result` blocks.
+      const content = previous.content;
+      previous.content = [
+        ...(typeof content === "string" ? [{ type: "text", text: content }] : (content as Record<string, unknown>[])),
+        { type: "text", text: message.content },
+      ];
+      continue;
+    }
     out.push({
       role: message.role === "assistant" ? "assistant" : "user",
       content: message.content,
@@ -338,6 +378,54 @@ function parseToolInput(rawArguments: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** The part of the prefix-check error Anthropic's documentation says to match on; the rest may change. */
+const BOUND_ELSEWHERE = "The block is bound to a different conversation";
+
+interface AnthropicConversation {
+  readonly messages: readonly Record<string, unknown>[];
+  /** Set for a model that checks what its thinking was written after. */
+  readonly next?: ThinkingBinding;
+  /** The messages without any thinking; what they leave out is added to `refused`. */
+  readonly withoutThinking: () => Record<string, unknown>[];
+}
+
+/** The request's messages. For a model with the prefix check, without the thinking that would fail it. */
+function anthropicConversation(
+  request: NormalizedRequest,
+  tools: readonly Record<string, unknown>[] | undefined,
+  quirks: ModelCapabilityProfile["quirks"]["value"],
+  refused: WeakSet<object>,
+): AnthropicConversation {
+  const wire = toAnthropicMessages(request.messages);
+  const items = replayItemsByData(request.messages);
+  const keep = (sendable: ReadonlySet<ProviderReplayItem>): Record<string, unknown>[] =>
+    wire.flatMap((message) => {
+      if (!Array.isArray(message.content)) return [message];
+      const content = message.content.filter((block) => {
+        const item = items.get(block);
+        return item === undefined || sendable.has(item);
+      });
+      // A round that was nothing but thinking: Anthropic rejects an empty message.
+      return content.length === 0 ? [] : [content.length === message.content.length ? message : { ...message, content }];
+    });
+  const withoutThinking = (): Record<string, unknown>[] => {
+    for (const block of items.keys()) if (isPlainObject(block)) refused.add(block);
+    return keep(new Set());
+  };
+  if (quirks === "unknown" || quirks.thinkingBoundToPrefix !== true) return { messages: wire, withoutThinking };
+  const { sendable, next } = bindThinking(
+    { system: request.systemInstruction, tools },
+    wire.map(({ role, content }) => {
+      const blocks: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+      return {
+        thinking: blocks.flatMap((block) => (refused.has(block as object) ? [] : (items.get(block) ?? []))),
+        rest: { role, content: blocks.filter((block) => !items.has(block)) },
+      };
+    }),
+  );
+  return { messages: keep(sendable), next, withoutThinking };
 }
 
 /** Anthropic allows at most 4 `cache_control` breakpoints per request. */
@@ -559,9 +647,16 @@ async function* drainAndCheckAbort(
  */
 export class AnthropicProvider implements ProviderPort {
   private readonly deps: AnthropicProviderDeps;
+  /** Thinking blocks the API refused in spite of a fingerprint that holds. */
+  private readonly refusedThinking = new WeakSet<object>();
 
   constructor(deps: AnthropicProviderDeps) {
     this.deps = deps;
+  }
+
+  /** See {@link anthropicReasoningEffortSent}: the level `stream`'s `thinking` shape is built from. */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return anthropicReasoningEffortSent(modelId, requested, this.deps.reasoningProfile);
   }
 
   describe(): ProviderDescription {
@@ -651,41 +746,51 @@ export class AnthropicProvider implements ProviderPort {
     // (temperature/top_p/top_k) are rejected alongside `thinking` on the
     // newer models — this adapter never sends them at all, so no gating is
     // needed here.
+    const profile = nativeReasoningProfile(PROVIDER_ID, request.modelId, this.deps.reasoningProfile);
     const thinkingParams = buildThinkingParams(
-      request.modelId,
+      profile,
       request.options?.reasoning,
       request.budget.maxOutputTokens,
     );
-    // Prompt caching (flow 387 T15): breakpoints on tools / system / last messages.
-    const cached = withCacheBreakpoints(
-      request.systemInstruction,
-      toAnthropicMessages(request.messages),
-      request.tools?.map((tool) => ({
-        name: tool.name,
-        ...(tool.description !== undefined ? { description: tool.description } : {}),
-        input_schema: tool.inputSchema,
-      })),
-    );
-    const payload: Record<string, unknown> = {
-      model: request.modelId,
-      max_tokens: thinkingParams.maxTokens,
-      system: cached.system,
-      messages: cached.messages,
-      stream: true,
-      ...(thinkingParams.thinking !== undefined ? { thinking: thinkingParams.thinking } : {}),
-      ...(thinkingParams.outputConfig !== undefined ? { output_config: thinkingParams.outputConfig } : {}),
-      ...(cached.tools !== undefined ? { tools: cached.tools } : {}),
-    };
-    const init: RequestInit = {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+    const tools = request.tools?.map((tool) => ({
+      name: tool.name,
+      ...(tool.description !== undefined ? { description: tool.description } : {}),
+      input_schema: tool.inputSchema,
+    }));
+    const conversation = anthropicConversation(request, tools, profile.quirks.value, this.refusedThinking);
+    // What the reply's next thinking block is bound to; `undefined` when the model does not check it.
+    let binding = conversation.next;
+    const requestInit = (messages: readonly Record<string, unknown>[]): RequestInit => {
+      // Prompt caching (flow 387 T15): breakpoints on tools / system / last messages.
+      const cached = withCacheBreakpoints(request.systemInstruction, messages, tools);
+      const payload: Record<string, unknown> = {
+        model: request.modelId,
+        max_tokens: thinkingParams.maxTokens,
+        system: cached.system,
+        messages: cached.messages,
+        stream: true,
+        ...(thinkingParams.thinking !== undefined ? { thinking: thinkingParams.thinking } : {}),
+        ...(thinkingParams.outputConfig !== undefined ? { output_config: thinkingParams.outputConfig } : {}),
+        ...(cached.tools !== undefined ? { tools: cached.tools } : {}),
+      };
+      return {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+      };
     };
 
     let response: Response;
     try {
-      response = await this.deps.fetch(url, init);
+      response = await this.deps.fetch(url, requestInit(conversation.messages));
+      // A change `boundTo` did not catch. The history still holds it, so the same request would
+      // fail for the rest of the session: ask once more without any earlier thinking, and leave
+      // those blocks out from now on.
+      if (binding?.previous !== undefined && response.status === 400 && (await response.clone().text()).includes(BOUND_ELSEWHERE)) {
+        binding = { prefix: binding.prefix };
+        response = await this.deps.fetch(url, requestInit(conversation.withoutThinking()));
+      }
     } catch (cause) {
       if (opts.signal?.aborted === true) {
         yield errorEvent({ kind: "cancelled", retryable: retryableFor("cancelled", false), message: "attempt cancelled" });
@@ -759,11 +864,17 @@ export class AnthropicProvider implements ProviderPort {
 
     const bodies: EventBody[] = [];
     const blocks = new Map<number, BlockState>();
+    const replayBody = (kind: string, data: Record<string, unknown>): EventBody => {
+      const replay: ProviderReplayItem = { providerId: PROVIDER_ID, kind, data, ...(binding === undefined ? {} : { boundTo: binding }) };
+      if (binding !== undefined) binding = bindingAfter(binding, replay);
+      return { kind: "reasoning_replay", replay };
+    };
     let inputTokens: number | undefined;
     let cacheReadTokens: number | undefined;
     let cacheWriteTokens: number | undefined;
     let sawStart = false;
     let sawStop = false;
+    let stopReason: string | undefined;
     let receivedAnyChunk = false;
     let malformed: NormalizedError | undefined;
     let terminalError: NormalizedError | undefined;
@@ -844,6 +955,7 @@ export class AnthropicProvider implements ProviderPort {
             const block = asRecord(data.content_block);
             const blockType = asString(block.type);
             if (blockType === "tool_use") {
+              binding = undefined;
               const state: BlockState = { type: "tool", input: "" };
               const toolCallId = asString(block.id);
               if (toolCallId !== undefined) {
@@ -884,6 +996,9 @@ export class AnthropicProvider implements ProviderPort {
               if (text !== undefined) {
                 body.text = text;
               }
+              // A later request sends a round's thinking first, so a block written after text or a
+              // call would come back in another place: it gets no binding, and is not sent.
+              if (text) binding = undefined;
               bodies.push(body);
             } else if (deltaType === "input_json_delta") {
               const fragment = asString(delta.partial_json) ?? "";
@@ -928,27 +1043,14 @@ export class AnthropicProvider implements ProviderPort {
               }
               bodies.push(endBody);
             } else if (block !== undefined && block.type === "thinking") {
-              bodies.push({
-                kind: "reasoning_replay",
-                replay: {
-                  providerId: PROVIDER_ID,
-                  kind: "thinking",
-                  data: { type: "thinking", thinking: block.input, signature: block.signature ?? "" },
-                },
-              });
+              bodies.push(replayBody("thinking", { type: "thinking", thinking: block.input, signature: block.signature ?? "" }));
             } else if (block !== undefined && block.type === "redacted_thinking") {
-              bodies.push({
-                kind: "reasoning_replay",
-                replay: {
-                  providerId: PROVIDER_ID,
-                  kind: "redacted_thinking",
-                  data: { type: "redacted_thinking", data: block.redactedData ?? "" },
-                },
-              });
+              bodies.push(replayBody("redacted_thinking", { type: "redacted_thinking", data: block.redactedData ?? "" }));
             }
             break;
           }
           case "message_delta": {
+            stopReason = asString(asRecord(data.delta).stop_reason) ?? stopReason;
             const deltaUsage = asRecord(data.usage);
             const outputTokens = asNumber(deltaUsage.output_tokens);
             // message_delta may restate the cumulative input/cache counts; prefer them when present.
@@ -959,11 +1061,15 @@ export class AnthropicProvider implements ProviderPort {
               kind: "usage_update",
               usage: mergeUsage(inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens),
             });
+            // The reply's stop reason arrives here, one event before `message_stop`.
+            stopReason = asString(asRecord(data.delta).stop_reason) ?? stopReason;
             break;
           }
           case "message_stop": {
             sawStop = true;
-            bodies.push({ kind: "model_end" });
+            // `max_tokens` is a reply cut at the request's ceiling, not one that ended on its own:
+            // say so, or the caller takes a half-written step for a finished answer.
+            bodies.push(stopReason === "max_tokens" ? { kind: "model_end", outputLimitReached: true } : { kind: "model_end" });
             break;
           }
           case "error": {

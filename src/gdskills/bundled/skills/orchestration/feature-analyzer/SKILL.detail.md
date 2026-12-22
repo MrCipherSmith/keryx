@@ -5,6 +5,44 @@
 
 ---
 
+## Contents
+
+- User-Specified Analysis Focus — Detailed
+  - Focus Keywords Priority System
+  - Search Strategy for Focus Areas
+  - Focus-Based File Prioritization Algorithm
+  - Focus-Based Selection with Examples
+- Mode B: Feature Formalization (Current State Analysis)
+  - What is Feature Formalization?
+  - Formalization Checklist
+  - Search Strategy for Mode B
+  - Output for Mode B
+- Timeouts and Limits
+  - Default Timeouts
+  - Timeout Handling Strategy
+  - File Count Limits
+  - Progress Monitoring
+- Cache and Existing Reports Check (Step 0.1)
+  - Cache Lookup
+  - Existing Report Detection
+  - Cache Invalidation Rules
+  - Incremental Analysis
+  - Cache Storage
+- Analysis Mode Decision Tree (Detailed)
+  - Example Context Gathering Conversation
+- Step 3: BASE_SHA Calculation Algorithm (Full)
+  - Calculate BASE_SHA
+- Step 10: Gherkin Output Format (Full)
+  - 1. Feature Declaration
+  - 2. Metadata Scenario (Required)
+  - 3. API Contract Scenarios (One per changed endpoint)
+  - 4. Business Logic Scenarios (One per P0 file)
+  - 5. State Management Scenarios (if applicable)
+  - 6. Cross-Repository Impact Scenarios
+  - 7. Implementation Plan (in implementation-plan.md)
+  - Gherkin Syntax Rules:
+- Step 13: Full Metrics and Complexity Score
+
 ## User-Specified Analysis Focus — Detailed
 
 When user specifies a focus area (e.g., "analyze everything related to variables in pipelines"):

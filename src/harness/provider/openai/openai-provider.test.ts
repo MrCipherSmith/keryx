@@ -210,6 +210,31 @@ describe("L-10 (flow 354) — the Codex (ChatGPT-subscription) branch deliberate
   });
 });
 
+test.each(["openai", "openai-codex"])("%s preserves optional function arguments in Responses requests", async (providerId) => {
+  const { fetch: fetchMock, calls } = makeFixtureFetchMock(TEXT_FIXTURE_PATH);
+  const provider = new OpenAiProvider({
+    fetch: fetchMock,
+    grant: validGrant(),
+    ...(providerId === "openai-codex" ? { codex: { accountId: "acct-fixture" } } : {}),
+  });
+  const inputSchema = {
+    type: "object",
+    properties: { task: { type: "string" }, project: { type: "string" }, cwd: { type: "string" } },
+    required: ["task"],
+    additionalProperties: false,
+  };
+  const request = {
+    ...buildRequest("optional-function-arguments"),
+    providerId,
+    tools: [{ name: "spawn_subagent", inputSchema }],
+  };
+
+  await collectEvents(provider.stream(request, { attemptId: "optional-function-arguments" }));
+
+  const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
+  expect(body.tools).toEqual([{ type: "function", name: "spawn_subagent", parameters: inputSchema, strict: false }]);
+});
+
 describe("AC1 — tool-call round-trip SYNTHETIC fixture normalizes correctly, keyed on call_id", () => {
   test("stream() yields tool_call_start/delta/end keyed by call_id (not the item's own id)", async () => {
     const { fetch: fetchMock } = makeFixtureFetchMock(TOOL_FIXTURE_PATH);
@@ -483,6 +508,16 @@ test("C-04: a non-JSON HTTP error keeps OpenAI's generic status message", async 
   expect(events).toHaveLength(1);
   expect(events[0]?.kind).toBe("provider_error");
   expect(events[0]?.error?.kind).toBe("unavailable");
-  expect(events[0]?.error?.message).toBe("OpenAI API returned HTTP 503");
+  expect(events[0]?.error?.message).toBe("OpenAI API returned HTTP 503 (untyped body)");
   expect(JSON.stringify(events)).not.toContain("opaque upstream body");
+});
+
+test("a non-JSON 403 names its media type and the edge, never its body", async () => {
+  const { fetch: fetchMock } = makeFetchMock(() => new Response("<html>Just a moment...</html>",
+    { status: 403, headers: { "content-type": "text/html; charset=UTF-8", "cf-ray": "8f00-AMS" } }));
+  const provider = new OpenAiProvider({ fetch: fetchMock, grant: validGrant() });
+  const events = await collectEvents(provider.stream(buildRequest("html-403"), { attemptId: "html-403" }));
+
+  expect(events[0]?.error?.message).toBe("OpenAI API returned HTTP 403 (text/html body, Cloudflare)");
+  expect(JSON.stringify(events)).not.toContain("Just a moment");
 });

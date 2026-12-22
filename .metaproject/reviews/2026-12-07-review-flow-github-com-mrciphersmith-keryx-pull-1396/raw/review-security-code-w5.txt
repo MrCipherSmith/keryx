@@ -1,0 +1,139 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-security-code",
+  "summary": "Wave 5 (slice-09: src/session/sync canonical, hub-client, index, outbox, sender, sender.test-support, state, status, upload-plan, upload-serializer, uploader). Two majors: the background sender drains outbox entries of every checkout under the data directory and authenticates to each entry's Hub with the token found in the current process's environment, so a token issued by one Hub can be sent to another; and the send-time guard against unattended sessions keys on a summary field no production code writes, so `keryx sessions sync <id>` uploads a one-shot or piped shell run. Two minors of hardening on Hub-supplied text and response size. Token scrubbing, redirect refusal, trusted-binding lookup, URL validation, git remote normalisation, terminal escaping of status lines, owner-only writes and the fail-closed stop record were read and found sound.",
+  "findings": [
+    {
+      "id": "SEC-W5-001",
+      "severity": "major",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "token: () => deps.env[binding.tokenEnv],",
+      "problem": "The background sender drains the outbox entries of EVERY checkout under the data directory (`drainOnce` iterates `listOutboxEntries(this.deps.dataDir).entries` with no filter on the process's own checkout, and `start()` schedules that drain 1.5 s after start for \"entries an earlier process left behind\"). For each entry it resolves that entry's own binding (its Hub URL and its `tokenEnv` NAME) and then reads the token VALUE from the current process's environment. Nothing ties a token value to the Hub it was issued by. `keryx hub connect` writes the same default name, `KERYX_HUB_TOKEN`, into every binding (src/hub/connector.ts:224), so two checkouts bound to two different Hubs name the same variable. Trigger: checkout A is bound to Hub A and checkout B to Hub B, both with the default variable name and mode `auto`, the value set per terminal or per directory (direnv); B has an outbox entry left (a retry, a block, a turn queued just before exit). The person starts `keryx shell` or `keryx acp` in checkout A with Hub A's token exported. Outcome: the start drain picks B's entry, resolves B's binding and sends `GET <Hub B>/…/settings` with `Authorization: Bearer <Hub A's personal token>`.",
+      "impact": "A personal Hub token is disclosed to a Hub it was not issued for. Attack vector: the operator of Hub B (or anything that logs request headers on it) reads the Authorization header of an ordinary sync request and holds a personal token for Hub A, which reads and writes that person's private synced sessions and the projects the token covers on Hub A. Without a hostile operator the visible outcome is still wrong: Hub B answers 401, B's sessions turn `blocked (token-rejected)` and the person is told to replace a token that is valid. `keryx sessions sync` does not have the defect: it works only on the current project with the current binding.",
+      "suggested_fix": "Make the sender use the process environment only for the checkout(s) the process itself runs in: drain only entries whose `projectPath` resolves to the project root(s) this process signalled turns for (or whose resolved binding equals, by URL and project id, the binding of the process's own checkout), and leave every other entry for a process started in its own checkout or for `keryx sessions sync` there. Add a test with two bindings on two Hub origins that share a `tokenEnv` name and assert that no request to the second origin carries the first token.",
+      "evidence": "src/session/sync/sender.ts: `for (const entry of listOutboxEntries(this.deps.dataDir).entries) {` in `drainOnce` (no project filter); `binding = await this.bindingOf(entry.projectPath);`; `uploadOnce` passes `token: () => deps.env[binding.tokenEnv]`; `sessionSyncUploadDeps` defaults `env` to `process.env`. src/commands/shell.ts:4147 and src/commands/acp.ts:518 start the sender with the default environment and resolver. src/hub/connector.ts:224 writes `tokenEnv: this.options.tokenEnv ?? \"KERYX_HUB_TOKEN\"` for every binding. src/session/sync/uploader.ts `runUpload` makes `projectSettings()` its first request, after `refusalFromState`, which compares the session's state with the entry's own binding and so passes. Not executed: exec budget is 0, the path was read, not run.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-sync-sender-cross-checkout-token",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/session/sync/sender.ts (uploadOnce: token read for a binding other than the process's own checkout, reached from Sender.drainOnce)",
+          "src/commands/sessions-sync.ts:130 (binding of the current project only; correct)",
+          "src/hub/connector.ts:182 (binding of the connector's own cwd; correct)",
+          "src/hub/work/cli.ts:111 (own binding; correct)",
+          "src/tui/quick-start-command.ts:125 (own binding; correct)",
+          "src/hub/mcp-bridge.ts:17 (explicit endpoint and variable; correct)"
+        ],
+        "enumeration_method": "keryx ctx rg --all -n \"tokenEnv|KERYX_HUB_TOKEN\" src --glob '!*.test.ts' --glob '!*.generated.ts' --glob '!*.test-support.ts' (44 matches, 10 files): every site that turns a variable name into a token value was read; only the sender resolves the name from a binding of a checkout other than the one the process runs in."
+      }
+    },
+    {
+      "id": "SEC-W5-002",
+      "severity": "major",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "const stated = runMode === undefined || runMode === \"interactive\" ? runMode : \"unattended\";",
+      "problem": "`storedSessionRunKind` is the send-time guard that keeps unattended sessions on the machine (\"read again at send time: an outbox entry is only an identifier\"). It recognises an unattended run only by `runMode` in `summary.json`, and no production code writes that field: `createSession` (src/session/store.ts:656) takes no run mode and builds a summary without one, and the only non-test mentions of the summary's `runMode` are its type, its parser (store.ts:54, 382), `signal.ts` and this guard. A summary without the field reads as `interactive`. Sessions of non-interactive runs do exist in the same store: the readline shell persists a session for a `--print` one-shot prompt and for piped input and emits its signal with `interactive: false` (src/commands/shell.ts:2681, 5152). Trigger: `keryx sessions sync <id>` with the id of such a session, in a checkout whose mode is `manual` or `auto`. Outcome: `syncSession` does not refuse it and its history is uploaded. The tests that cover the refusal add the field by hand (`patchSummary(…, { runMode: \"unattended\" })`), and the helper's comment in this slice says it writes the summary \"as an unattended run's writer leaves it\"; there is no such writer.",
+      "impact": "History the specification and the user guide say never leaves the machine is sent to the Hub (specification AC-28: unattended, scheduled and external-agent run sessions are never uploaded; 7.1: \"refused in every mode\"; guide: sync does not \"upload a session of an unattended run\"). No attacker is needed and none is claimed: the person names the session, and the refusal they were promised does not happen. The background path is not affected (a non-interactive signal writes no outbox entry), and external-agent records are refused correctly through the `acp:` provider prefix.",
+      "suggested_fix": "Give the guard something real to read. Either record the run kind in the summary where the session is created or first persisted (the readline shell when `interactive !== true`, and any other unattended creator), or record interactivity positively (an interactive surface stamps the summary, and `keryx sessions sync <id>` refuses a session that carries no such stamp and was never queued by an interactive turn). Replace the hand-patched summaries in the refusal tests with a session produced by the real non-interactive path.",
+      "evidence": "keryx ctx rg --all -n \"runMode\" src --glob '!*.test.ts': for the session summary only src/session/store.ts:54 (type), :382 (parser), src/session/sync/signal.ts:56/60, src/session/sync/sender.ts:124-127; no writer. keryx ctx rg --all -n '\"unattended\"' src (non-test): no summary writer among 27 matches. src/session/store.ts:656-699 `createSession` writes no `runMode`. src/commands/shell.ts:5152 `isInteractiveReplRun` and :2681 `emitSessionSyncSignal({ …, interactive: rich.interactive === true })` show a persisted session for a non-interactive run. src/commands/sessions-sync.ts:174-184 sends a session found by id through `syncSession`. Tests: sender.test.ts:263/737, sessions.sync.test.ts:360, sync-integration.test.ts:928 patch the field in. Not executed (exec budget 0). Scheduled and trigger-dispatched runs were not traced to a session creator; the proven path is the readline shell's one-shot and piped runs.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-sync-unattended-marker-never-written",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/session/sync/sender.ts storedSessionRunKind (the only send-time reader of the marker)",
+          "src/session/store.ts:656 createSession (writes no runMode)",
+          "src/commands/shell.ts:924 and :2521 (create sessions for interactive and non-interactive readline runs alike, no marker)",
+          "src/session/issues/issue-session.ts:112 (no marker)",
+          "src/harness/external/acp-run.ts:332 and write-run.ts:435 (marked through the acp: provider prefix; correct)",
+          "src/session/sync/sender.test-support.ts patchSummary (the only writer of runMode, test-only)"
+        ],
+        "enumeration_method": "keryx ctx rg --all -n \"runMode\" src --glob '!*.test.ts' and keryx ctx rg --all -n \"createSession\\(\" src --glob '!*.test.ts' --glob '!*.test-support.ts' (14 matches, 10 files): every creator of a store session was checked for a run-mode marker."
+      }
+    },
+    {
+      "id": "SEC-W5-003",
+      "severity": "minor",
+      "file": "src/session/sync/hub-client.ts",
+      "line": null,
+      "quote": "if (typeof id !== \"string\" || typeof projectId !== \"string\" || typeof ownerId !== \"string\" || typeof deletedAt !== \"string\") return undefined;",
+      "problem": "The file header says the token \"is cut out of any text that did not originate here\" and `scrubDetail` also bounds such text to 300 characters, but that applies only to `error.message`. The tombstone's strings come from the Hub's answer unscrubbed and unbounded, and `deletedAt` is formatted into the stop message (`deletedMessage` in uploader.ts) that `recordStop` persists in `sync-state.json`; the stop message has no length bound of its own (the outbox clips at 500 characters, the sync state does not). The code behaves correctly against the Hub in this repository; the cost is that the stated rule holds for one field of four and the next field added will copy the weaker pattern.",
+      "impact": "Hardening and an over-stated guarantee: a Hub answer decides the size and content of a string written to the session directory and shown by `keryx sessions list` on every run. It is escaped for the terminal where it is printed (status.ts and sessions.ts use `terminalSafe`).",
+      "suggested_fix": "Accept `deletedAt` only when it is a short ISO timestamp (bounded length, timestamp pattern) and pass the other tombstone strings through the same scrub-and-bound helper, or narrow the header's sentence to what is done.",
+      "evidence": "hub-client.ts `toTombstone` returns the Hub's strings as they are; `parseErrorBody` scrubs only `error.message`. uploader.ts `deletedMessage` interpolates `tombstone.deletedAt`; `recordStop` → `writeSessionSyncStop` writes the message; state.ts `isStopRecord` requires only `typeof record.message === \"string\"`.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "hub-client-tombstone-text-unbounded",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "SEC-W5-004",
+      "severity": "minor",
+      "file": "src/session/sync/hub-client.ts",
+      "line": null,
+      "quote": "return { status: response.status, ok: response.ok, text: await response.text() };",
+      "problem": "Every answer is read whole into memory before it is parsed, for metadata routes whose answers are a few hundred bytes (settings, receipt, session, error). The only bound is the 30 s request timeout. The Hub is the trusted side and the binding admits only https or loopback, so nothing reaches this today; the client runs inside the person's shell and agent-server process.",
+      "impact": "Defence in depth: a misbehaving Hub or reverse proxy in front of it decides how much memory an interactive shell holds during a background drain.",
+      "suggested_fix": "Read with a byte cap suited to the route (a small one for everything but the archive page) and turn an overrun into `HubSyncTransportError` with reason `invalid-response`.",
+      "evidence": "hub-client.ts `exchange`; callers `request` (all routes). No size check between `fetchImpl` and `JSON.parse`.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "hub-client-response-unbounded",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    }
+  ],
+  "slices": ["slice-09"],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "SEC-W5-002: trace whether `keryx schedule` and `keryx trigger run` create sessions in the session store (the proven non-interactive creator is the readline shell's one-shot and piped runs); if they do, they share the missing marker."
+  ],
+  "stats": { "blocker": 0, "major": 2, "minor": 2, "info": 0 }
+}
+```
+
+## Security review, wave 5 (slice-09)
+
+Scope: diff mode, 9f6f352d..9870d1f3, slice-09 read in full (11 files under `src/session/sync/`). No test, build or server was run (exec budget 0); every claim rests on code read at the head.
+
+**Major**
+
+- **SEC-W5-001, token sent to the wrong Hub.** The sender drains outbox entries of every checkout under the data directory and authenticates with whatever the current process's environment holds under the variable name the entry's binding gives. Two checkouts on two Hubs share the default name `KERYX_HUB_TOKEN`, so a shell started in one checkout sends its token to the other checkout's Hub. Confidence medium: the path is read end to end, the precondition is two Hubs with per-terminal or per-directory token values.
+- **SEC-W5-002, the unattended guard reads a field nobody writes.** `storedSessionRunKind` refuses a session only when `summary.json` carries `runMode`, and no production code writes it; `keryx sessions sync <id>` therefore uploads a one-shot or piped shell run, against AC-28 and the guide. The tests add the field by hand. The background path is safe.
+
+**Minor**
+
+- SEC-W5-003: tombstone strings from the Hub are neither scrubbed nor bounded, and `deletedAt` is persisted in the stop message; the header claims more than is done.
+- SEC-W5-004: Hub answers are read whole with no size cap.
+
+**Verified clean (with the sites read)**
+
+- Token handling: `hub-client.ts` never attaches the fetch error as `cause`, scrubs the token from the Hub message and the transport detail before truncating, sends `redirect: "error"`; the token is read at send time only (`sender.ts` `uploadOnce`).
+- Binding trust: `hubBindingResolver` reads the trusted copy under the user's config directory through `HubConnector.status()` (src/hub/connector.ts:123-150: https or loopback http only, no credentials, query or fragment, project id allowlisted), validates the variable name against `ENV_NAME`, and collapses every failure into one fixed error.
+- Outbox content: file name is `sha256(sessionDir)`, entries are rebuilt field by field on read and write, a file whose name does not match its content is skipped; messages stored come from fixed texts, the bounded Hub message (the Hub's validation messages name fields, not content: src/hub/session-sync/requests.ts:42-121) and the transport detail.
+- Fail-closed state: an invalid `stopped` record reads as stopped (`state.ts`); a state naming another Hub or project is refused before any request (`uploader.ts` `refusalFromState`); settings are checked with strict `!== true` before the session is read.
+- Git metadata: `git-state.ts` reduces the remote to host and path and refuses anything unparsed; queries run with `core.fsmonitor=false` and `core.hooksPath=/dev/null`.
+- Terminal output: `status.ts` `sessionSyncStatusText`, `sessions-sync.ts:146` and `sessions.ts:214` pass Hub- and file-derived text through `terminalSafe`.
+- Canonical form: `sortKeysDeep` builds prototype-less objects; digests use sha256.
+- Visibility: created without a `visibility`; the Hub applies `private` (src/hub/session-sync/http.ts:364), as specification 7.1 records.
+- `sender.test-support.ts`: no real credential; tokens are issued by the in-process Hub.
+
+**Not verified**
+
+- Nothing was executed. No run against a deployed Hub.
+- Scheduled and trigger-dispatched runs were not traced to a session creator (follow-up above).
+- The test files of this change other than `sender.test-support.ts` are outside this slice and were only searched, not read.
+
+Routing audit: graph_used: no (the payload's `layers` block was used instead); wiki_used: no (not-relevant, the specification was read directly); ctx_used: yes (`keryx ctx rg`, `keryx ctx read`); raw_rg_used: no.

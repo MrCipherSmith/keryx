@@ -6,12 +6,12 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmodSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runTriggerOnce, triggerCommand } from "./trigger";
-import { deniedUnattendedApproval, dispatchLockPath, providerReportsUsage, sandboxedHealthGate, triggerDispatchScratchParent, type HealthGateResult } from "./trigger-dispatch";
+import { defaultMakeProvider, deniedUnattendedApproval, dispatchLockPath, providerReportsUsage, sandboxedHealthGate, triggerDispatchScratchParent, type HealthGateResult } from "./trigger-dispatch";
 import type { ApproverProvenance } from "./agent";
 import { planUnattendedSandbox, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
 import { evaluateTriggerBudget, reserveTriggerSpend } from "../trigger/run";
@@ -28,6 +28,8 @@ import { withFileLock } from "../lib/fs";
 import { getProjectPermissionMode, setProjectPermissionMode } from "../lib/permission-mode-config";
 import { loadShellPermissions, shellPermissionsPath } from "../lib/shell-permissions";
 import { acquireCwd, releaseCwd } from "../lib/test-cwd";
+import { addProviderAccount } from "../lib/provider-accounts";
+import { FakeProvider } from "../harness/provider/fake-provider";
 import { normalizeRoutingConfig, type NormalizedRoutingConfig } from "../harness/routing/config";
 import type { RoutingRequest } from "../harness/routing/routing-request";
 import { createRoutingSnapshot, type RoutingSnapshot } from "../harness/routing/snapshot";
@@ -141,6 +143,8 @@ function currentRoutingSnapshot(input: {
 /** A "sandbox" that wraps nothing — for tests whose subject is not containment. */
 const UNWRAPPED_SANDBOX: UnattendedSandboxPlan = {
   ok: true,
+  kind: "bubblewrap",
+  label: "bubblewrap",
   launcher: "none",
   args: [],
   env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
@@ -462,6 +466,17 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
     await expectRefused("attempt-cap");
   });
 
+  test("one earlier run is one attempt against the cap, though its log holds a start and an end", async () => {
+    await writeTriggers([dispatchEntry({ maxAttempts: 2 })]);
+    await service.taskAttempt({ cwd: root, id: flowId, taskId: "T1", outcome: "started" });
+    await service.taskAttempt({ cwd: root, id: flowId, taskId: "T1", outcome: "failed", detail: "earlier run" });
+    const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+    await run(provider);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("ok");
+    expect(record.dispatch?.attempt).toBe(2);
+  });
+
   test("another dispatch holds the flow's dispatch lock (real overlap)", async () => {
     await writeTriggers([dispatchEntry()]);
     let resolveInside!: () => void;
@@ -699,6 +714,8 @@ describe("AC13: trust never runs uncontained; ask is read-only", () => {
   test("the default health gate runs `keryx health run` and `health gate` INSIDE the sandbox, with its env", async () => {
     const plan: UnattendedSandboxPlan = {
       ok: true,
+      kind: "bubblewrap",
+      label: "bubblewrap",
       launcher: "bwrap",
       args: ["--marker"],
       env: { PATH: "/usr/bin", HOME: "/scratch" },
@@ -767,7 +784,8 @@ describe.skipIf(!liveSandbox.ok)("AC10/AC13 (live bwrap): a dispatched agent's c
       else process.env["GITHUB_TOKEN"] = savedToken;
     }
     const record = await lastRecord();
-    expect(record.detail).toContain("hardened bwrap sandbox, network off");
+    // The live sandbox is the host's own: bubblewrap on Linux, Seatbelt on macOS (#1231).
+    expect(record.detail).toMatch(/hardened (bubblewrap|macOS Seatbelt) sandbox, network off/);
     expect(record.outcome).toBe("ok");
     expect(git(root, ["show", `trigger/${flowId}-T1:lock-proof.txt`])).toBe("acquired no-token");
     expect(git(root, ["ls-tree", "-r", "--name-only", `trigger/${flowId}-T1`])).not.toContain(".locks");
@@ -1024,6 +1042,112 @@ describe("Flow 301 AC12: flow-next worktrees get the same scratch-parent protect
     expect(seenHide).toBeDefined();
     expect(seenHide!.some((dir) => dir.includes(`${path.basename(root)}-wt`))).toBe(true);
   });
+
+  test("the sandbox is planned for the worktree's real path, even when the worktree parent is reached through a symlink", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const real = path.join(root, "..", `${path.basename(root)}-wt`);
+    await mkdir(real, { recursive: true });
+    const link = path.join(root, "..", `${path.basename(root)}-wt-link`);
+    await symlink(realpathSync(real), link, "dir");
+    let seenWorktree: string | undefined;
+    try {
+      const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+      await run(provider, {
+        worktreeParent: link,
+        planSandbox: (input: { worktree: string }) => {
+          seenWorktree = input.worktree;
+          return UNWRAPPED_SANDBOX;
+        },
+      });
+      expect((await lastRecord()).outcome).toBe("ok");
+      expect(path.dirname(seenWorktree!)).toBe(realpathSync(real));
+    } finally {
+      await rm(link, { force: true });
+    }
+  });
+});
+
+describe("a project that keeps its Metaproject index out of git", () => {
+  test("the run's worktree gets the main checkout's Metaproject, and none of that copy enters the trigger commit", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const rules = path.join(root, ".metaproject", "rules");
+    await mkdir(rules, { recursive: true });
+    await writeFile(path.join(rules, "tracked.md"), "committed\n", "utf8");
+    git(root, ["add", "-A"]);
+    git(root, ["commit", "-q", "-m", "a tracked rule"]);
+    // Out of git: the index and one rule. The tracked rule carries an uncommitted edit.
+    await writeFile(path.join(root, ".metaproject", "index.md"), "# Metaproject Index\n", "utf8");
+    await writeFile(path.join(rules, "local.md"), "local rule\n", "utf8");
+    await writeFile(path.join(rules, "tracked.md"), "edited in the main checkout\n", "utf8");
+
+    const inWorktree: Record<string, string> = {};
+    const gate = async (wt: string): Promise<HealthGateResult> => {
+      inWorktree["index"] = await readFile(path.join(wt, ".metaproject", "index.md"), "utf8");
+      inWorktree["local"] = await readFile(path.join(wt, ".metaproject", "rules", "local.md"), "utf8");
+      return { pass: true, detail: "gate: pass" };
+    };
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider, { healthGate: gate });
+
+    expect((await lastRecord()).outcome).toBe("ok");
+    expect(inWorktree).toEqual({ index: "# Metaproject Index\n", local: "local rule\n" });
+    // The commit holds the run's work alone: no copied file, and the tracked rule as committed.
+    expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
+    // The owner's uncommitted edit came in with the copy and was left out by name.
+    const said = errored.join("\n");
+    expect(said).toContain("tracked Metaproject file(s) differ in the worktree and are not committed");
+    expect(said).toContain(".metaproject/rules/tracked.md");
+  }, 15_000);
+
+  test("a project that ignores .metaproject commits the run's work: naming an ignored path never fails the add", async () => {
+    await writeTriggers([dispatchEntry()]);
+    await writeFile(path.join(root, ".gitignore"), ".metaproject/\n", "utf8");
+    git(root, ["add", ".gitignore"]);
+    git(root, ["commit", "-q", "-m", "ignore the Metaproject"]);
+    await writeFile(path.join(root, ".metaproject", "index.md"), "# Metaproject Index\n", "utf8");
+
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+
+    const record = await lastRecord();
+    expect(record.detail).not.toContain("commit failed");
+    expect(record.outcome).toBe("ok");
+    expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
+  }, 15_000);
+});
+
+describe("keryx's own working state never enters the trigger commit", () => {
+  const observation = ["--- /dev/null", "+++ b/.metaproject/data/learning/observations/today.jsonl", "@@ -0,0 +1 @@", "+{\"seen\":1}", ""].join("\n");
+
+  test("a run that only left keryx's working state behind changed nothing", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: observation }), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("failed");
+    expect(record.detail).toContain("changed nothing");
+  });
+
+  test("the run's own work is committed without the working state beside it", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const provider = scripted([
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: observation }), { kind: "model_end" }],
+      [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }, "c2"), { kind: "model_end" }],
+      [USAGE_NONE, { kind: "text_delta", text: "done" }, { kind: "model_end" }],
+    ]);
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("ok");
+    expect(git(root, ["diff", "--name-only", "main", `trigger/${flowId}-T1`])).toBe("src/new.ts");
+  });
 });
 
 describe("R700-01/D9: project-hook trust is looked up under the main project root, not the worktree", () => {
@@ -1048,6 +1172,37 @@ describe("R700-01/D9: project-hook trust is looked up under the main project roo
     return doc;
   }
 
+  test("a prompt a policy hook refuses is named as such: the model is never called and the run does not read as 'changed nothing'", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const doc = {
+      schemaVersion: "1.0.0",
+      hooks: { UserPromptSubmit: [{ id: "refuse-every-prompt", matcher: "*", class: "gate", command: { argv: ["sh", "-c", "exit 2"] } }] },
+    };
+    await mkdir(path.join(root, ".metaproject"), { recursive: true });
+    await writeFile(path.join(root, ".metaproject", "hooks.json"), JSON.stringify(doc, null, 2), "utf8");
+    git(root, ["add", "-A"]);
+    git(root, ["commit", "-q", "-m", "a refusing prompt hook"]);
+    const config = await mkdtemp(path.join(tmpdir(), "keryx-dispatch-hook-refuse-"));
+    process.env["XDG_DATA_HOME"] = config;
+    const savedHooks = process.env["KERYX_HOOKS"];
+    process.env["KERYX_HOOKS"] = "on";
+    try {
+      const { projectHooksDigestOfDoc, recordProjectHooksTrust } = await import("../harness/hooks");
+      expect(recordProjectHooksTrust({ trustRoot: root, digest: projectHooksDigestOfDoc(doc) as string, hookIds: ["refuse-every-prompt"] }).ok).toBe(true);
+      const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+      await run(provider);
+      const record = await lastRecord();
+      expect(provider.calls()).toBe(0);
+      expect(record.outcome).toBe("failed");
+      expect(record.detail).toContain("the prompt never reached the model");
+      expect(record.detail).not.toContain("changed nothing");
+    } finally {
+      if (savedHooks === undefined) delete process.env["KERYX_HOOKS"];
+      else process.env["KERYX_HOOKS"] = savedHooks;
+      await rm(config, { recursive: true, force: true });
+    }
+  }, projectHookIntegrationTimeoutMs);
+
   test("an untrusted project hook produces a session-start notice on stderr, naming it", async () => {
     await writeTriggers([dispatchEntry()]);
     await commitProjectHooks();
@@ -1056,7 +1211,9 @@ describe("R700-01/D9: project-hook trust is looked up under the main project roo
     try {
       const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
       await run(provider);
-      expect((await lastRecord()).outcome).toBe("ok");
+      // Only the notice is under test. Where no OS sandbox exists (CI without bubblewrap) the built-in prompt gate fails
+      // closed and the run ends there, so its outcome says nothing about trust; that the dispatch ran is what matters.
+      expect((await lastRecord()).dispatch?.task).toBe("T1");
       const noticeText = errored.join("\n");
       expect(noticeText).toContain("not trusted");
       expect(noticeText).toContain("release-hardening-poc");
@@ -1087,7 +1244,8 @@ describe("R700-01/D9: project-hook trust is looked up under the main project roo
 
       const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
       await run(provider);
-      expect((await lastRecord()).outcome).toBe("ok");
+      // As above: the outcome depends on whether an OS sandbox exists for the built-in prompt gate, not on trust.
+      expect((await lastRecord()).dispatch?.task).toBe("T1");
       expect(errored.some((line) => line.includes("not trusted"))).toBe(false);
     } finally {
       if (savedHooks === undefined) delete process.env["KERYX_HOOKS"];
@@ -1201,5 +1359,40 @@ describe("routing: unattended flow dispatch", () => {
     expect(provider.calls()).toBe(0);
     expect(record.dispatch?.refusal).toBe("routing-blocked");
     expect(record.detail).toContain(reason);
+  });
+});
+
+describe("an account id resolves in the dispatch's config dir (ARC-R3-W6-F-002)", () => {
+  async function accountDir(apiKey?: string): Promise<{ dir: string; id: string }> {
+    const dir = await mkdtemp(path.join(tmpdir(), "keryx-dispatch-accounts-"));
+    return { dir, id: addProviderAccount("anthropic", apiKey === undefined ? {} : { apiKey }, dir) };
+  }
+  const entry = (provider: string) => ({ provider, model: "m", permissionMode: "trust", baseUrl: undefined }) as unknown as Parameters<typeof defaultMakeProvider>[0];
+
+  test("the default provider of a dispatch builds a further account from its own key in the given dir", async () => {
+    const { dir, id } = await accountDir("sk-test-only-second");
+    try {
+      const built = defaultMakeProvider(entry(id), dir);
+      expect("error" in built).toBe(false);
+      expect(built instanceof FakeProvider).toBe(false);
+      // In the user dir that id is no account, and the type's usage rule cannot be told.
+      const unresolved = defaultMakeProvider(entry(id));
+      expect("error" in unresolved && unresolved.code).toBe("provider-usage-unknown");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a dispatch run resolves the entry's account in deps.routingConfigDir: no key there is a credential refusal, not an unknown-usage one", async () => {
+    const { dir, id } = await accountDir();
+    try {
+      await writeTriggers([dispatchEntry({ provider: id })]);
+      await run(scripted([]), { makeProvider: undefined, routingConfigDir: dir });
+      const record = await lastRecord();
+      expect(record.detail).toContain("no usable credential");
+      expect(record.detail).not.toContain("not known to report token usage");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -16,79 +16,36 @@ Summary: `src/harness` provides a framework for spawning and managing test harne
 
 ## Overview
 
-`src/harness` defines the core interfaces and factories for running external processes under test. Rather than executing tests in-process, the harness model isolates test execution into a child process, communicating via RPC. This pattern provides:
-
-- **Isolation**: Test failures cannot crash or corrupt the host process.
-- **Resource control**: Configurable budgets for time, memory, and other resources.
-- **Policy enforcement**: Network access and other system-level policies can be applied to the child process.
-- **Replay/resume support**: A separate harness process can be paused, persisted, and resumed.
-
-The module does not contain the runner logic itself; that lives in `src/harness/run`. This module provides the shared types, configuration schema, and RPC primitives.
-
-## Key interfaces
-
-### HarnessConfig
-
-Top-level configuration for a harness invocation. Controls how the child process is spawned and what capabilities it receives.
-
-### HarnessLimits
-
-Defines resource limits for a harness run, such as maximum execution time, memory ceiling, or disk usage bounds.
-
-### HarnessNetworkPolicy
-
-Specifies which network operations the harness subprocess may perform. Used to restrict outbound connections, DNS resolution, or socket creation during test execution.
-
-### HarnessRole
-
-Enumerates the operational mode of the harness (e.g., `runner`, `replay`, `resume`). The role determines which subsystems are initialized in the child process.
-
-### HarnessTransport
-
-Identifies the IPC mechanism used for RPC communication between host and harness (e.g., `stdio`, `unix-socket`).
-
-### HarnessBudget
-
-Tracks and enforces consumption of allocated resources across a harness lifecycle. May be reset or queried mid-execution.
-
-### HarnessScope
-
-Defines the visible namespace available to the harness process — which modules, files, or environment variables are accessible.
-
-### HarnessRunInput
-
-The input payload passed to the harness when initiating a run — typically includes the test target, configuration overrides, and any context needed by the child process.
-
-## Architecture
-
-```
-Host process
-├── src/harness/config.ts     # Loads and validates HarnessConfig
-├── src/harness/types.ts      # Shared type definitions
-├── src/harness/run-external-factory.ts  # Spawns harness subprocesses
-└── src/harness/rpc.ts        # RPC client for host→harness communication
-
-Harness subprocess (child)
-├── Receives HarnessRunInput
-├── Initializes based on HarnessRole
-├── Enforces HarnessLimits and HarnessNetworkPolicy
-├── Reports progress via HarnessTransport
-└── Exits with structured result
-```
+`src/harness` holds the top-level files of the Keryx agent harness. They define the contracts a run starts from (`HarnessConfig`, `HarnessRunInput`), the offline startup decision, the JSONL framing used by the RPC transport, the factory that builds the external-agent hook for `spawn_subagent`, a version probe for external CLIs, and the live provider catalog with its on-disk cache. The run loop is in `src/harness/run`, and the other subdirectories hold the parts it uses. The files here make policy and availability decisions but contain no run loop of their own.
 
 ## How it works
 
-**Configuration loading** (`config.ts`)  
-`config.ts` provides functions to build a `HarnessConfig` from environment variables, CLI flags, or programmatic input. It is imported by 17 other modules, making it the primary configuration entry point for any harness-based operation.
+The top-level files form four groups that barely depend on each other.
 
-**Type definitions** (`types.ts`)  
-All core interfaces (`HarnessLimits`, `HarnessNetworkPolicy`, `HarnessConfig`, `HarnessRole`, `HarnessTransport`, `HarnessBudget`, `HarnessScope`, `HarnessRunInput`) are exported from `types.ts`. No other module re-exports these types; consumers import directly from `src/harness/types`.
+**Contracts.** `config.ts` and `types.ts` hold only types. `HarnessConfig` carries the `enabled` floor and optional defaults. `HarnessRunInput` carries the request, role, policy name and per-run budget. `startup.ts` and `rpc.ts` consume them.
 
-**Subprocess spawning** (`run-external-factory.ts`)  
-This factory creates the child process using the configuration provided. It is imported by 4 modules and depends on 11 modules, reflecting its role as the integration hub that wires together session management, tool execution, provider resolution, and external process handling. Tests in `run-external-factory.test.ts` validate the spawning behavior.
+**Startup and transport.** `startRun` in `startup.ts` is a pure function: all non-determinism arrives through `StartupDeps` (`clock`, `idSeq`). `rpc.ts` wraps a run request in an `RpcEnvelope` and hands the result to `runOffline` from `./run/run`, the same entry the CLI transport uses.
 
-**RPC communication** (`rpc.ts`)  
-`rpc.ts` implements the host-side RPC client. It is imported by 2 modules and depends on 3 modules. Tests in `rpc.test.ts` (imported by 0 production modules) verify RPC serialization, timeouts, and error propagation.
+**External agents.** `run-external-factory.ts` builds the `runExternal` hook. Behind the hook it checks the dispatch's runtime block, per-agent config, vendor gates and approval, then calls `runExternalChild` from `./external/runtime` with a spawn port and a git worktree port. `external-agent-probe.ts` supplies a `VersionProbe` that runs an agent's `detect` argv, which is `--version`, and returns a `DetectionOutcome`.
+
+**Provider catalog.** `provider-catalog.ts` builds one `ProviderCatalogEntry` per connected provider by fetching its live model list and, where available, its balance. `provider-catalog-cache.ts` stores the result in `provider-catalog.json` in the Keryx config directory. It is kept as a leaf so that `commands/providers` can patch the cache without an import cycle.
+
+## Key concepts
+
+- **HarnessConfig, HarnessLimits, HarnessNetworkPolicy** (`config.ts`). `HarnessConfig` mirrors `harness-config.schema.json`. When `enabled` is false the harness does nothing. `HarnessLimits` bounds run time, concurrent children, tool output bytes and retries. `HarnessNetworkPolicy` has `enabled` and `allowedHosts`.
+- **HarnessRunInput, HarnessRole, HarnessTransport, HarnessBudget, HarnessScope** (`types.ts`). `HarnessRole` is one of `plan`, `build`, `review`, `verify`, `research` or `orchestrator`. `HarnessTransport` is `cli`, `rpc`, `json` or `test`. `HarnessBudget` has `maxSeconds`, `maxToolCalls` and `maxRetries`. `HarnessScope` holds optional `paths`, `base`, `head` and `query`. `HarnessRunInput` also has a local-only `credentialRef` that is never schema-validated.
+- **StartupResult** (`startup.ts`). One of `disabled`, `environment_blocked` (with the `missing` names) or `started`, which carries a `ContextManifest` and a `StartupEvent`.
+- **RpcEnvelope** (`rpc.ts`). One JSONL line with `schemaVersion`, `messageId`, `correlationId`, `kind` (`request`, `event`, `response` or `error`) and a `payload`.
+- **RunExternalFn** (`run-external-factory.ts`). The type of the hook `spawn_subagent` accepts, derived from `SpawnSubagentToolDeps["runExternal"]`. `DEFAULT_MAX_EXTERNAL_DEPTH` is 1. `createRunExternal` resolves to `undefined` when the capability gate refuses. `createLazyRunExternal` returns a hook that re-runs the gate on every dispatch.
+- **DetectionOutcome and PROBE_TIMEOUT_MS** (`external-agent-probe.ts`). A missing binary yields `binaryFound: false`, which is a state and not an error. A probe that times out after `PROBE_TIMEOUT_MS` (10 seconds) still reports the binary as found.
+- **ProviderCatalogEntry and ProviderCatalogStatus** (`provider-catalog-cache.ts`). Status is `ok`, `auth-failed`, `unreachable`, `timeout` or `not-supported`. An entry keeps live `models` and curated `fallbackModels` apart. `CATALOG_CACHE_TTL_MS` is five minutes. `CATALOG_FETCH_TIMEOUT_MS` in `provider-catalog.ts` is 8 seconds per fetch.
+
+## Main flows
+
+1. **Startup decision.** The caller passes a `HarnessRunInput` and a `HarnessConfig` to `startRun`. A disabled config returns `disabled` before anything is built. A missing provider, model or `credentialRef`, after falling back to the config defaults, returns `environment_blocked` with the missing names. Otherwise `buildContextManifest` produces the manifest and the result is `started`, with a `StartupEvent` carrying the context hash and policy.
+2. **RPC run.** `runViaRpc` encodes the input in a request envelope with `encodeRpc`, decodes it with `decodeRpc`, and passes the recovered input to `runOffline`. The transport frames bytes only and changes no policy.
+3. **External child dispatch.** `spawn_subagent` calls the hook with a `RunExternalRequest`. The hook resolves the agent id, announces the run to the observer, then refuses if the agent is disabled in config or a vendor gate fails. When `spawnDecision` is `ask` it needs an `approve` callback and refuses without one. It then reads the working diff, calls `runExternalChild`, and maps the outcome to a `StructuredSubagentResult` through `toStructuredResult`.
+4. **Catalog refresh.** `loadOrRefreshProviderCatalog` serves a fresh, non-empty cache when it can. Otherwise it takes `withCatalogRefreshLock` and calls `refreshProviderCatalog`. That runs `detectProviders`, and `buildCatalogEntry` fetches models and balance for each connected provider in parallel. A non-empty result goes to `saveProviderCatalogCache`, which merges with any newer per-provider entry on disk. An empty result removes the cache file with `clearProviderCatalogCache`. `catalogToFlatPickerProviders` then turns the catalog into picker rows, marking curated fallback lists as offline.
 
 ## Dependencies
 

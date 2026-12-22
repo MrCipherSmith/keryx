@@ -1,9 +1,13 @@
+import { AGENT_CONDUCT_PROMPT_BLOCK, containsAgentConduct } from "../lib/agent-conduct";
+import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
+import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, sessionReviewNames, sessionStartedAt } from "../review/completion-gate";
-import { ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool, unconfirmedReviewCard, type UnconfirmedReviewCard } from "../review/completion-gate";
+import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
+import { shellReadOnly } from "../assistant/shell-answerable";
 import type { ApprovalCause } from "./approval-cause";
 // Interactive agent-mode driver (flow 033 / SA-01 Flow A).
 //
@@ -85,6 +89,7 @@ import type {
   ProviderReplayItem,
 } from "../harness/provider/types";
 import {
+  DEFAULT_COMPACT_AT,
   estimateRequestTokens,
   estimateWithUsageAnchor,
   isContextOverflowError,
@@ -95,7 +100,11 @@ import {
   toUsageAnchor,
   type UsageAnchor,
 } from "../harness/provider/context-guard";
-import { compactWithFallback } from "../session/compact";
+import { decideTurnReasoningEffort, resolveTurnReasoningEffort } from "../harness/routing/reasoning-effort-turn";
+import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
+import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
+import { wrapProvider } from "../lib/wrap-provider";
+import { compactWithFallback, isOperatorMessage } from "../session/compact";
 import {
   argDigest,
   firstChangedIndex,
@@ -104,6 +113,9 @@ import {
   type PruneOptions,
   type PruneResult,
 } from "../session/prune";
+import { restoredHistoryForProvider } from "../session/restored-history";
+import { duePlanNotes, hasPlanNote, withPlanNotes } from "../session/plan-notes";
+import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { formatStepRanges, tokensOf } from "../session/bounded-request";
 import {
   cachedPriceRatio,
@@ -124,8 +136,10 @@ import { executeWaves, planWaves, WaveExecutionError, type ChildTask } from "../
 import { anchorsAnnouncement } from "../session/anchors-announce";
 import type { Slate, SlateAnchors, SlateCourse } from "../session/slate";
 import {
+  EXECUTION_PLAN_STALE_NOTE,
   getExecutionPlan,
   executionPlanApprovalItems,
+  executionPlanStaleness,
   hasActionableExecutionPlanItems,
   renderExecutionPlanSnapshot,
   type ExecutionPlan,
@@ -151,6 +165,57 @@ import { renderTerminalStateBlock, writeTerminalState, type TerminalState, type 
 // Flow 393: `slate_note` writes slate.json like a Seed does, so it is durable too and is not
 // exempted from the untrusted-content floor.
 const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose", "slate_write_seed", "slate_note"]);
+/**
+ * keryx-external-child-channel D-27: the child channel's own tools (`src/acp/child-channel-tools.ts`). Text from
+ * this session's managed children does not make them ask the operator; any other untrusted content still does,
+ * and the session's permission mode applies to them as to any tool.
+ */
+export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_send", "child_stop", "child_wait", "child_list"]);
+/**
+ * The tool a turn holding only a driven project session's request (the assistant chat's request turn,
+ * `assistant-project-requests.ts`) may still call without the operator: `project_request_answer`, whose own rule keeps
+ * every dangerous request for the operator (src/assistant/request-answer.ts). Scoped per source: it is not lifted by a
+ * child's message, and the child channel's tools are not lifted by a project request.
+ */
+export const PROJECT_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_request_answer", "project_requests_list"]);
+/**
+ * The tools whose (untrusted) results carry the driven project sessions' requests themselves (the list; an answer's
+ * option label or refusal naming the options): they latch the same source as a request turn (`project-request`), so
+ * `project_request_answer` stays usable after them, as in a request turn.
+ */
+export const PROJECT_REQUEST_LIST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_requests_list", "project_request_answer"]);
+/**
+ * The assistant chat's request turn may also run a read-only shell command without the operator (owner decision
+ * 2026-12-18), judged fail-closed by `shellReadOnly` (src/assistant/shell-answerable.ts): a lookup such as `git status`
+ * must not stall the turn on an approval. Anything else still asks.
+ */
+const READ_ONLY_SHELL_TOOL = "shell_exec";
+
+/** The `shell_exec` call's command is read-only (`shellReadOnly`); false when the input cannot be read. */
+function readOnlyShellCommand(rawInput: string, root: string): boolean {
+  const command = parseToolInput(rawInput)["command"];
+  return typeof command === "string" && shellReadOnly(command, root).ok;
+}
+
+/** Whose managed text holds a call back: what the model and the operator are told. */
+export type UntrustedSource = "external" | "child-message" | "project-request";
+
+/**
+ * What the model reads when a call was held back by untrusted content in the turn. The text names the source: a
+ * web page or tool output, or, when that is all the turn holds, a message of one of the session's managed children
+ * (keryx-external-child-channel §6.1).
+ */
+export function untrustedDenialText(source: UntrustedSource, unattended = false): string {
+  const what =
+    source === "child-message"
+      ? "a managed child's message"
+      : source === "project-request"
+        ? "a project session's request"
+        : "external web content";
+  return unattended
+    ? `tool blocked: ${what} cannot authorize further tool calls in this turn`
+    : `tool blocked: ${what} cannot authorize this call, and the user did not authorize it either`;
+}
 
 /** What the shell prints when the operator interrupts a model turn. */
 const TURN_INTERRUPTED_LINE = "\n[stopped] Model turn interrupted by user.\n";
@@ -236,6 +301,21 @@ export interface ApprovalMeta {
    */
   untrustedOrigin?: boolean;
   /**
+   * The call comes from a subagent working in another folder than this session's root (a linked
+   * project): the absolute folder. A saved or session shell rule was granted for THIS project's
+   * commands, so it never answers for another repository, and the answer is never remembered.
+   * Set only by `spawn_subagent`'s parent-gate wrapper.
+   */
+  foreignRoot?: string;
+  /**
+   * The call is a subagent's, asked through the parent's gate (`spawn_subagent`'s wrapper). A driver
+   * that tracks the parent's own tool calls (ACP) shows it as a call of its own and closes it after the
+   * answer: no `onToolCall`/`onToolResult` of the parent ever reaches it.
+   */
+  subagent?: true;
+  /** With `subagent`: which child asked (its worker id, `SubagentIdentity.id`), so an audit pairs the ask with its calls. */
+  subagentId?: string;
+  /**
    * Offer an exact-FQN, session-only grant, never a wildcard. Never sent while
    * `untrustedOrigin` is set.
    */
@@ -271,6 +351,11 @@ export interface ApprovalMeta {
    */
   cardTitle?: string;
   /**
+   * What the call acts on, in keryx's words rather than the model's input (`InteractiveTool.approvalSummary`): the
+   * assistant's `project_request_answer` names the project session's request it answers. An approver shows it.
+   */
+  summary?: string;
+  /**
    * Flow 306 (W6 T9): a `PreToolUse` lifecycle hook tightened this call's own
    * risk-gate decision to `ask` (a mode that would otherwise have resolved
    * `auto`, or a `read`-risk tool that never gates at all). Like
@@ -303,6 +388,21 @@ export interface ApprovalMeta {
  * fingerprint check, and never for a call under the untrusted-content floor;
  * hosts must offer it only for catalog-resolved MCP tools.
  */
+/** A `use_tool` call whose MCP tool the host declared exempt from the untrusted-content floor. */
+export function isFloorExemptMcpCall(
+  call: { name: string; input: string },
+  exempt: ((fqn: string) => boolean) | undefined,
+): boolean {
+  if (exempt === undefined || call.name !== "use_tool") return false;
+  try {
+    const parsed: unknown = JSON.parse(call.input);
+    const fqn = typeof parsed === "object" && parsed !== null ? (parsed as { tool_name?: unknown }).tool_name : undefined;
+    return typeof fqn === "string" && exempt(fqn);
+  } catch {
+    return false;
+  }
+}
+
 export type ApprovalResponse =
   | boolean
   | {
@@ -317,7 +417,20 @@ export type ApprovalResponse =
       /** Flow 464: the Telegram user id that pressed the button and the ISO time on this shell's clock when the press arrived, not Telegram's time (remote answers only). */
       pressedBy?: number;
       pressedAt?: string;
+      /**
+       * With `approved: false`: nobody answered, and this is how long the request waited ("30 min") before it was
+       * withdrawn. A denial like any other for the call, but never a person's refusal.
+       */
+      unanswered?: string;
     };
+
+/** What the model reads when a request was withdrawn unanswered: not a "no", and not an invitation to ask in a loop. */
+export function unansweredDenialText(tool: string, waited: string): string {
+  return (
+    `${tool} did not run: nobody answered its approval within ${waited}, so the request was withdrawn and nothing was changed. ` +
+    "The operator did not refuse it and may not have seen it. Do not ask again in this turn: say what is waiting for their answer."
+  );
+}
 
 /**
  * Optional marks on an approver. Without them a `false` is a person's refusal. `attended: false` is an approver
@@ -384,12 +497,14 @@ export interface AgentIO {
   onReasoningEnd?: (info: { text: string; redacted: boolean; durationMs?: number; tokens?: number }) => void;
   /** An unsuccessful provisional stream was discarded; reset live output/preview. */
   onAttemptInterrupted?: () => void;
+  /** A failed provider attempt will be retried after `delayMs`: the `[recovering]` line, for machine readers. */
+  onRecovering?: (info: { attempt: number; delayMs: number }) => void;
   /** Provider-reported token usage for this run (forwarded from `usage_update`). */
   onUsage?: (usage: NormalizedUsage) => void;
   /** A model tool call is about to run (raw JSON input string). */
   onToolCall?: (name: string, input: string) => void;
-  /** A tool finished; `result.isError` distinguishes failures. */
-  onToolResult?: (name: string, result: InteractiveToolResult) => void;
+  /** A tool finished; `hostTool` identifies the separately registered budget wrap-up tool. */
+  onToolResult?: (name: string, result: InteractiveToolResult, hostTool?: typeof SUBMIT_RESULT_TOOL_NAME) => void;
   /** Non-token system/error text. */
   onSystem?: (text: string) => void;
   /**
@@ -442,7 +557,7 @@ export interface AgentIO {
   onAutoApproved?: (
     tool: string,
     input: string,
-    meta: { destructive: boolean; credentials: boolean; mcpTrusted?: boolean },
+    meta: { destructive: boolean; credentials: boolean; mcpTrusted?: boolean; subagent?: true; subagentId?: string },
   ) => void;
   /**
    * The session's current permission mode (see `permission-mode.ts`).
@@ -498,6 +613,15 @@ export interface AgentIO {
    */
   mcpToolDestructive?: (fqn: string) => boolean;
   /**
+   * Whether an MCP FQN belongs to a server the HOST runs as part of itself and
+   * declared exempt from the untrusted-content floor (the desktop app's side
+   * panel: its browser acts only inside its own sandboxed page, D-13). Such a
+   * call is gated by the permission mode alone — `auto` runs it, `trust` asks
+   * until a grant — even after external content entered the turn, and an
+   * unattended turn may make it. Absent: no FQN is exempt.
+   */
+  mcpFloorExempt?: (fqn: string) => boolean;
+  /**
    * The session's current read-only ("plan") posture (see
    * `permission-mode.ts`'s `ApprovalGateInput.readOnly` docstring for the
    * full orthogonality rationale). Read fresh on every gated call, never
@@ -543,6 +667,14 @@ export interface AgentDeps {
   controlNonce?: string;
   /** Test seam for the managed-review gate's scan; the real {@link findReviewGateState} when absent. */
   reviewGateState?: typeof findReviewGateState;
+  /** Test seam for the pause the gate takes before a no-progress nudge; an abortable sleep when absent. */
+  reviewGateWait?: (ms: number, signal: AbortSignal | undefined) => Promise<void>;
+  /**
+   * True when the host holds a message from the operator that has not started its turn yet. The gate then queues no
+   * nudge, so that message gets the next turn instead of waiting behind a reminder. A host that cannot tell leaves it
+   * unset (the ACP server refuses a prompt while a turn runs, so its client holds the message).
+   */
+  hasPendingUserInput?: () => boolean;
   idSeq: () => string;
   /**
    * Inclusive maximum model round-trips per user turn (loop-safety guard).
@@ -586,6 +718,13 @@ export interface AgentDeps {
    * field carries the REQUESTED level, not a provider-specific one.
    */
   reasoningEffort?: string;
+  /**
+   * Which tier produced {@link reasoningEffort}. Only `"session"` (a `/reasoning
+   * <level>` the operator gave for this session) outranks the model's own
+   * `reasoning.defaultEffort`; every other value, or absent, lets that default
+   * replace the level (see `resolveTurnReasoningEffort`).
+   */
+  reasoningEffortSource?: ReasoningEffortSource;
   /**
    * Optional independent ceiling on real tool invocations in this turn.
    * Unlike `maxRounds`, this counts only calls that pass lookup, schema
@@ -643,6 +782,8 @@ export interface AgentDeps {
    *    `submittedResult` / `submitResultError`.
    */
   subagentBudget?: { advisoryToolCalls?: number };
+  /** A native reviewer can wait for an operator's missing evidence before ending a text round. */
+  requestReviewerContext?: (publicReply: string) => Promise<string | undefined>;
   /**
    * Flow 290 (AC5): a hard floor consulted for every non-`read` tool call
    * BEFORE the permission mode is resolved — so `trust` (or any mode) cannot
@@ -728,6 +869,16 @@ export interface AgentDeps {
    */
   busInbox?: BusInbox;
   /**
+   * keryx-external-child-channel §6.1: the session's child inbox (escalated
+   * envelopes of its managed children). Drained at the same three points as
+   * `busInbox` — turn start when `options.origin === "child-message"`, the round
+   * boundary, and the text-only-finish site — into one `provenance: "tool"`
+   * user message each time (`drain()` returns the rendered text with its
+   * banner, or `undefined` when empty, and removes what it returns). Optional;
+   * only `keryx acp --profile shell` passes it.
+   */
+  childInbox?: { drain(): string | undefined };
+  /**
    * Flow 274 (D-10, AC4): called with exactly the events a non-empty
    * `busInbox` drain just pushed into `history`, AFTER that push — an ack
    * means "this reached the agent," never merely "this was read." Optional;
@@ -767,6 +918,14 @@ export interface AgentDeps {
     heldBy?(scope: "turns" | "git-publish" | "advisory"): { name: string; reason: string } | undefined;
   };
   /**
+   * keryx-external-child-channel §2.6 (D-13, D-25): the sibling of a `git-publish` lease that the session's child
+   * channel sets while unreviewed child work is merged into the session's branch. Asked only for a command
+   * `isPublishCommand` matches, at the shell branch of `executeCall`; a string is the floor's detail (what is
+   * unreviewed and how to clear it), undefined means no floor. It sets `publishLease` exactly as a lease does: asks
+   * in every mode, `auto` included, and never denies by itself. A refused publish tells the model the detail.
+   */
+  publishFloor?: (command: string) => Promise<string | undefined>;
+  /**
    * Flow 265: how a finished task reaches this session.
    *
    * `"wake"` — the shell is interactive and can start a turn of its own when a
@@ -787,17 +946,19 @@ export interface AgentDeps {
    * Consulted immediately before every provider request the round loop and
    * `finishWithBudgetSummary`'s wrap-up build: once the request-size estimate
    * (`estimateRequestTokens`, `../harness/provider/context-guard.ts`) reaches
-   * 85% of this figure, the driver compacts `history` IN PLACE
+   * the model profile's `context.compactAt` share of this figure (85% unless
+   * set; a stored operator window overrides the figure itself, and a stored or
+   * curated one fills in when it is absent), the driver compacts `history` IN PLACE
    * (`compactMessages`, `{ keepLastUserTurns: 3 }` — the same default the
    * manual `/compact` command uses) before sending the request, so a long
    * tool loop within a single turn can no longer 400 on input-token overflow.
-   * `undefined` (the default) means the guard never compacts — every existing
-   * call site that omits this field builds requests exactly as it did before
-   * this field existed.
+   * A window no layer knows means the guard never compacts.
    */
   contextWindow?: number;
   /** Live window supplied by a background probe; survives host dependency copies. */
   getContextWindow?: () => number | undefined;
+  /** Config dir holding `model-profiles.json`; default = the real one. */
+  modelProfileDir?: string;
   /**
    * Flow 267: called immediately after the guard above splices a shrunk
    * context into `history` (same array reference — see `runAgentTurn`'s own
@@ -871,6 +1032,11 @@ export interface InteractiveRecovery {
   random?: () => number;
   /** A host with a spend/time ceiling can refuse the next paid request. */
   canRequest?: () => boolean;
+  /**
+   * Retries of one round before its failure ends the turn as any provider error does. Absent: keep probing until the
+   * operator cancels, which suits a terminal somebody watches.
+   */
+  maxRetries?: number;
 }
 
 export const RECOVERY_MAX_DELAY_MS = 60_000;
@@ -913,6 +1079,12 @@ function retryStructuredError(error: NormalizedError | undefined): boolean {
 
 
 export interface RunAgentTurnOptions {
+  /** Host validation of this turn's saved, single-reviewer Desktop verdict. */
+  hasReadySoloReview?: () => Promise<boolean>;
+  /** Identity supplied by the host, independent of hooks and Slate. */
+  reviewSessionId?: string;
+  /** Provenance label stored with the operator's transcript entry (`NormalizedMessage.source`). */
+  source?: "telegram" | "assistant" | "project";
   /** Interactive hosts only. Absent for print, unattended and child runs. */
   recovery?: InteractiveRecovery;
   /** Abort signal for a running turn (UI hard-stop support). */
@@ -926,8 +1098,35 @@ export interface RunAgentTurnOptions {
    * Flow 274: `"bus-message"` marks a turn the shell began because the
    * busInbox holds a wake-eligible peer message — the same "no operator line,
    * the input IS the notification" shape as `"task-notification"`.
+   *
+   * Flow 523 (review AR2-001): `"terminal-results"` marks a turn keryx started because a command the
+   * operator ran from Keryx Desktop's Run button ended (the ACP host stored its result notes first).
+   * `userLine` is keryx's own continuation sentence, not the operator's: it is stored as an injected
+   * harness line marked `terminalContinuation`, `UserPromptSubmit` does not fire for it, and the turn
+   * holds untrusted content from its start.
    */
-  origin?: "operator" | "task-notification" | "bus-message" | "agent-message";
+  origin?: "operator" | "task-notification" | "bus-message" | "agent-message" | "terminal-results" | "child-message";
+  /**
+   * The operator's prompt carries content the client marked untrusted (an ACP resource block with
+   * `_meta.keryx.untrusted`, such as page elements picked in Keryx Desktop's browser): the turn holds
+   * untrusted content from its start, as an agent message does.
+   */
+  untrustedPrompt?: boolean;
+  /**
+   * With `untrustedPrompt`: whose text the untrusted part is. `managed-session`: only what a project session this
+   * session drove raised (the assistant chat's request turn, `assistant-project-requests.ts`). It is kept apart like a
+   * managed child's message: the tools in {@link PROJECT_REQUEST_TOOL_NAMES} stay usable on it under the permission mode,
+   * every other non-read call still asks. Absent: external content, which gates every non-read call.
+   */
+  untrustedPromptSource?: "managed-session";
+  /** Host-supplied content, already framed as an external resource, appended separately from the operator's line. */
+  externalContext?: string;
+  /**
+   * With `untrustedPrompt`: the part of the line the operator wrote. Decisions only the operator may
+   * make from their own words (such as asking for an automatic review) read this, never the
+   * untrusted content around it.
+   */
+  operatorText?: string;
   /**
    * Whether this turn belongs to an automatic review. Absent: decided from the
    * operator's own line (`isAutomaticReviewRequest`) for an operator turn, and
@@ -952,6 +1151,14 @@ export interface RunAgentTurnOptions {
    * `session/slate-lifecycle.ts`'s `SlateSessionRef` doc comment for why.
    */
   slateSession?: SlateSessionRef;
+  /**
+   * The session dir whose `plan.json` the turn reads, for a host that holds no slate ref: the ACP shell profile
+   * opens a slate only after `/goal`, and without this its turns never saw the plan, the stale-plan note or the
+   * end-of-turn plan handling the shells get. A getter, so the host's lease check runs on every read and returns
+   * `undefined` once another instance holds the session, as `slateSessionDir` does for a detached ref.
+   * Ignored when `slateSession` is set.
+   */
+  planDir?: () => string | undefined;
   /**
    * Flow 387 review r1 F-001: the host's promise that it keeps the ORIGINAL messages
    * (an archive synced before every history change, written next to a live session
@@ -1069,6 +1276,20 @@ export interface RunAgentTurnResult {
    * child as `STATUS: RATE_LIMITED`, the signal the review orchestrator halves its wave on.
    */
   rateLimited?: { retryAfterMs?: number };
+  /**
+   * The turn ended because a model call failed (a provider error or a transport failure) and nothing retried it.
+   * `message` is what the `[error]` note said, redacted. A host that shows the turn elsewhere (the assistant chat's
+   * Telegram mirror) reports the turn failed with it instead of as one that ended without a reply.
+   */
+  providerError?: { message: string; kind?: string };
+}
+
+/** The `providerError` result of a turn that ended on `error` (or on the transport failure `cause`). */
+function providerErrorResult(error: NormalizedError | undefined, cause?: unknown): Pick<RunAgentTurnResult, "providerError"> {
+  if (error === undefined && cause === undefined) return {};
+  const raw = error !== undefined ? (error.message || error.kind) : cause instanceof Error ? cause.message : String(cause);
+  const message = redactSensitiveText(raw).trim() || "provider error";
+  return { providerError: { message, ...(error?.kind === undefined ? {} : { kind: error.kind }) } };
 }
 
 /** The `rateLimited` result for a turn that ended on `error`, or nothing when the error was not a load refusal. */
@@ -1130,7 +1351,7 @@ export const MAX_PLAN_FOLLOW_THROUGHS = 8;
  * the orchestrator halve its wave and honour `retry-after`. Overridable per run
  * via {@link AgentDeps.maxSubagentConcurrency}.
  */
-export const DEFAULT_MAX_SUBAGENT_CONCURRENCY = 10;
+export const DEFAULT_MAX_SUBAGENT_CONCURRENCY = DEFAULT_REVIEW_PARALLEL;
 
 /**
  * Default per-request output-token budget for the main agent turn round
@@ -1139,7 +1360,9 @@ export const DEFAULT_MAX_SUBAGENT_CONCURRENCY = 10;
  * currently supported provider family: Anthropic (`max_tokens`), Gemini
  * (`maxOutputTokens`), the OpenAI-compatible adapter (`max_tokens`), and
  * OpenAI Responses (`max_output_tokens`) all enforce the budget as a HARD
- * ceiling on the reply, and DeepSeek's OpenAI-compatible endpoint caps
+ * ceiling on the reply (the Anthropic adapter sends a larger `max_tokens`
+ * when the model thinks, so that the thinking does not come out of this
+ * budget: `buildThinkingParams`), and DeepSeek's OpenAI-compatible endpoint caps
  * `max_tokens` at 8192 — the tightest limit among them, hence the default.
  * The prior hardcoded 1024 truncated long code edits and large tool-call
  * JSON, and starved reasoning models (MiniMax-M3, DeepSeek) that spend the
@@ -1179,8 +1402,9 @@ export const ENV_AGENT_MAX_OUTPUT_TOKENS = "KERYX_MAX_OUTPUT_TOKENS";
  * `NormalizedBudget.runReservation`'s doc comment), so there is nothing yet
  * for a distinct value to change.
  *
- * A later reasoning task can raise this further when reasoning effort is
- * enabled for the resolved model — this signature is the seam for that.
+ * Room for a model's thinking is not added here: the Anthropic adapter adds it
+ * to the `max_tokens` it sends (`buildThinkingParams`), since only the adapter
+ * knows the model family. This value stays the budget for the reply itself.
  */
 export function resolveAgentMaxOutputTokens(
   options: {
@@ -1208,28 +1432,9 @@ export function resolveAgentMaxOutputTokens(
   return DEFAULT_MAX_OUTPUT_TOKENS;
 }
 
-/**
- * Valid `AgentDeps.reasoningEffort` / `ShellConfig.reasoningEffort` values,
- * in ascending order. `"off"` means "not requested" — the same as the field
- * being absent (see {@link AgentDeps.reasoningEffort}'s doc comment). The
- * remaining six are the union of every adapter's OWN accepted vocabulary
- * (Anthropic: low/medium/high/xhigh/max; OpenAI Responses: minimal/low/
- * medium/high; Gemini: low/medium/high) — a caller may request any of them
- * against any provider, and the adapter that cannot honor a level clamps it
- * to the nearest one it supports (see each adapter's own clamp, e.g.
- * `anthropic-provider.ts`'s `buildThinkingParams`, `openai-provider.ts`'s
- * `clampOpenAiReasoningEffort`, `gemini-provider.ts`'s `buildThinkingConfig`)
- * rather than sending an unsupported string over the wire.
- */
-export const REASONING_EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-
-/** One of {@link REASONING_EFFORT_LEVELS}. */
-export type ReasoningEffortLevel = (typeof REASONING_EFFORT_LEVELS)[number];
-
-/** True when `value` is exactly one of {@link REASONING_EFFORT_LEVELS} (case-sensitive, no trimming). */
-export function isReasoningEffortLevel(value: string): value is ReasoningEffortLevel {
-  return (REASONING_EFFORT_LEVELS as readonly string[]).includes(value);
-}
+// The vocabulary lives in `src/lib/reasoning-effort.ts` (a leaf the capability
+// profile imports too); re-exported so callers keep importing it from here.
+export { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel };
 
 /** Env override for {@link resolveReasoningEffort} (2nd-highest precedence, below a session override). */
 export const ENV_REASONING_EFFORT = "KERYX_REASONING_EFFORT";
@@ -1291,13 +1496,43 @@ export type ReasoningEffortSource = "session" | "env" | "global" | "default";
  * `resolveReasoningEffort`'s own, so the two can never disagree on the
  * resolved value, only on whether the caller also wants to know why.
  */
+export function describeReasoningEffortSource(options?: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+}): { effort: ReasoningEffortLevel; source: ReasoningEffortSource };
+/**
+ * With `modelDefault` (the current model's own `reasoning.defaultEffort`, `undefined`
+ * when it has none) a `"model"` tier sits right after the session override: it
+ * outranks the env and the saved global effort, as a round's request does.
+ */
+export function describeReasoningEffortSource(options: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+  modelDefault?: string | undefined;
+}): { effort: ReasoningEffortLevel; source: ReasoningEffortSource | "model" };
 export function describeReasoningEffortSource(
   options: {
     env?: Record<string, string | undefined>;
     sessionOverride?: string | undefined;
     globalEffort?: string | undefined;
+    modelDefault?: string | undefined;
   } = {},
-): { effort: ReasoningEffortLevel; source: ReasoningEffortSource } {
+): { effort: ReasoningEffortLevel; source: ReasoningEffortSource | "model" } {
+  // Where the model's default sits is the routing rule's call (the one a round's request goes by), not this host's.
+  const host = hostReasoningEffortSource(options);
+  const modelDefault = options.modelDefault !== undefined && isReasoningEffortLevel(options.modelDefault) ? options.modelDefault : undefined;
+  const decided = decideTurnReasoningEffort({ effort: host.effort, source: host.source, modelDefault });
+  return { effort: decided.effort, source: decided.tier };
+}
+
+/** The host's own tiers (session, env, saved global, off), without the model's default. */
+function hostReasoningEffortSource(options: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+}): { effort: ReasoningEffortLevel; source: ReasoningEffortSource } {
   const env = options.env ?? process.env;
   if (options.sessionOverride !== undefined && isReasoningEffortLevel(options.sessionOverride)) {
     return { effort: options.sessionOverride, source: "session" };
@@ -1313,6 +1548,35 @@ export function describeReasoningEffortSource(
     return { effort: options.globalEffort, source: "global" };
   }
   return { effort: "off", source: "default" };
+}
+
+/**
+ * The `AgentDeps` pair a host sets from its resolved effort: the level
+ * ({@link resolveReasoningEffort}'s value) and which tier produced it, so the loop
+ * can tell a session `/reasoning` (outranks the model's default) from env/saved.
+ */
+export function resolveReasoningEffortFields(options: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+}): { reasoningEffort: ReasoningEffortLevel; reasoningEffortSource: ReasoningEffortSource } {
+  const { effort, source } = describeReasoningEffortSource(options);
+  return { reasoningEffort: effort, reasoningEffortSource: source };
+}
+
+/**
+ * The effort one request asks for (ADR-0001 P3, owner decision 1): this
+ * session's `/reasoning` level, else the current model's own
+ * `reasoning.defaultEffort`, else the host's resolved env/global/off level.
+ * Read per request, so a model switch applies at once. With no profile or no
+ * model default it is `deps.reasoningEffort` untouched.
+ */
+function turnReasoningEffort(deps: Pick<AgentDeps, "reasoningEffort" | "reasoningEffortSource"> & AgentCapabilityDeps): string | undefined {
+  return resolveTurnReasoningEffort({
+    effort: deps.reasoningEffort,
+    source: deps.reasoningEffortSource,
+    profile: agentCapability(deps).profile,
+  });
 }
 
 /**
@@ -1590,6 +1854,15 @@ function normalizeToolError(output: string): string {
 export const MAX_TOOLLESS_REPROMPTS = 2;
 
 /**
+ * The ids this session is known by: its slate session directory's name and the hook context's session id. The
+ * managed-review gate binds to the Desktop review round that lists one of them, and with one known never picks a
+ * package this session did not name.
+ */
+export function reviewGateSessionIds(slateDir: string | undefined, hookSessionId: string | undefined): string[] {
+  return [...(slateDir !== undefined ? [basename(slateDir)] : []), ...(hookSessionId !== undefined ? [hookSessionId] : [])].filter((id) => id !== "");
+}
+
+/**
  * Visible envelope for a shell-synthesized control nudge (flow 347 T6, AC9;
  * T17 option A). These messages carry `role: "user"` (providers require strict
  * user/assistant alternation, so a nudge cannot get its own role) but must
@@ -1640,6 +1913,29 @@ export function scrubControlNonce(text: string, nonce: string): string {
 }
 
 /**
+ * A history that enters a running host from outside it (a session switched to, a session restored
+ * from the Team Hub) with the host's nonce scrubbed from every line. A history loaded when the host
+ * starts cannot hold a nonce made after it was written; one loaded later can, because the nonce
+ * leaves the machine inside uploaded nudge lines. The arguments of an assistant's tool calls are text a
+ * provider request is built from as well, so they are scrubbed with the content. A line without the
+ * nonce is the same object.
+ */
+export function scrubControlNonceFromHistory(messages: readonly NormalizedMessage[], nonce: string | undefined): NormalizedMessage[] {
+  if (nonce === undefined || nonce.length === 0) return [...messages];
+  return messages.map((message) => {
+    const inCalls = message.toolCalls?.some((call) => call.arguments.includes(nonce)) === true;
+    if (!inCalls && !message.content.includes(nonce)) return message;
+    return {
+      ...message,
+      content: scrubControlNonce(message.content, nonce),
+      ...(inCalls && message.toolCalls !== undefined
+        ? { toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: scrubControlNonce(call.arguments, nonce) })) }
+        : {}),
+    };
+  });
+}
+
+/**
  * Wrap a control-nudge body in the genuine envelope. No nudge body may quote
  * tool output (flow 347 review R3-1); the body is still scrubbed as a backstop.
  */
@@ -1652,20 +1948,92 @@ function wrapHarnessNudge(body: string, nonce: string): string {
  * is 1-based; the final attempt states the consequence of another prose answer
  * so the escalation is visible to the model, not just to us.
  */
-export function buildToollessReprompt(attempt: number, nonce: string): string {
+export function buildToollessReprompt(attempt: number, nonce: string, concreteStep?: string): string {
+  // A managed review knows its own next step: name the command to run instead of asking for "a compliant tool call".
+  const step = concreteStep === undefined ? "" : ` The step to take is this command, run it with shell_exec: ${concreteStep}`;
   if (attempt >= MAX_TOOLLESS_REPROMPTS) {
     return wrapHarnessNudge(
       "Second reminder: this request still has no tool call. Do not describe " +
-        "the step, perform it. Reply with exactly ONE tool call and no prose. If you cannot " +
+        "the step, perform it. Reply with exactly ONE tool call and no prose." +
+        step +
+        " If you cannot " +
         "call tools, say so plainly instead — another narrative answer ends this turn unexecuted.",
       nonce,
     );
   }
   return wrapHarnessNudge(
     "You were asked to execute or inspect, but you replied with text and no tool call. " +
-      "Resend a single compliant tool call now (with fully populated required arguments).",
+      (concreteStep === undefined ? "Resend a single compliant tool call now (with fully populated required arguments)." : `Make one tool call now.${step}`),
     nonce,
   );
+}
+
+/** Whether `text` is empty or parses as JSON: a tool call's arguments cut off mid-way do not. */
+function parsesAsJson(text: string): boolean {
+  if (text.trim() === "") return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The note a managed review gets when a round ended with nothing runnable: cut off at the output limit, or empty. */
+export function buildEmptyRoundNote(cutOff: boolean, maxOutputTokens: number, nonce: string, concreteStep?: string): string {
+  return wrapHarnessNudge(
+    (cutOff
+      ? `Your last reply was cut off at the output limit (${maxOutputTokens} tokens) before it ended in a tool call, so nothing ran and nothing was saved. Do not write long JSON or text in one call.`
+      : "Your last round was empty: no text and no tool call, so nothing ran.") +
+      " Take the next step as ONE small tool call." +
+      (concreteStep === undefined ? "" : ` For example, run: ${concreteStep}`),
+    nonce,
+  );
+}
+
+/**
+ * How many times in a row a turn asks the model to carry on after a reply that
+ * the provider cut at the output-token ceiling. A model that cannot fit its step
+ * in the budget after being told to split it twice is not going to on a third
+ * try. A reply that ends on its own starts the count again.
+ */
+export const MAX_OUTPUT_LIMIT_NUDGES = 2;
+
+/**
+ * The nudge injected after a reply with no tool call that the provider cut at
+ * the output-token ceiling. Such a reply is not a finished answer: the model
+ * was typically about to write a large tool call ("writing the files now") and
+ * ran out of budget first. Without this the turn ended there, the operator saw
+ * an announcement and nothing happened.
+ */
+export function buildOutputLimitNudge(nonce: string): string {
+  return wrapHarnessNudge(
+    "Your last reply was cut off at the output-token limit before it finished: nothing after the cut was received " +
+      "and no tool call ran. Carry on from where it stopped. If you were about to call a tool, call it now, and split " +
+      "a large step into smaller calls (one file per call) so each fits. If you were writing an answer, finish it " +
+      "from the cut, more briefly.",
+    nonce,
+  );
+}
+
+/** The body of the note a failed model call leaves after an operator message it never answered. */
+const UNANSWERED_MESSAGE_NOTE =
+  "The user's message above got no reply: the model call failed and nothing was done for it. The user has seen the error. " +
+  "Do not act on that message by itself. Act on it only if a later message from the user repeats it, builds on it, " +
+  "or asks you to continue.";
+
+/**
+ * Whether `history` ends in an operator message that nothing answered and that carries no note about it yet.
+ * A project's reply handed to the assistant chat is keryx's prompt, not something the operator asked for.
+ */
+function endsUnanswered(history: readonly NormalizedMessage[]): boolean {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const message = history[i]!;
+    if (message.role === "assistant" || message.role === "tool") return false;
+    if (message.provenance === "harness" && message.content.endsWith(UNANSWERED_MESSAGE_NOTE)) return false;
+    if (message.source !== "project" && isOperatorMessage(message)) return true;
+  }
+  return false;
 }
 
 /** Split text into word tokens for action detection (works with Cyrillic). */
@@ -1880,7 +2248,30 @@ export interface AgentInstructionContext {
    * and does not disturb the cached prompt prefix.
    */
   herdrCore?: string | undefined;
+  /**
+   * The linked-projects section (`renderLinkedProjectsPromptBlock`): the other
+   * folders this project organises, each with a short summary. Read once when the
+   * session starts, so it is stable for the session. It quotes other
+   * repositories' READMEs, so it sits after the trusted orientation, on its own.
+   */
+  linkedProjects?: string | undefined;
+  /**
+   * Flow 523: the ACP client returns Run results (a run-tracking Keryx Desktop advertised
+   * `initialize.clientCapabilities._meta.keryx.terminalResults: true`), so a reply's single-command shell
+   * block gets a Run button there, and the run's result comes back as a terminal-result note that starts
+   * the next turn by itself (`src/acp/terminal-result.ts`). The host never sets it on a Telegram turn,
+   * whose operator has no Run button (review F-001/RR-001). Absent or false, the instruction is
+   * byte-identical to what it was.
+   */
+  clientReturnsRunResults?: boolean;
 }
+
+/** Flow 523: the bullet a session whose client returns Run results gets (see `AgentInstructionContext.clientReturnsRunResults`). */
+const CLIENT_RUNS_TERMINAL_RULE =
+  "- In the Keryx desktop, a shell code block in your reply that holds exactly one command gets a Run button. " +
+  "When the user runs it, the command's exit code and output come back to you as an untrusted terminal-result note " +
+  "and your next turn starts by itself. So when you suggest a command for the user to run, put one command per block " +
+  "and end your turn; do not ask the user to paste the output.\n";
 
 /**
  * The system-prompt guidance for a session that joined the agent bus,
@@ -2003,7 +2394,8 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     "- web_search uses the engine named in the result's `Provider:` line (DuckDuckGo unless the user selected another via /search-provider and /search-connect). You cannot switch providers — ask_user cannot change them. If Provider is not duckduckgo and the hits are unrelated to the query, tell the user to run `/search-connect duckduckgo` once and stop. Do not rephrase the query, guess URLs, or claim you switched engines.\n" +
     "- ALWAYS pass every required field in the tool JSON (e.g. search_code needs " +
     (offered("read_wiki") ? "`pattern`, read_wiki needs `path`, wiki_ask needs `question`). " : "`pattern`, read_file needs `path`). ") +
-    "Never call a tool with an empty object.\n" +
+    "Never call a tool that has required fields with an empty object; a tool whose input has no fields at all " +
+    "(get_cwd, child_list) is called with `{}`.\n" +
     locateRule +
     "- read_file returns a bounded window starting at `start_line` (default 1). A large file " +
     "is read by paging: its truncation notice names the start_line to continue from, and a " +
@@ -2011,6 +2403,12 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     "same head hoping for more.\n" +
     "- Prefer ONE correct shell_exec over many exploratory tool calls when the user asks " +
     "to run a known keryx workflow.\n" +
+    "- Handing the user a command: when a step is the user's own to run (a decision or command you may not run, " +
+    "one that needs their terminal, one that was refused to you), say in ONE sentence why they must run it and what it " +
+    "does, then give the command alone in a fenced ```bash block, one command per block. The reason comes first, in the " +
+    "same reply as the command; a client that can run it shows a Run button on that block. Never leave such a command " +
+    "inline in a sentence, and never give it without the reason.\n" +
+    (ctx.clientReturnsRunResults === true ? CLIENT_RUNS_TERMINAL_RULE : "") +
     "- Tool-call budget: shell_exec, file-mutating shell, workspace_create/workspace_propose, and spawn_subagent " +
     "all share ONE small per-turn pool (distinct non-read actions), separate from the much larger read-tool pool. " +
     (hasGraph
@@ -2021,7 +2419,8 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     "for any check covered by a read tool above, use that tool instead of shelling out to the equivalent `keryx …` " +
     "CLI command.\n" +
     "- For multi-step work, use **plan_set** to publish a structured plan, **plan_update** after each real status " +
-    "change, and **plan_get** before resolving a revision conflict. Keep stable item ids, at most one " +
+    "change (its `updates` list moves several items in one call: finish one step and start the next together), " +
+    "and **plan_get** before resolving a revision conflict. Keep stable item ids, at most one " +
     "`in_progress` item, and do not mark work complete before verification. These tools update session metadata " +
     "only; `/plan` remains the operator's separate read-only permission mode.\n" +
     "- When the user names a skill (\"use review-orchestrator\", \"по скиллу X\"), your FIRST tool call is " +
@@ -2113,10 +2512,13 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     (ctx.herdrCore !== undefined && ctx.herdrCore.length > 0 ? `\n\n${ctx.herdrCore}` : "");
 
   const trimmed = orient?.trim() ?? "";
-  if (trimmed.length === 0) {
-    return base;
-  }
-  return `${base}\n\nProject orientation (trusted context):\n${trimmed}`;
+  // ADR-0001 D2: every session carries the conduct block. A generated
+  // index.md already embeds it verbatim in the orientation, so it is not sent
+  // twice; an older index.md without it still gets it from here.
+  const conducted = containsAgentConduct(trimmed) ? base : `${base}\n\n${AGENT_CONDUCT_PROMPT_BLOCK}`;
+  const linked = ctx.linkedProjects?.trim() ?? "";
+  const withOrient = trimmed.length === 0 ? conducted : `${conducted}\n\nProject orientation (trusted context):\n${trimmed}`;
+  return linked.length === 0 ? withOrient : `${withOrient}\n\n${linked}`;
 }
 
 interface PendingCall {
@@ -2311,11 +2713,14 @@ async function emitTerminalState(
   }
 }
 
-/** Only an operator turn's own line can ask for an automatic review: a child's task text is model-written. */
-function asksForAutomaticReview(deps: AgentDeps, options: RunAgentTurnOptions, userLine: string): boolean {
+/**
+ * Only an operator turn's own words can ask for an automatic review: a child's task text is
+ * model-written, and untrusted content in the prompt (`operatorText` set) is not the operator's.
+ */
+export function asksForAutomaticReview(deps: Pick<AgentDeps, "subagentBudget">, options: RunAgentTurnOptions, userLine: string): boolean {
   return (
     options.automaticReview ??
-    ((options.origin ?? "operator") === "operator" && deps.subagentBudget === undefined && isAutomaticReviewRequest(userLine))
+    ((options.origin ?? "operator") === "operator" && deps.subagentBudget === undefined && isAutomaticReviewRequest(options.operatorText ?? userLine))
   );
 }
 
@@ -2331,9 +2736,93 @@ function asksForAutomaticReview(deps: AgentDeps, options: RunAgentTurnOptions, u
  * internal `return` statements. A `finally` here is the one place that
  * naturally covers all of them.
  */
-/** A live probe takes precedence, including its still-unknown value. */
-export function agentContextWindow(deps: Pick<AgentDeps, "contextWindow" | "getContextWindow">): number | undefined {
-  return deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow;
+type AgentCapabilityDeps = Pick<AgentDeps, "contextWindow" | "getContextWindow"> &
+  Partial<Pick<AgentDeps, "providerId" | "modelId" | "modelProfileDir">>;
+
+/** What the model's profile says for these deps; without a model to resolve, the live figure and the default. */
+function agentCapability(deps: AgentCapabilityDeps): SessionCapability {
+  // A live probe takes precedence over `contextWindow`, including its still-unknown value.
+  const liveWindow = deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow;
+  const { providerId, modelId, modelProfileDir } = deps;
+  if (providerId === undefined || modelId === undefined) {
+    return { contextWindow: liveWindow, compactAt: DEFAULT_COMPACT_AT, profile: undefined };
+  }
+  return resolveSessionCapability(deps, { providerId, modelId, liveWindow, dir: modelProfileDir });
+}
+
+/** The context window the agent loop uses: the resolved one, `undefined` when unknown. */
+export function agentContextWindow(deps: AgentCapabilityDeps): number | undefined {
+  return agentCapability(deps).contextWindow;
+}
+
+/** The share of the window at which the loop compacts. */
+export function agentCompactAt(deps: AgentCapabilityDeps): number {
+  return agentCapability(deps).compactAt;
+}
+
+function agentNeedsCompaction(deps: AgentDeps, estimate: number): boolean {
+  const { contextWindow, compactAt } = agentCapability(deps);
+  return needsCompaction(estimate, contextWindow, compactAt);
+}
+
+/**
+ * Flow 534 (hub-session-sync specification 5.5): the messages of a request, as this provider is
+ * sent them. Always a copy of `history`, never the array itself. For a provider whose description
+ * has `requiresToolReplay`, the tool rounds of a restored session go as plain text; for every
+ * provider, a restored line recorded with the system role goes as quoted text in the user role
+ * (review HUB-D3-002). `history`, which the host persists, keeps both as they were stored.
+ * The turn's plan notes (`../session/plan-notes.ts`) are part of the request only, too.
+ */
+function planNoteWrap(deps: Pick<AgentDeps, "controlNonce">): (body: string) => string {
+  const nonce = deps.controlNonce ?? generateControlNonce();
+  return (body) => wrapHarnessNudge(body, nonce);
+}
+
+function requestMessages(deps: Pick<AgentDeps, "provider" | "modelId" | "controlNonce">, history: NormalizedMessage[]): NormalizedMessage[] {
+  const sent = restoredHistoryForProvider(withPlanNotes(history, planNoteWrap(deps)), { requiresToolReplay: deps.provider.describe(deps.modelId).requiresToolReplay === true });
+  return sent === history ? [...history] : sent;
+}
+
+/** Appends the origin note of a restored session to `history` when this turn is the one that owes it. Never throws. */
+async function addOriginNoteOfRestoredSession(
+  io: Pick<AgentIO, "onHistoryChange">,
+  deps: AgentDeps,
+  history: NormalizedMessage[],
+  options: RunAgentTurnOptions,
+  controlNonce: string,
+): Promise<void> {
+  if ((options.origin ?? "operator") !== "operator" || deps.subagentBudget !== undefined) return;
+  const added = await addRestoreOriginNote({
+    history,
+    sessionDir: liveSessionDir(options) ?? options.planDir?.(),
+    cwd: deps.cwd ?? process.cwd(),
+    requiresToolReplay: deps.provider.describe(deps.modelId).requiresToolReplay === true,
+    envelope: (notice) => wrapHarnessNudge(notice, controlNonce),
+    outsideText: (record) => scrubControlNonce(record, controlNonce),
+    now: deps.now ?? (() => new Date().toISOString()),
+  });
+  if (added > 0) io.onHistoryChange?.("user");
+}
+
+/**
+ * The origin note of a restored session, given before the host records where the turn starts.
+ *
+ * `runAgentTurn` gives the note itself, as the first thing the turn adds to the history. A host that keeps a
+ * rewind point per turn records that point before it calls `runAgentTurn`, so the note would lie behind the
+ * point: a rewind to the first turn would cut it away, and it is given once only. Such a host calls this
+ * first, with the options it is about to hand to `runAgentTurn`; the turn then finds the note already given.
+ *
+ * A host without a control nonce of its own leaves the note to the turn, which makes the nonce the note's
+ * envelope has to carry.
+ */
+export async function addRestoreOriginNoteBeforeTurn(
+  io: Pick<AgentIO, "onHistoryChange">,
+  deps: AgentDeps,
+  history: NormalizedMessage[],
+  options: RunAgentTurnOptions,
+): Promise<void> {
+  if (deps.controlNonce === undefined) return;
+  await addOriginNoteOfRestoredSession(io, deps, history, options, deps.controlNonce);
 }
 
 export async function runAgentTurn(
@@ -2343,6 +2832,10 @@ export async function runAgentTurn(
   userLine: string,
   options: RunAgentTurnOptions = {},
 ): Promise<RunAgentTurnResult> {
+  if (options.externalContext) {
+    options = { ...options, untrustedPrompt: true, operatorText: options.operatorText ?? userLine };
+    userLine = `${userLine}\n\n${options.externalContext}`;
+  }
   // Flow 347 T17: resolve the control-nudge nonce once for the whole turn and
   // state its marker in the instruction every request of this turn sends
   // (round loop and both wrap-ups read `deps.systemInstruction`).
@@ -2355,7 +2848,7 @@ export async function runAgentTurn(
   }
   // Only the operator's own top-level line can switch the review system on: a child's task text and any
   // non-operator origin (notifications, peers) are model- or peer-written and never carry that authority.
-  if (options.origin === undefined && deps.subagentBudget === undefined && asksForReviewAuto(userLine)) {
+  if (options.origin === undefined && deps.subagentBudget === undefined && asksForReviewAuto(options.untrustedPrompt ? options.operatorText ?? "" : userLine)) {
     setReviewSystem("review-auto");
   }
   // Flow 393 AC5: a host that keeps working memory says so; every other host's instruction is
@@ -2370,15 +2863,13 @@ export async function runAgentTurn(
   // the host's control boundary. beforeMutation remains the separate rewind checkpoint.
   if (io.beforeAction !== undefined) {
     const beforeAction = io.beforeAction;
-    turnDeps.provider = {
-      ...deps.provider,
-      describe: () => deps.provider.describe(),
+    turnDeps.provider = wrapProvider(deps.provider, {
       stream: (request, streamOptions) => (async function* () {
         await beforeAction({ kind: "model", ...(options.signal === undefined ? {} : { signal: options.signal }) });
         options.signal?.throwIfAborted();
         yield* deps.provider.stream(request, streamOptions);
       })(),
-    };
+    });
     turnDeps.tools = deps.tools.map((tool) => ({
       ...tool,
       invoke: async (input, context) => {
@@ -2395,6 +2886,12 @@ export async function runAgentTurn(
   // `runConcurrentSpawnBatch`), read back here once the core settles,
   // regardless of which internal `return` fired.
   const caughtToolErrors: CaughtToolError[] = [];
+  // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session
+  // is told once where the conversation came from, before their message. The readline shell, the full-screen
+  // shell and the agent server all run their turns through here; a turn with no session directory (a subagent,
+  // an unattended run) and a session that was not restored get nothing. Only the shell's own sentences go in
+  // its envelope: what the Hub recorded is another machine's text, and is a line of data without the marker.
+  await addOriginNoteOfRestoredSession(io, deps, history, options, controlNonce);
   const automaticReview = asksForAutomaticReview(deps, options, userLine);
   const reviewRun = automaticReview ? (options.automaticReviewRun ?? new AutomaticReviewRun(deps.cwd ?? process.cwd())) : undefined;
   const turnOptions: RunAgentTurnOptions =
@@ -2412,6 +2909,17 @@ export async function runAgentTurn(
     const coreResult = await runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors, turnKey);
     const result = caughtToolErrors.length > 0 ? { ...coreResult, caughtToolErrors } : coreResult;
     callDiagnostics.turnPhase(turnKey, "stop-hook");
+    // Without this the next turn, hours or days later, carries the old request out together with the new one. A turn
+    // the operator stopped gets no note: what they type next usually adds to the request they stopped.
+    if (result.providerError !== undefined && deps.subagentBudget === undefined && deps.unattended !== true && endsUnanswered(history)) {
+      history.push({
+        role: "user",
+        content: wrapHarnessNudge(UNANSWERED_MESSAGE_NOTE, controlNonce),
+        provenance: "harness",
+        ts: (deps.now ?? (() => new Date().toISOString()))(),
+      });
+      io.onHistoryChange?.("tool");
+    }
     await fireStopHookBestEffort(io, deps, result);
     turnOutcome = "completed";
     return result;
@@ -2888,6 +3396,8 @@ interface RoundRewriteInput {
   maxRounds: number;
   systemInstruction: string;
   toolDefs: Parameters<typeof estimateRequestTokens>[2];
+  /** The history as the request would carry it, plan notes included. */
+  sentWith: (messages: readonly NormalizedMessage[]) => NormalizedMessage[];
   controlNonce: string;
   now: () => string;
   system: (text: string) => void;
@@ -2918,9 +3428,9 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
     round: input.round,
     maxRounds: input.maxRounds,
   });
-  const forced = needsCompaction(
-    estimateRequestTokens(history, input.systemInstruction, input.toolDefs),
-    agentContextWindow(deps),
+  const forced = agentNeedsCompaction(
+    deps,
+    estimateRequestTokens(input.sentWith(history), input.systemInstruction, input.toolDefs),
   );
   const logDecision = (d: RewriteDecision): void => {
     const key = `${d.kind}:${d.reason}`;
@@ -2969,7 +3479,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
     slate,
     frame: { nonce: input.controlNonce, scrub, ts: input.now() },
     ...(agentContextWindow(deps) !== undefined ? { contextWindow: agentContextWindow(deps)! } : {}),
-    providerId: deps.providerId,
+    profile: agentCapability(deps).profile,
     remainingRounds,
     atPlanBoundary: boundary,
     forced,
@@ -3026,7 +3536,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
       savedTokens: plan.savedTokens,
       invalidatedTokens: tokensOf(h.slice(firstChangedIndex(plan, h))),
       remainingRounds,
-      cachedRatio: cachedPriceRatio(deps.providerId),
+      cachedRatio: cachedPriceRatio(agentCapability(deps).profile),
       atPlanBoundary: boundary,
       forced,
     });
@@ -3057,14 +3567,16 @@ async function pruneThenCompact(
     // Flow 387 review r1 F-010: the anchored prefix just shrank, same as in the round loop.
     usageAnchors.delete(history);
   }
-  const estimate = estimateRequestTokens(history, systemInstruction, toolDefs);
-  if (!needsCompaction(estimate, agentContextWindow(deps))) {
+  const wrap = planNoteWrap(deps);
+  const estimate = estimateRequestTokens(withPlanNotes(history, wrap), systemInstruction, toolDefs);
+  if (!agentNeedsCompaction(deps, estimate)) {
     return;
   }
   await firePreCompactBestEffort(deps, estimate);
   const compacted = compactWithFallback(history, {
     keepLastUserTurns: 3,
-    fits: (ctx) => !needsCompaction(estimateRequestTokens(ctx, systemInstruction, toolDefs), agentContextWindow(deps)),
+    fits: (ctx) =>
+      !agentNeedsCompaction(deps, estimateRequestTokens(withPlanNotes(ctx, wrap), systemInstruction, toolDefs)),
   });
   if (!compacted.noop) {
     history.splice(0, history.length, ...compacted.context);
@@ -3123,11 +3635,11 @@ async function runAgentTurnCore(
       : validateDirectBudget("subagentBudget.advisoryToolCalls", subagentBudget.advisoryToolCalls, 0);
   const maxOutputTokens =
     validateDirectBudget("maxOutputTokens", deps.maxOutputTokens, 1) ?? resolveAgentMaxOutputTokens();
-  // flow 268 T16: `deps.reasoningEffort` is already fully resolved by the
-  // caller (see its doc comment) — "off"/absent both mean "not requested",
-  // and only then is `request.options` omitted entirely (see `baseRequest`/
-  // `finishWithBudgetSummary`'s request below).
-  const reasoningEffort = deps.reasoningEffort;
+  // flow 268 T16: `deps.reasoningEffort` is already resolved by the caller (see
+  // its doc comment) — "off"/absent both mean "not requested", and only then is
+  // `request.options` omitted entirely. Each request reads it through
+  // `turnReasoningEffort`, which lets the current model's own default replace a
+  // level that did not come from this session's `/reasoning`.
   // Flow 265 (AC7): a turn the shell started because a task finished has no
   // operator line — its INPUT is the notification itself. Pushing `userLine`
   // here would put an empty `user` message in history, which is both a lie
@@ -3139,6 +3651,9 @@ async function runAgentTurnCore(
   // made — a wake that announces nothing must not cost a model call.
   // Carried to `untrustedContentSeen`, declared further down, when the wake below delivers an external report.
   let externalReportAtTurnStart = false;
+  // keryx-external-child-channel D-27: a child message at turn start is untrusted, but kept apart from every other
+  // source, so the channel's own tools stay usable on it (see `untrustedFromOtherSources`).
+  let childMessageAtTurnStart = false;
   if (options.origin === "task-notification") {
     const woken = deps.jobRegistry?.drainUndelivered() ?? [];
     if (woken.length === 0) {
@@ -3158,13 +3673,29 @@ async function runAgentTurnCore(
     history.push({ role: "user", content: scrub(buildPeerMessageNotification(delivered)), provenance: "tool", ts: now() });
     io.onHistoryChange?.("user");
     deps.busAck?.(delivered);
+  } else if (options.origin === "child-message") {
+    // keryx-external-child-channel §6.1, §6.3: a turn keryx started for its managed children's messages.
+    // Same shape as the two wakes above: an empty drain ends the turn before any model call.
+    const delivered = deps.childInbox?.drain();
+    if (delivered === undefined) {
+      return {};
+    }
+    childMessageAtTurnStart = true;
+    history.push({ role: "user", content: scrub(delivered), provenance: "tool", ts: now() });
+    io.onHistoryChange?.("user");
   } else if (options.origin === "agent-message") {
     history.push({ role: "user", content: scrub(userLine), provenance: "tool", ts: now() });
     io.onHistoryChange?.("user");
+  } else if (options.origin === "terminal-results") {
+    // Flow 523 review AR2-001: keryx wrote this line (the Run results are the harness notes before
+    // it), so it is not an operator line: no `UserPromptSubmit` (rule below), never counted as an
+    // operator turn, and replayed by its marker rather than its text.
+    history.push({ role: "user", content: userLine, provenance: "harness", injected: true, terminalContinuation: true, ts: now() });
+    io.onHistoryChange?.("user");
   } else {
     // Flow 306 (W6 T9): `UserPromptSubmit` fires ONLY for a genuine operator
-    // line — never for the synthesized task-notification/bus-message
-    // "continuation" turns above (there is no real prompt to submit) — and is
+    // line — never for the synthesized task-notification/bus-message/
+    // terminal-results "continuation" turns above (there is no real prompt to submit) — and is
     // skipped for an empty line (nothing to submit). A hook `deny` stops the
     // turn before it reaches the model, reported through `io.onSystem` the
     // same way other turn refusals are surfaced; `additionalContext` is
@@ -3255,7 +3786,8 @@ async function runAgentTurnCore(
     if (automaticReview) {
       effectivePrompt = `${effectivePrompt}\n\n${AUTOMATIC_REVIEW_NOTE}`;
     }
-    history.push({ role: "user", content: effectivePrompt, provenance: "project", ts: now() });
+    history.push({ role: "user", content: effectivePrompt, provenance: "project", ts: now(),
+      ...(options.source === undefined ? {} : { source: options.source }) });
     io.onHistoryChange?.("user");
   }
   const signal = options.signal;
@@ -3354,6 +3886,41 @@ async function runAgentTurnCore(
    * the same loop.
    */
   const roundState = { round: 0, maxRounds };
+  // A plan the model published and then stopped moving is what the operator saw frozen at "0/16" for a whole review:
+  // after a few unchanged rounds the snapshot asks the model to catch it up.
+  const planStale = executionPlanStaleness();
+  const wrapPlan = planNoteWrap(deps);
+  // The stale reminder goes into the history at most once a turn.
+  let planReminded = false;
+  // The stored plan and what the next request should say about it. An emptied plan is said out loud only where an
+  // earlier note still shows its items.
+  const readPlan = async (): Promise<{ plan: ExecutionPlan | undefined; snapshot: string | undefined }> => {
+    let plan: ExecutionPlan | undefined;
+    // Read whenever this session's dir is KNOWN — deliberately not gated on
+    // `opened`. The plan lives in its own `plan.json` now and must outlive a
+    // Slate close (`closeSlateOnFlowDone` archives `slate.json` the moment the
+    // Flow reports done), which is exactly when `opened` goes false — under the
+    // old gate that silently stopped feeding the plan back to both the model and
+    // the sidebar at the worst possible moment. A DETACHED ref still reads
+    // nothing: `slateSessionDir` is the lease-loss-aware accessor (flow 271
+    // R3-1), so a displaced shell never picks up the new holder's plan. A host
+    // with no slate ref names the dir through `planDir`, with its own lease check.
+    const planDir = options.slateSession !== undefined ? slateSessionDir(options.slateSession) : options.planDir?.();
+    if (planDir !== undefined) {
+      try {
+        plan = await getExecutionPlan(planDir);
+      } catch (cause) {
+        io.onSystem?.(`execution plan read failed (ignored): ${cause instanceof Error ? cause.message : String(cause)}\n`);
+      }
+    }
+    const snapshot =
+      renderExecutionPlanSnapshot(plan) ??
+      (plan?.items.length === 0 && hasPlanNote(history)
+        ? `Current execution plan (revision ${plan.revision}): no items, the plan was cleared.`
+        : undefined);
+    return { plan, snapshot };
+  };
+  const gateSession = reviewGateSession(history);
   const invocationBudget = { invoked: 0, maxCalls: maxToolCalls, blocked: false, reached: false };
   const hasInvocationCapacity = (): boolean => {
     const hasCapacity =
@@ -3364,6 +3931,7 @@ async function runAgentTurnCore(
   const reserveInvocation = (): boolean => {
     if (!hasInvocationCapacity()) return false;
     invocationBudget.invoked += 1;
+    gateSession.executed += 1;
     if (invocationBudget.maxCalls !== undefined && invocationBudget.invoked === invocationBudget.maxCalls) {
       invocationBudget.reached = true;
     }
@@ -3436,7 +4004,20 @@ async function runAgentTurnCore(
   // effect an injected instruction asked for, so it stays usable.
   // Flow 486: so does a report from a process that is not a keryx shell (`keryx report`), at any of the three bus drains
   // (the turn-start drain above, the text-only drain and the round boundary below). A keryx peer's message does not.
-  let untrustedContentSeen = options.origin === "agent-message" || externalReportAtTurnStart;
+  // Flow 523: a turn a Run's result started reads that untrusted output from its first round.
+  const managedSessionPrompt = options.untrustedPrompt === true && options.untrustedPromptSource === "managed-session";
+  let untrustedFromOtherSources =
+    options.origin === "agent-message" || options.origin === "terminal-results" || (options.untrustedPrompt === true && !managedSessionPrompt) || externalReportAtTurnStart;
+  let untrustedContentSeen = untrustedFromOtherSources || childMessageAtTurnStart || managedSessionPrompt;
+  // Which managed text the turn holds, kept apart: each lifts only its own tools (a child's message the channel's, a
+  // project session's request `project_request_answer`). Both in one turn lift neither.
+  let childTextSeen = childMessageAtTurnStart;
+  let projectRequestSeen = managedSessionPrompt;
+  // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
+  // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
+  // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
+  // (`CHILD_CHANNEL_TOOL_NAMES`) run without the operator, so a parent can answer, wait for and stop its children;
+  // everything else still asks. Web pages, tool output and peer reports set both, so they lift nothing.
   // Flow 425: the review arbiter runs one tier below this model. Only a turn that can ask the operator reports it,
   // so a reviewer subagent on a lighter model does not move the arbiter's tier.
   if (deps.tools.some((tool) => tool.definition.name === "ask_user")) {
@@ -3548,6 +4129,7 @@ async function runAgentTurnCore(
       signal,
       pruneSessionDir(io, deps, options),
       buildPromptCacheKey(options, history),
+      (await readPlan()).snapshot,
     );
     if (outcome.aborted === true) {
       system(TURN_INTERRUPTED_LINE);
@@ -3564,37 +4146,115 @@ async function runAgentTurnCore(
   // Loop: request → stream → (execute tool calls, re-request) until a text-only
   // finish or an independent model-round/tool-call guard trips.
   let toollessReprompts = 0;
+  // A round whose reply the provider cut at the output-token ceiling (reset per attempt), and
+  // how many times this turn has already asked the model to carry on after one.
+  let roundOutputLimitReached: boolean;
+  let outputLimitNudges = 0;
   let planFollowThroughCount = 0;
   let lastFollowThroughSignature: string | undefined;
   let reviewGateContinues = 0;
-  let reviewGateStalls = 0;
-  let lastReviewGateSignature: string | undefined;
-  /** True when the managed-review gate refused this stop and queued a nudge: the caller re-enters the round loop. */
-  const holdReviewGate = async (): Promise<boolean> => {
-    if (subagentBudget !== undefined || deps.unattended === true) return false;
-    // One tracker answers both: whether this session ran a review, and what its executed `keryx review` commands named.
-    // It keeps both, and the session's start, across a compaction that rewrites the history in place.
+  // The counters of no-progress nudges live with the session's history, not with this turn: a new turn (the operator's
+  // next message) must not make the gate start counting again from zero.
+  let nudgedThisTurn = false;
+  // Cards of a managed review put to a person in this turn and not confirmed: the review waits for that person, so the
+  // gate lets the stop through. Per turn: the operator's next message is a new instruction.
+  const unconfirmedCards: UnconfirmedReviewCard[] = [];
+  // Tool calls the session ran, counted where they are dispatched: the history is rewritten in place by compaction, so
+  // counting its tool-call messages would drop below the remembered baseline and hide real progress.
+  const toolCallRounds = (): number => gateSession.executed;
+  const gateSessionIds = (): string[] => options.reviewSessionId === undefined
+    ? reviewGateSessionIds(options.slateSession?.dir, deps.hooks?.sessionId)
+    : [options.reviewSessionId];
+  /**
+   * Whether this session ran a managed review, and the package state `review complete` waits on. One tracker answers
+   * both: what the session's executed `keryx review` commands named, kept (with the session's start) across a
+   * compaction that rewrites the history in place.
+   */
+  const scanReviewGate = async (): Promise<{ open: OpenManagedReview | null; runSeen: boolean }> => {
     const named = sessionReviewNames(history, deps.cwd ?? process.cwd());
-    const runSeen = named.runSeen === true;
-    // An interrupted turn gets no nudge: the operator has already taken the turn back.
-    if (isAborted()) return false;
+    const runSeen = named.runSeen === true && subagentBudget === undefined && deps.unattended !== true && deskReviewOptions()?.orchestrator !== false;
     const scan = deps.reviewGateState ?? findReviewGateState;
     const open = runSeen
-      ? await scan(deps.cwd ?? process.cwd(), named.startedAt ?? sessionStartedAt(history), named, { signal }).catch(() => null)
+      ? await scan(deps.cwd ?? process.cwd(), named.startedAt ?? sessionStartedAt(history), named, { signal, sessionIds: gateSessionIds() }).catch(() => null)
       : null;
+    // Parsed shell text is evidence of intent, not proof a review ran. Without a
+    // resolved package or an explicit Desktop round there is nothing to remind about.
+    const hasReview = open !== null && (open.packageDir !== "" || open.binding !== undefined);
+    return { open: hasReview ? open : null, runSeen: hasReview };
+  };
+  /**
+   * Whether `holdReviewGate` could hold a stop in this session at all: the same exclusions it applies first, plus a
+   * `keryx review` run named in the history. A parse of the history only, never the package scan, so a session that
+   * ran no managed review pays nothing for asking.
+   */
+  const reviewGateMayHold = (): boolean =>
+    subagentBudget === undefined &&
+    deps.unattended !== true &&
+    deskReviewOptions()?.orchestrator !== false &&
+    sessionReviewNames(history, deps.cwd ?? process.cwd()).runSeen === true;
+  /** The one command a managed review runs next, when the package state names one; undefined outside a review. */
+  const reviewConcreteStep = async (): Promise<string | undefined> => {
+    const { open } = await scanReviewGate();
+    return open === null ? undefined : nextStepCommand(open)?.command;
+  };
+  /** True when the managed-review gate refused this stop and queued a nudge: the caller re-enters the round loop. */
+  const holdReviewGate = async (): Promise<boolean> => {
+    // Single-reviewer Desktop runs finish at ingest; the Desktop executor validates the result.
+    if (subagentBudget !== undefined || deps.unattended === true || deskReviewOptions()?.orchestrator === false) return false;
+    // An interrupted turn gets no nudge: the operator has already taken the turn back.
     if (isAborted()) return false;
+    const { open, runSeen } = await scanReviewGate();
+    if (runSeen && await options.hasReadySoloReview?.()) return false;
+    if (isAborted()) return false;
+    const toolCalls = toolCallRounds();
+    const writeRefusal = open === null ? undefined
+      : await ownershipRefusal(open, history, gateSessionIds(), deps.cwd ?? process.cwd()).catch(() => undefined);
     const gate = decideReviewGate({
       open,
       runSeen,
+      writeRefusal,
+      unconfirmedCard: open === null ? undefined : unconfirmedReviewCard(open, unconfirmedCards),
       continues: reviewGateContinues,
-      stalls: reviewGateStalls,
-      lastSignature: lastReviewGateSignature,
+      stalls: gateSession.stalls,
+      lastSignature: gateSession.lastSignature,
+      // Do not pass tool-call "progress": busywork (`desk-run status`, log appends) used to reset stalls and
+      // keep Continuing forever while `review complete` refused the same blockers (token burn).
       cardAvailable: deps.tools.some((tool) => tool.definition.name === "review_complete"),
+      childPoolSpent: spentSubagentPool(history),
     });
     if (gate.action === "continue") {
+      // A second reminder in the same turn needs the completion refusals to have changed since the first:
+      // otherwise the turn ends and the session is free for the operator, instead of burning tokens on a
+      // model that answers each reminder with busywork that does not move `review complete`.
+      if (nudgedThisTurn && gate.stalls > 0) {
+        gateSession.stalls = Math.max(gateSession.stalls, gate.stalls);
+        gateSession.lastSignature = gate.signature;
+        gateSession.toolCalls = toolCalls;
+        system("\n[review-gate] Nothing changed since the last reminder; ending the turn instead of repeating it.\n");
+        return false;
+      }
+      if (deps.hasPendingUserInput?.() === true) {
+        system("\n[review-gate] A message from the operator is waiting; no reminder is queued ahead of it.\n");
+        return false;
+      }
+      if (gate.waitMs > 0) {
+        try {
+          await (deps.reviewGateWait ?? waitForRecovery)(gate.waitMs, signal);
+        } catch {
+          // An interrupted wait is the operator taking the turn back: the abort check below ends it.
+        }
+        if (isAborted()) return false;
+        // A message typed during the wait still comes first.
+        if (deps.hasPendingUserInput?.() === true) {
+          system("\n[review-gate] A message from the operator is waiting; no reminder is queued ahead of it.\n");
+          return false;
+        }
+      }
+      nudgedThisTurn = true;
+      gateSession.stalls = gate.stalls;
+      gateSession.lastSignature = gate.signature;
+      gateSession.toolCalls = toolCalls;
       reviewGateContinues += 1;
-      reviewGateStalls = gate.stalls;
-      lastReviewGateSignature = gate.signature;
       system(`\n[review-gate] Review not complete (continue ${reviewGateContinues}); \`review complete\` still refuses. Continuing.\n`);
       history.push({
         role: "user",
@@ -3606,6 +4266,10 @@ async function runAgentTurnCore(
       return true;
     }
     if (gate.action === "stop") {
+      gateSession.stalls = Math.max(gateSession.stalls, MAX_REVIEW_GATE_STALLS);
+      // Stall key is the completion-refusal fingerprint, not the package tree hash.
+      gateSession.lastSignature = open === null || open === undefined ? undefined : reviewGateRefusalKey(open);
+      gateSession.toolCalls = toolCalls;
       system(`\n[review-gate] ${gate.report}\n`);
     }
     return false;
@@ -3640,31 +4304,20 @@ async function runAgentTurnCore(
       return { finishReason: "budget" };
     }
     roundState.round += 1;
-    let currentPlan: ExecutionPlan | undefined;
-    // Read whenever this session's dir is KNOWN — deliberately not gated on
-    // `opened`. The plan lives in its own `plan.json` now and must outlive a
-    // Slate close (`closeSlateOnFlowDone` archives `slate.json` the moment the
-    // Flow reports done), which is exactly when `opened` goes false — under the
-    // old gate that silently stopped feeding the plan back to both the model and
-    // the sidebar at the worst possible moment. A DETACHED ref still reads
-    // nothing: `slateSessionDir` is the lease-loss-aware accessor (flow 271
-    // R3-1), so a displaced shell never picks up the new holder's plan.
-    const planDir = options.slateSession === undefined ? undefined : slateSessionDir(options.slateSession);
-    if (planDir !== undefined) {
-      try {
-        currentPlan = await getExecutionPlan(planDir);
-      } catch (cause) {
-        io.onSystem?.(`execution plan read failed (ignored): ${cause instanceof Error ? cause.message : String(cause)}\n`);
-      }
-    }
-    const planSnapshot = renderExecutionPlanSnapshot(currentPlan);
-    const roundSystemInstruction =
-      planSnapshot === undefined ? deps.systemInstruction : `${deps.systemInstruction}\n\n${planSnapshot}`;
+    const { plan: currentPlan, snapshot } = await readPlan();
+    // The plan reaches the model as a message appended to the history, never through the system
+    // instruction: every revision there would lose the prompt cache (`../session/plan-notes.ts`).
+    const reminder: string | undefined =
+      snapshot !== undefined && planStale(currentPlan, roundState.round) && !planReminded ? EXECUTION_PLAN_STALE_NOTE : undefined;
+    const planDue = (messages: readonly NormalizedMessage[]): NormalizedMessage[] =>
+      snapshot === undefined ? [] : duePlanNotes(messages, snapshot, reminder, now());
+    const sentWith = (messages: readonly NormalizedMessage[]): NormalizedMessage[] =>
+      withPlanNotes([...messages, ...planDue(messages)], wrapPlan);
     // Flow 267: compact BEFORE building the request, not after — once the
-    // estimate crosses 85% of a KNOWN window (`deps.contextWindow`), splice a
-    // shrunk `history` in place so this round's own request cannot 400 on
-    // input-token overflow. `deps.contextWindow === undefined` (the default)
-    // makes `needsCompaction` always `false` (AC2): byte-identical behavior.
+    // estimate crosses the compaction point of a KNOWN window, splice a shrunk
+    // `history` in place so this round's own request cannot 400 on input-token
+    // overflow. An unknown window makes `needsCompaction` always `false` (AC2):
+    // byte-identical behavior.
     // Flow 387 T7: anchored on the provider's last reported input tokens (plus
     // an estimate of what was appended since) when one is recorded for THIS
     // provider/model; otherwise the full chars/4 estimate (which also counts
@@ -3689,8 +4342,9 @@ async function runAgentTurnCore(
       plan: currentPlan,
       round: roundState.round,
       maxRounds: roundState.maxRounds,
-      systemInstruction: roundSystemInstruction,
+      systemInstruction: deps.systemInstruction,
       toolDefs,
+      sentWith,
       controlNonce,
       now,
       system,
@@ -3704,17 +4358,18 @@ async function runAgentTurnCore(
         `\n[prune] Shrank ${pruneResult.pruned} old tool results (${pruneResult.collapsed} exchanges collapsed, ${pruneResult.reasoningStripped} old reasoning replays dropped, ~${pruneResult.savedTokens} tokens) in the request.\n`,
       );
     }
+    const projected = sentWith(history);
     const preRequestEstimate =
       pruneResult.pruned + pruneResult.reasoningStripped > 0
-        ? estimateRequestTokens(history, roundSystemInstruction, toolDefs)
-        : estimateWithUsageAnchor(history, roundSystemInstruction, toolDefs, liveAnchor);
-    if (needsCompaction(preRequestEstimate, agentContextWindow(deps))) {
+        ? estimateRequestTokens(projected, deps.systemInstruction, toolDefs)
+        : estimateWithUsageAnchor(projected, deps.systemInstruction, toolDefs, liveAnchor);
+    if (agentNeedsCompaction(deps, preRequestEstimate)) {
       await firePreCompactBestEffort(deps, preRequestEstimate);
       // Flow 387 T11: fewer operator turns, then a cut inside the current turn,
       // while the result is still over the threshold.
       const compacted = compactWithFallback(history, {
         keepLastUserTurns: 3,
-        fits: (ctx) => !needsCompaction(estimateRequestTokens(ctx, roundSystemInstruction, toolDefs), agentContextWindow(deps)),
+        fits: (ctx) => !agentNeedsCompaction(deps, estimateRequestTokens(sentWith(ctx), deps.systemInstruction, toolDefs)),
       });
       if (!compacted.noop) {
         // Splice, never reassign — `runAgentTurn`'s own contract (see its doc
@@ -3729,17 +4384,20 @@ async function runAgentTurnCore(
         });
       }
     }
+    // Appended only now, after every rewrite of the history, so the plan is not cut away with what was compacted.
+    history.push(...planDue(history));
+    planReminded ||= reminder !== undefined;
     // Flow 387 T7: describe the request exactly as sent (after any compaction
     // splice above) so a usage_update can be anchored to it.
-    const requestSnapshot = snapshotRequest(history, roundSystemInstruction, toolDefs);
+    const requestSnapshot = snapshotRequest(withPlanNotes(history, wrapPlan), deps.systemInstruction, toolDefs);
     const baseRequest: Omit<NormalizedRequest, "signal"> = {
       providerId: deps.providerId,
       modelId: deps.modelId,
-      systemInstruction: roundSystemInstruction,
-      messages: [...history],
+      systemInstruction: deps.systemInstruction,
+      messages: requestMessages(deps, history),
       tools: toolDefs,
       budget: { maxOutputTokens, runReservation: maxOutputTokens },
-      ...buildRequestOptions(deps, reasoningEffort),
+      ...buildRequestOptions(deps, turnReasoningEffort(deps)),
       ...buildPromptCacheKey(options, history),
       stream: true,
       requestId: deps.idSeq(),
@@ -3800,6 +4458,7 @@ async function runAgentTurnCore(
     let pendingOverflowError: NormalizedError | undefined;
     // The provider error the round's final attempt ended on, read after the attempt loop.
     let roundError: NormalizedError | undefined;
+    let roundTransportCause: unknown;
 
     let recoveryAttempt = 0;
     // Separate from generic recovery; reset only after a completed round.
@@ -3815,6 +4474,7 @@ async function runAgentTurnCore(
         return { finishReason: "budget" };
       }
       let terminalSeen = false;
+      roundOutputLimitReached = false;
       let retryable = false;
       let attemptUsageKnown = false;
       let attemptError: NormalizedError | undefined;
@@ -3923,6 +4583,7 @@ async function runAgentTurnCore(
             break;
           } else if (event.kind === "model_end") {
             terminalSeen = true;
+            roundOutputLimitReached = event.outputLimitReached === true;
             break;
           }
         }
@@ -3970,6 +4631,10 @@ async function runAgentTurnCore(
             return { finishReason: "interrupted" };
           }
           if (!attemptUsageKnown) system("\n[recovery usage] Failed-attempt usage unknown; provider may have billed it.\n");
+          if (retryable && recovery.maxRetries !== undefined && recoveryAttempt >= recovery.maxRetries) {
+            system(`\n[recovering] Gave up after ${recoveryAttempt} retries.\n`);
+            retryable = false;
+          }
           if (retryable) {
             if (attemptError?.detail?.transientOverload403 === true) {
               if (overload403Retries >= 3) {
@@ -3985,6 +4650,7 @@ async function runAgentTurnCore(
             recoveryAttempt += 1;
             const delay = recoveryDelayMs(recoveryAttempt, attemptError?.retryAfterMs, recovery.random ?? Math.random);
             system(`\n[recovering] Attempt ${recoveryAttempt} interrupted. Next probe in ${(delay / 1_000).toFixed(1)}s; cancel to stop.\n`);
+            io.onRecovering?.({ attempt: recoveryAttempt, delayMs: delay });
             try {
               await (recovery.wait ?? waitForRecovery)(delay, signal);
             } catch {
@@ -4007,7 +4673,7 @@ async function runAgentTurnCore(
             if (["authentication", "invalid_request"].includes(attemptError?.kind ?? "") || /\b403\b/.test(attemptError?.message ?? "")) {
               system("Check /connect and your provider account, model entitlement and access policy; reconnect after correcting access. This error is not retried automatically.\n");
             }
-            return { finishReason: "interrupted" };
+            return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };
           }
         } else if (assistantMessage !== undefined) {
           history.push(assistantMessage);
@@ -4015,6 +4681,7 @@ async function runAgentTurnCore(
       }
       attemptComplete = !errored;
       roundError = attemptError;
+      roundTransportCause = transportCause;
       break;
     }
 
@@ -4050,12 +4717,26 @@ async function runAgentTurnCore(
       assistantMessage.reasoning = roundReasoning;
     }
 
-    if (assistantText.length > 0) {
+    // A toolless reply that ended on its own in a session that ran a managed review is not final until the review gate
+    // has had its say: a gate that refuses the stop turns it into an interim message (kept in history, so the model sees
+    // what it said) instead of the operator reading a "paused" summary as the answer and then the gate's nudge after it.
+    // The reply is held, not dropped: every way out of the toolless branch below releases it, except the gate holding.
+    // Outside a managed review (no `keryx review` run in this session's history) it is emitted here, as before.
+    let finalTextHeld =
+      assistantText.length > 0 && calls.length === 0 && !roundOutputLimitReached && !errored && reviewGateMayHold();
+    const emitAssistantFinal = (): void => {
       io.onAssistantText?.(assistantText);
       io.onHistoryChange?.("assistant_final");
-    }
+    };
+    const releaseFinalText = (): void => {
+      if (!finalTextHeld) return;
+      finalTextHeld = false;
+      emitAssistantFinal();
+    };
+    if (assistantText.length > 0 && !finalTextHeld) emitAssistantFinal();
 
     if (isAborted()) {
+      releaseFinalText();
       system(TURN_INTERRUPTED_LINE);
       return {};
     }
@@ -4067,7 +4748,11 @@ async function runAgentTurnCore(
       // compaction actually shrinks something — a noop surfaces the error now.
       if (pendingOverflowError !== undefined) {
         if (assistantMessage === undefined && calls.length === 0) {
-          const overflowEstimate = estimateRequestTokens(history, roundSystemInstruction, toolDefs);
+          const overflowEstimate = estimateRequestTokens(
+            sentWith(history),
+            deps.systemInstruction,
+            toolDefs,
+          );
           // Flow 387 T11: prune first (any saving counts now), then compact with
           // the same fallback as the pre-request guard.
           const overflowPrune = await pruneHistory(io, deps, history, pruneSessionDir(io, deps, options), 1);
@@ -4088,7 +4773,7 @@ async function runAgentTurnCore(
             keepLastUserTurns: 3,
             fits: (ctx) =>
               overflowTarget !== undefined &&
-              estimateRequestTokens(ctx, roundSystemInstruction, toolDefs) <= overflowTarget,
+              estimateRequestTokens(sentWith(ctx), deps.systemInstruction, toolDefs) <= overflowTarget,
           });
           if (compacted.noop && overflowPrune.pruned + overflowPrune.reasoningStripped > 0) {
             overflowRetried = true;
@@ -4113,10 +4798,85 @@ async function runAgentTurnCore(
         }
         system(formatProviderErrorMessage(pendingOverflowError));
       }
-      return rateLimitedResult(roundError);
+      return { ...rateLimitedResult(roundError), ...providerErrorResult(pendingOverflowError ?? roundError, roundTransportCause) };
     }
     overflowRetried = false;
+    let reviewScan: ReturnType<typeof scanReviewGate> | undefined;
+    const readReviewOnce = () => reviewScan ??= scanReviewGate();
+    // A reply cut at the output-token ceiling can leave a half-written tool call, which cannot run. In a managed review
+    // it is dropped, so the cut reply is answered as cut (one small step) instead of as invalid input for the model to
+    // resend whole.
+    if (roundOutputLimitReached && calls.some((call) => !parsesAsJson(call.input)) && (await readReviewOnce()).runSeen) calls.length = 0;
+    if (calls.length === 0 && roundOutputLimitReached) {
+      // Not a finished answer: the provider stopped the reply at the output-token ceiling, usually
+      // just before a large tool call. Ending the turn here leaves the operator with "writing the
+      // files now" and no files. Ask the model to carry on in smaller steps, a bounded number of times.
+      const warnOutputLimit = (): void =>
+        system(
+          `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
+            `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
+            `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
+        );
+      // The nudge is one more model request, so there is none at the round limit: the cut reply
+      // ends the turn there with the warning.
+      if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
+        outputLimitNudges += 1;
+        system("\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
+        // In a managed review the generic advice is not enough: name the one command the package state asks for.
+        const { open } = await readReviewOnce();
+        const reviewStep = open === null ? undefined : nextStepCommand(open)?.command;
+        if (isAborted() || deps.hasPendingUserInput?.() === true) return {};
+        history.push({
+          role: "user",
+          content: reviewStep === undefined ? buildOutputLimitNudge(controlNonce) : buildEmptyRoundNote(true, maxOutputTokens, controlNonce, reviewStep),
+          provenance: "harness",
+          ts: now(),
+        });
+        io.onHistoryChange?.("tool");
+        continue;
+      }
+      // Said for every cut reply the turn stops nudging on. The reply is left as it is: the
+      // toolless reprompt below is for a model that narrated a step, not one that ran out of
+      // budget, so it does not fire on a cut reply (`shouldReprompt`); asking again would only
+      // spend another full budget.
+      warnOutputLimit();
+    } else if (!roundOutputLimitReached) {
+      // The nudges bound one stall, not the turn: a reply that ended on its own means the last
+      // cut was recovered from, so a later one gets its own nudges.
+      outputLimitNudges = 0;
+    }
+    if (calls.length > 0 || assistantText.length > 0) gateSession.emptyRounds = 0;
     if (calls.length === 0) {
+      if (deps.hasPendingUserInput?.() === true) {
+        releaseFinalText();
+        system("\nA message from the operator is waiting; no reminder is queued ahead of it.\n");
+        return {};
+      }
+      // A round that ended in nothing runnable (cut off at the output limit, or empty) leaves no tool call and, when it
+      // had no text, no message in `history`: the model would repeat it blind. Say so, and in a managed review hand
+      // back the one concrete step instead of another general reminder.
+      if (!roundOutputLimitReached && assistantText.length === 0 && gateSession.emptyRounds < 2) {
+        const { open } = await scanReviewGate();
+        if (open !== null && !isAborted() && deps.hasPendingUserInput?.() !== true) {
+          gateSession.emptyRounds += 1;
+          system(`\n[round] The model's reply was empty (no text, no tool call); ${gateSession.emptyRounds} in a row.\n`);
+          if (gateSession.emptyRounds <= 2 && !isAborted() && roundState.round < roundState.maxRounds) {
+            history.push({ role: "user", content: buildEmptyRoundNote(false, maxOutputTokens, controlNonce, nextStepCommand(open)?.command), provenance: "harness", ts: now() });
+            io.onHistoryChange?.("tool");
+            continue;
+          }
+        }
+      }
+      if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
+        releaseFinalText();
+        const answer = await deps.requestReviewerContext(assistantText);
+        if (isAborted()) return { finishReason: "interrupted" };
+        if (answer !== undefined) {
+          history.push({ role: "user", content: scrub(answer), provenance: "tool", ts: now() });
+          io.onHistoryChange?.("user");
+          continue;
+        }
+      }
       // Flow 347 T6 (AC8): a round in THIS turn already executed a tool call
       // (`turnExecutedToolCall`), or this toolless reply is itself a
       // complete, structured answer (unless it ends on a bare colon — still
@@ -4126,6 +4886,7 @@ async function runAgentTurnCore(
         isCompleteStructuredAnswer(assistantText) && !assistantText.trim().endsWith(":");
       const shouldReprompt =
         actionRequest &&
+        !roundOutputLimitReached &&
         !turnExecutedToolCall &&
         !looksLikeFinishedAnswer &&
         (assistantText.length === 0 || modelClaimedAction(assistantText));
@@ -4133,6 +4894,7 @@ async function runAgentTurnCore(
       const repeatedVerbatim = lastToollessText !== undefined && normalizedText === lastToollessText;
       lastToollessText = normalizedText;
       if (shouldReprompt && !repeatedVerbatim && toollessReprompts < MAX_TOOLLESS_REPROMPTS) {
+        releaseFinalText();
         if (roundState.round >= roundState.maxRounds) {
           if (subagentBudget !== undefined) {
             return finishSubagentWithSubmitResult("budget", {
@@ -4152,7 +4914,7 @@ async function runAgentTurnCore(
         system(hint);
         history.push({
           role: "user",
-          content: buildToollessReprompt(toollessReprompts, controlNonce),
+          content: buildToollessReprompt(toollessReprompts, controlNonce, await reviewConcreteStep()),
           provenance: "harness",
           ts: now(),
         });
@@ -4190,6 +4952,7 @@ async function runAgentTurnCore(
       // its own test), so a turn with no tasks still ends in one request.
       const alreadyFinished = taskRegistry?.drainUndelivered() ?? [];
       if (alreadyFinished.length > 0) {
+        releaseFinalText();
         history.push({ role: "user", content: scrub(buildTaskNotification(alreadyFinished)), provenance: "tool", ts: now() });
         io.onHistoryChange?.("tool");
         continue;
@@ -4200,10 +4963,23 @@ async function runAgentTurnCore(
       // delivered here instead of being left until the operator's next line.
       const deliveredBus = deps.busInbox?.drainUndelivered() ?? [];
       if (deliveredBus.length > 0) {
+        releaseFinalText();
         untrustedContentSeen ||= holdsExternalReport(deliveredBus);
+        untrustedFromOtherSources ||= holdsExternalReport(deliveredBus);
         history.push({ role: "user", content: scrub(buildPeerMessageNotification(deliveredBus)), provenance: "tool", ts: now() });
         io.onHistoryChange?.("tool");
         deps.busAck?.(deliveredBus);
+        continue;
+      }
+      // keryx-external-child-channel §6.1: the child inbox, at the same point and for the same reason.
+      const deliveredChildren = deps.childInbox?.drain();
+      if (deliveredChildren !== undefined) {
+        releaseFinalText();
+        untrustedContentSeen = true;
+        // A child's message in the turn: `project_request_answer` loses its exemption (review r2 m2).
+        childTextSeen = true;
+        history.push({ role: "user", content: scrub(deliveredChildren), provenance: "tool", ts: now() });
+        io.onHistoryChange?.("tool");
         continue;
       }
       const stillRunning =
@@ -4211,6 +4987,7 @@ async function runAgentTurnCore(
           ? taskRegistry.list().filter((t) => t.status === "running" && t.phase === "background")
           : [];
       if (taskRegistry !== undefined && stillRunning.length > 0) {
+        releaseFinalText();
         const holdMs = resolveShellHoldMs();
         let unsubscribe: (() => void) | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4268,7 +5045,10 @@ async function runAgentTurnCore(
       // the `proposed` status. It is emitted only when nothing is actionable,
       // so a half-executed plan still gets the follow-through nudge below.
       const approvalItems = executionPlanApprovalItems(currentPlan);
-      if (approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan)) {
+      const approvalStop = approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan);
+      if (approvalStop) {
+        // The reply is final: the review gate never overrides a plan the operator is asked to approve.
+        releaseFinalText();
         const shown = approvalItems
           .slice(0, 7)
           .map((item) => `- ${item.id}: ${item.title.length > 120 ? `${item.title.slice(0, 119)}…` : item.title}`);
@@ -4292,7 +5072,11 @@ async function runAgentTurnCore(
       const followThroughOn =
         deps.planFollowThrough ??
         (subagentBudget === undefined && deps.unattended !== true && io.permissionMode?.() === "trust");
-      const planHasBlocker = currentPlan?.items.some((item) => item.status === "blocked") ?? false;
+      // A blocked item ends follow-through only outside a managed review: while its package is open, the review (not the
+      // plan) decides when the turn is done, so the other actionable items still get their nudge.
+      const planHasBlocker =
+        (currentPlan?.items.some((item) => item.status === "blocked") ?? false) &&
+        (!followThroughOn || (await readReviewOnce()).open === null);
       if (
         followThroughOn &&
         !planHasBlocker &&
@@ -4301,6 +5085,7 @@ async function runAgentTurnCore(
       ) {
         const progressSignature = `${currentPlan?.items.map((item) => `${item.id}:${item.status}`).join(",")}|${invocationBudget.invoked}`;
         if (progressSignature !== lastFollowThroughSignature) {
+          releaseFinalText();
           lastFollowThroughSignature = progressSignature;
           planFollowThroughCount += 1;
           history.push({
@@ -4323,7 +5108,15 @@ async function runAgentTurnCore(
       // Flow 421: a managed review run is finished when `keryx review complete`
       // accepts the package, not when the model stops. Independent of the plan
       // (a blocked plan item must not end it); unattended children are excluded.
-      if (await holdReviewGate()) continue;
+      // The gate runs once per round, here, before a held reply is accepted as final: holding the stop keeps that reply in
+      // history as an interim message, never shown as the turn's answer ahead of the nudge. At the round limit the next
+      // round is the operator's call (`stopAtRoundLimit`), so the reply is shown rather than lost.
+      if (!approvalStop && await holdReviewGate()) {
+        if (roundState.round < roundState.maxRounds) finalTextHeld = false;
+        releaseFinalText();
+        continue;
+      }
+      releaseFinalText();
       // The gate returns false for an aborted turn too: the operator took the turn back, so it ends like the other abort sites.
       if (isAborted()) {
         system(TURN_INTERRUPTED_LINE);
@@ -4524,7 +5317,9 @@ async function runAgentTurnCore(
         }
         return {};
       }
-      if (deps.unattended === true && call.name === "ask_user") {
+      const desktopQuestion = call.name === "ask_user" && deps.subagentBudget === undefined &&
+        desktopQuestionRun(deps.cwd ?? process.cwd()) !== undefined;
+      if (deps.unattended === true && call.name === "ask_user" && !desktopQuestion) {
         // SLATE-11 (AC3): no human is present to answer — deny BEFORE the real
         // `ask` callback ever runs (it is never invoked) and stop the ENTIRE
         // turn immediately (journal.md's accepted reading: a whole-turn stop
@@ -4562,15 +5357,32 @@ async function runAgentTurnCore(
       // `spawn_subagent` pre-pass above keeps the shape test: it decides before any
       // result exists, and a spawned child cannot be un-spawned by a later refusal.
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
-      const untrustedOrigin = !isPureReadTool && untrustedContentSeen;
+      // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
+      // A read-only shell command in a turn whose only untrusted text is a project session's request: a lookup, not an act.
+      const readOnlyShellOnProjectRequest =
+        !untrustedFromOtherSources && !childTextSeen && projectRequestSeen && call.name === READ_ONLY_SHELL_TOOL &&
+        readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
+      const childChannelCallOnChildText =
+        readOnlyShellOnProjectRequest ||
+        (!untrustedFromOtherSources &&
+          ((CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !projectRequestSeen) || (PROJECT_REQUEST_TOOL_NAMES.has(call.name) && !childTextSeen)));
+      const untrustedOrigin =
+        !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
       // may lift this floor. Interactive calls combine both asks in executeCall.
+      // What the latch holds: only what this session's managed children said, or anything else as well.
+      const untrustedSource: UntrustedSource = untrustedFromOtherSources ? "external" : childTextSeen ? "child-message" : "project-request";
       if (untrustedOrigin && deps.unattended === true) {
         const result: InteractiveToolResult = {
-          output: "tool blocked: external web content cannot authorize further tool calls in this turn",
+          output: untrustedDenialText(untrustedSource, true),
           isError: true,
         };
-        io.onUnattendedDenial?.(call.name, "untrusted external content in this turn cannot authorize the call");
+        io.onUnattendedDenial?.(
+          call.name,
+          untrustedSource !== "external"
+            ? `${untrustedSource === "child-message" ? "a managed child's message" : "a project session's request"} in this turn cannot authorize the call`
+            : "untrusted external content in this turn cannot authorize the call",
+        );
         io.onToolResult?.(call.name, result);
         history.push({ role: "tool", content: withBudgetWarning(result.output), provenance: "tool", toolCallId: call.id, ts: now() });
         io.onHistoryChange?.("tool");
@@ -4614,12 +5426,12 @@ async function runAgentTurnCore(
       // executes exactly as before.
       const precomputedResult = concurrentSpawnResults?.get(call.id);
       let result: InteractiveToolResult;
-      const storedAnswer = precomputedResult === undefined ? await storedAskUserAnswer(call, options) : undefined;
+      const storedAnswer = precomputedResult === undefined && !desktopQuestion ? await storedAskUserAnswer(call, options) : undefined;
       // Not an invocation: nothing ran, so the invocation budget is untouched (the attempt guard has already counted
       // the call), and the hooks and the approval gate (a `read` tool never reaches the latter) are skipped, as for the
       // automatic review's own answers. A hook that wants every `ask_user` to reach a person is not consulted here.
       const selfAnswered =
-        precomputedResult === undefined && storedAnswer === undefined
+        precomputedResult === undefined && storedAnswer === undefined && !desktopQuestion
           ? selfAnsweredQuestion(
               call,
               toolByName,
@@ -4662,8 +5474,10 @@ async function runAgentTurnCore(
             deps.unattended === true ? undefined : io.beforeMutation,
             undefined,
             untrustedContentSeen,
-            reviewRun,
+            desktopQuestion ? undefined : reviewRun,
             io.mcpGrantsApply?.() === false ? undefined : (io.hcLaunchGrants ??= new Set<string>()),
+            deps.publishFloor,
+            untrustedSource,
           );
         } catch (err) {
           // AC4 (flow 354, L-12): same posture as the concurrent path's own
@@ -4687,6 +5501,7 @@ async function runAgentTurnCore(
         await rememberAskUserAnswer(call, result, options, now(), reviewRun);
       }
       turnPhase("call.result", { batchId, callId: call.id });
+      if (result.unconfirmedCard !== undefined) unconfirmedCards.push(result.unconfirmedCard);
       io.onToolResult?.(call.name, result);
       tracePhase(`tool ${call.name} result shown`);
       // Scrub secrets/PII from tool output BEFORE it enters provider-bound history
@@ -4771,6 +5586,12 @@ async function runAgentTurnCore(
       answeredToolIds.add(call.id);
       if (untrusted) {
         untrustedContentSeen = true;
+        // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
+        // `project_requests_list` and `project_request_answer` return the driven project sessions' own request text: the
+        // same source as a request turn.
+        if (call.name === "child_wait") childTextSeen = true;
+        else if (PROJECT_REQUEST_LIST_TOOL_NAMES.has(call.name)) projectRequestSeen = true;
+        else untrustedFromOtherSources = true;
       }
       if (options.slateSession !== undefined && options.slateSession.opened === true) {
         // SLATE-2a per-tool-call Anchors tracking (AC4): "tool call
@@ -4867,9 +5688,19 @@ async function runAgentTurnCore(
     const busDelivered = deps.busInbox?.drainUndelivered() ?? [];
     if (busDelivered.length > 0) {
       untrustedContentSeen ||= holdsExternalReport(busDelivered);
+      untrustedFromOtherSources ||= holdsExternalReport(busDelivered);
       history.push({ role: "user", content: scrub(buildPeerMessageNotification(busDelivered)), provenance: "tool", ts: now() });
       io.onHistoryChange?.("tool");
       deps.busAck?.(busDelivered);
+    }
+
+    // keryx-external-child-channel §6.1: the child inbox at the same round boundary.
+    const childDelivered = deps.childInbox?.drain();
+    if (childDelivered !== undefined) {
+      untrustedContentSeen = true;
+      childTextSeen = true;
+      history.push({ role: "user", content: scrub(childDelivered), provenance: "tool", ts: now() });
+      io.onHistoryChange?.("tool");
     }
 
     if (
@@ -4930,6 +5761,7 @@ async function runAgentTurnCore(
         signal,
         pruneSessionDir(io, deps, options),
         buildPromptCacheKey(options, history),
+        (await readPlan()).snapshot,
       );
         if (wrapUp.aborted) {
           system(TURN_INTERRUPTED_LINE);
@@ -5191,6 +6023,7 @@ async function finishWithBudgetSummary(
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
+  planSnapshot?: string,
 ): Promise<{ aborted: boolean }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
@@ -5202,8 +6035,7 @@ async function finishWithBudgetSummary(
   const now = deps.now ?? (() => new Date().toISOString());
   const maxOutputTokens =
     validateDirectBudget("maxOutputTokens", deps.maxOutputTokens, 1) ?? resolveAgentMaxOutputTokens();
-  // flow 268 T16: same already-resolved field `runAgentTurnCore` reads — see its comment.
-  const reasoningEffort = deps.reasoningEffort;
+  // flow 268 T16: same field `runAgentTurnCore` reads, through `turnReasoningEffort`.
 
   const maxAttempts = info.maxAttempts ?? MAX_ATTEMPTS_PER_HASH;
   const why = `no progress (only repeated/exhausted tool signatures; max ${maxAttempts} attempts each)`;
@@ -5238,14 +6070,15 @@ async function finishWithBudgetSummary(
   // list — matching what actually goes over the wire here.
   // Flow 387 T11: prune first, then compact only if still over the threshold.
   await pruneThenCompact(io, deps, history, deps.systemInstruction, [], sessionDir);
+  history.push(...duePlanNotes(history, planSnapshot, undefined, now()));
   const baseRequest: Omit<NormalizedRequest, "signal"> = {
     providerId: deps.providerId,
     modelId: deps.modelId,
     systemInstruction: deps.systemInstruction,
-    messages: [...history],
+    messages: requestMessages(deps, history),
     // No tools — force a text wrap-up.
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
-    ...buildRequestOptions(deps, reasoningEffort),
+    ...buildRequestOptions(deps, turnReasoningEffort(deps)),
     ...cacheKey,
     stream: true,
     requestId: deps.idSeq(),
@@ -5308,6 +6141,7 @@ async function finishWithSubmitResult(
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
+  planSnapshot?: string,
 ): Promise<{ submitted?: SubmittedResult; error?: string; aborted?: true }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
@@ -5336,14 +6170,15 @@ async function finishWithSubmitResult(
   const tools = [SUBMIT_RESULT_TOOL_DEFINITION];
   // Flow 387 T11: prune first, then compact only if still over the threshold.
   await pruneThenCompact(io, deps, history, deps.systemInstruction, tools, sessionDir);
+  history.push(...duePlanNotes(history, planSnapshot, undefined, now()));
   const baseRequest: Omit<NormalizedRequest, "signal"> = {
     providerId: deps.providerId,
     modelId: deps.modelId,
     systemInstruction: deps.systemInstruction,
-    messages: [...history],
+    messages: requestMessages(deps, history),
     tools,
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
-    ...buildRequestOptions(deps, deps.reasoningEffort),
+    ...buildRequestOptions(deps, turnReasoningEffort(deps)),
     ...cacheKey,
     stream: true,
     requestId: deps.idSeq(),
@@ -5396,7 +6231,8 @@ async function finishWithSubmitResult(
         error = `invalid ${SUBMIT_RESULT_TOOL_NAME} input: ${parsed.reason}`;
       }
     }
-    io.onToolResult?.(call.name, { output, isError: !accepted });
+    io.onToolResult?.(call.name, { output, isError: !accepted },
+      call.name === SUBMIT_RESULT_TOOL_NAME ? SUBMIT_RESULT_TOOL_NAME : undefined);
     // `parsed.reason` can echo the child's own input, so it is scrubbed like any tool result.
     history.push({ role: "tool", content: scrubControlNonce(output, nonce), provenance: "tool", toolCallId: call.id, ts: now() });
   }
@@ -5840,6 +6676,10 @@ async function executeCallUnbounded(
   review?: AutomaticReviewRun,
   // Flow 486: the session's `hc run` agent grants; absent (a Telegram turn) means every launch asks and none is recorded.
   hcLaunchGrants?: Set<string>,
+  // keryx-external-child-channel §2.6: the child channel's publish floor (`AgentDeps.publishFloor`).
+  publishFloor?: AgentDeps["publishFloor"],
+  // What `untrustedOrigin` stands for, so the denial names it: a managed child's message when that is all the turn holds.
+  untrustedSource: UntrustedSource = "external",
 ): Promise<InteractiveToolResult> {
   const mark = (name: string): void => {
     if (stage !== undefined) stage.current = name;
@@ -5847,7 +6687,12 @@ async function executeCallUnbounded(
   // Set when the wrapper below answered "no" from the refusal memory instead of asking, so the model reads
   // "refused earlier" rather than the generic denial text.
   let refusedEarlier = false;
-  const denialOutput = (generic: string): string => (refusedEarlier ? REFUSED_EARLIER : generic);
+  // Set when the request was withdrawn because nobody answered it in time: how long it waited.
+  let unansweredFor: string | undefined;
+  const denialOutput = (generic: string): string =>
+    refusedEarlier ? REFUSED_EARLIER : unansweredFor !== undefined ? unansweredDenialText(call.name, unansweredFor) : generic;
+  /** How a denial is written to an automatic review's record. */
+  const refusalWord = (): string => (unansweredFor !== undefined ? "did not answer" : "refused");
   if (requestApproval !== undefined) {
     const askHuman = requestApproval;
     const reviewAuto = reviewAutoActive();
@@ -5859,9 +6704,11 @@ async function executeCallUnbounded(
       }
       if (!reviewAuto || !reviewAutoGrants(name, meta)) {
         const response = await askHuman(name, toolInput, meta);
+        if (typeof response === "object" && !response.approved) unansweredFor = response.unanswered;
         if (meta !== undefined && !isApprovalFor(response, meta.fingerprint) && personRefused(askHuman, signal)) {
           // The question floor learns of a genuine refusal in every mode; the per-call memory that answers "no" without asking is review-auto's alone.
-          if (reviewAuto) {
+          // Silence keeps a permission question with the operator too, but it is not remembered as their "no" to this call.
+          if (reviewAuto && unansweredFor === undefined) {
             recordOperatorDenial(meta.fingerprint);
             recordOperatorDenial(spelled!);
           } else {
@@ -5930,7 +6777,7 @@ async function executeCallUnbounded(
     }
   }
   const mode: PermissionMode = permissionMode?.() ?? DEFAULT_PERMISSION_MODE;
-  const untrustedDenial = "tool blocked: external web content cannot authorize this call, and the user did not authorize it either";
+  const untrustedDenial = untrustedDenialText(untrustedSource);
   const isReadOnly = readOnly?.() ?? false;
   // Flow 306 (W6 T9): fired ONCE per call, after schema validation/capacity/
   // hardDeny and BEFORE every risk-gate branch below consults it — never
@@ -5959,7 +6806,7 @@ async function executeCallUnbounded(
   // Flow 295 (F8): set only in the write branch below, after the operator's yes.
   let confirmationToken: string | undefined;
   // Flow 456: where the operator answered an operator-confirmed card (`InteractiveToolContext.confirmationVia`).
-  let confirmationVia: "local" | "remote" | undefined;
+  let confirmationVia: "local" | "remote" | "auto" | undefined;
   let confirmationPressedBy: number | undefined;
   let confirmationPressedAt: string | undefined;
   if (tool.confirmation !== undefined && risk !== "write") {
@@ -6000,12 +6847,28 @@ async function executeCallUnbounded(
     // (`ApprovalMeta.publishLease`, `evaluateShellApproval`'s exclusion). Read
     // ONLY here — `isPublishCommand` knows nothing about the bus, and
     // `busLeases` is consulted nowhere else in this function.
-    const publishLease = isPublishCommand(command) && (busLeases?.appliesToMe("git-publish") ?? false);
+    const publishes = isPublishCommand(command);
+    const leaseApplies = publishes && (busLeases?.appliesToMe("git-publish") ?? false);
+    // keryx-external-child-channel §2.6: unreviewed child work in the session's branch is the same kind of floor.
+    // A floor that cannot be read asks rather than lifts.
+    let childWorkFloor: string | undefined;
+    if (publishes && publishFloor !== undefined) {
+      try {
+        childWorkFloor = await publishFloor(command);
+      } catch (cause) {
+        childWorkFloor = `keryx could not check for unreviewed child work (${cause instanceof Error ? cause.message : String(cause)}); this publish asks the operator.`;
+      }
+    }
+    const publishLease = leaseApplies || childWorkFloor !== undefined;
     // Flow 486: `hc run <agent>` starts another agent outside keryx's limits. Asks in every mode until the operator
     // has approved that agent in this session. Inspects the command line only: a script that calls hc is not seen.
     const hcPending = hcAgentLaunchesOf(command).filter((agent) => hcLaunchGrants?.has(agent) !== true);
     const hcLaunch = hcPending.length > 0 ? hcPending.join(", ") : undefined;
-    const publishLeaseHolder = publishLease ? busLeases?.heldBy?.("git-publish") : undefined;
+    const publishLeaseHolder = leaseApplies ? busLeases?.heldBy?.("git-publish") : undefined;
+    const publishLeaseDetail = [
+      ...(publishLeaseHolder !== undefined ? [`held by @${publishLeaseHolder.name} — "${publishLeaseHolder.reason}"`] : []),
+      ...(childWorkFloor !== undefined ? [childWorkFloor] : []),
+    ].join("; ");
     const rawDecision = resolveApprovalDecision({
       mode,
       risk,
@@ -6018,13 +6881,14 @@ async function executeCallUnbounded(
     });
     const gated = composeWithHook(call.name, rawDecision, hookResult, hookInteractive);
     // The untrusted-content latch must not stall a long trust-mode review on routine local commands.
-    // Flow 426 AC1: the routine table also lifts it in review-auto, where the wrapper above answers the ask.
+    // Flow 426 AC1: the routine table also lifts it in review-auto, where the wrapper above answers the ask, and in the
+    // `auto` mode, whose own approver then judges the call as it judges any other: Auto asked less than Trust here.
     const untrustedGate =
       untrustedOrigin &&
       !(
         !gated.hookAsked &&
         isRoutine() &&
-        ((mode === "trust" && gated.decision === "auto") || reviewAutoActive())
+        ((mode === "trust" && gated.decision === "auto") || mode === "auto" || reviewAutoActive())
       );
     // Automatic review: the review's own CLI against its own package is the one
     // thing that stops asking. Every floor above and a hook's ask still ask.
@@ -6089,9 +6953,7 @@ async function executeCallUnbounded(
               destructive,
               ...(credentials ? { credentials } : {}),
               ...(publishLease ? { publishLease } : {}),
-              ...(publishLease && publishLeaseHolder !== undefined
-                ? { publishLeaseDetail: `held by @${publishLeaseHolder.name} — "${publishLeaseHolder.reason}"` }
-                : {}),
+              ...(publishLease && publishLeaseDetail.length > 0 ? { publishLeaseDetail } : {}),
               ...(hcLaunch !== undefined ? { hcLaunch } : {}),
               ...(sacReviewConfirmation ? { alwaysAsk: true } : {}),
               ...(gated.hookAsked ? { hookAsk: true } : {}),
@@ -6115,9 +6977,11 @@ async function executeCallUnbounded(
                 : {}),
               ...(mcpGranted ? { mcpTrusted: true } : {}),
             });
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}: ${command}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}: ${command}`);
       if (!isApprovalFor(response, fingerprint)) {
-        return { output: denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed"), isError: true };
+        const refused = denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed");
+        // §2.6: a refused publish under the child-work floor says what is unreviewed and how to clear it.
+        return { output: childWorkFloor !== undefined ? `${refused}\n${childWorkFloor}` : refused, isError: true };
       }
       // An approval grants these agents for the rest of the session; a denial returned above and grants nothing. Only a
       // launch the command itself makes is kept: a quoted argument that reads like one asked, but started nothing.
@@ -6161,6 +7025,10 @@ async function executeCallUnbounded(
         isError: true,
       };
     }
+    // A start the tool already knows it will refuse (a managed child in `ask`, D-11) is refused here: the operator
+    // is not asked to approve what cannot run.
+    const refusedBeforeApproval = tool.refuseBeforeApproval?.(input);
+    if (refusedBeforeApproval !== undefined) return refusedBeforeApproval;
     if (gated.decision === "auto" && !untrustedOrigin) {
       review?.record("automatic", call.name, `approved by mode ${mode}`);
       onAutoApproved?.(call.name, call.input, { destructive: false, credentials: false });
@@ -6179,7 +7047,7 @@ async function executeCallUnbounded(
               cause: classifyApprovalCause({ hookAsk: gated.hookAsked, untrusted: untrustedOrigin }),
             });
       mark("approved");
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}`);
       if (!isApprovalFor(response, fingerprint)) {
         return { output: denialOutput(untrustedOrigin ? untrustedDenial : "subagent spawn not approved by the user; not executed"), isError: true };
       }
@@ -6208,7 +7076,8 @@ async function executeCallUnbounded(
     // `credentials`: every mode, `auto` included, asks.
     let card: readonly string[] | undefined;
     let cardTitle: string | undefined;
-    if (tool.confirmation !== undefined) {
+    let autoModeRefusal: string | undefined;
+    if (tool.confirmation !== undefined && tool.confirmationApplies?.(input) !== false) {
       const confirmation = await tool.confirmation(input);
       if ("error" in confirmation) {
         return { output: `${call.name} refused: ${confirmation.error}`, isError: true };
@@ -6216,6 +7085,8 @@ async function executeCallUnbounded(
       card = confirmation.card;
       cardTitle = confirmation.title;
       confirmationToken = confirmation.token;
+      autoModeRefusal = confirmation.autoModeRefusal;
+      if (mode === "auto" && autoModeRefusal !== undefined) card = [...card, `Auto mode leaves this to you: ${autoModeRefusal}`];
     }
     const rawDecision = resolveApprovalDecision({
       mode,
@@ -6235,6 +7106,13 @@ async function executeCallUnbounded(
         isError: true,
       };
     }
+    // As for `delegate`: a call the tool already knows it will refuse (the assistant's `project_session_send` to a
+    // project the registry does not hold) is refused here, so the operator is not asked to approve it.
+    const refusedWriteBeforeApproval = tool.refuseBeforeApproval?.(input);
+    if (refusedWriteBeforeApproval !== undefined) {
+      if (confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
+      return refusedWriteBeforeApproval;
+    }
     const reviewScoped =
       review !== undefined &&
       call.name === "apply_patch" &&
@@ -6246,7 +7124,16 @@ async function executeCallUnbounded(
       !untrustedOrigin &&
       !gated.hookAsked &&
       review.approvesPatchTargets(extractFilePathsFromToolInput(input));
-    if (reviewScoped || (gated.decision === "auto" && !untrustedOrigin)) {
+    // Auto mode answers a card whose effect stays in local review state (`autoModeGrant`): the operator chose Auto so the
+    // review decides these itself. It holds after untrusted content too: the card is built from the real state, not the
+    // model's words, and every GitHub write keeps its own card. A hook's ask still asks, and so does a card past the tool's
+    // own limit for Auto mode (`autoModeRefusal`).
+    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && autoModeRefusal === undefined && !gated.hookAsked;
+    if (autoModeCard) {
+      review?.record("automatic", call.name, "card answered by Auto mode");
+      onAutoApproved?.(call.name, call.input, { destructive, credentials });
+      confirmationVia = "auto";
+    } else if (reviewScoped || (gated.decision === "auto" && !untrustedOrigin)) {
       review?.record(
         "automatic",
         call.name,
@@ -6255,6 +7142,7 @@ async function executeCallUnbounded(
       onAutoApproved?.(call.name, call.input, { destructive, credentials });
     } else {
       const fingerprint = toolCallHash(call.name, call.input);
+      const summary = tool.approvalSummary?.(input);
       const response =
         requestApproval === undefined
           ? false
@@ -6262,6 +7150,7 @@ async function executeCallUnbounded(
               fingerprint,
               risk,
               destructive,
+              ...(summary !== undefined && summary.length > 0 ? { summary } : {}),
               ...(credentials ? { credentials } : {}),
               ...(card !== undefined ? { alwaysAsk: true, card, ...(cardTitle !== undefined ? { cardTitle } : {}) } : {}),
               ...(gated.hookAsked ? { hookAsk: true } : {}),
@@ -6274,12 +7163,17 @@ async function executeCallUnbounded(
                 untrusted: untrustedOrigin,
               }),
             });
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}`);
       if (!isApprovalFor(response, fingerprint)) {
         if (confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
         return {
           output: denialOutput(untrustedOrigin ? untrustedDenial : card !== undefined ? `${call.name} not confirmed by the operator; nothing was written or installed` : `patch not approved by the user; not executed`),
           isError: true,
+          // Auto mode puts a card to a person only when it may not answer it itself, and the review then waits for that
+          // person. In the other modes a "no" is an answer the review goes on from; only silence leaves it waiting.
+          ...(card !== undefined && (mode === "auto" || unansweredFor !== undefined)
+            ? { unconfirmedCard: { tool: call.name, ...(typeof input["package"] === "string" ? { package: input["package"] } : {}), ...(unansweredFor === undefined ? {} : { unanswered: unansweredFor }) } }
+            : {}),
         };
       }
       if (card !== undefined) {
@@ -6311,8 +7205,8 @@ async function executeCallUnbounded(
     if (gated.decision === "deny") {
       return { output: gated.denyMessage ?? `tool "${call.name}" refused by a policy hook`, isError: true };
     }
-    // Flow 426 AC1: the session's own notes never wait on untrusted content in trust or review-auto.
-    const slateLift = !gated.hookAsked && isTrustRoutineTool(call.name) && (mode === "trust" || reviewAutoActive());
+    // Flow 426 AC1: the session's own notes never wait on untrusted content in trust, auto or review-auto.
+    const slateLift = !gated.hookAsked && isTrustRoutineTool(call.name) && (mode === "trust" || mode === "auto" || reviewAutoActive());
     const readUntrusted = untrustedOrigin && !slateLift;
     if (gated.decision === "ask" || readUntrusted) {
       const fingerprint = toolCallHash(call.name, call.input);
@@ -6351,12 +7245,18 @@ async function executeCallUnbounded(
   // and making the parameter conditional would hide which calls are abortable.
   mark("invoke");
   const result = await tool.invoke(input, {
+    ...(call.name === "spawn_subagent" && stage ? { onReviewerWait: (waiting: boolean) => mark(waiting ? "reviewer-question" : "invoke") } : {}),
     ...(signal !== undefined ? { signal } : {}),
     ...(confirmationToken !== undefined ? { confirmationToken } : {}),
     ...(confirmationToken !== undefined && confirmationVia !== undefined ? { confirmationVia } : {}),
     ...(confirmationToken !== undefined && confirmationVia === "remote" && confirmationPressedBy !== undefined ? { confirmationPressedBy } : {}),
     ...(confirmationToken !== undefined && confirmationVia === "remote" && confirmationPressedAt !== undefined ? { confirmationPressedAt } : {}),
     ...(untrustedContentSeen ? { untrustedContentSeen: true } : {}),
+    // A `general` subagent answers its own mutating calls through this turn's gate (spawn-subagent-tool.ts).
+    ...(call.name === "spawn_subagent" && requestApproval !== undefined
+      ? { parentGate: { requestApproval, ...(permissionMode === undefined ? {} : { permissionMode }), ...(readOnly === undefined ? {} : { readOnly }), ...(onAutoApproved === undefined ? {} : { onAutoApproved }),
+          ...(beforeMutation === undefined ? {} : { beforeMutation }), ...(busLeases === undefined ? {} : { busLeases }) } }
+      : {}),
   });
   if (review !== undefined && call.name === "shell_exec" && typeof input.command === "string") {
     review.observe(input.command, result);

@@ -1,0 +1,63 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": [{ "id": "slice-01", "status": "DONE", "coverage": "read in full; changed files opened at 77c422b46 where a consumer needed tracing" }],
+  "summary": "Wave 1 (slice-01, Desktop: Rust host assistant_chat.rs/projects.rs/lib.rs, dev bridge, TS client, settings, rail). One minor (F-019's fix returns the owner's own view without bringing it forward, so a send to the owner's project from a hidden owner, or while the owner shows the chat, is delivered out of sight where base at least activated a view) and one info (a taken delivery now blocks its view's queue after a webview reload). Consumers were traced by reading and by `keryx ctx rg` (search-derived); the code graph was not consulted for importers, so this is not a graph-complete sweep. Verified clean: (1) send claim/handover: claim_send/handover/finish_send under one lock, the owner check before the claim, A's late call after B attached gets NOT_OWNER and its refusal frame is refused by assistant_acp_send's owner check, so keryx gets one answer per id (F-006..F-009 closed); agent request ids are randomUUID (server.ts:480) so the 256-entry settled ring cannot refuse a fresh send by id reuse; client ids carry a per-client UUID prefix (useAssistantChat.ts:206) so the Rust/bridge `turns` set cannot be cleared by another view's answer. (2) await_report: the report is read under the chat lock before expire_delivery, an untaken text still answers `timeout ... nothing was sent`, a taken one is answered from its real report or as a JSON-RPC error, and keryx's own 60 s wait reports `whether the text reached a session is unknown` (assistant-tools.ts sendResult), so F-018 is closed. (3) withdraw: `$/cancel_request` drops an untaken delivery with `cancelled` and leaves a taken one (F-020 closed); bridge.ts withdrawSend mirrors it. (4) deliverToSession + canStartTurn: a command or a caller hold now queues instead of sending into keryx's busy refusal; the command end now runs `arbitrate`, which still calls terminalRuns.flush first (useAcpSession.ts:650), so Run results keep their order (F-021 closed). (5) attention: counts only session/request_permission and _keryx/ask_user (the only agent requests Desktop answers, agentRequests.ts:24-38), not sends; the new `.rail-btn .rail-dot` rule reaches only the Assistant button (project items are `.rail-project`), so project dots keep their position (F-005 closed). (6) Settings: TelegramSection re-reads and refuses on a changed baseline, a blank users field reuses the baseline, hints say a blank field keeps the value; RightsEditor compares revisions (F-010, F-011 closed; the known re-read-to-write race is deferred and not re-raised). (7) New chat: refused while a turn runs, the old session stays in keryx under the 8-session idle cap (server.ts:403, LRU release), so repeated New chat cannot exhaust it (F-079 closed). (8) Rust/bridge parity for configSet's empty chat.* value: both accept exactly the empty string and refuse whitespace. (9) Per-agent-line work: attention_change scans the pending list (<=256) per line and may parse a line twice when a turn runs; base already parsed every line holding \"method\"; not a measurable regression. Prior dispositions below cover the claimed closures that fall in this slice.",
+  "findings": [
+    {
+      "id": "W1-01",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "line": null,
+      "quote": "if inner.shows(owner.label(), &identity) {",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace",
+      "problem": "show_project_for_assistant now returns the owner's own label when the owner view shows the target project, after only `touch` (projects.rs:253, which bumps recency and does not change `front`). It never activates that view. Two reachable cases: (a) a send to project B switched the owner's window to B (switch_project_view -> activate_project), so the owner view A is hidden; a later send to A now goes to the hidden view A while the window keeps showing B; (b) the owner view shows the chat (view === \"assistant\") and the send targets its own project: the text goes into the project session behind the chat view. Base (round-1 F-019) opened a second view of the folder and activated it, so the delivery was on screen (with the duplicate keryx F-019 reported).",
+      "impact": "The duplicate view of F-019 is gone, but the operator no longer sees the send land in case (a): R21 says Desktop 'opens or focuses that project's window' and the operator decision says acting in a project is 'visible in the UI'. The text is delivered correctly; only the visibility is lost.",
+      "suggested_fix": "In the early return, bring the owner view forward when it is not front (`if !inner.is_front(owner.label())` then activate it in its window, as switch_project_view's `Some((view, true, _))` branch does for another window), and leave case (b) as is or switch the view to the session only if the operator should watch it.",
+      "evidence": "Read projects.rs:1027-1045 (early return with touch only), projects.rs:253-259 (touch sets `shown`, not `front`), projects.rs:1069-1104 (switch_project_view activates the target and hides the caller via activate_project), assistant_chat.rs send_claimed (delivers to the returned label). Refute: no activation on the early-return path; useAssistantDeliveries runs in the hidden webview, so delivery succeeds unseen. Round-1 F-019 itself (second view) is closed.",
+      "impact_scope": "every send_to_project whose target is the chat owner's own project",
+      "confidence": "medium",
+      "reviewer": "review-degradation"
+    },
+    {
+      "id": "W1-02",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "fn take_delivery(&mut self, label: &str) -> Option<DeliveryRequest> {",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff",
+      "problem": "take_delivery now marks the front delivery taken and answers None while it is taken. A project view whose webview reloads (not a close: view_closed does not run) after taking a text never reports it; the reloaded hook's take gets None, so every later text queued for that view waits behind the taken one until its 45 + 120 s wait drops it, and each of those times out after 45 s as `nothing was sent`. On base the reloaded view re-took the same front text and the queue moved on (at the cost of a possible double send, which the fix deliberately prevents).",
+      "impact": "Rare trigger (a webview reload mid-delivery); sends to that project fail for about two minutes, truthfully reported as not sent.",
+      "suggested_fix": "Release a taken delivery back to untaken, or answer it unknown, when the view's page loads again (an on_page_load hook or a take from a fresh hook instance carrying a page-generation id).",
+      "evidence": "base: `fn take_delivery(&self, label)` returned `waiting.front()` without a mark; head: assistant_chat.rs take_delivery returns None while `front.taken`; view_closed is called only from the close path (assistant_chat.rs:582), no page-load hook found by `keryx ctx rg 'view_closed|PageLoad|on_page_load' apps/desktop/src-tauri/src`.",
+      "confidence": "medium",
+      "publication": "finding",
+      "reviewer": "review-degradation"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-005", "disposition": "closed" },
+    { "id": "F-006", "disposition": "closed" },
+    { "id": "F-007", "disposition": "closed" },
+    { "id": "F-008", "disposition": "closed" },
+    { "id": "F-009", "disposition": "closed" },
+    { "id": "F-010", "disposition": "closed" },
+    { "id": "F-011", "disposition": "closed" },
+    { "id": "F-018", "disposition": "closed" },
+    { "id": "F-019", "disposition": "closed" },
+    { "id": "F-020", "disposition": "closed" },
+    { "id": "F-021", "disposition": "closed" },
+    { "id": "F-079", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+Summary: slice-01 read in full. One minor (owner's own project delivered without activating the view) and one info (reload blocks a view's queue). All claimed round-1 closures in this slice hold at head.

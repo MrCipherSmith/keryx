@@ -1,0 +1,133 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-ui-ux",
+  "summary": "Slice-03 (Desktop host + bridge + App wiring + AssistantChat/AssistantStatus) reviewed in code mode, with the eight t14 screenshots (Desktop dev:browser, 800x600, dark) as live evidence. Context: product Keryx Desktop; audience the machine's operator; primary task: talk to the operator assistant and have it act on project sessions (send_to_project) with approval; surface type: app screen (DESIGN.md applies; marketing rows of ui-anti-slop do not). One major: an assistant-initiated send_to_project brings the target project to front in the window that shows the chat, so the chat (its next approval card and its reply) moves into a hidden webview and nothing on screen says it is waiting. Two minors: the side status labels the background `keryx assistant` daemon 'Assistant / Process: Stopped' next to a working assistant chat, with no route to its controls; texts the assistant delivers land in the project transcript as if the operator typed them. Two info items on recovery copy. Slop score 0 (app screen; no T1/T2/T3 tell introduced on Behavioral, Components & surfaces or Motion rows). WCAG floor: no failure found in code; contrast, focus ring and target sizes not measured (no URL; screenshots are JPEG at one width). tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt absent when read).",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "UX-001",
+      "severity": "major",
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "line": null,
+      "quote": "        let (changed, label) = switch_project_view(app, &owner, &identity, false)?;",
+      "problem": "send_to_project shows the target project from the chat owner's view 'exactly as a rail switch from that view would': a project not in front anywhere is added to (or moved into) the owner's window and activated, and `bring_to_front` hides the previous view (projects.rs bring_to_front: `view.hide()`). The owner is the view the operator is chatting in, so the assistant chat itself is hidden mid-turn. Its approval cards keep rendering inside that hidden webview: AssistantChat gates them on `visible`, which App.tsx derives from the webview's own React state (`visible={view === \"assistant\"}`), still true in the hidden webview. The rail's Assistant button carries no attention state (project rail items do, via `activity`), and the Telegram relay leg is absent when the assistant daemon is stopped or Telegram is not configured, which is the state in every t14 screenshot.",
+      "impact": "Trigger: in a project window's Assistant view (or the welcome-screen assistant), the operator asks the assistant to send to a project that is not in front (e.g. 'tell B to run the tests, then tell C'). After the first approval, the window switches to B. Outcome: the assistant's reply and its next gated call's approval card are drawn in the now-hidden chat view; the turn waits on a card the operator cannot see, with no badge, toast or banner on B. The operator has to guess to go back to Assistant (and from B's rail that attaches a different view, which recovers the card only via pendingRequests). Nielsen #1 (visibility of system status) and #3 (user control: the window navigated without the operator asking for navigation).",
+      "suggested_fix": "Do not take the chat's own screen away: when the owner view is showing the assistant, open the target in the background of the owner's window (activate it only if the operator asked), or in a window of its own, and keep the owner in front; or, if focusing the target is kept, bring the owner back after the delivery report. Independently, give the rail Assistant button an attention state (a count or the 'action' marker project rail items use) while the chat has a pending permission/ask or a running turn, so a hidden chat is never silent. Record the choice in the plan's state x event matrix (a 'send_to_project switches the window' column).",
+      "evidence": "projects.rs show_project_for_assistant -> switch_project_view(app, &owner, ...) -> `None => add_view(app, &window, ...)` / `Some((view, false, _)) => move_view(...)` then activate_project -> bring_to_front, which hides `previous` (projects.rs:612-616 at head). AssistantChat.tsx:70 `const permission = visible && status.kind === \"ready\" ? chat.permissions[0] : undefined;` with App.tsx:1064-1065 `visible={view === \"assistant\"}` (React state of the hidden webview). AppShell.tsx:362-366 rail Assistant button has no activity/attention output, unlike project rail items (AppShell.tsx:300 ACTIVITY_LABEL). Plan state x event matrix covers 'switch project' by the operator only. Not reproduced on a native render: the t14 run is browser dev mode, where open-failed is returned instead (t14-5), so the native path is read from code.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-send-to-project-hides-chat",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/projects.rs:1024 (show_project_for_assistant -> switch_project_view in the owner's window)",
+          "apps/desktop/src-tauri/src/projects.rs:612-616 (bring_to_front hides the owner view)",
+          "apps/desktop/src/assistant/AssistantChat.tsx:70-74 (permission/ask cards only inside the owner webview)",
+          "apps/desktop/src/App.tsx:1064-1065 (visible from React view state, not on-screen state)",
+          "apps/desktop/src/shell/AppShell.tsx:362-366 (rail Assistant button: no attention state)"
+        ],
+        "enumeration_method": "keryx ctx rg `show_project_for_assistant` over apps/desktop/src-tauri/src: one caller (assistant_chat.rs:428, assistant_send_to_project). Then every surface that could show a pending assistant request was listed: AssistantChat dialogs (AssistantChat.tsx), the rail Assistant button (keryx ctx rg `rail-btn|activity` in AppShell.tsx: activity only on project items), the macOS session menu (reads ProjectWindows, which the assistant channel never enters per assistant_chat.rs header), and the Telegram relay leg (plan.md item 2: unavailable when the daemon is stopped or Telegram is unconfigured)."
+      }
+    },
+    {
+      "id": "UX-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantStatus.tsx",
+      "line": null,
+      "quote": "              <h3 id=\"assistant-state\">Assistant</h3>",
+      "problem": "The side section moved beside the chat keeps the old labels: heading 'Assistant', row 'Process', value 'Stopped' and a 'stopped' badge. Beside a chat that is answering, this reads as the chat's own state, but it is the background `keryx assistant` daemon (Telegram/inbox), a different process. The old view's explanatory line was removed and nothing replaces it; the component comment says process control lives in Settings -> Assistant, but the panel offers no link or hint to get there.",
+      "impact": "In t14-1, t14-2 and t14-6 the assistant replies and sends while the panel says 'Assistant / Process / Stopped'. An operator either distrusts the working chat or looks for a way to 'start' it and finds none here. Nielsen #2 (match the user's words) and #6 (recognition over recall: the control's location must be remembered).",
+      "suggested_fix": "Name the thing: e.g. heading 'Background assistant' (or 'Telegram assistant') and a one-line help 'Answers approvals and Telegram while no chat is open. The chat on the left runs on its own.' Add a 'Settings' text button on that row that opens Settings -> Assistant (both call sites already pass `assistant={<AssistantSettings />}`).",
+      "evidence": "Screenshots t14-1/t14-2/t14-6 (800x600, side panel top): 'Assistant', 'Process', 'Stopped', badge 'stopped' while the transcript shows completed tool calls. Base AssistantView had 'Read-only. Chat, settings and rights editing arrive in a later phase.' above the same rows; head AssistantStatus has no equivalent line. AssistantStatus.tsx doc comment: 'Process control and settings live in Settings -> Assistant.' Plan.md item 3 chose to show 'process, sessions, pending' in the side section (deliberate); the finding is the label and the missing route, not the choice to show it.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-side-status-process-label"
+    },
+    {
+      "id": "UX-003",
+      "severity": "minor",
+      "file": "apps/desktop/src/App.tsx",
+      "line": null,
+      "quote": "  useAssistantDeliveries(s);",
+      "problem": "A text the assistant sends to a project is submitted through the project session's ordinary sendPrompt/queuePrompt, so it appears in that project's transcript as a plain user message, indistinguishable from one the operator typed; the session's title is taken from it too.",
+      "impact": "Trigger: any successful send_to_project. Outcome (t14-7): the project session shows 'Reply with the single word ok. Do not run any tools.' as the operator's own message, titled with it, with no mark that the assistant chat sent it. Reading the project later, the operator cannot tell which instructions they gave and which the assistant relayed. Nielsen #1 (visibility) and attribution in an approval-gated flow.",
+      "suggested_fix": "Mark the provenance where the delivery is submitted (useAssistantDeliveries / deliverToSession): a small 'From the assistant' label on the user row (a `_meta` on the prompt the transcript renders, or a notice item before it), and keep the same mark in the queue row when the text is queued behind a running turn.",
+      "evidence": "Screenshot t14-7 (project window, dev:browser): the delivered text is rendered as a normal user bubble and is the session name in the Sessions list. useAssistantDeliveries.ts passes the raw `delivery.text` to `sendPrompt`/`queuePrompt` with no marker. The call site is this slice's App.tsx ProjectWindow; the fix lands in slice-04's useAssistantDeliveries/sendToProject.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-delivery-no-provenance"
+    },
+    {
+      "id": "UX-004",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/AssistantChat.tsx",
+      "line": null,
+      "quote": "          <Button size=\"sm\" onClick={onRestart} disabled={restarting}>Check again</Button>",
+      "problem": "Two failure states offer a retry that cannot change the outcome in the native app. tooOld: the lead sentence says 'Update keryx', the body says 'update Keryx Desktop', and 'Check again' restarts the same bundled keryx (assistant_launch never uses PATH), which only changes when the app itself is updated and relaunched. Start refusals (no bundled keryx, HOME unset, workspace not creatable) land in the 'exited' banner as 'The assistant chat stopped. ...' with Restart as the primary action, which hits the same refusal.",
+      "impact": "An operator who updates the CLI on PATH, as the first sentence suggests, and presses Check again sees the same banner. Realistic mostly in dev or broken installs (a release bundles a keryx that knows the profile), hence info.",
+      "suggested_fix": "tooOld: one instruction, 'Update Keryx Desktop: the chat runs the keryx bundled with it', and keep Check again only in dev mode (where KERYX_DEV_CMD can change). Start refusal: a distinct status ('The assistant chat could not start: <reason>') without a primary Restart when the reason is install-level.",
+      "evidence": "AssistantChat.tsx StatusBanner tooOld and exited cases; bridge.rs assistant_launch error 'Reinstall Keryx Desktop.'; useAssistantChat.ts connect catch -> {kind: 'exited', code: null, detail}. Not rendered in the supplied screenshots.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-chat-retry-cannot-succeed"
+    },
+    {
+      "id": "UX-005",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "const NOT_OWNER: &str = \"The assistant chat is open in another view; open it here again to continue.\";",
+      "problem": "The ownership error that can reach the transcript (a send racing a detach surfaces through errMessage as a notice) says 'another view', an internal term; the banner for the same condition says 'another window' and offers 'Use here'. The bridge.ts copy repeats 'view'.",
+      "impact": "Copy inconsistency for one condition (Nielsen #4). Only reachable in a race, hence info.",
+      "suggested_fix": "Use the banner's words: 'The assistant chat is open in another window. Choose Use here to continue.' in assistant_chat.rs NOT_OWNER and bridge.ts NOT_ASSISTANT_OWNER.",
+      "evidence": "assistant_chat.rs NOT_OWNER; dev/bridge.ts NOT_ASSISTANT_OWNER; AssistantChat.tsx detached banner 'The assistant chat is open in another window.'",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-not-owner-copy"
+    }
+  ],
+  "follow_ups": [
+    "t14-4: the approval for project_session_send is titled 'Allow keryx to run a command?' with an 'execute' chip, although the action sends text to another project. The tool's permission kind/title is set in src/acp/assistant-tools.ts (slice-07), outside this slice; the reviewer holding slice-07 should rate it."
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 2, "info": 2 }
+}
+```
+
+## Verdict
+DONE_WITH_CONCERNS: one major (the chat is hidden by its own send_to_project), two minors, two info.
+
+## Context
+- Product: Keryx Desktop. Audience: the operator of this machine. Primary task: converse with the operator assistant and let it act on project sessions under approval.
+- Surface type: app screen (DESIGN.md governs; ui-anti-slop marketing rows do not apply).
+- Mode: code (slice-03 in full) + screenshots t14-1..t14-8 (Desktop dev:browser, 800x600, dark).
+
+## Scores
+- Slop score: 0 (T1 0, T2 0, T3 0) on Behavioral, Components & surfaces, Motion. The '·' meta strings in pending rows are moved pre-existing code on an app screen (Typography rows do not apply). No exemption needed.
+- WCAG 2.2 AA floor: no failure found in code (IconButton/Banner from the kit, labelled dismiss, tone + words). Not measured: contrast, focus visibility, targets.
+- Viewports: 800x600 only (supplied screenshots); 1440/768/390 not run.
+
+## Top 3 changes
+1. Keep the chat on screen when it sends to a project, and give the rail Assistant item an attention state (UX-001).
+2. Rename the side 'Assistant / Process' rows to the background daemon and link Settings -> Assistant (UX-002).
+3. Mark delivered texts as 'From the assistant' in the project transcript (UX-003).
+
+## What works (keep)
+- Specific empty state ('Ask the assistant about your projects and their sessions, or have it send a message to one of them.').
+- Busy placeholder that names the key that queues ('The assistant is answering. Enter queues your next message').
+- send_to_project reasons start with a stable word and say 'nothing was sent'; the model relays them clearly (t14-3, t14-5).
+- Settings validation messages are specific and field-named ('Every Telegram user id must be a positive whole number.').
+- Retained assistant view keeps the turn and cards across view switches; auto re-attach on show avoids a needless 'Use here'.
+
+## Restraint
+Remove the 'stopped' badge next to 'Stopped' text in the Process row: it says the same word twice.
+
+## Checks not run
+- Keyboard tab-through of the chat, banners and welcome-screen assistant (no URL supplied).
+- Contrast of badges/help text on the dark surface (JPEG screenshots; no token pair computed).
+- Light theme, reduced motion, zoom (no render supplied).
+- 1440/768/390 viewports (only 800x600 supplied).
+- Native Tauri render of send_to_project (t14 ran browser dev mode; UX-001 read from code).
+- Tests: tests-to-run output not yet available.

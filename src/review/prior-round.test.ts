@@ -3,7 +3,7 @@
 // the pull request read is always injected, so nothing here reaches GitHub.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../commands/review";
@@ -23,13 +23,16 @@ import {
   type PriorRoundDeps,
   type RoundCandidate,
 } from "./prior-round";
-import { packageFacts, packageHashesOf, readRoundRecord, renderRoundLine, roundRecordTampered } from "./round-record";
+import { packageFacts, packageHashesOf, priorFindingsRound, readRoundRecord, renderRoundLine, roundRecordTampered } from "./round-record";
+import { ROUND_LIMIT_REFUSAL, SESSION_REVIEW_OPTIONS_ENV } from "./desk-run-options";
 import {
   appendRoundRegistry,
   compactEntries,
+  partialRoundVouch,
   readRoundRegistry,
   readRoundRegistryReport,
   recordFinishedRound,
+  recordPartialRound,
   REGISTRY_COMPACT_BYTES,
   registryVouches,
   repoIdentity,
@@ -264,6 +267,86 @@ describe("choosing between sources", () => {
     expect(round.newHunks.length).toBeGreaterThan(0);
     expect(priorFindings.map((f) => f.id)).toEqual(["F-7"]);
     expect(renderRoundLine(round)).toContain("fallback-first");
+  });
+
+  test("flow 520 AC6: a round recorded under different review settings is still the previous round", async () => {
+    // The candidate path reads target, head, status and timestamps from the manifest, never the settings, so
+    // changing settings between rounds does not break the link (spec "Раунд обновления", item 4).
+    writePackage(".metaproject/reviews/r1", { reviewId: "r1", head: A, findings: [finding("F-1")], round: 1 });
+    const manifestFile = path.join(root, ".metaproject/reviews/r1/manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+    writeFileSync(manifestFile, JSON.stringify({ ...manifest, mode: "review-fast", options: { orchestrator: false, maxTokens: 1 }, settings: { effectiveOptionsKey: "other-settings" } }));
+    const { round, priorFindings } = await findPreviousRound(TARGET, B, { cwd: root, github: offline });
+    expect(round).toMatchObject({ round: 2, mode: "delta", source: "local-package", previous: { reviewId: "r1", reviewedHead: A } });
+    expect(priorFindings.map((f) => f.id)).toEqual(["F-1"]);
+  });
+
+  describe("flow 520 AC7: an update round builds on a partial previous round Desktop ran", () => {
+    // What a partial Desktop attempt leaves in its run directory: `review complete` never ran, so the manifest is still a
+    // draft, the ledger did not establish scopeReviewed, and the reviewers' findings were ingested into findings.json.
+    function partialPackage(extraManifest: Record<string, unknown> = {}): string {
+      const dir = ".metaproject/reviews/desk-partial";
+      writePackage(dir, { reviewId: "desk-partial", head: B, status: "draft", findings: [finding("F-1", { file: "src/new.ts", line: 1 })], round: 1 });
+      write(`${dir}/research.json`, JSON.stringify({ version: 1, scopeReviewed: false, obligations: [], dispatch: { runs: [] } }));
+      if (Object.keys(extraManifest).length > 0) {
+        const file = path.join(root, dir, "manifest.json");
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...extraManifest }));
+      }
+      return path.join(root, dir);
+    }
+    const deskVouch = (dir: string, packageId = "desk-partial"): RoundRegistryEntry =>
+      ({ v: 2, packageId, targetKey: "pr:acme/app#7", reviewedHead: B, ...packageFacts(dir)!.hashes, completedAt: "2026-11-24T00:00:00.000Z", event: "desk-partial" }) as RoundRegistryEntry;
+
+    test("partial previous round with accepted findings: delta, prior findings attached, the area it did not cover planned as new", async () => {
+      const dir = partialPackage();
+      const C = commit("after the partial round", { "src/other.ts": "export const o = 1;\n" });
+      // Without Desktop's own record the draft is no previous round at all (M1 unchanged).
+      expect((await findPreviousRound(TARGET, C, { cwd: root, github: offline, registry: [] })).round.previous).toBeNull();
+      const { round, priorFindings } = await findPreviousRound(TARGET, C, { cwd: root, github: offline, registry: [deskVouch(dir)] });
+      expect(round).toMatchObject({ round: 2, mode: "delta", source: "local-package", previous: { reviewId: "desk-partial", reviewedHead: B }, range: { base: B, head: C } });
+      expect(priorFindings.map((f) => f.id)).toEqual(["F-1"]);
+      // Per-file coverage of a partial round is not proven, so everything of merge-base..head outside the delta is new, not a second look.
+      expect(round.secondLookHunks).toBeUndefined();
+      expect(round.newHunks.map((h) => h.file).sort()).toEqual(["src/a.ts", "src/new.ts", "src/other.ts"]);
+      expect(round.weakPrevious).toContain("not completed");
+      expect(round.sourcesTried[0]!.detail).toContain("partial round");
+    });
+
+    test("previous partial round run with different settings still gives its findings", async () => {
+      const dir = partialPackage({ options: { orchestrator: false, maxTokens: 1 }, settings: { effectiveOptionsKey: "other-settings" } });
+      const C = commit("after the partial round", { "src/other.ts": "export const o = 1;\n" });
+      const { round, priorFindings } = await findPreviousRound(TARGET, C, { cwd: root, github: offline, registry: [deskVouch(dir)] });
+      expect(round).toMatchObject({ mode: "delta", previous: { reviewId: "desk-partial" } });
+      expect(priorFindings.map((f) => f.id)).toEqual(["F-1"]);
+    });
+
+    test("only Desktop's partial-round record for exactly these files admits a draft; any other draft stays out", async () => {
+      const dir = partialPackage();
+      const C = commit("after the partial round", { "src/other.ts": "export const o = 1;\n" });
+      const vouch = deskVouch(dir);
+      const previousWith = async (registry: RoundRegistryEntry[]) => (await findPreviousRound(TARGET, C, { cwd: root, github: offline, registry })).round.previous;
+      // A record of another kind (a finished round) does not admit a draft.
+      expect(await previousWith([{ ...vouch, event: "publish" }])).toBeNull();
+      // A record of another package, or of other files, does not either.
+      expect(await previousWith([deskVouch(dir, "other-package")])).toBeNull();
+      write(".metaproject/reviews/desk-partial/findings.json", "[]");
+      expect(await previousWith([vouch])).toBeNull();
+      // A draft without ingested findings is never admitted, whatever the registry says.
+      rmSync(path.join(dir, "findings.json"));
+      expect(await previousWith([deskVouch(dir)])).toBeNull();
+    });
+
+    test("a partial-round record never vouches for the same files committed by the branch as a closed round", async () => {
+      // Status is not part of the hashed manifest identity: the branch commits Desktop's partial package marked closed.
+      const files = packageFiles(".metaproject/reviews/desk-partial", { reviewId: "desk-partial", head: B, status: "closed", findings: [finding("F-1", { file: "src/new.ts", line: 1 })], round: 1 });
+      const C = commit("commit a closed copy of the partial round", { ...files, "src/other.ts": "export const o = 1;\n" });
+      const vouch = deskVouch(path.join(root, ".metaproject/reviews/desk-partial"));
+      const { round } = await findPreviousRound(TARGET, C, { cwd: root, github: offline, registry: [vouch] });
+      expect(round.mode).toBe("fallback-first");
+      expect(round.sourcesTried[0]!.detail).toContain("not trusted desk-partial");
+      // The same files recorded as a finished round are trusted, as before.
+      expect((await findPreviousRound(TARGET, C, { cwd: root, github: offline, registry: [{ ...vouch, event: "complete" }] })).round.mode).toBe("delta");
+    });
   });
 
   test("a head this clone has never fetched is not an ancestor", async () => {
@@ -534,6 +617,29 @@ describe("trust: a round is cut only from a previous round this pipeline ran (B1
         rmSync(dataDir, { recursive: true, force: true });
       }
     });
+
+    test("flow 520 AC7: Desktop records a partial round with ingested findings as desk-partial, and nothing without them", () => {
+      const dataDir = mkdtempSync(path.join(tmpdir(), "keryx-round-registry-"));
+      try {
+        const dir = path.join(root, ".metaproject/reviews/partial");
+        writePackage(".metaproject/reviews/partial", { reviewId: "partial", head: A, status: "draft", findings: [finding("F-1")] });
+        // recordFinishedRound refuses a draft; the partial record is the only way one is recorded.
+        expect(recordFinishedRound(dir, "ingest", { cwd: root, dir: dataDir }).skipped).toContain("not a finished round");
+        expect(recordPartialRound(dir, { cwd: root, dir: dataDir }).error).toBeUndefined();
+        const entries = readRoundRegistry(repoIdentity(root), dataDir);
+        expect(entries).toEqual([expect.objectContaining({ packageId: "partial", reviewedHead: A, event: "desk-partial" })]);
+        expect(partialRoundVouch(entries, "partial", packageFacts(dir)!.hashes)).toBeDefined();
+        // A finished-round entry for the same files is no partial-round record.
+        expect(partialRoundVouch(entries.map((entry) => ({ ...entry, event: "complete" as const })), "partial", packageFacts(dir)!.hashes)).toBeUndefined();
+        write(".metaproject/reviews/partial/findings.json", "{\"not\":\"a list\"}");
+        expect(recordPartialRound(dir, { cwd: root, dir: dataDir }).skipped).toContain("no ingested findings");
+        rmSync(path.join(dir, "findings.json"));
+        expect(recordPartialRound(dir, { cwd: root, dir: dataDir }).skipped).toContain("no ingested findings");
+        expect(readRoundRegistry(repoIdentity(root), dataDir)).toHaveLength(1);
+      } finally {
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
   });
 
   test("a forced --prior package is held to the same rule", async () => {
@@ -692,6 +798,78 @@ describe("keryx review start writes the round record", () => {
     expect(target(offlineStart.dir).base).toBeUndefined();
   }, 60_000);
 
+  test("a pull request round over the round limit is refused before any package exists; --max-rounds overrides the launch settings", async () => {
+    prepare();
+    writePackage(".metaproject/reviews/r-old", { reviewId: "r-old", head: A, findings: [finding("F-1")] });
+    const manifestOf = (id: string): string => path.join(root, ".metaproject", "reviews", id, "manifest.json");
+    const original = { error: console.error, exitCode: process.exitCode, session: process.env[SESSION_REVIEW_OPTIONS_ENV] };
+    const errors: string[] = [];
+    console.error = (...parts: unknown[]) => void errors.push(parts.join(" "));
+    try {
+      // This is round 2: a limit of 1 refuses it with one line, and no package is left behind.
+      await start(["--review-id", "r-over", "--max-rounds", "1"]).catch(() => undefined);
+      expect(process.exitCode).toBe(1);
+      const line = errors.find((entry) => entry.includes(ROUND_LIMIT_REFUSAL));
+      expect(line).toContain(`${PR} would get review round 2, over the limit of 1 (--max-rounds)`);
+      expect(line).toContain("Restart the review in Desktop with a higher round limit");
+      expect(existsSync(manifestOf("r-over"))).toBe(false);
+      // The launch settings of the Desktop review the command runs in set the limit when no flag is given…
+      process.exitCode = 0;
+      errors.length = 0;
+      process.env[SESSION_REVIEW_OPTIONS_ENV] = JSON.stringify({ mode: "manual", adaptive: false, maxRounds: 1, modelPools: { strong: [], middle: [], light: [] } });
+      await start(["--review-id", "r-launch"]).catch(() => undefined);
+      expect(errors.join("\n")).toContain("over the limit of 1 (the review's launch settings)");
+      expect(existsSync(manifestOf("r-launch"))).toBe(false);
+      // …and an explicit --max-rounds wins over them; 0 is no limit.
+      process.exitCode = 0;
+      const raised = await start(["--review-id", "r-raised", "--max-rounds", "2"]);
+      expect(readRoundRecord(raised.dir)).toMatchObject({ round: 2 });
+      const unlimited = await start(["--review-id", "r-unlimited", "--max-rounds", "0"]);
+      expect(readRoundRecord(unlimited.dir)?.round).toBeGreaterThanOrEqual(2);
+      expect(process.exitCode).toBe(0);
+    } finally {
+      console.error = original.error;
+      process.exitCode = original.exitCode ?? 0;
+      if (original.session === undefined) delete process.env[SESSION_REVIEW_OPTIONS_ENV];
+      else process.env[SESSION_REVIEW_OPTIONS_ENV] = original.session;
+    }
+  }, 60_000);
+
+  test("a pull request started without --head is refused when the checkout is not at the pull request's head", async () => {
+    prepare();
+    process.chdir(root);
+    const local = git("rev-parse", "HEAD").trim();
+    const elsewhere = local === A ? B : A;
+    const run = (id: string, extra: string[], prHead: string | undefined): Promise<void> =>
+      reviewCommand(["start", "--target", "pr", "--ref", PR, "--review-id", id, "--no-prior-round", ...extra], { isTerminal: () => false, priorRound: { github: offline }, prBase: async () => undefined, prHead: async () => prHead });
+    const original = { log: console.log, error: console.error, exitCode: process.exitCode };
+    const errors: string[] = [];
+    console.log = () => {};
+    console.error = (...parts: unknown[]) => void errors.push(parts.join(" "));
+    const manifestOf = (id: string): string => path.join(root, ".metaproject", "reviews", id, "manifest.json");
+    try {
+      // The refusal names both commits and the flag that pins the pull request's head, and opens no package.
+      await run("r-head-moved", [], elsewhere);
+      expect(process.exitCode).toBe(1);
+      expect(errors.join("\n")).toContain(`This checkout is at ${local.slice(0, 12)}, but pull request ${PR} is at ${elsewhere.slice(0, 12)}`);
+      expect(errors.join("\n")).toContain(`--head ${elsewhere}`);
+      expect(existsSync(manifestOf("r-head-moved"))).toBe(false);
+      // Same commit, an unknown pull request head (gh offline), or an explicit --head: the round starts.
+      process.exitCode = 0;
+      await run("r-head-same", [], local);
+      await run("r-head-unknown", [], undefined);
+      await run("r-head-pinned", ["--head", elsewhere], elsewhere);
+      expect(process.exitCode).toBe(0);
+    } finally {
+      console.log = original.log;
+      console.error = original.error;
+      process.exitCode = original.exitCode ?? 0;
+    }
+    const head = (id: string): unknown => JSON.parse(readFileSync(manifestOf(id), "utf8")).target.head;
+    expect(head("r-head-same")).toBe(local);
+    expect(head("r-head-pinned")).toBe(elsewhere);
+  }, 60_000);
+
   test("review start carries the operator's premise answer into the delta round's package (review T2-001)", async () => {
     prepare();
     const held = heldFinding({ id: "F-1", global_id: "r-old#F-1", reviewer: "review-logic", file: "src/a.ts", line: 15 });
@@ -726,4 +904,84 @@ describe("keryx review start writes the round record", () => {
     expect(readRoundRecord(forced.dir)).toMatchObject({ round: 2, previous: { reviewId: "r-old" }, mode: "delta" });
     expect(readRoundRecord(forced.dir)?.sourcesTried[0]).toEqual({ source: "local-package", result: "found", detail: expect.stringContaining("forced by --prior r-old") });
   }, 60_000);
+});
+
+describe("flow 566: a later pass of the same round (R1)", () => {
+  test("AC1/AC2: a pass keeps the round number and is a delta from the previous pass's head; only changed findings are rechecked, the rest carry with id and status", async () => {
+    // Pass 1 of round 2 reviewed B: F-1 on line 12 is fixed by the next commit, F-2 (acted on) and F-3 are untouched.
+    writePackage(".metaproject/reviews/pass1", {
+      reviewId: "pass1", head: B, round: 2,
+      findings: [finding("F-1", { line: 12, quote: "line 12" }), finding("F-2", { line: 3, disposition: { state: "acted-on" } }), finding("F-3", { line: 18 })],
+    });
+    const base = lines(20).replace("line 5\n", "line five\n");
+    commit("tighten line twelve", { "src/a.ts": base.replace("line 12\n", "line 12 fixed\n") });
+    const head = commit("new module", { "src/other.ts": "export const o = 1;\n" });
+    const { round } = await findPreviousRound(TARGET, head, { cwd: root, github: offline, pass: true });
+    expect(round).toMatchObject({ round: 2, mode: "delta", range: { base: B, head }, previous: { reviewId: "pass1", reviewedHead: B } });
+    expect(round.fixHunks).toEqual([{ file: "src/a.ts", startLine: 12, endLine: 12, findingIds: ["F-1"] }]);
+    expect(round.newHunks).toContainEqual({ file: "src/other.ts", startLine: 1, endLine: 1 });
+    expect(round.carried).toEqual([{ findingId: "F-2", disposition: "acted-on" }, { findingId: "F-3", disposition: "open" }]);
+    // Without --pass the same search counts the next round, as before.
+    expect((await findPreviousRound(TARGET, head, { cwd: root, github: offline })).round.round).toBe(3);
+  });
+
+  test("AC3: a rewritten history gives a fallback-first pass of the same round, with the round's findings in context", async () => {
+    git("checkout", "-q", "-b", "old-feature", A);
+    const X = commit("pre-rebase work", { "src/a.ts": lines(20).replace("line 7\n", "line seven\n") });
+    git("checkout", "-q", "feature");
+    writePackage(".metaproject/reviews/pass1", { reviewId: "pass1", head: X, round: 2, findings: [finding("F-7")] });
+    const { round, priorFindings } = await findPreviousRound(TARGET, B, { cwd: root, github: offline, pass: true });
+    expect(round).toMatchObject({ round: 2, mode: "fallback-first", previous: { reviewId: "pass1", reviewedHead: X }, range: { base: A, head: B } });
+    expect(priorFindings.map((item) => item.id)).toEqual(["F-7"]);
+  });
+});
+
+describe("priorFindingsRound: the round a package's prior findings were raised in (flow 566 R1)", () => {
+  let projectRoot: string;
+  let packageDir: string;
+  beforeEach(() => {
+    projectRoot = mkdtempSync(path.join(tmpdir(), "gd-prior-findings-round-"));
+    packageDir = path.join(projectRoot, "current");
+    mkdirSync(packageDir);
+  });
+  afterEach(() => rmSync(projectRoot, { recursive: true, force: true }));
+
+  const roundJson = (name: string, round: number, previous: string | null): void => {
+    mkdirSync(path.join(projectRoot, name), { recursive: true });
+    writeFileSync(path.join(projectRoot, name, "round.json"), JSON.stringify({
+      v: 1, round, source: "local-package", sourcesTried: [],
+      previous: previous === null ? null : { reviewId: previous, reviewedHead: "1".repeat(40), packagePath: previous },
+      mode: "delta", range: { base: "1".repeat(40), head: "2".repeat(40) }, fixHunks: [], newHunks: [], carried: [],
+    }));
+  };
+
+  test("a later pass of a round answers that round's own findings", () => {
+    roundJson("previous", 1, null);
+    roundJson("current", 1, "previous");
+    expect(priorFindingsRound(packageDir, projectRoot, 1)).toBe(1);
+  });
+
+  test("a new round answers the previous package's round", () => {
+    roundJson("previous", 2, null);
+    roundJson("current", 3, "previous");
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+  });
+
+  test("without round.json, a previous round or the previous package, it is the round before, at least 1", () => {
+    expect(priorFindingsRound(packageDir, projectRoot, 1)).toBe(1);
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+    roundJson("current", 3, null);
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+    roundJson("current", 1, "gone");
+    expect(priorFindingsRound(packageDir, projectRoot, 1)).toBe(1);
+  });
+
+  test("a malformed round.json does not throw", () => {
+    writeFileSync(path.join(packageDir, "round.json"), "{not json");
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+    // A usable round number with a broken shape, which readRoundRecord refuses.
+    writeFileSync(path.join(packageDir, "round.json"), JSON.stringify({ v: 1, round: 3 }));
+    expect(() => readRoundRecord(packageDir)).toThrow("malformed");
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+  });
 });

@@ -1,0 +1,90 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "Slice-03 is the browser side of the session library (API client change, navigation, the feature's api/hooks/list/owner-controls/session-view/transcript, styles, texts, two docs). One race on shared mutable state: a confirmed visibility change or delete is written into the session query with setQueryData while a re-read of the same query can still be in flight; that older answer lands afterwards and replaces the confirmed value, and nothing reads the session again. The page can then show 'Private' for a session the Hub holds as shared with the project. One info on the client's operation-key table, which these routes fill and the Hub never reads for them. Paging under concurrent sync (duplicate rows, a new upload generation, a cursor that does not move), late replies after leaving a view, sign-out scoping and timeouts were checked and hold.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "line": null,
+      "quote": "client.setQueryData(libraryKeys.session(scopeKey, projectId, session.id), read);",
+      "problem": "Concurrency A2, read-modify-write on a shared cache entry with no cancellation. `sessionChanged` and `sessionDeleted` write the confirmed result of a mutation into the session query with `setQueryData` and do not cancel a fetch of that same query that is still in flight. The feature itself starts such fetches and then releases the controls: `changeVisibility` and `remove` call `cache.reread(session.id)` in their `catch` (an `invalidateQueries` on the session key, which refetches the mounted query) and set `busy` back to null in `finally` without waiting for it; the Retry button of the session page (`read.refetch()`) and the transcript's `reload` start one too, and the owner controls stay enabled during all three. A re-read sent before the next change reaches the Hub carries the old state; when its answer arrives after the change's answer it overwrites the confirmed value. `sessionChanged` then invalidates only the list key, so the session query is not read again.",
+      "impact": "Trigger: a visibility reply is lost (5xx, timeout or dropped connection, the case the page words as 'result unknown'), the control is released at once, and the owner repeats or reverses the choice while the re-read is still out; on a slow link the re-read's answer arrives after the second change's answer. Outcome: the open session shows the value from before the change, both in the pressed choice and in the facts line, while the status region announces the new one. In the direction that matters, the owner confirmed sharing and the page shows 'Only me' / 'Private' for a session every project member, shared token and agent can now read. It stays so until the page is left and opened again after the 15 s stale time, or another change is made. With delete, the same late answer puts `state: \"live\"` back over the tombstone, so the address of a deleted session shows it as live with owner controls for the stale time. The Hub's stored state is correct in every case; only what the owner is told is wrong.",
+      "suggested_fix": "Cancel the in-flight read before the write, the standard pattern for a manual cache write: in `sessionChanged` and `sessionDeleted` call `await client.cancelQueries({ queryKey: libraryKeys.session(scopeKey, projectId, id) })` before `setQueryData` (the query function already passes `signal` to `getJson`, so the request is aborted). Alternatively, or in addition, invalidate the session key after the write, as `rereadList` already does for the list: `invalidateQueries` cancels a running refetch by default and the read that replaces it is sent after the Hub applied the change. Add a case to `tests/session-library.case.tsx`: lost visibility reply, re-read held open, second change confirmed, re-read released with the old value, and the page must show the confirmed value.",
+      "evidence": "hooks.ts `sessionChanged`: `client.setQueryData(libraryKeys.session(scopeKey, projectId, session.id), read); editList(...); rereadList();` and `rereadList = () => void client.invalidateQueries({ queryKey: listKey, refetchType: \"all\" })` (list key only). hooks.ts `reread`: `void client.invalidateQueries({ queryKey: libraryKeys.session(scopeKey, projectId, sessionId) });`. owner-controls.tsx `changeVisibility`: `} catch (error) { cache.reread(session.id); ... } finally { if (mounted.current) setBusy(null); }`; the choice buttons are `disabled={busy !== null}` only. Installed query library, apps/hub-web/node_modules/@tanstack/query-core/src/query.ts (5.105.0): a manual write leaves the fetch running (`...(!action.manual && { fetchStatus: 'idle' ...})` at the `success` reducer), and the fetch then writes its own answer (`const data = await retryer.start()` ... `this.setData(data)`). The Hub does not order these for the client: GETs of a session are answered outside the mutation queue (src/hub/session-sync/http.ts `sessions`: `authorizeSession(identity.actor, projectId, sessionId, \"read\"); return respond({ session })`), only `setVisibility` and `remove` go through `mutation`. No test of tests/session-library.case.tsx holds a re-read open across a second change (test names read; the lost-reply cases at lines 387, 406, 477, 498 settle the re-read before acting again). Not run: exec_budget_s is 0, so the interleaving is derived from the code, not observed.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "session-library-setquerydata-inflight-reread",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/hub-web/src/features/session-library/hooks.ts:92 (sessionChanged, session key: unguarded)",
+          "apps/hub-web/src/features/session-library/hooks.ts:98 (sessionDeleted, session key: unguarded)",
+          "apps/hub-web/src/features/session-library/hooks.ts:84 (editList, list key: already safe, every caller follows it with rereadList, whose invalidateQueries cancels a running list refetch)"
+        ],
+        "enumeration_method": "`keryx ctx rg -n --all \"setQueryData|cancelQueries|invalidateQueries|resetQueries|removeQueries\" apps/hub-web/src/features/session-library`: three setQueryData writes, no cancelQueries anywhere in the feature; each write checked for an invalidation of the same key after it."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "line": null,
+      "quote": "const result = await postJson<SetVisibilityResponse>(sessionPath(projectId, sessionId) + \"/visibility\", { visibility });",
+      "problem": "Resource B6, observation only. `postJson` and `deleteJson` record an operation key per distinct request in the client's module-level `operations` map and keep it after a network failure or a 5xx, until an identical request gets an answer below 500 or the person signs out. The Hub never reads that key on these routes: `syncedSessions.handle` is dispatched in src/hub/server.ts before the `idempotency-key` check, and `setVisibility` / `remove` in src/hub/session-sync/http.ts set an absolute value or a tombstone. So each lost visibility or delete reply leaves an entry that protects nothing, and at 100 entries the client refuses every non-GET with `pending-operation-limit`.",
+      "impact": "No path to the limit is shown: it takes 100 distinct lost replies in one page lifetime (a reload empties the map), and failing closed at capacity is the documented choice of apps/hub-web/CONTRACTS.md and README.md. Recorded so the next change to these routes knows the retained key is not what makes a repeated visibility change or delete safe; the routes being absolute writes is.",
+      "suggested_fix": "None asked. If the table is ever tightened, these two requests can be sent without retaining the key.",
+      "evidence": "apps/hub-web/src/api/client.ts: `if (operations.size >= 100) throw new ApiError(429, \"pending-operation-limit\", ...)`, `if (response.status < 500) operations.delete(op);`, and the network `catch` throws without deleting. src/hub/server.ts: `const syncedSessionsResponse = await syncedSessions.handle(request, path, identity); if (syncedSessionsResponse) return syncedSessionsResponse;` precedes `const key = request.headers.get(\"idempotency-key\");`. src/hub/session-sync/http.ts: `return respond({ session: repository.setVisibility(sessionId, visibility) } satisfies SetVisibilityResponse);`.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "session-library-operation-key-retained-unused",
+      "blocking_merge": false,
+      "location_class": "pre-existing",
+      "publication": "omit"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-03"],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 1 }
+}
+```
+
+## High-Load Review
+
+Scope: branch `feat-/hss-p4b-session-library-16e68e`, merge-base f6c2e822a, head f8ed34b3c, diff mode, slice-03 read in full. Load profile: not provided. Concrete triggers used: one owner acting twice while a re-read is in flight; replies arriving out of order on a slow link; a session synced or uploaded again while a reader pages.
+
+Summary: one major, one info. The cache of an open session can be overwritten by an older re-read after a confirmed visibility change or delete, and the page then shows the wrong visibility until it is reopened. Everything else this lens covers holds in the slice.
+
+Stats: blocker 0 | major 1 | minor 0 | info 1.
+
+### Concurrency & Races
+- [F-001] major — `hooks.ts` `sessionChanged` / `sessionDeleted`: `setQueryData` without cancelling an in-flight read of the same key; the late answer replaces the confirmed value and the session key is not read again.
+
+### Resources
+- [F-002] info — the client's operation-key table keeps an entry per lost visibility or delete reply; the Hub does not read the key on these routes. No path to the 100-entry limit shown.
+
+### CLI / Multi-Session, Caching, Lock Contention, Async / Queues, Retry / Timeout / Circuit Breaker, Idempotency & Distributed Invariants
+None detected.
+
+### Clean Areas
+- Paging under concurrent writers: `listedSessions` shows a session returned on two pages once; the transcript keeps only pages of the first generation and offers a reload when a new upload arrives; `getNextPageParam` stops on a page that reports more but does not advance.
+- Late replies: the session view is keyed by session id; mutation results go through the query client, and component state is written only while mounted.
+- Sign-out: every query key starts with the client scope, and `request` rejects a reply of an older generation.
+- Timeouts and retries: every request carries the 15 s timeout and the query's abort signal; no automatic retry, no retry loop; a timeout is reported as result unknown, not as a refusal.
+- Idempotency: a repeated visibility change or delete is safe because the Hub routes are absolute writes run in the mutation queue and one transaction (`src/hub/session-sync/http.ts`).
+- List cache writes: `editList` is followed by an invalidation of the same key in every caller.
+
+### Not verified
+- No test or build was run (exec budget 0). F-001 is derived from the feature code and the installed query library's source, not observed in a browser.
+- A second tab or device of the same owner is not told of a change; the pull request states that the library does not read again by itself, so it is not reported.
+- `git log`/`git blame` history of the choice in F-001 was read only as far as the two commits that touch `hooks.ts`; neither message gives a reason for leaving the read running.
+
+Routing audit: graph_used: no (payload layers supplied the graph facts); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

@@ -47,7 +47,9 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile } from "../lib/config-dir";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
-import type { BinaryPin } from "./granted-binary";
+import type { BinaryPin, FilePin } from "./granted-binary";
+// Runtime import of a pure helper; gate.ts imports this module for types only, so there is no cycle at load.
+import { gateArgumentPaths } from "./gate";
 import { type DigestConfig, digestConfigProblems, normalizeDigestConfig } from "./digest-config";
 import { type ReviewConfig, normalizeReviewConfig, reviewConfigProblems } from "./review-config";
 import { grantedToolProblems } from "./granted-tools";
@@ -136,7 +138,46 @@ export interface AgentTaskAction {
    * `keryx review run --autonomous` on one pull request. Covered by `confirmedHash`.
    */
   readonly review?: ReviewConfig;
+  /**
+   * Flow 562: an optional command run before the model turn to find work. Covered by
+   * `confirmedHash` like every other field, so editing it after confirmation refuses the
+   * run. Never on a digest or a review.
+   */
+  readonly gate?: AgentTaskGate;
 }
+
+/**
+ * Flow 562 (AC7, AC8): a schedule's gate. keryx runs it before the model turn, OUTSIDE
+ * the sandbox, as the operator, the way it runs a granted tool: `execFile` (no shell),
+ * the confirmed argv, an empty keryx-owned working directory, a timeout and an output cap.
+ * Its program is pinned like a granted binary, and every absolute-path argument naming a
+ * file is pinned too, so swapping the script it runs refuses the run (`grants-changed`).
+ */
+export interface AgentTaskGate {
+  /** `argv[0]` is the program's absolute path; the rest are its arguments, passed verbatim. */
+  readonly argv: readonly string[];
+  /** The pin of `argv[0]` (and of its interpreter when it is a `#!` script). */
+  readonly pin: BinaryPin;
+  /** Per argument index (as a string), the pin of the file that argument names. */
+  readonly argPins?: Readonly<Record<string, FilePin>>;
+  /** Wall-clock limit for one gate run. Default {@link DEFAULT_GATE_TIMEOUT_SECONDS}. */
+  readonly timeoutSeconds?: number;
+  /** A failed gate falls back to one full run at most once per this many minutes. Default {@link DEFAULT_GATE_FALLBACK_MINUTES}. */
+  readonly fallbackIntervalMinutes?: number;
+  /** Output patterns (regular expressions) that make an exit-0 gate a failure. */
+  readonly failOn?: readonly string[];
+}
+
+export const DEFAULT_GATE_TIMEOUT_SECONDS = 600;
+export const MAX_GATE_TIMEOUT_SECONDS = 3600;
+export const DEFAULT_GATE_FALLBACK_MINUTES = 60;
+export const MAX_GATE_FALLBACK_MINUTES = 10_080;
+/** A gate's stdout past this many bytes is a failure (`output-cap`). */
+export const GATE_MAX_STDOUT_BYTES = 64 * 1024;
+const GATE_MAX_ARGS = 32;
+const GATE_MAX_ARG_CHARS = 1000;
+const GATE_MAX_FAIL_ON = 10;
+const GATE_MAX_PATTERN_CHARS = 200;
 
 /**
  * Flow 301: `allowlist` reaches only `domains` through the loopback domain proxy —
@@ -260,9 +301,17 @@ export interface TriggerDispatch {
   readonly model: string;
   /** `ask` (default): every non-read call is denied. `trust`: non-destructive calls run; the unattended floor still applies. */
   readonly permissionMode: UnattendedPermissionMode;
-  readonly rates: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
-  /** This trigger's own spend ceiling in USD, on top of the project-wide one. */
-  readonly ceilingUsd: number;
+  /**
+   * Required on a `flow-next` dispatch. On an `agent-task` (a schedule) it is optional and only
+   * used to REPORT a run's cost: owner decision 2026-11-18, cost is reported, never a gate.
+   */
+  readonly rates?: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
+  /**
+   * This trigger's own spend ceiling in USD, on top of the project-wide one. Required on a
+   * `flow-next` dispatch. On an `agent-task` it is optional and informational: a run over it is
+   * reported "over the ceiling" and never stopped or refused.
+   */
+  readonly ceilingUsd?: number;
   /** Wall-clock limit for one agent run. */
   readonly maxSeconds: number;
   /** A task whose attempt count has reached this is not dispatched again. */
@@ -273,8 +322,14 @@ export interface TriggerDispatch {
   readonly network: boolean;
 }
 
-export const UNATTENDED_PERMISSION_MODES = ["ask", "trust"] as const;
+/**
+ * The modes an unattended run may use. A `flow-next` dispatch (committed `triggers.json`) is limited to
+ * `FLOW_DISPATCH_PERMISSION_MODES`; a schedule (`agent-task`) may also choose `auto` (owner decision
+ * 2026-11-18). In an unattended run `ask` means DENY: nobody is there to answer.
+ */
+export const UNATTENDED_PERMISSION_MODES = ["ask", "trust", "auto"] as const;
 export type UnattendedPermissionMode = (typeof UNATTENDED_PERMISSION_MODES)[number];
+export const FLOW_DISPATCH_PERMISSION_MODES = ["ask", "trust"] as const;
 
 export const DEFAULT_DISPATCH_MAX_SECONDS = 1800;
 export const DEFAULT_DISPATCH_MAX_ATTEMPTS = 3;
@@ -450,12 +505,9 @@ function agentTaskProblems(raw: Record<string, unknown>): string[] {
     problems.push("action.prompt: at most 4000 characters");
   }
   if (raw.dispatch === undefined) {
-    problems.push(
-      "action.dispatch: required — {provider, model, rates, ceilingUsd}. An agent task always calls a model, so it " +
-        "always needs a priced runner and a ceiling.",
-    );
+    problems.push("action.dispatch: required — {provider, model}. An agent task always calls a model, so it needs a runner.");
   } else {
-    problems.push(...dispatchProblems(raw.dispatch));
+    problems.push(...dispatchProblems(raw.dispatch, true));
     const d = raw.dispatch as Record<string, unknown> | null;
     if (d !== null && typeof d === "object" && !Array.isArray(d)) {
       if (d.network !== undefined) {
@@ -485,6 +537,93 @@ function agentTaskProblems(raw: Record<string, unknown>): string[] {
   // Flow 389: the optional digest block, validated against this action's own grants.
   problems.push(...digestConfigProblems(raw.digest, grants !== null && typeof grants === "object" && !Array.isArray(grants) ? (grants as Record<string, unknown>) : undefined));
   problems.push(...reviewConfigProblems(raw.review, raw as { digest?: unknown }));
+  if (raw.gate !== undefined) {
+    if (raw.digest !== undefined || raw.review !== undefined) {
+      problems.push("action.gate: a gate belongs to a free-form agent task — not to a digest or a review");
+    }
+    problems.push(...gateProblems(raw.gate));
+  }
+  return problems;
+}
+
+/** True for a well-formed file pin: absolute realpath, hex sha256, optional numeric inode and mtime. */
+function filePinOk(d: unknown): boolean {
+  const f = d as { realpath?: unknown; sha256?: unknown; ino?: unknown; mtimeMs?: unknown } | null;
+  return (
+    f !== null &&
+    typeof f === "object" &&
+    typeof f.realpath === "string" &&
+    path.isAbsolute(f.realpath) &&
+    typeof f.sha256 === "string" &&
+    /^[0-9a-f]{64}$/.test(f.sha256) &&
+    (f.ino === undefined || typeof f.ino === "number") &&
+    (f.mtimeMs === undefined || typeof f.mtimeMs === "number")
+  );
+}
+
+/** True for a well-formed {@link BinaryPin}: a file pin, plus an interpreter pin with its command for a `#!` script. */
+function binaryPinOk(d: unknown): boolean {
+  const interp = (d as { interpreter?: unknown } | null)?.interpreter as { command?: unknown } | undefined;
+  return filePinOk(d) && (interp === undefined || (filePinOk(interp) && typeof interp.command === "string"));
+}
+
+/** Flow 562: every problem with an `action.gate` block; empty means valid. */
+export function gateProblems(value: unknown): string[] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return ["action.gate: must be an object {argv, pin}"];
+  const raw = value as Record<string, unknown>;
+  const problems: string[] = [];
+  const argv = raw.argv;
+  if (!Array.isArray(argv) || argv.length === 0 || argv.length > GATE_MAX_ARGS) {
+    problems.push(`action.gate.argv: must be an array of 1-${GATE_MAX_ARGS} strings — the program's absolute path, then its arguments`);
+  } else if (!argv.every((a) => typeof a === "string" && a.length > 0 && a.length <= GATE_MAX_ARG_CHARS && !a.includes("\0"))) {
+    problems.push(`action.gate.argv: every element must be a non-empty string of at most ${GATE_MAX_ARG_CHARS} characters, with no NUL`);
+  } else if (!path.isAbsolute(argv[0] as string)) {
+    problems.push("action.gate.argv[0]: must be the program's absolute path (it is pinned when the schedule is confirmed)");
+  }
+  if (!binaryPinOk(raw.pin)) problems.push("action.gate.pin: must be {realpath (absolute), sha256 (hex), ino?, mtimeMs?, interpreter?}");
+  if (raw.argPins !== undefined) {
+    if (raw.argPins === null || typeof raw.argPins !== "object" || Array.isArray(raw.argPins)) {
+      problems.push("action.gate.argPins: must be an object mapping an argument index to a file pin");
+    } else {
+      for (const [index, pin] of Object.entries(raw.argPins as Record<string, unknown>)) {
+        const i = Number(index);
+        const arg = Array.isArray(argv) ? argv[i] : undefined;
+        if (!/^[1-9][0-9]*$/.test(index) || typeof arg !== "string" || !gateArgumentPaths(arg).some((p) => path.isAbsolute(p))) {
+          problems.push(`action.gate.argPins.${index}: must name an argument (1 or more) that is, or hands over (--flag=/path, -f/path), an absolute path`);
+        } else if (!filePinOk(pin)) {
+          problems.push(`action.gate.argPins.${index}: must be {realpath (absolute), sha256 (hex), ino?, mtimeMs?}`);
+        }
+      }
+    }
+  }
+  const intIn = (v: unknown, lo: number, hi: number): boolean => Number.isSafeInteger(v) && (v as number) >= lo && (v as number) <= hi;
+  if (raw.timeoutSeconds !== undefined && !intIn(raw.timeoutSeconds, 1, MAX_GATE_TIMEOUT_SECONDS)) {
+    problems.push(`action.gate.timeoutSeconds: must be an integer from 1 to ${MAX_GATE_TIMEOUT_SECONDS} when present`);
+  }
+  if (raw.fallbackIntervalMinutes !== undefined && !intIn(raw.fallbackIntervalMinutes, 1, MAX_GATE_FALLBACK_MINUTES)) {
+    problems.push(`action.gate.fallbackIntervalMinutes: must be an integer from 1 to ${MAX_GATE_FALLBACK_MINUTES} when present`);
+  }
+  if (raw.failOn !== undefined) {
+    if (!Array.isArray(raw.failOn) || raw.failOn.length > GATE_MAX_FAIL_ON) {
+      problems.push(`action.gate.failOn: must be an array of at most ${GATE_MAX_FAIL_ON} patterns`);
+    } else {
+      for (const pattern of raw.failOn) {
+        if (typeof pattern !== "string" || pattern.length === 0 || pattern.length > GATE_MAX_PATTERN_CHARS) {
+          problems.push(`action.gate.failOn: every pattern must be a non-empty string of at most ${GATE_MAX_PATTERN_CHARS} characters`);
+          continue;
+        }
+        try {
+          new RegExp(pattern, "m");
+        } catch (error) {
+          problems.push(`action.gate.failOn: "${pattern}" is not a valid regular expression (${error instanceof Error ? error.message : String(error)})`);
+        }
+      }
+    }
+  }
+  const known = new Set(["argv", "pin", "argPins", "timeoutSeconds", "fallbackIntervalMinutes", "failOn"]);
+  for (const key of Object.keys(raw)) {
+    if (!known.has(key)) problems.push(`action.gate.${key}: unknown field`);
+  }
   return problems;
 }
 
@@ -545,22 +684,8 @@ function grantsProblems(grants: Record<string, unknown>): string[] {
   if (digests === null || typeof digests !== "object" || Array.isArray(digests)) {
     problems.push("action.grants.binDigests: must be an object");
   } else {
-    const filePinOk = (d: unknown): boolean => {
-      const f = d as { realpath?: unknown; sha256?: unknown; ino?: unknown; mtimeMs?: unknown } | null;
-      return (
-        f !== null &&
-        typeof f === "object" &&
-        typeof f.realpath === "string" &&
-        path.isAbsolute(f.realpath) &&
-        typeof f.sha256 === "string" &&
-        /^[0-9a-f]{64}$/.test(f.sha256) &&
-        (f.ino === undefined || typeof f.ino === "number") &&
-        (f.mtimeMs === undefined || typeof f.mtimeMs === "number")
-      );
-    };
     for (const [program, digest] of Object.entries(digests as Record<string, unknown>)) {
-      const interp = (digest as { interpreter?: unknown } | null)?.interpreter as { command?: unknown } | undefined;
-      if (!filePinOk(digest) || (interp !== undefined && (!filePinOk(interp) || typeof interp.command !== "string"))) {
+      if (!binaryPinOk(digest)) {
         problems.push(`action.grants.binDigests.${program}: must be {realpath (absolute), sha256 (hex), ino?, mtimeMs?, interpreter?}`);
       }
     }
@@ -576,7 +701,7 @@ function isNonNegativeFinite(value: unknown): value is number {
 }
 
 /** Flow 290: every problem with an `action.dispatch` block; empty means valid. */
-function dispatchProblems(value: unknown): string[] {
+function dispatchProblems(value: unknown, agentTask = false): string[] {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return ["action.dispatch: must be an object"];
   }
@@ -588,42 +713,48 @@ function dispatchProblems(value: unknown): string[] {
   if (typeof raw.model !== "string" || raw.model.trim().length === 0) {
     problems.push("action.dispatch.model: required, non-empty string");
   }
+  const allowedModes: readonly string[] = agentTask ? UNATTENDED_PERMISSION_MODES : FLOW_DISPATCH_PERMISSION_MODES;
   if (raw.permissionMode !== undefined) {
-    if (raw.permissionMode === "auto") {
+    if (raw.permissionMode === "auto" && !agentTask) {
       problems.push(
-        'action.dispatch.permissionMode: "auto" is never allowed for an unattended run — nobody is there to see what it ' +
+        'action.dispatch.permissionMode: "auto" is never allowed for an unattended flow dispatch — nobody is there to see what it ' +
           'approves. Use "ask" (read-only in effect) or "trust" (non-destructive calls run; the unattended floor still applies).',
       );
-    } else if (
-      typeof raw.permissionMode !== "string" ||
-      !(UNATTENDED_PERMISSION_MODES as readonly string[]).includes(raw.permissionMode)
-    ) {
-      problems.push(`action.dispatch.permissionMode: must be one of ${UNATTENDED_PERMISSION_MODES.join(", ")}`);
+    } else if (typeof raw.permissionMode !== "string" || !allowedModes.includes(raw.permissionMode)) {
+      problems.push(`action.dispatch.permissionMode: must be one of ${allowedModes.join(", ")}`);
     }
   }
+  // A schedule's rates and ceiling are optional: cost is reported, never a gate (owner decision 2026-11-18).
   const rates = raw.rates;
   if (rates === undefined) {
-    problems.push(
-      "action.dispatch.rates: required — {inputUsdPerMTok, outputUsdPerMTok}. Without rates a run's cost cannot be " +
-        "priced, so no spend ceiling could ever stop it; an unpriced dispatch is refused.",
-    );
+    if (!agentTask) {
+      problems.push(
+        "action.dispatch.rates: required — {inputUsdPerMTok, outputUsdPerMTok}. Without rates a run's cost cannot be " +
+          "priced, so no spend ceiling could ever stop it; an unpriced dispatch is refused.",
+      );
+    }
   } else if (rates === null || typeof rates !== "object" || Array.isArray(rates)) {
     problems.push("action.dispatch.rates: must be an object {inputUsdPerMTok, outputUsdPerMTok}");
   } else {
     const r = rates as Record<string, unknown>;
     // Flow 290 T13 (AC14): a zero rate prices every run at $0, so neither
     // ceiling could ever stop it — the same hole as having no rates at all.
-    if (!(isNonNegativeFinite(r.inputUsdPerMTok) && r.inputUsdPerMTok > 0)) {
-      problems.push("action.dispatch.rates.inputUsdPerMTok: required, a positive number (USD per million input tokens) — a zero rate would make every run free to the ceiling");
+    // A schedule only reports cost, so a zero rate is harmless there.
+    const rateOk = (v: unknown): boolean => (agentTask ? isNonNegativeFinite(v) : isNonNegativeFinite(v) && v > 0);
+    const rateNote = agentTask ? "a non-negative number" : "a positive number — a zero rate would make every run free to the ceiling";
+    if (!rateOk(r.inputUsdPerMTok)) {
+      problems.push(`action.dispatch.rates.inputUsdPerMTok: required, ${rateNote} (USD per million input tokens)`);
     }
-    if (!(isNonNegativeFinite(r.outputUsdPerMTok) && r.outputUsdPerMTok > 0)) {
-      problems.push("action.dispatch.rates.outputUsdPerMTok: required, a positive number (USD per million output tokens) — a zero rate would make every run free to the ceiling");
+    if (!rateOk(r.outputUsdPerMTok)) {
+      problems.push(`action.dispatch.rates.outputUsdPerMTok: required, ${rateNote} (USD per million output tokens)`);
     }
   }
   if (raw.ceilingUsd === undefined) {
-    problems.push(
-      "action.dispatch.ceilingUsd: required — this trigger's own spend ceiling in USD. A dispatch without one is refused.",
-    );
+    if (!agentTask) {
+      problems.push(
+        "action.dispatch.ceilingUsd: required — this trigger's own spend ceiling in USD. A dispatch without one is refused.",
+      );
+    }
   } else if (!(isNonNegativeFinite(raw.ceilingUsd) && raw.ceilingUsd > 0)) {
     problems.push("action.dispatch.ceilingUsd: must be a positive number of USD");
   }
@@ -671,13 +802,13 @@ export function isLoopbackUrl(value: string): boolean {
 function normalizeAction(action: TriggerAction): TriggerAction {
   if (action.kind === "agent-task") return normalizeAgentTask(action);
   if (action.kind !== "flow-next" || action.dispatch === undefined) return action;
-  const raw = action.dispatch as Partial<TriggerDispatch> & Pick<TriggerDispatch, "provider" | "model" | "rates" | "ceilingUsd">;
+  const raw = action.dispatch as Partial<TriggerDispatch> & Pick<TriggerDispatch, "provider" | "model">;
   const dispatch: TriggerDispatch = {
     provider: raw.provider,
     model: raw.model,
     permissionMode: raw.permissionMode ?? "ask",
-    rates: { inputUsdPerMTok: raw.rates.inputUsdPerMTok, outputUsdPerMTok: raw.rates.outputUsdPerMTok },
-    ceilingUsd: raw.ceilingUsd,
+    ...(raw.rates !== undefined ? { rates: { inputUsdPerMTok: raw.rates.inputUsdPerMTok, outputUsdPerMTok: raw.rates.outputUsdPerMTok } } : {}),
+    ...(raw.ceilingUsd !== undefined ? { ceilingUsd: raw.ceilingUsd } : {}),
     maxSeconds: raw.maxSeconds ?? DEFAULT_DISPATCH_MAX_SECONDS,
     maxAttempts: raw.maxAttempts ?? DEFAULT_DISPATCH_MAX_ATTEMPTS,
     network: raw.network ?? false,
@@ -687,7 +818,7 @@ function normalizeAction(action: TriggerAction): TriggerAction {
 }
 
 function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
-  const raw = action.dispatch as Partial<TriggerDispatch> & Pick<TriggerDispatch, "provider" | "model" | "rates" | "ceilingUsd">;
+  const raw = action.dispatch as Partial<TriggerDispatch> & Pick<TriggerDispatch, "provider" | "model">;
   const grants = (action.grants ?? {}) as Partial<AgentTaskGrants>;
   return {
     kind: "agent-task",
@@ -696,8 +827,8 @@ function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
       provider: raw.provider,
       model: raw.model,
       permissionMode: raw.permissionMode ?? "ask",
-      rates: { inputUsdPerMTok: raw.rates.inputUsdPerMTok, outputUsdPerMTok: raw.rates.outputUsdPerMTok },
-      ceilingUsd: raw.ceilingUsd,
+      ...(raw.rates !== undefined ? { rates: { inputUsdPerMTok: raw.rates.inputUsdPerMTok, outputUsdPerMTok: raw.rates.outputUsdPerMTok } } : {}),
+      ...(raw.ceilingUsd !== undefined ? { ceilingUsd: raw.ceilingUsd } : {}),
       maxSeconds: raw.maxSeconds ?? DEFAULT_AGENT_TASK_MAX_SECONDS,
       maxAttempts: 1,
       network: (grants.network ?? "off") === "full",
@@ -716,6 +847,19 @@ function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
     report: { keep: action.report?.keep ?? DEFAULT_AGENT_TASK_REPORT_KEEP },
     ...(action.digest !== undefined ? { digest: normalizeDigestConfig(action.digest) as DigestConfig } : {}),
     ...(action.review !== undefined ? { review: normalizeReviewConfig(action.review) as ReviewConfig } : {}),
+    ...(action.gate !== undefined ? { gate: normalizeGate(action.gate) } : {}),
+  };
+}
+
+/** A validated gate, copied (the stored entry is never shared with the run). Defaults are applied where it is used. */
+function normalizeGate(gate: AgentTaskGate): AgentTaskGate {
+  return {
+    argv: [...gate.argv],
+    pin: gate.pin,
+    ...(gate.argPins !== undefined ? { argPins: { ...gate.argPins } } : {}),
+    ...(gate.timeoutSeconds !== undefined ? { timeoutSeconds: gate.timeoutSeconds } : {}),
+    ...(gate.fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: gate.fallbackIntervalMinutes } : {}),
+    ...(gate.failOn !== undefined ? { failOn: [...gate.failOn] } : {}),
   };
 }
 

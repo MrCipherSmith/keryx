@@ -1,0 +1,575 @@
+[
+  {
+    "file": "apps/hub-web/tests/auth.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "App",
+      "queryClient"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/breadcrumb.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "App",
+      "queryClient"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/flow-acceptance.fixture.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "FlowsView",
+      "OverviewView"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/global-flows.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "GlobalFlowsView"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/legacy-decision.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/localization.case.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "default"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/machine-cards.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "MachinesView"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/managed-native-message.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/project-overview.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ProjectOverview"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/remote-draft-renewal.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/remote.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "SessionsView"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/revision-pagination.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/session-command-outcomes.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/session-message-delivery.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "SessionDetail"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/session-run-context.case.tsx",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "apps/hub-web/tests/session-workspace.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "SessionSurface"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/work-server-contract.case.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubStore"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/workflow-pagination.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "FlowsView"
+    ]
+  },
+  {
+    "file": "apps/hub-web/tests/workflow.case.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "FlowsView",
+      "OverviewView",
+      "ProjectsView"
+    ]
+  },
+  {
+    "file": "scripts/hub-legacy-migration.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/commands/hub-machine.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "hubCommand"
+    ]
+  },
+  {
+    "file": "src/commands/hub-update.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "hubCommand"
+    ]
+  },
+  {
+    "file": "src/hub/admission-regression.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/hub/agent-credentials.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubDocument"
+    ]
+  },
+  {
+    "file": "src/hub/context-watch.process.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubConnector"
+    ]
+  },
+  {
+    "file": "src/hub/delivery-queue.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "hubMutate"
+    ]
+  },
+  {
+    "file": "src/hub/legacy-artifacts.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "hubMutate"
+    ]
+  },
+  {
+    "file": "src/hub/legacy-flow-pins.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubState"
+    ]
+  },
+  {
+    "file": "src/hub/legacy-review-migration.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/legacy-review.http.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ImportResponse"
+    ]
+  },
+  {
+    "file": "src/hub/mcp.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ImportResponse"
+    ]
+  },
+  {
+    "file": "src/hub/mutation-queue-http.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/hub/mutation-queue.http.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/admission-limits.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubState",
+      "HubStore",
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/admission-state.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubState"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/auth-before-body.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/backup.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/control-expiry.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/delivery-expiry.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/frame-admission.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/message-delivery.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/migration-integrity.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/migration.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/outbox.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "startHub"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/overload.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/results.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/retention.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/remote-v2/transport.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "startHub"
+    ]
+  },
+  {
+    "file": "src/hub/review-bundle.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "hubMutate"
+    ]
+  },
+  {
+    "file": "src/hub/review-guide.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubDocument"
+    ]
+  },
+  {
+    "file": "src/hub/revision-summary.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication",
+      "startHub"
+    ]
+  },
+  {
+    "file": "src/hub/server.security.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication",
+      "startHub"
+    ]
+  },
+  {
+    "file": "src/hub/server.sso.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/hub/store.incremental.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/hub/store.projections.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/web.sso.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createHubApplication"
+    ]
+  },
+  {
+    "file": "src/hub/work/cli.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "runWorkCommand"
+    ]
+  },
+  {
+    "file": "src/hub/work/client.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createWorkClient"
+    ]
+  },
+  {
+    "file": "src/hub/work/domain.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "workCommand",
+      "workRead"
+    ]
+  },
+  {
+    "file": "src/hub/work/execution.reconciliation.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/work/git-observer.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/hub/work/http.contract.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createWorkClient"
+    ]
+  },
+  {
+    "file": "src/hub/work/http.projections.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createWorkClient"
+    ]
+  },
+  {
+    "file": "src/hub/work/http.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "matchesWorkSchema"
+    ]
+  },
+  {
+    "file": "src/hub/work/legacy.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "hubMutate"
+    ]
+  },
+  {
+    "file": "src/hub/work/observer-http.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "matchesWorkSchema"
+    ]
+  },
+  {
+    "file": "src/hub/work/quick-start.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "workRead"
+    ]
+  },
+  {
+    "file": "src/hub/work/review-guide.creation.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubDocument"
+    ]
+  },
+  {
+    "file": "src/hub/work/storage.fast-start.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "workRepository"
+    ]
+  },
+  {
+    "file": "src/hub/work/storage.incidents.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "workRead"
+    ]
+  },
+  {
+    "file": "src/hub/work/storage.incremental.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "workRepository"
+    ]
+  },
+  {
+    "file": "src/hub/work/storage.lifecycle.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "workCommand",
+      "workRead"
+    ]
+  },
+  {
+    "file": "src/hub/work/storage.scenarios.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "workRead"
+    ]
+  },
+  {
+    "file": "src/hub/work/storage.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "HubStore",
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/hub/work/validation.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "validateWorkCommand",
+      "validateWorkRecord"
+    ]
+  },
+  {
+    "file": "src/lib/hub-machine/access.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "MachineContextSync"
+    ]
+  },
+  {
+    "file": "src/lib/hub-machine/bridge.lifecycle.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "openHubStore"
+    ]
+  },
+  {
+    "file": "src/lib/hub-machine/bridge.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "ContextResponse",
+      "HubDocument",
+      "HubDocumentKind",
+      "ImportRequest",
+      "ImportResponse"
+    ]
+  },
+  {
+    "file": "src/lib/hub-machine/context-native.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "MachineContextSync"
+    ]
+  },
+  {
+    "file": "src/lib/hub-machine/context.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  }
+]

@@ -1,3 +1,4 @@
+import type { DesktopOwner } from "./protocol";
 // The shell-side client of `keryx serve`'s remote hub (flow 376, block 2).
 //
 // A library, not a feature: no TUI, no shell, nothing from `src/tui`. The shell
@@ -50,6 +51,7 @@ import {
   type RegisterBody,
   type RegisterResponse,
   type ReplyBody,
+  type SessionBody,
   type ReplyButton,
   remoteRoutePath,
   type RemoteRoute,
@@ -93,6 +95,7 @@ export interface ClientStatus {
 }
 
 export interface RemoteClientOptions {
+  owner?: DesktopOwner;
   sessionId: string;
   project: string;
   /** The topic name to ask for. Absent: serve picks one from the project. */
@@ -102,6 +105,8 @@ export interface RemoteClientOptions {
   /** Buttons the shell attached to a reply itself (not approvals). */
   onCallback?: (data: string, meta: { updateId: number; threadId: number; fromId: number }) => void | Promise<void>;
   onStatus?: (status: ClientStatus) => void;
+  /** Invalidate the exact binding synchronously before acknowledging a channel cutover. */
+  onChannelRevoked?: (cutoverId: string) => boolean;
   /**
    * An approval decision frame arrived from the topic (flow 397, AC5). Called once per approval id,
    * before the shell acknowledges it, so the operator sees the decision as it lands. `applied` is
@@ -120,10 +125,19 @@ export interface RemoteClientOptions {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Timeout for the non-stream requests. */
   requestTimeoutMs?: number;
+  /** Repeating timer for the heartbeat; returns its stop. Injectable so a test fires the ticks itself. */
+  every?: (ms: number, tick: () => void) => () => void;
   /** Test seam: is the serve process named in `endpoint.json` running, as this user? */
   isAlive?: (pid: number) => boolean;
   /** How long a decision that beat the question it answers may wait for that question to register (default 2 s). */
   earlyDecisionMs?: number;
+  /**
+   * The address of this session in the Hub web application, when its history is stored on a Hub.
+   * Read at every registration and every heartbeat, never captured: the address appears after the
+   * first upload and changes when the session under the topic does. With this option the client
+   * always states the link or "none"; without it the client states nothing and serve keeps what it has.
+   */
+  hubLink?: () => string | undefined;
 }
 
 /** What came back for one approval (flow 396). `approvalId` is absent when nothing was ever asked. */
@@ -160,6 +174,7 @@ export type StartResult =
       ok: true;
       name: string;
       threadId: number;
+      topicUrl?: string;
       runTimeoutMs: number;
       permissionMode?: "ask" | "trust";
       approvalTimeoutMs?: number;
@@ -233,6 +248,11 @@ export function ownProcessIsAlive(pid: number): boolean {
   }
 }
 
+function repeating(ms: number, tick: () => void): () => void {
+  const timer = setInterval(tick, ms);
+  return () => clearInterval(timer);
+}
+
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
     if (signal.aborted) {
@@ -266,7 +286,8 @@ export class RemoteClient {
   private readonly lifetime = new AbortController();
   private streamAbort: AbortController | undefined;
   private runLoop: Promise<void> | undefined;
-  private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly every: (ms: number, tick: () => void) => () => void;
+  private stopHeartbeat: (() => void) | undefined;
   private assignedName: string | undefined;
   private started = false;
   private stopped = false;
@@ -279,8 +300,10 @@ export class RemoteClient {
   private readonly inFlight = new Set<number>();
   /** The register request in flight, so `close` can wait for it and deregister what it created. */
   private registering: Promise<void> | undefined;
+  /** The register or heartbeat request in flight that states the Hub link; at most one at a time. */
+  private linkRequest: Promise<void> | undefined;
   private inboundChain: Promise<void> = Promise.resolve();
-  private readonly waiters = new Map<string, { resolve: (answer: PressedApproval) => void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly waiters = new Map<string, { resolve: (answer: PressedApproval) => void; timer: ReturnType<typeof setTimeout>; claim?: (answer: PressedApproval) => boolean }>();
   private readonly earlyDecisions = new Map<string, { pressed: PressedApproval; timer: ReturnType<typeof setTimeout> }>();
   /** `pending` is a parked decision whose question has not claimed it yet; its ack goes out when it settles. */
   private readonly seenApprovals = new Map<string, "applied" | "not-applied" | "pending">();
@@ -288,8 +311,8 @@ export class RemoteClient {
   /** Decision frames received whose ack has not gone through (approval id to when it arrived). Bounded and aged out. */
   private readonly unackedApprovals = new Map<string, number>();
   private readonly lingerTimers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly choiceWaiters = new Map<string, { resolve: (answer: ChoiceAnswer) => void; timer: ReturnType<typeof setTimeout> }>();
-  private readonly earlyChoices = new Map<string, ChoiceAnswer>();
+  private readonly choiceWaiters = new Map<string, { resolve: (answer: ChoiceAnswer) => void; timer: ReturnType<typeof setTimeout>; claim?: (index: number, fromId: number) => boolean }>();
+  private readonly earlyChoices = new Map<string, { answer: ChoiceAnswer; fromId: number }>();
   /** Prompts this side ended (the dock answered first, the turn stopped): a frame for one is dropped, never parked as early. */
   private readonly closedChoices = new Set<string>();
   private firstResult: ((result: StartResult) => void) | undefined;
@@ -299,6 +322,7 @@ export class RemoteClient {
   threadId: number | undefined;
   /** How long a run started from Telegram may take; learned at registration. */
   runTimeoutMs: number | undefined;
+  topicUrl: string | undefined;
   /**
    * What serve says a Telegram-started turn starts under, and how long an approval waits (flow 396).
    * Undefined when the serve that answered is older than this client: the shell then keeps today's
@@ -318,6 +342,7 @@ export class RemoteClient {
     this.backoffMaxMs = options.backoff?.maxMs ?? DEFAULT_BACKOFF_MAX_MS;
     this.sleep = options.sleep ?? abortableSleep;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.every = options.every ?? repeating;
     this.isAlive = options.isAlive ?? ownProcessIsAlive;
     this.earlyDecisionMs = options.earlyDecisionMs ?? DEFAULT_EARLY_DECISION_MS;
   }
@@ -353,9 +378,9 @@ export class RemoteClient {
       this.firstResult = resolve;
     });
     this.runLoop = this.run();
-    this.heartbeatTimer = setInterval(() => {
+    this.stopHeartbeat = this.every(this.heartbeatMs, () => {
       void this.heartbeat();
-    }, this.heartbeatMs);
+    });
     return first;
   }
 
@@ -391,10 +416,8 @@ export class RemoteClient {
   /** The synchronous half of stopping: timers, the stream, anything waiting. */
   private teardown(): void {
     this.stopped = true;
-    if (this.heartbeatTimer !== undefined) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = undefined;
-    }
+    this.stopHeartbeat?.();
+    this.stopHeartbeat = undefined;
     this.lifetime.abort();
     this.streamAbort?.abort();
     for (const timer of this.lingerTimers) {
@@ -436,7 +459,7 @@ export class RemoteClient {
    * approval and the Telegram user who pressed, so the shell can audit it and report what became of an
    * "Always" press with {@link reportApprovalResult}. Same fail-closed rule: no press is a deny.
    */
-  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; signal?: AbortSignal } = {}): Promise<ApprovalAnswer> {
+  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
     if (!this.connected || options.signal?.aborted === true) {
       return { decision: "deny", undelivered: true };
     }
@@ -465,8 +488,9 @@ export class RemoteClient {
       // The frame beat this response: now it reaches a live question, so it is applied, and only now.
       clearTimeout(early.timer);
       this.earlyDecisions.delete(approvalId);
-      this.settleApproval(approvalId, early.pressed.decision, true);
-      return { ...early.pressed, approvalId };
+      const applied = !isAborted(options.signal) && this.claimApproval(options.claim, early.pressed);
+      this.settleApproval(approvalId, early.pressed.decision, applied);
+      return applied ? { ...early.pressed, approvalId } : { decision: "deny", approvalId };
     }
     if (!this.connected) {
       return { decision: "deny" };
@@ -497,6 +521,7 @@ export class RemoteClient {
           resolve({ ...pressed, approvalId });
         },
         timer,
+        ...(options.claim === undefined ? {} : { claim: options.claim }),
       });
       signal?.addEventListener("abort", onAbort, { once: true });
     });
@@ -538,7 +563,7 @@ export class RemoteClient {
     text: string,
     rows: string[][],
     timeoutMs: number,
-    options: { forUserId?: number; own?: boolean; signal?: AbortSignal } = {},
+    options: { forUserId?: number; own?: boolean; signal?: AbortSignal; claim?: (index: number, fromId: number) => boolean } = {},
   ): Promise<ChoiceAnswer> {
     const none: ChoiceAnswer = { kind: "none" };
     if (!this.connected) {
@@ -574,7 +599,7 @@ export class RemoteClient {
     const early = this.earlyChoices.get(promptId);
     if (early !== undefined) {
       this.earlyChoices.delete(promptId);
-      return early;
+      return this.claimChoice(options.claim, early.answer, early.fromId);
     }
     if (!this.connected) {
       return none;
@@ -602,6 +627,7 @@ export class RemoteClient {
           resolve(answer);
         },
         timer,
+        ...(options.claim === undefined ? {} : { claim: options.claim }),
       });
       signal?.addEventListener("abort", onAbort, { once: true });
     });
@@ -664,14 +690,14 @@ export class RemoteClient {
    * (another program on a freed port, or a serve too old to prove itself) gets nothing
    * acted on. Throws `TransientClientError` on a missing or wrong proof (F-002).
    */
-  private async post(route: RemoteRoute, body: RegisterBody | ReplyBody | ApprovalBody | PromptBody | PromptCloseBody | StateBody | AckBody | ApprovalAckBody | ApprovalResultBody | { sessionId: string }): Promise<Response> {
+  private async post(route: RemoteRoute, body: { probeExactOwner: true } | RegisterBody | ReplyBody | ApprovalBody | PromptBody | PromptCloseBody | StateBody | AckBody | ApprovalAckBody | ApprovalResultBody | SessionBody | { sessionId: string; cutoverId?: string }): Promise<Response> {
     const { url, token } = this.target(route);
     const { nonce, bearer } = shellRequestCredential(token);
     const response = await this.fetchImpl(url, {
       method: "POST",
       redirect: "manual",
       headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(this.options.owner === undefined || "probeExactOwner" in body ? body : { ...body, owner: this.options.owner }),
       signal: AbortSignal.any([AbortSignal.timeout(this.requestTimeoutMs), this.lifetime.signal]),
     });
     const text = await response.text();
@@ -686,7 +712,13 @@ export class RemoteClient {
       return;
     }
     try {
-      const response = await this.post("heartbeat", { sessionId: this.options.sessionId });
+      // Every tick beats: the lease must not wait on a request that hangs. Serve applies the link that
+      // arrives last, so two statements of it must not overlap and cross; a tick that finds one still on
+      // its way beats without the link, which serve reads as "nothing new", and a later tick states it.
+      const beat = { sessionId: this.options.sessionId };
+      const response = this.linkRequest === undefined
+        ? await this.carryingLink(() => this.post("heartbeat", { ...beat, ...this.statedHubLink() }))
+        : await this.post("heartbeat", beat);
       if (response.ok) {
         this.lastHeartbeatAt = Date.now();
       }
@@ -696,6 +728,37 @@ export class RemoteClient {
       }
     } catch {
       // Unreachable serve: the stream loop is already dealing with it.
+    }
+  }
+
+  /**
+   * Run one request that states the Hub link, holding the slot until it settles. The slot is taken before
+   * the first await, so a caller that has just seen it free owns it.
+   */
+  private async carryingLink<T>(send: () => Promise<T>): Promise<T> {
+    let release: () => void = () => undefined;
+    this.linkRequest = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      return await send();
+    } finally {
+      this.linkRequest = undefined;
+      release();
+    }
+  }
+
+  /** What this shell says about the session's Hub link: the link, `null` for none, or nothing when it has no reader. */
+  private statedHubLink(): { hubLink?: string | null } {
+    const read = this.options.hubLink;
+    if (read === undefined) {
+      return {};
+    }
+    try {
+      return { hubLink: read() ?? null };
+    } catch {
+      // The link is optional: a reader that fails means "none", never a missed heartbeat.
+      return { hubLink: null };
     }
   }
 
@@ -749,7 +812,7 @@ export class RemoteClient {
     }
     const abort = new AbortController();
     this.streamAbort = abort;
-    const { url, token } = this.target("stream", `?sessionId=${encodeURIComponent(this.options.sessionId)}`);
+    const { url, token } = this.target("stream", `?sessionId=${encodeURIComponent(this.options.sessionId)}${this.options.owner === undefined ? "" : `&owner=${encodeURIComponent(JSON.stringify(this.options.owner))}`}`);
     const { nonce, bearer } = shellRequestCredential(token);
     const headers: Record<string, string> = { authorization: `Bearer ${bearer}`, accept: "text/event-stream" };
     if (this.lastCompleted > 0) {
@@ -794,12 +857,24 @@ export class RemoteClient {
                   ok: true,
                   name: this.name,
                   threadId: this.threadId,
+                  ...(this.topicUrl === undefined ? {} : { topicUrl: this.topicUrl }),
                   runTimeoutMs: this.runTimeoutMs,
                   ...(this.permissionMode === undefined ? {} : { permissionMode: this.permissionMode }),
                   ...(this.approvalTimeoutMs === undefined ? {} : { approvalTimeoutMs: this.approvalTimeoutMs }),
                   ...(this.firstReused === undefined ? {} : { reused: this.firstReused }),
                 });
               }
+            } else if (status.kind === "channel-revoked") {
+              // An old terminal client cannot prove it invalidated a Desktop binding.
+              if (this.options.owner === undefined || typeof status.cutoverId !== "string" || !/^[0-9a-f-]{36}$/.test(status.cutoverId)) {
+                throw new FatalClientError("channel-revoked", "channel binding was revoked");
+              }
+              let invalidated = false;
+              try { invalidated = this.options.onChannelRevoked?.(status.cutoverId) === true; } catch { /* Refuse to acknowledge uncertain invalidation. */ }
+              if (invalidated) {
+                try { await this.post("channel-revoke-ack", { sessionId: this.options.sessionId, cutoverId: status.cutoverId }); } catch { /* No proof of acknowledgement; serve keeps dispatch closed. */ }
+              }
+              throw new FatalClientError("channel-revoked", "channel binding was revoked");
             } else if (status.kind === "superseded") {
               // Another connection for this session id took over; fighting it would loop forever.
               throw new FatalClientError("superseded", "another connection for this session replaced this one");
@@ -826,17 +901,33 @@ export class RemoteClient {
   }
 
   private async register(): Promise<void> {
-    const body: RegisterBody = {
-      sessionId: this.options.sessionId,
-      project: this.options.project,
-      ...(this.assignedName !== undefined ? { name: this.assignedName } : this.options.name === undefined ? {} : { name: this.options.name }),
-    };
-    const response = await this.post("register", body);
+    if (this.options.owner !== undefined) {
+      const probe = await this.post("register", { probeExactOwner: true });
+      const capability = await probe.json().catch(() => ({})) as { exactOwner?: unknown };
+      if (!probe.ok || capability.exactOwner !== true) throw new FatalClientError("unsupported-owner", "serve does not support exact owner registration");
+    }
+    // Wait for a heartbeat still on its way, so the two never state the link at once.
+    while (this.linkRequest !== undefined) {
+      await this.linkRequest;
+    }
+    const response = await this.carryingLink(() => {
+      const body: RegisterBody = {
+        ...(this.options.owner === undefined || this.threadId === undefined ? {} : { expectedThreadId: this.threadId }),
+        sessionId: this.options.sessionId,
+        project: this.options.project,
+        ...(this.assignedName !== undefined ? { name: this.assignedName } : this.options.name === undefined ? {} : { name: this.options.name }),
+        ...this.statedHubLink(),
+      };
+      return this.post("register", body);
+    });
     if (response.ok) {
       const result = (await response.json()) as RegisterResponse;
+      if (this.options.owner !== undefined && result.exactOwner !== true) throw new FatalClientError("unsupported-owner", "serve did not confirm exact owner registration");
       this.assignedName = result.name;
       this.name = result.name;
       this.threadId = result.threadId;
+      const topicMatch = typeof result.topicUrl === "string" ? /^https:\/\/t\.me\/c\/[0-9]+\/([1-9][0-9]*)$/.exec(result.topicUrl) : null;
+      this.topicUrl = topicMatch !== null && Number(topicMatch[1]) === result.threadId ? result.topicUrl : undefined;
       this.runTimeoutMs = result.runTimeoutMs;
       this.permissionMode = result.permissionMode;
       this.approvalTimeoutMs = result.approvalTimeoutMs;
@@ -872,11 +963,11 @@ export class RemoteClient {
     } else if (event === "choice") {
       const choice = parsed as ChoiceEvent;
       if (typeof choice.own === "string") {
-        this.resolveChoice(choice.promptId, { kind: "own", text: choice.own });
+        this.resolveChoice(choice.promptId, { kind: "own", text: choice.own }, choice.fromId);
       } else if (choice.closed !== undefined) {
-        this.resolveChoice(choice.promptId, { kind: "none" });
+        this.resolveChoice(choice.promptId, { kind: "none" }, choice.fromId);
       } else {
-        this.resolveChoice(choice.promptId, { kind: "index", index: choice.index });
+        this.resolveChoice(choice.promptId, { kind: "index", index: choice.index }, choice.fromId);
       }
     } else if (event === "callback") {
       const callback = parsed as CallbackEvent;
@@ -950,12 +1041,20 @@ export class RemoteClient {
       void this.ackApproval(approvalId, seen === "applied");
       return;
     }
-    if (this.waiters.has(approvalId)) {
-      this.settleApproval(approvalId, pressed.decision, true, () => this.resolveApproval(approvalId, pressed));
+    const waiter = this.waiters.get(approvalId);
+    if (waiter !== undefined) {
+      const applied = this.claimApproval(waiter.claim, pressed);
+      this.settleApproval(approvalId, pressed.decision, applied, () => this.resolveApproval(approvalId, applied ? pressed : { decision: "deny" }));
       return;
     }
     this.rememberSeen(approvalId, "pending");
     this.parkEarlyDecision(approvalId, pressed);
+  }
+
+  /** A shared decision may have been won elsewhere; acknowledge only a successful claim. */
+  private claimApproval(claim: ((answer: PressedApproval) => boolean) | undefined, answer: PressedApproval): boolean {
+    if (claim === undefined) return true;
+    try { return claim(answer); } catch { return false; }
   }
 
   private rememberSeen(approvalId: string, outcome: "applied" | "not-applied" | "pending"): void {
@@ -1074,7 +1173,7 @@ export class RemoteClient {
     waiter.resolve(decision);
   }
 
-  private resolveChoice(promptId: string, answer: ChoiceAnswer): void {
+  private resolveChoice(promptId: string, answer: ChoiceAnswer, fromId: number): void {
     const waiter = this.choiceWaiters.get(promptId);
     if (waiter === undefined) {
       if (this.closedChoices.has(promptId)) {
@@ -1088,12 +1187,18 @@ export class RemoteClient {
           this.earlyChoices.delete(oldest);
         }
       }
-      this.earlyChoices.set(promptId, answer);
+      this.earlyChoices.set(promptId, { answer, fromId });
       return;
     }
     clearTimeout(waiter.timer);
     this.choiceWaiters.delete(promptId);
-    waiter.resolve(answer);
+    waiter.resolve(this.claimChoice(waiter.claim, answer, fromId));
+  }
+
+  private claimChoice(claim: ((index: number, fromId: number) => boolean) | undefined, answer: ChoiceAnswer, fromId: number): ChoiceAnswer {
+    if (claim === undefined) return answer;
+    if (answer.kind !== "index" || !Number.isSafeInteger(fromId) || fromId <= 0) return { kind: "none" };
+    try { return claim(answer.index, fromId) ? answer : { kind: "none" }; } catch { return { kind: "none" }; }
   }
 
   private markChoiceClosed(promptId: string): void {

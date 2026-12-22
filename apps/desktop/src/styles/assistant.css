@@ -1,0 +1,63 @@
+/* ---------------- the Assistant view (flow 541): chat beside the status section ---------------- */
+.assistant-view {
+  height: 100%; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr);
+  background: var(--bg-surface);
+}
+.standalone .assistant-view { padding-top: var(--titlebar-h); }
+.assistant-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-lg); font-weight: 650; }
+/* The status column's width matches the session side panel's narrowest step, so the chat keeps the measure. */
+.assistant-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
+.assistant-chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.assistant-chat-empty { max-width: var(--measure); margin: var(--sp-6) auto; color: var(--fg-muted); text-align: center; }
+.assistant-side {
+  display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0;
+  background: var(--bg-canvas); border-inline-start: 1px solid var(--border);
+}
+.assistant-side-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border);
+}
+.assistant-side-head h2 { font-size: var(--fs-md); font-weight: 600; }
+.assistant-side-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-4); padding: var(--sp-3); overflow-y: auto; }
+/* A long path, id or command wraps inside the column, so no badge or label is pushed out of it (large text too). */
+.assistant-side :is(.settings-group, .settings-account-list, .settings-row, .settings-row-text) { min-width: 0; }
+.assistant-side :is(.settings-row-title, .settings-row-help) { overflow-wrap: anywhere; }
+/* The 320px column: a row keeps its badge beside the text instead of wrapping it onto its own line. */
+.assistant-side .settings-row { flex-wrap: nowrap; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }
+.assistant-side .settings-row-text { flex: 1 1 0; }
+.assistant-side .settings-row > :not(.settings-row-text) { flex: none; }
+.assistant-side h3 { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-muted); }
+/* Pending requests: a card that opens the request's dialog, with quick answers for a permission. */
+.assistant-pending-list { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
+.assistant-pending-card { display: grid; gap: var(--sp-1); min-width: 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); }
+.assistant-pending-open {
+  display: grid; gap: var(--sp-1); min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.assistant-pending-open:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+.assistant-pending-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--fg-muted); min-width: 0; }
+.assistant-pending-project { font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.assistant-pending-session { font-size: var(--fs-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
+.assistant-pending-excerpt { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.assistant-pending-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.assistant-pending-error { color: var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.assistant-pending-dialog { display: grid; gap: var(--sp-3); min-width: 0; }
+.assistant-pending-detail {
+  margin: 0; padding: var(--sp-2); max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--mono); font-size: var(--fs-sm); background: var(--bg-canvas); border: 1px solid var(--border); border-radius: var(--r-md);
+}
+.assistant-pending-options { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
+.assistant-pending-options li { display: grid; gap: var(--sp-1); justify-items: start; }
+.assistant-pending-freeform { display: grid; gap: var(--sp-2); justify-items: start; }
+.assistant-pending-freeform textarea { width: 100%; resize: vertical; font: inherit; }
+@media (max-width: 899px) {
+  .assistant-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .assistant-side { max-height: 40vh; border-inline-start: 0; border-top: 1px solid var(--border); }
+}
+
+/* The Keryx mark where an icon would stand: the rail's Assistant item (18, the rail glyph size) and a mark inside a row or a button: the palette and the welcome screen (15). */
+.rail-mark, .inline-mark { display: block; flex: none; object-fit: contain; user-select: none; }
+.rail-mark { width: 18px; height: 18px; }
+.inline-mark { width: 15px; height: 15px; }
+
+/* The project-less Assistant screen has no terminal to run a code block in. */
+.assistant-no-run .code-run { display: none; }

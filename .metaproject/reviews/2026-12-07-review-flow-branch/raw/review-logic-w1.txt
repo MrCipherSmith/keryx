@@ -1,0 +1,17 @@
+STATUS: DONE
+
+## Logic Review (wave 1, slice-01: flow records, desktop tests and fixture)
+
+Read in full: slices/slice-01.diff. Flow records read as requirements (AC1-AC9, plan state x event matrix, journal choices). Reducer tests and the hub-share fixture were checked against the reducer, useAcpSession.ts and src/acp/hub-share.ts at the head. Nothing was run (read-only).
+
+The tests assert what the code does for: each reported state, per-session state, command pending/answer/note, a released session and a connection reset, a re-send during session/load, a Hub turn (busy, marked "hub", idle), a `finished` without `started`, a Hub turn and a Telegram turn not ending each other, and a keryx without the extension. No logic defect in the tests or the fixture. Not covered (not defects, noted only): the 15 s command timeout path of the switch, and a connection lost while a command is pending.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Slice 1 holds the flow records, the reducer tests and a fixture that drives the real useAcpSession hook. The tests agree with the code at the head and with AC6 and the plan matrix; no logic defect found. The switch's 15 s timeout and a connection lost mid-command have no test.",
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 },
+  "slices": ["slice-01"]
+}

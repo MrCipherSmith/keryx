@@ -374,6 +374,15 @@ export function textBlock(text: string): AcpTextContent {
   return { type: "text", text };
 }
 
+/**
+ * `_meta` of an `agent_message_chunk` that carries keryx's own note (a gate,
+ * budget or recovery line), not the model's words. ACP has no system-message
+ * update, so the note rides the agent channel every client renders; a client
+ * that reads this marker shows it apart from the reply instead of running it
+ * into the model's prose.
+ */
+export const SYSTEM_NOTE_META: AcpMeta = Object.freeze({ keryx: Object.freeze({ system: true }) });
+
 // ---------------------------------------------------------------------------
 // Capabilities
 // ---------------------------------------------------------------------------
@@ -571,6 +580,13 @@ export interface AcpNewSessionRequest {
 export interface AcpSessionMode {
   readonly id: AcpSessionModeId;
   readonly name: string;
+  readonly description?: string | null;
+  readonly _meta?: AcpMeta;
+}
+
+export interface AcpSetSessionModeRequest {
+  readonly sessionId: AcpSessionId;
+  readonly modeId: AcpSessionModeId;
   readonly _meta?: AcpMeta;
 }
 
@@ -890,7 +906,80 @@ export interface AcpUsageCost {
   readonly _meta?: AcpMeta;
 }
 
+/**
+ * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: the state of a session's
+ * opt-in live share to the Team Hub, sent on every change. `off` until `/remote-control hub on`.
+ */
+export const KERYX_HUB_SHARE_UPDATE = "_keryx/hub_share";
+/**
+ * Shell profile: a turn started by a message from the Team Hub begins (`started`, followed by the
+ * message as a `user_message_chunk`) and ends (`finished`). `turnId` pairs the two.
+ */
+export const KERYX_HUB_SHARE_TURN_UPDATE = "_keryx/hub_share/turn";
+/**
+ * Assistant profile: a turn keryx started to hand the assistant a project session's reply to its
+ * `project_session_send` (`assistant-project-replies.ts`) begins (`started`, followed by a one-line
+ * `user_message_chunk` naming the project) and ends (`finished`). `turnId` pairs the two.
+ */
+export const KERYX_ASSISTANT_PROJECT_TURN_UPDATE = "_keryx/assistant/project_turn";
+/**
+ * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: how the copy of a session's
+ * history to the Team Hub stands, sent when it changes and again after a load. `reason` is a short code,
+ * `message` one line for a person; neither ever holds a token or a line of history.
+ */
+export const KERYX_SESSION_SYNC_UPDATE = "_keryx/session_sync";
+/** What a `_keryx/session_sync` update carries. The states are those of `sessionSyncStatus` (src/session/sync/status.ts). */
+export interface AcpSessionSyncState {
+  readonly state: "none" | "pending" | "synced" | "retrying" | "failing" | "blocked" | "stopped";
+  readonly reason?: string;
+  readonly message?: string;
+}
+
+/**
+ * Assistant profile with the request registry on (the default) (src/acp/request-registry.ts): a request keryx raised on this
+ * session was settled in the request registry. `requestId` is the client request id its card was raised with;
+ * `request.settled` says how, by whom, where and when. Surfaces drop the card on any state but `open`.
+ */
+export const KERYX_REQUEST_UPDATE = "_keryx/request";
+/** What a `_keryx/request` update carries about the record. */
+export interface AcpRequestRegistryState {
+  readonly id: string;
+  readonly kind: "question" | "permission";
+  readonly state: "open" | "answered" | "withdrawn" | "expired";
+  readonly settled?: {
+    readonly to: string;
+    readonly by: string;
+    readonly where: string;
+    readonly at: string;
+    readonly reason?: string;
+    /** An answered permission: what the answer decided (slice 5). */
+    readonly decision?: "allow" | "deny";
+  };
+}
+
+/**
+ * Any profile with the request registry on (slice 5): client → agent request for the registry state of requests this
+ * connection raised on one session, by client request id. A view that was not attached when a request settled (and so
+ * missed its `_keryx/request` update) asks after an attach or a load and drops the cards whose state is not `open`.
+ * Params `{ sessionId, requestIds }`; result `{ requests: [{ requestId, request }] }`, each entry shaped as the
+ * `_keryx/request` update's, for the ids this process knows (unknown ids are left out). With the registry off the
+ * method is not served (-32601): the client keeps its cards and goes by the live updates, as before.
+ */
+export const KERYX_REQUESTS_METHOD = "_keryx/requests";
+export interface AcpRequestsResult {
+  readonly requests: readonly { readonly requestId: string; readonly request: AcpRequestRegistryState }[];
+}
+
 export type AcpSessionUpdate =
+  | { readonly sessionUpdate: typeof KERYX_REQUEST_UPDATE; readonly requestId: string; readonly request: AcpRequestRegistryState }
+  | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_UPDATE; readonly hubShare: { readonly state: "off" | "connecting" | "shared" | "lost" } }
+  | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
+  | { readonly sessionUpdate: typeof KERYX_ASSISTANT_PROJECT_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
+  | { readonly sessionUpdate: typeof KERYX_SESSION_SYNC_UPDATE; readonly sessionSync: AcpSessionSyncState }
+  | { readonly sessionUpdate: "_keryx/telegram/decision"; readonly requestId: string; readonly phase: "closed" }
+  | { readonly sessionUpdate: "_keryx/telegram/delivery"; readonly status: "unconfirmed" }
+  | { readonly sessionUpdate: "_keryx/telegram/turn"; readonly source: "telegram"; readonly phase: "started" | "finished"; readonly actorId: number; readonly updateId: number; readonly generation: string }
+  | { readonly sessionUpdate: "_keryx/telegram/session"; readonly telegram: import("./telegram-session").TelegramSessionState }
   | {
       readonly sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk";
       readonly content: AcpContentBlock;

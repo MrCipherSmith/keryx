@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "scopeFingerprint": "4942c3dba3ec9cd01dc7db6711bfae1365ad07a8066f70f99931c4f499f82826",
+  "reviewers": {
+    "review-frontend": {
+      "attempt": 0,
+      "status": "",
+      "notRun": false,
+      "stalls": 0,
+      "covered": []
+    }
+  }
+}

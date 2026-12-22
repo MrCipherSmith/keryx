@@ -1,0 +1,375 @@
+--- .metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md
+@@ 1,25 @@
++# Acceptance Criteria
++
++Rules:
++
++- Criteria lines use the exact format `- ACn: <criterion>`.
++- Every criterion ends with [verify: exec `<command>`],
++  [verify: invariant `<command>`], [verify: judged] or
++  [verify: none — <reason>].
++- After `flow freeze` this file is checksum-protected: any edit outside
++  `keryx flow ac update` fails every gate and status transition.
++- Completion requires every ACn to be confirmed via
++  `keryx flow ac confirm <id> <ACn>`.
++
++## Criteria
++
++- AC1: A principal sees in the session library of a project exactly the synced sessions the Hub lists for them (own and `project`-visible), each with title, owner, visibility, origin machine and synced time, and can load further pages while the Hub reports more. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx`]
++- AC2: Opening a listed session shows its transcript from the Hub archive, read-only: no composer and no control that changes history; tool calls, tool results, withheld output, compaction summaries and a line of unknown shape are each shown, and further archive pages load on request. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx`]
++- AC3: Only the owner is offered the visibility control and delete; changing visibility and deleting call the Hub routes, show the new state in the open session and in the list, and a session the page shows to a non-owner has neither control. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx`]
++- AC4: Failure scenarios of the library are visible and lose nothing already shown: first load failed with retry, next page failed with the loaded rows kept, a session that is missing or not shared (404), a deleted session opened by its owner (410 with the deletion time and cause), a refused visibility change or delete with the previous state kept, and a reply lost in transit followed by a re-read. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx tests/session-library-transcript.case.tsx` · sensitive: failure-scenario]
++- AC5: Private by default is enforced by the Hub on the path the web client uses (session cookie, Hub origin, the client's request headers): another signed-in person cannot list, read, read the archive or context of, change the visibility of, or delete a private session, and gets the same answer as for a session that does not exist; after the owner shares it the other person can read it and still cannot change or delete it; after it is made private again they cannot read it. [verify: exec `bun test src/hub/session-sync/web-library.http.test.ts`]
++- AC6: A synced session whose live share has ended, and whose live shell is no longer in the Hub's live list, is still listed and its archive is still readable through the library routes. [verify: exec `bun test src/hub/session-sync/web-library.http.test.ts`]
++- AC7: The web application states who can read synced history: the data access panel and the library page say that it is stored without application-level encryption, that a private session is read only by its owner, that a project-visible one is read by everyone who can open the project including shared tokens and agents, and that whoever runs the Hub can read all of it; the Hub-side test pins each of these facts against the routes. [verify: exec `bun run --cwd apps/hub-web test -- tests/data-access.case.tsx && bun test src/hub/data-access-statement.test.ts`]
++- AC8: The library writes nothing of a session to `localStorage`, `sessionStorage`, IndexedDB or the Cache API, and the service worker still answers no request under `/hub/`. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library-storage.case.tsx && bun test src/hub/web-pwa.test.ts`]
++- AC9: At 375 px and 320 px width the library list, an open transcript, the visibility control and delete with its confirmation are usable: no horizontal scroll of the page, and every control of the library is at least the touch size P4a set. [verify: judged]
++- AC10: English and Russian catalogs hold the same keys for every new text, and the generated web bundle in `src/hub/web-assets.generated.ts` matches the sources. [verify: exec `bun run --cwd apps/hub-web test -- tests/localization.case.ts && bun scripts/build-hub-web.ts --check`]
+
+--- .metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md
+@@ 1,89 @@
++# Context
++
++Collected deterministically by `keryx flow init` at 2026-12-08T03:09:36.432Z.
++The flow-init skill enriches this with formalization, brainstorm results, and
++interview answers.
++
++## Related Memory
++
++1. [1.676] keryx-gdctx-gdgraph-routing-index-cost-not-measured-before-shipping (known-mistake/accepted) - known-mistakes/keryx-gdctx-routing-index-cost-not-measured-before-shipping.md
++   A mandatory context-injection rule's per-read cost multiplies by every subsequent turn and every subagent dispatch. Measure the re-billed cost across a realistic turn count and subagent fan-out before setting a rule's default scope, not just its one-time size.
++   claimType: known-mistake | confidence: high | version: 0.1.0
++   scope: module:context, orchestration, keryx-cli, subagent-dispatch, entity:hard-gate rule, transcript re-sending, subagent-context-assembly, orient-runtime
++   provenance: source=flow 320 (W7 gdgraph/gdctx correctness) link=docs/requirements/keryx-agent-platform-expansion/workstreams/W7-graph-ctx-correctness.md (GDCTX-5) and docs/requirements/keryx-context-measurement/context-loading.md author=unknown confirmedBy=Measured in context-loading.md: 41,556→42,133 tokens across 4 turns with full index re-billing
++2. [1.652] Findings reach a review round through the report's keryx:findings block, and a round without one silently records none (known-mistake/accepted) - known-mistakes/review-ingest-discards-verdicts.md
++   `keryx review ingest --report <md>` reads structured findings from a fenced ` ```json keryx:findings ` block inside the report. A report without that block ingests as `findings: in=0`, and every `--verifications` claim naming one of its findings is then discarded as unresolvable — because the finding it names is not in the round.
++   claimType: known-mistake | confidence: high | version: 0.3.0
++   scope: module:review, flow, entity:parseEmbeddedFindings, ManagedReviewInput.findings, flow-complete gate
++   provenance: source=manual link=https://github.com/MrCipherSmith/keryx/pull/499 author=MrCipherSmith confirmedBy=flow 243 closed through the gate on round r06 with 3 findings, 3 refuted verdicts, 0 discarded
++   caveat: Version 0.2.0 of this entry asserted the opposite — that `review ingest`
++3. [1.624] A shell allowlist matched against the raw command string is not a security boundary (lesson/accepted) - lessons/allowlist-not-a-boundary.md
++   A remembered glob pattern that is matched against a command string which is then handed to `/bin/sh -c` grants far more than it appears to. The pattern matches text; the shell re-interprets that text. Verified, not theorised: a live allowlist contained `bash *`, `python3 *`, `curl *`, `cd *`, `# *`, `docker *`, `sudo *`, and the exact string `rm -rf /` — each an arbitrary-execution grant that auto-approved with no prompt.
++   claimType: lesson | confidence: high | version: 1.0.0
++   scope: module:src/lib, src/commands, src/tui, entity:shell-permissions, command-risk, approval gate
++   provenance: source=flow 115 (shell approval hardening), stress reports in `.metaproject/data/stress/` link=docs/decisions/keryx-harness/ADR-0009-destructive-command-escalation.md author=unknown confirmedBy=unknown
++4. [1.596] A fix round needs its own review: three consecutive rounds each introduced a blocker (lesson/accepted) - lessons/a-fix-round-needs-its-own-review-three-consecutive-rounds-each-introduced-a-blocker.md
++   On PR #215 (flow 127, project registry) three consecutive review-fix rounds each introduced a new blocker while closing the previous one. The defect was not in any single fix; it was in treating a fix as finished once it addressed the reported symptom.
++   claimType: lesson | confidence: high | version: 0.5.0
++   scope: module:core, entity:project-registry
++   provenance: source=review rounds on PR #215 (flow 127), PR #216 (flow 128), PR #220 (flow 133) link=https://github.com/MrCipherSmith/keryx/pull/215 author=unknown confirmedBy=unknown
++5. [1.593] gdctx-flag-allowlist-no-bundle-expansion (known-mistake/accepted) - known-mistakes/gdctx-flag-allowlist-no-bundle-expansion.md
++   A per-flag string allowlist that doesn't expand POSIX-bundled short flags rejects the idiomatic form of a tool's own CLI habits (`-il` vs `-i -l`); expand-then-check, not check-then-reject, for any allowlisted boolean-flag set.
++   claimType: known-mistake | confidence: high | version: 0.1.0
++   scope: module:ctx, ripgrep, flag-parsing, entity:buildRgCommand, RG_SAFE_FLAGS, RG_SAFE_VALUE_FLAGS
++   provenance: source=flow 320 (W7 gdgraph/gdctx correctness) link=docs/requirements/keryx-agent-platform-expansion/workstreams/W7-graph-ctx-correctness.md (GDCTX-3) author=unknown confirmedBy=Reproduced this session via `keryx ctx rg -il "todo" src`
++
++## Code Graph
++
++- `.metaproject/data/gdgraph/artifacts/summary.md`
++- `.metaproject/data/gdgraph/artifacts/module-map.json`
++
++Use `keryx gdgraph affected <file>` for blast radius.
++
++## Enabled Metaproject Modules
++
++- gdgraph
++- gdctx
++- gdskills
++- memory
++- tasks
++- health
++- testing
++- gdwiki
++- security
++- mcp
++
++## Agent Findings
++
++Requirements (the source of behaviour, not this file):
++
++- `docs/requirements/hub-session-sync/specification.md` — section 6 (ownership, visibility, deletion), section 7 (Hub web row), section 9.1, criteria AC-26, AC-31, AC-32.
++- `docs/requirements/hub-session-sync/protocol.md` — the routes, error codes, list pages, archive read, tombstones and the authorization table. The wire types are `src/hub/session-sync/contract.ts`.
++- `docs/requirements/hub-session-sync/implementation-plan.md` — phase note P4 (reuse the existing transcript views; the service worker holds the application shell only, so private history is never cached on a device).
++
++Hub side, read only by this flow:
++
++- Routes under `/hub/v1/projects/<projectId>/synced-sessions`: `GET` list (`limit`, `cursor`, `nextCursor`), `GET /<id>`, `GET /<id>/archive?fromSeq=&limit=`, `POST /<id>/visibility`, `DELETE /<id>` (`src/hub/session-sync/http.ts`, decision in `authorization.ts`).
++- A browser session cookie of a per-person sign-in resolves to the same principal id that owns the person's synced sessions; a cookie mutation needs the Hub origin. A bootstrap-token browser session and an agent are shared principals: they read `project` sessions and own none.
++- A session the caller may not see answers 404 on every route. The owner of a deleted session gets 410 `session-deleted` with the tombstone. A non-owner action on a visible session is 403 `not-owner`.
++- Test harness with per-person sign-in, cookies and personal tokens: `src/hub/session-sync/hub-harness.test-support.ts`. The existing authorization matrix: `src/hub/session-sync/authorization.http.test.ts`.
++- `scripts/package-team-hub.ts` includes the whole `src/hub/session-sync` directory, so a new file there needs no allowlist line.
++
++Stored line shape (what the archive returns): `UploadLine` in `src/session/sync/upload-serializer.ts` — `role` (`system|user|assistant|tool`), `content`, optional `ts`, `kind` (`message|compaction`), `source`, `provenance`, `injected`, `toolCalls[{id,name,arguments}]`, `toolCallId`, `isError`, `collapsed`, `packed`, `terminalContinuation`, `outputWithheld`. No `reasoning`, no `spillPath`. The Hub stores any JSON object, so the page must tolerate a line that lacks these fields.
++
++Hub web application (`apps/hub-web`):
++
++- Tabs and URL state: `src/app/navigation.ts` (`Tab`, `tabs`, `HubLocation`, `navigate`); view table, sidebar labels and icons: `src/app/App.tsx`.
++- The closest existing feature built on these routes' sibling: `src/features/personal-tokens.tsx` with `tests/personal-tokens.case.tsx` (query keys under `scopeKey`, inline confirmation, focus handling, status region, a reply lost in transit).
++- API client: `src/api/client.ts` (`getJson`, `postJson`, `deleteJson`, `ApiError`, `errorMessage`; it adds the `/hub/v1` prefix). Type-only imports from `src/hub/session-sync/contract.ts` are allowed; the module imports `node:crypto`, so no value import.
++- Read-only transcript building block: `ChatTranscript` in `src/features/remote/session-transcript.tsx`; Markdown: `src/components/Markdown.tsx`; shared controls: `src/components/ui.tsx`.
++- Identity: `useHub()` and `isPerPersonSignIn` in `src/app/hub-context.tsx`.
++- i18n: one namespace per feature, English and Russian, registered in `src/i18n/index.ts`; `tests/localization.case.ts` compares the catalogs.
++- Data access statement: `src/app/data-access.tsx` (`dataAccessStatements`), texts in `src/i18n/common.en.ts` / `common.ru.ts`, test `tests/data-access.case.tsx`, Hub-side pin `src/hub/data-access-statement.test.ts`. Its current `agents` sentence says an agent credential cannot read "these sessions"; an agent can read a `project` synced session, so the new sentences must say so and the lead must name the library.
++- Touch sizing: one condition, `@media (max-width: 767px), (pointer: coarse)`; an unlayered feature stylesheet beats the layered global button rule, so a feature rule with its own control size needs its own block under that condition (note of P4a).
++- Service worker: `public/sw.js` never answers `/hub/`, `/api`, `/mcp`, `/healthz` (tests `src/hub/web-pwa.test.ts`, `scripts/build-hub-web.test.ts`). The library adds no new prefix.
++- Generated bundle: `src/hub/web-assets.generated.ts`, rebuilt with `bun run build:hub-web`; CI runs `bun scripts/build-hub-web.ts --check`.
++- Browser test, not in CI: `KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-375,en-320,ru-375,en-desktop`.
++- Known at base, not ours: `bun run --cwd apps/hub-web typecheck` fails on `src/review/board-badges.ts(62,5)`.
++
++Sibling phases: P2b (client uploader, pull request 1396) is not merged; nothing here depends on it. Test data is seeded through the P1 routes.
+
+--- .metaproject/flows/532-2026-12-08-hss-p4b-session-library/description.md
+@@ 1,43 @@
++# Hub session sync P4b: session library and visibility control in the Hub web application
++
++Status: formalized
++Source: phase P4b of `docs/requirements/hub-session-sync/implementation-plan.md` (specification 0.3.1, sections 6, 7, 9.1; criteria AC-26, AC-31, AC-32)
++
++## Problem
++
++Phase P1 gave the Hub storage and routes for synced sessions, and P2 uploads them, but the Hub web
++application has no page that shows them. A person on a phone or in a browser cannot see which of
++their sessions the Hub stores, read one, share it with the project, take it back, or delete it. The
++product also does not yet say in the web application who can read synced history.
++
++## Expected Outcome
++
++- A signed-in principal sees, per project, the synced sessions the Hub lets them see: their own and
++  the `project`-visible ones.
++- Opening one shows its read-only transcript from the Hub archive. There is no composer and no
++  control that changes history.
++- Only the owner sees and can use the visibility control (`private` / `project`) and delete. The Hub
++  refuses everyone else; the page does not rely on hiding controls.
++- A session that was shared live stays readable here after the live share ended, because the
++  library reads Hub storage and not the live list.
++- The web application states who can read synced history, including whoever runs the Hub, and that
++  it is stored without application-level encryption.
++- Everything works at 375 px and 320 px with the touch sizing P4a introduced. Offline, the page
++  shows a connection error with a retry and nothing of a session is kept on the device.
++
++## Outcome criteria
++
++- not measured — a storage reader for a feature whose upload side (P2b) is not merged yet; there is
++  no usage to observe before the owner trial (V12).
++
++## Out of Scope
++
++- Restore (`sessions pull`), the "From Hub" picker and the sharing commands of the CLI (P3).
++- Web Push (P5), Telegram links (P6b).
++- Any Hub route, storage or authorization change. The P1 routes are used as they are.
++- `keryx hub status` text (specification section 6, last item): it lives in `src/commands`, which
++  P2b is changing in an open pull request.
++- A link from a live shell to its stored copy: the live-shell summary carries no session identifier
++  to match on (`src/remote-control/live-shell.ts` `LiveShellSummary`).
++- The carried `apps/hub-web` items: the `src/review/board-badges.ts` typecheck failure and the stale
++  `browser-journeys.e2e.mjs`.
+
+--- .metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md
+@@ 1,92 @@
++# Flow Journal
++
++- 2026-12-08T03:09:37.980Z - flow created
++- 2026-12-08T03:11:30.239Z - task-done: T1: Collect remaining context
++- 2026-12-08T03:11:30.586Z - task-done: T2: Implement per plan
++- 2026-12-08T03:11:30.950Z - task-done: T3: Add/adjust tests and make them pass
++- 2026-12-08T03:11:31.313Z - task-done: T4: Self-review and prepare draft PR
++- 2026-12-08T03:11:31.669Z - task-added: T5: Lane A: Hub test of the browser path (private by default, owner-only actions, storage outlives a live share)
++- 2026-12-08T03:11:32.023Z - task-added: T6: Lane B: session library in the web application (list, read-only transcript, visibility, delete, navigation, texts, styles), tests first
++- 2026-12-08T03:11:32.378Z - task-added: T7: Lane C: who can read synced history (data access panel and Hub-side pin)
++- 2026-12-08T03:11:32.730Z - task-added: T8: Rebuild the generated web bundle; lint, tests and build check of the web application
++- 2026-12-08T03:11:33.086Z - task-added: T9: Browser run of the library at 375 px and 320 px
++- 2026-12-08T03:11:33.516Z - task-added: T10: Documentation of the library and delivery state in the requirements package
++- 2026-12-08T03:11:33.906Z - task-added: T11: Review of the full diff, fix round, independent delta review
++- 2026-12-08T03:11:34.258Z - frozen: 10 criteria; checksum recorded
++- 2026-12-08T03:11:34.638Z - started
++- 2026-12-08T03:12:29.581Z - task-attempt: T5: started (attempt 1) — 532-T5
++- 2026-12-08T03:12:30.202Z - task-attempt: T6: started (attempt 1) — 532-T6
++- 2026-12-08T03:12:30.839Z - task-attempt: T7: started (attempt 1) — 532-T7
++
++## 2026-12-08 — T5 accepted (DONE_WITH_CONCERNS)
++
++`src/hub/session-sync/web-library.http.test.ts`: 9 tests, 143 expects, green. A test of existing behaviour, so there was no red run; six mutations of `authorization.ts` and the live-shell route each failed at least one test and were reverted.
++
++Concerns recorded, no fix task:
++
++- A tombstone made visible to a non-owner (mutation M7) is not caught by this file; `authorization.http.test.ts` covers tombstones.
++- The "no cookie" and "owner's own cookie" tests were not mutation-checked.
++- The harness needs the identity assertion header beside the cookie on every request. In a deployment the access proxy adds it; the web client does not send it itself.
++
++This run is dispatched by a parent session, not by the operator: no execution-metrics question was asked, and questions go to the parent session in the turn report.
++- 2026-12-08T03:15:53.603Z - task-done: T5: Lane A: Hub test of the browser path (private by default, owner-only actions, storage outlives a live share)
++
++## 2026-12-08 — T7 accepted (DONE_WITH_CONCERNS)
++
++Four sentences appended to the data access panel (`syncedStored`, `syncedPrivate`, `syncedProject`, `syncedHost`), the lead names the session library, the `agents` sentence is corrected. Web tests red then green (18 pass); Hub pins 6 pass.
++
++Concerns recorded:
++
++- The Hub-side pins passed on first run (existing behaviour) and were not mutation-checked.
++- The sentences call the page "session library" / "библиотека синхронизированных сессий"; the label of the tab from T6 must match — checked at T8.
++- `syncedStored` names history and context only; the session record also holds title, origin machine label, project path and git state. Left for the review round.
++- 2026-12-08T03:16:23.000Z - task-done: T7: Lane C: who can read synced history (data access panel and Hub-side pin)
++
++## 2026-12-08 — T6 accepted (DONE_WITH_CONCERNS)
++
++Session library built in `apps/hub-web/src/features/session-library/`; 69 new tests; whole web suite 553 pass; lint clean; typecheck shows only the base error. Two red runs recorded, 22 source mutations run, two survivors closed by a new test.
++
++Concerns and what happens to each:
++
++- `tests/session-library-support.tsx` is outside the literal path list of the dispatch: accepted, it is the shared fake Hub of the three test files.
++- The tombstone of a deleted session is read by a second GET because `ApiError` drops the error body: fix task T12 (the client keeps the body).
++- `tests/localization.case.ts` does not list the `library` catalogs, so AC10's command does not see them: fix task T12.
++- No real browser and no real Hub behind the page: T9 (browser run) and the Hub test of T5 cover the two sides separately; the page was not run against a real Hub process.
++- Six tests were written after their code; covered by the mutation run.
++
++Decisions the worker took where plan.md was silent (none marked as needing the operator; all go into the pull request text): error stays visible during a retry of a load that never succeeded; a lost visibility reply that turns out applied clears its error and is announced; a lost delete reply that turns out applied turns the open page into the deleted state; re-read of session and list after a refusal or unknown result; an archive page of another generation is not mixed in and the page offers a reload; a session returned on two list pages is shown once; a line with unusable `toolCalls` is shown as folded JSON; assistant text is Markdown with only http and https links, other roles plain text; the page scrolls, folded blocks scroll inside themselves; labels "Private" / "Shared with the project" in the list, "Only me" / "Project" in the control; a 5xx on a change is an unknown result, a 4xx a refusal; URL field `syncedSessionId` read only with `view=library` and a project.
++
++## 2026-12-08 — base moved
++
++The parent session reported that phase P2b (pull request 1396) is merged into `docs/hub-session-sync` (`f6c2e822a`). Merged into this branch after the T6 boundary commit, before the bundle rebuild and the review.
++- 2026-12-08T03:34:17.321Z - task-done: T6: Lane B: session library in the web application (list, read-only transcript, visibility, delete, navigation, texts, styles), tests first
++- 2026-12-08T03:34:46.207Z - task-added: T12: Fix: the API client keeps the error body so a deleted session is shown from one reply; localization test lists the library catalogs
++- 2026-12-08T03:34:47.344Z - task-attempt: T12: started (attempt 1) — 532-T12
++- 2026-12-08T03:34:47.925Z - task-attempt: T10: started (attempt 1) — 532-T10
++- 2026-12-08T03:37:03.453Z - task-done: T12: Fix: the API client keeps the error body so a deleted session is shown from one reply; localization test lists the library catalogs
++- 2026-12-08T03:37:07.646Z - task-attempt: T8: started (attempt 1) — 532-T8 orchestrator verification
++- 2026-12-08T03:38:14.479Z - task-done: T10: Documentation of the library and delivery state in the requirements package
++- 2026-12-08T03:38:30.454Z - task-done: T8: Rebuild the generated web bundle; lint, tests and build check of the web application
++- 2026-12-08T03:38:54.372Z - task-attempt: T9: started (attempt 1) — 532-T9
++
++## 2026-12-08 — T12, T10, T8 accepted
++
++- T12 (DONE): `ApiError` carries the error object of a refused reply; a deleted session is shown from the one 410 reply, the second request is gone; `tests/localization.case.ts` compares the `library` catalogs. Red runs seen for all three parts. Web suite 558 pass.
++- T10 (DONE_WITH_CONCERNS): `apps/hub-web/README.md`, `CONTRACTS.md`, `docs/docs/guides/team-hub-session-sync.md`, and the requirements package (README 0.3.2, specification 0.3.3 with section 7.2, implementation plan 0.2.2). Link check passed (2432 links). Not checked by the worker: the full `docs:check`, the rendered sidebar label.
++- T8 (orchestrator): bundle rebuilt, `bun scripts/build-hub-web.ts --check` verified; web suite 65 files / 558 tests pass; lint clean; typecheck shows only the base error in `src/review/board-badges.ts`; Hub tests of `src/hub/session-sync`, the statement pins, the service worker and the packaging scripts: 645 tests, 0 fail, 1 skip.
++- The `first-green` question of the flow skill has no operator in a dispatched run: the standard review is taken.
++- 2026-12-08T04:01:38.638Z - task-added: T13: Fix: opened offline, the library shows the connection error with Retry instead of loading forever
++- 2026-12-08T04:01:39.442Z - task-attempt: T13: started (attempt 1) — 532-T13
++
++## T13 — offline reads fail visibly (F-001)
++
++- Cause confirmed: the query library pauses a read while the browser reports offline, so the request was never sent and never failed; the library stayed on "Loading".
++- Fix: the three library reads (list, session, archive) use network mode `always` in `apps/hub-web/src/features/session-library/hooks.ts`. The application-wide query client defaults were not changed.
++- Consequence: after the connection returns the library does not read again by itself; the person presses Retry.
++- Tests first: 7 new cases failed before the fix; 72 pass after it. Whole web suite 565 tests pass, lint clean, bundle check passes.
++- Browser run (Chrome, en-375, en-320, ru-375, en-desktop): steps 1-17 pass, exit code 0.
++- Not exercised in a browser: an open session, a transcript page, a visibility change and a delete while offline (Vitest only).
++- F-003 (info, not fixed): other views of the application have the same paused first read offline, inferred from the query client defaults, not observed.
++- T9 closes with this: its step 17 now passes.
++- 2026-12-08T04:11:23.376Z - task-done: T13: Fix: opened offline, the library shows the connection error with Retry instead of loading forever
++- 2026-12-08T04:11:23.704Z - task-done: T9: Browser run of the library at 375 px and 320 px
+
+--- .metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md
+@@ 1,78 @@
++# Implementation Plan
++
++Status: fixed for freeze
++
++## Approach
++
++A new project tab "Session library" in the Hub web application reads the P1 routes directly. No Hub
++route, storage or authorization code changes. Three lanes with disjoint files run in parallel:
++
++- Lane A (Hub test, `src/hub/session-sync/`): prove through the browser path (session cookie, Hub
++  origin, the headers the web client sends) what the page relies on: private by default, 404 for
++  another person, owner-only visibility and delete, and storage that outlives a live share.
++- Lane B (web feature, `apps/hub-web`): the library list, the read-only transcript, the owner's
++  visibility control and delete, navigation, texts, styles.
++- Lane C (data access statement, `apps/hub-web/src/app/data-access.tsx`, `common.*.ts`, one Hub
++  pin test): who can read synced history.
++
++Rejected alternatives:
++
++- A section inside the existing "Sessions" tab. That tab is the live remote-session workspace with
++  its own collapsed rail and composer; a stored, read-only list inside it would inherit controls
++  that do not apply and make the 375 px layout carry two lists.
++- A Hub route that returns a rendered transcript. The archive route already returns the stored
++  lines in pages; a second representation would be a second place to get visibility wrong.
++- A link from a live shell to its stored copy. The live-shell summary has no session identifier.
++
++## Decisions where the specification is silent
++
++1. Place and address: tab `library` after `sessions`; the open session is `?project=<id>&view=library&synced=<hubSessionId>`. A separate parameter, so a live `session` id is never read as a stored one.
++2. Who sees the tab: every principal that can open the project. A shared sign-in sees the `project` sessions and one sentence that own sessions need a personal sign-in.
++3. List: pages of 50 through `limit` and `cursor`, "Show more" while `nextCursor` is present. A row shows title (or a placeholder when empty), owner label, visibility, origin machine label, synced time, and branch with short commit. Own sessions are marked "yours". Order is the Hub's.
++4. Transcript: archive pages of 200 lines from `fromSeq`, "Show more" while `hasMore`. Roles are labelled; a tool call shows its name with arguments folded; a tool result is folded; `outputWithheld` shows a fixed sentence that the full output stayed on the origin machine; a compaction line is labelled as a summary. A line that is not in the known shape is shown as folded JSON text, never dropped silently. While `uploadComplete` is false a notice says the upload is still in progress.
++5. Visibility control (owner only): two choices, "Only me" and "Project". Moving to "Project" asks for confirmation in place and names who will be able to read; moving back to "Only me" is immediate.
++6. Delete (owner only): confirmation in place that says the Hub copy is removed, the local session stays, sync stops for it and this cannot be undone. After success the page returns to the list.
++7. The owner is `session.ownerId === principal.id`. A non-owner sees no control. A refusal the Hub still returns (`not-owner`, `not-found`, `session-deleted`) is shown as its own message.
++8. A deleted session opened by its owner (410 with tombstone) shows when and by whom (owner or retention) it was deleted. Anyone else gets "not found or not shared with you".
++9. Nothing of a session is written to `localStorage`, `sessionStorage`, IndexedDB or the Cache API; data lives in the in-memory query cache and is dropped on sign-out with the client scope.
++10. Statement of AC-26: three sentences are appended to the data access panel (what is stored and that it is not encrypted by the application; who reads `private` and `project` sessions, agents and shared tokens included; that whoever runs the Hub reads all of it). The library page repeats the short form above the list.
++
++## State × event matrix
++
++List
++
++| state \ event | project change | retry | show more | unmount |
++|---|---|---|---|---|
++| loading | request of the old project is dropped (query key holds the project) | — | — | no write after unmount |
++| loaded | list of the new project; no row of the old one | — | next page appended; the control is busy; rows keep their place | — |
++| empty | empty text; for a shared sign-in the sentence of decision 2 | — | — | — |
++| first load failed | error of the old project does not follow | re-fetch; error stays until success | — | — |
++| next page failed | — | loaded rows stay; error beside the control; retry asks the same cursor | same | — |
++
++Open session
++
++| state \ event | other session chosen / back | visibility change | delete | retry | show more |
++|---|---|---|---|---|---|
++| loading | stale reply dropped | controls absent | controls absent | — | — |
++| loaded, owner | — | control busy; on success the new value shows here and in the list; on refusal the old value stays and the error is beside the control | confirm → busy → list without the row; on refusal stay with the error | — | next archive page appended |
++| loaded, not owner | — | no control | no control | — | same |
++| missing (404) | — | — | — | re-fetch | — |
++| deleted (410, owner) | — | no control | no control | — | — |
++| first load failed | error does not follow | — | — | re-fetch | — |
++| archive page failed | — | unaffected | unaffected | lines already shown stay; retry asks the same `fromSeq` | same |
++| reply lost (network) on visibility or delete | — | the control is released, the error says the result is unknown, the session is re-read | same; the list is re-read | — | — |
++
++## Steps
++
++1. Lane A, B, C tests first (red), then implementation (green); one worker per lane.
++2. Rebuild `src/hub/web-assets.generated.ts`; run the web client's lint, tests and the build check.
++3. Extend the mobile browser test with the library at 375 and 320 px and run it.
++4. Documentation of the web application (`apps/hub-web/README.md`, `CONTRACTS.md`, user docs that list the Hub web pages) and the delivery state in the requirements package.
++5. Review of the full diff, fix round, independent delta review.
++
++## Risks
++
++- `src/hub/web-assets.generated.ts` conflicts with any other phase that touches `apps/hub-web`; resolved by rebuilding.
++- The archive of a long session is large; the page loads it page by page and never all at once.
++- A line can hold very long text; folded blocks and wrapping keep 320 px usable.
++- The data access panel has a Hub-side pin test that fails on purpose when its sentences and the Hub's behaviour diverge.
+
+--- .metaproject/flows/532-2026-12-08-hss-p4b-session-library/tasks.md
+@@ 1,31 @@
++# Tasks
++
++Task definitions live here; task **statuses** live in flow.json and are managed
++only via `keryx flow task done <id> <taskId>`.
++
++These four are created by `keryx flow init` as a default checklist. Add your
++own with `keryx flow task add`; a scaffold row your plan supersedes is closed
++with `--disposition skipped --reason "<why>"`, not left open.
++
++| ID | Kind | Title |
++|----|------|-------|
++| T1 | context | Collect remaining context |
++| T2 | implement | Implement per plan |
++| T3 | test | Add/adjust tests and make them pass |
++| T4 | review | Self-review and prepare draft PR |
++
++## Task definitions of this flow
++
++T1 was done by the orchestrator while writing `context.md`. T2–T4 are superseded by the tasks below.
++
++| ID | Kind | Title | Files it owns | Criteria |
++|----|------|-------|---------------|----------|
++| T5 | test | Lane A: Hub test of the browser path — private by default, owner-only actions, storage outlives a live share | `src/hub/session-sync/web-library.http.test.ts` | AC5, AC6 |
++| T6 | implement | Lane B: session library in the web application, tests first — list, read-only transcript, visibility control, delete, navigation, texts, styles | `apps/hub-web/src/features/session-library/**`, `apps/hub-web/src/i18n/library.*.ts`, `apps/hub-web/src/i18n/index.ts`, `apps/hub-web/src/app/App.tsx`, `apps/hub-web/src/app/navigation.ts`, `apps/hub-web/tests/session-library*.case.tsx`, tests of navigation it must adjust | AC1–AC4, AC8, AC10 (keys) |
++| T7 | implement | Lane C: who can read synced history — data access panel sentences and the Hub-side pin | `apps/hub-web/src/app/data-access.tsx`, `apps/hub-web/src/i18n/common.en.ts`, `common.ru.ts`, `apps/hub-web/tests/data-access.case.tsx`, `src/hub/data-access-statement.test.ts` | AC7 |
++| T8 | verify | Rebuild the generated web bundle; lint, tests and build check of the web application | `src/hub/web-assets.generated.ts` | AC10 |
++| T9 | verify | Browser run of the library at 375 px and 320 px (list, transcript, visibility, delete) | `apps/hub-web/tests/mobile-pwa.e2e.mjs`, `apps/hub-web/tests/browser-support.mjs` | AC9 |
++| T10 | docs | Documentation of the library and delivery state in the requirements package | `apps/hub-web/README.md`, `apps/hub-web/CONTRACTS.md`, `docs/**` | — |
++| T11 | review | Review of the full diff, fix round, independent delta review | — | all |
++
++The short form of the statement on the library page (AC7) belongs to T6; its sentences come from the `library` namespace, so T6 and T7 share no file.

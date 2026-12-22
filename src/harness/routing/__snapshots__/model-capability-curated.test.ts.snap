@@ -1,0 +1,2798 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`resolved profile per curated family (empty store) anthropic adaptive 1`] = `
+{
+  "api": {
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": "anthropic-messages",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": "breakpoints",
+    },
+    "readRatio": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "rewriteReadRatio": {
+      "pattern": "*anthropic*/*",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "writeRatio": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": 1.25,
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "curated",
+      "value": 1000000,
+    },
+  },
+  "modelId": "claude-opus-4-8",
+  "price": {
+    "input": {
+      "source": "curated",
+      "value": 5,
+    },
+    "output": {
+      "source": "curated",
+      "value": 25,
+    },
+  },
+  "providerId": "anthropic",
+  "quirks": {
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": {
+        "minimal": "low",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ],
+    },
+    "replay": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": "encrypted-item",
+    },
+    "wire": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": {
+        "kind": "adaptive",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) anthropic budget 1`] = `
+{
+  "api": {
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": "anthropic-messages",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": "breakpoints",
+    },
+    "readRatio": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "rewriteReadRatio": {
+      "pattern": "*anthropic*/*",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "writeRatio": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": 1.25,
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "curated",
+      "value": 200000,
+    },
+  },
+  "modelId": "claude-haiku-4-5",
+  "price": {
+    "input": {
+      "source": "curated",
+      "value": 1,
+    },
+    "output": {
+      "source": "curated",
+      "value": 5,
+    },
+  },
+  "providerId": "anthropic",
+  "quirks": {
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": {
+        "minimal": "low",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ],
+    },
+    "replay": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": "encrypted-item",
+    },
+    "wire": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": {
+        "kind": "budget",
+        "path": "thinking.budget_tokens",
+        "tokens": {
+          "high": 8192,
+          "low": 2048,
+          "max": 16000,
+          "medium": 4096,
+          "xhigh": 16000,
+        },
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) anthropic 4-6 without xhigh 1`] = `
+{
+  "api": {
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": "anthropic-messages",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": "breakpoints",
+    },
+    "readRatio": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "rewriteReadRatio": {
+      "pattern": "*anthropic*/*",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "writeRatio": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": 1.25,
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "claude-opus-4-6",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "anthropic",
+  "quirks": {
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": {
+        "minimal": "low",
+        "xhigh": "high",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": [
+        "low",
+        "medium",
+        "high",
+        "max",
+      ],
+    },
+    "replay": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": "encrypted-item",
+    },
+    "wire": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": {
+        "kind": "adaptive",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gemini thinkingBudget 1`] = `
+{
+  "api": {
+    "pattern": "gemini/*",
+    "source": "curated",
+    "value": "gemini",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "pattern": "*gemini*/*",
+      "source": "curated",
+      "value": 0.25,
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "curated",
+      "value": 2000000,
+    },
+  },
+  "modelId": "gemini-2.5-pro",
+  "price": {
+    "input": {
+      "source": "curated",
+      "value": 1.25,
+    },
+    "output": {
+      "source": "curated",
+      "value": 10,
+    },
+  },
+  "providerId": "gemini",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "gemini/*",
+      "source": "curated",
+      "value": {
+        "max": "high",
+        "minimal": "low",
+        "xhigh": "high",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "gemini/*",
+      "source": "curated",
+      "value": [
+        "low",
+        "medium",
+        "high",
+      ],
+    },
+    "replay": {
+      "pattern": "gemini/*",
+      "source": "curated",
+      "value": "encrypted-item",
+    },
+    "wire": {
+      "pattern": "gemini/*",
+      "source": "curated",
+      "value": {
+        "kind": "budget",
+        "path": "generationConfig.thinkingConfig.thinkingBudget",
+        "tokens": {
+          "high": 24576,
+          "low": 1024,
+          "medium": 8192,
+        },
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gemini thinkingLevel 1`] = `
+{
+  "api": {
+    "pattern": "gemini/*",
+    "source": "curated",
+    "value": "gemini",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "pattern": "*gemini*/*",
+      "source": "curated",
+      "value": 0.25,
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "curated",
+      "value": 1000000,
+    },
+  },
+  "modelId": "gemini-3.7-flash",
+  "price": {
+    "input": {
+      "source": "curated",
+      "value": 0.3,
+    },
+    "output": {
+      "source": "curated",
+      "value": 2.5,
+    },
+  },
+  "providerId": "gemini",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "gemini/gemini-3*",
+      "source": "curated",
+      "value": {
+        "max": "high",
+        "medium": "high",
+        "minimal": "low",
+        "xhigh": "high",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "gemini/gemini-3*",
+      "source": "curated",
+      "value": [
+        "low",
+        "high",
+      ],
+    },
+    "replay": {
+      "pattern": "gemini/*",
+      "source": "curated",
+      "value": "encrypted-item",
+    },
+    "wire": {
+      "pattern": "gemini/gemini-3*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "generationConfig.thinkingConfig.thinkingLevel",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) openai 1`] = `
+{
+  "api": {
+    "pattern": "openai/*",
+    "source": "curated",
+    "value": "responses",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": {
+        "body": "prompt_cache_key",
+      },
+    },
+    "mode": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": "key",
+    },
+    "readRatio": {
+      "pattern": "openai/gpt-5.6",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "rewriteReadRatio": {
+      "pattern": "openai/gpt-5.6",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "writeRatio": {
+      "pattern": "openai/gpt-5.6",
+      "source": "curated",
+      "value": 1.25,
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "curated",
+      "value": 1050000,
+    },
+  },
+  "modelId": "gpt-5.6",
+  "price": {
+    "input": {
+      "source": "curated",
+      "value": 5,
+    },
+    "output": {
+      "source": "curated",
+      "value": 30,
+    },
+  },
+  "providerId": "openai",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": {
+        "max": "high",
+        "xhigh": "high",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+      ],
+    },
+    "replay": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": "encrypted-item",
+    },
+    "wire": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) openai-codex 1`] = `
+{
+  "api": {
+    "pattern": "openai-codex/*",
+    "source": "curated",
+    "value": "responses",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openai-codex/*",
+      "source": "curated",
+      "value": {
+        "body": "prompt_cache_key",
+        "headers": [
+          "session-id",
+          "thread-id",
+        ],
+      },
+    },
+    "mode": {
+      "pattern": "openai-codex/*",
+      "source": "curated",
+      "value": "key",
+    },
+    "readRatio": {
+      "pattern": "openai-codex/*",
+      "source": "curated",
+      "value": 0.5,
+    },
+    "rewriteReadRatio": {
+      "pattern": "*openai*/*",
+      "source": "curated",
+      "value": 0.25,
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "gpt-5.4",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openai-codex",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "openai-codex/*",
+      "source": "curated",
+      "value": {
+        "max": "high",
+        "xhigh": "high",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "openai-codex/*",
+      "source": "curated",
+      "value": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+      ],
+    },
+    "replay": {
+      "pattern": "openai-codex/*",
+      "source": "curated",
+      "value": "encrypted-item",
+    },
+    "wire": {
+      "pattern": "openai-codex/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) ollama 1`] = `
+{
+  "api": {
+    "pattern": "ollama/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "llama3.1:latest",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "ollama",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat openrouter 1`] = `
+{
+  "api": {
+    "pattern": "openrouter/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openrouter",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
+    },
+    "wire": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat deepseek 1`] = `
+{
+  "api": {
+    "pattern": "deepseek/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "deepseek",
+  "quirks": {
+    "pattern": "*/*@api.deepseek.com",
+    "source": "curated",
+    "value": {
+      "requiresToolReplay": true,
+    },
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "pattern": "*/*@api.deepseek.com",
+      "source": "curated",
+      "value": "reasoning-content",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat zai 1`] = `
+{
+  "api": {
+    "pattern": "zai/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "zai",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat zai-coding 1`] = `
+{
+  "api": {
+    "pattern": "zai-coding/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "zai-coding",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat cerebras 1`] = `
+{
+  "api": {
+    "pattern": "cerebras/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "cerebras",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat groq 1`] = `
+{
+  "api": {
+    "pattern": "groq/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "groq",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat rapid-mlx 1`] = `
+{
+  "api": {
+    "pattern": "rapid-mlx/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "rapid-mlx",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat moonshot 1`] = `
+{
+  "api": {
+    "pattern": "moonshot/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "moonshot",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat grok 1`] = `
+{
+  "api": {
+    "pattern": "grok/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "grok",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) compat github-copilot 1`] = `
+{
+  "api": {
+    "pattern": "github-copilot/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "github-copilot",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) replay preset api.minimax.io 1`] = `
+{
+  "api": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "MiniMax-M3",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "my-minimax",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "pattern": "*/*@api.minimax.io",
+      "source": "curated",
+      "value": "split",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) replay preset api.minimaxi.com 1`] = `
+{
+  "api": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "MiniMax-M3",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "my-minimax-cn",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "pattern": "*/*@api.minimaxi.com",
+      "source": "curated",
+      "value": "split",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) rewrite ratio claude substring 1`] = `
+{
+  "api": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "pattern": "*claude*/*",
+      "source": "curated",
+      "value": 0.1,
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "my-claude",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) rewrite ratio codex substring 1`] = `
+{
+  "api": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "pattern": "*codex*/*",
+      "source": "curated",
+      "value": 0.25,
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "my-codex",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) rewrite ratio google substring 1`] = `
+{
+  "api": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "pattern": "*google*/*",
+      "source": "curated",
+      "value": 0.25,
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "google-x",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gateway anthropic vendor 1`] = `
+{
+  "api": {
+    "pattern": "openrouter/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "anthropic/claude-sonnet-4.5",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openrouter",
+  "quirks": {
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": {
+        "minimal": "low",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "anthropic/*",
+      "source": "curated",
+      "value": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ],
+    },
+    "replay": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
+    },
+    "wire": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gateway google vendor 1`] = `
+{
+  "api": {
+    "pattern": "openrouter/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "google/gemini-3-pro",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openrouter",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "gemini/gemini-3*",
+      "source": "curated",
+      "value": {
+        "max": "high",
+        "medium": "high",
+        "minimal": "low",
+        "xhigh": "high",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "gemini/gemini-3*",
+      "source": "curated",
+      "value": [
+        "low",
+        "high",
+      ],
+    },
+    "replay": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
+    },
+    "wire": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gateway openai vendor 1`] = `
+{
+  "api": {
+    "pattern": "openrouter/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "openai/gpt-5.6",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openrouter",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": {
+        "max": "high",
+        "xhigh": "high",
+      },
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "pattern": "openai/*",
+      "source": "curated",
+      "value": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+      ],
+    },
+    "replay": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
+    },
+    "wire": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gateway deepseek vendor 1`] = `
+{
+  "api": {
+    "pattern": "openrouter/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "deepseek/deepseek-reasoner",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openrouter",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
+    },
+    "wire": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gateway minimax vendor 1`] = `
+{
+  "api": {
+    "pattern": "openrouter/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "minimax/minimax-m3",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openrouter",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
+    },
+    "wire": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) gateway vendor without a family 1`] = `
+{
+  "api": {
+    "pattern": "openrouter/*",
+    "source": "curated",
+    "value": "chat-completions",
+  },
+  "cache": {
+    "keyTransport": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "qwen/qwen-2.5-7b-instruct",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "openrouter",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
+    },
+    "wire": {
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
+    },
+  },
+}
+`;
+
+exports[`resolved profile per curated family (empty store) unknown custom provider 1`] = `
+{
+  "api": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "cache": {
+    "keyTransport": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "mode": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "readRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "rewriteReadRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "writeRatio": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "context": {
+    "compactAt": {
+      "pattern": "*/*",
+      "source": "curated",
+      "value": 0.85,
+    },
+    "maxOutput": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "window": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "modelId": "some-model",
+  "price": {
+    "input": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "output": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+  "providerId": "custom",
+  "quirks": {
+    "source": "unknown",
+    "value": "unknown",
+  },
+  "reasoning": {
+    "clamp": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "defaultEffort": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "levels": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "replay": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+    "wire": {
+      "source": "unknown",
+      "value": "unknown",
+    },
+  },
+}
+`;

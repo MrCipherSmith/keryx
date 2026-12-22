@@ -1,0 +1,5 @@
+strict mode: missing type "array" for keyword "minItems" at "#/allOf/0/then/properties/questions" (strictTypes)
+strict mode: missing type "array" for keyword "minItems" at "#/allOf/1/then/properties/blockers" (strictTypes)
+strict mode: missing type "array" for keyword "maxItems" at "#/allOf/2/then/properties/next" (strictTypes)
+strict mode: missing type "array" for keyword "items" at "#/allOf/3/then/properties/acceptance" (strictTypes)
+strict mode: missing type "object" for keyword "properties" at "#/allOf/3/then/properties/acceptance/items" (strictTypes)

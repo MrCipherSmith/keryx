@@ -1,0 +1,88 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Slice-10 holds the full-screen shell's subscription to the session sync notices (src/tui/tui-shell.ts) and the regenerated native command coverage inventory. The subscription itself is leak-free and guarded against a destroyed renderer, but it only hears changes that happen after it is made and while its session is the open one, and the feed it reads suppresses a repeat of a state it already recorded. A problem recorded before the subscription, or while another session was open, is therefore never printed for the session the person has open. One major. The coverage JSON is machine-written digests; nothing to review as logic, and the digests were not recomputed.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/tui/tui-shell.ts",
+      "line": null,
+      "quote": "const stopSessionSyncNotices = subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(`${line}\\n`); });",
+      "problem": "The shell learns of a sync problem only from a change event that fires after this subscription exists and while `liveSession.dir` is the session the event is about. It never reads the current status of the session it opens. The feed deduplicates per session for the whole process (`noteSessionSyncOutcome`: `if (status.state === (last?.state ?? \"none\") && status.reason === last?.reason) return;`), and it records what it 'showed' even when no listener was subscribed or the listener filtered the event out. So a problem state recorded (a) before this line runs or (b) while another session was open is spent: the same state and reason for that session is never notified again in this process. (a) The sender is started in src/commands/shell.ts before any surface (`startSessionSyncSender({ onOutcome: sessionSyncOutcomeObserver() })`) and drains the entries an earlier process left after `DEFAULT_START_DELAY_MS = 1_500`; this subscription is made only after provider selection, the resume picker and the held-session choice, just before `await done`. (b) The drain uploads every due outbox entry of the data directory, not only the open session's, and the TUI reassigns `liveSession` on `/new`, `/clear` and resume (`liveSession = opened.handle;`).",
+      "impact": "Named paths. 1) A session was left with a pending or blocked outbox entry by an earlier shell (offline exit, or token variable unset; a blocked entry is due again after the capped interval). `keryx shell` is started with the token still unset and the person spends more than 1.5 s in the resume picker before picking that session: the start drain attempts it, the outcome is `blocked (token-missing)`, the feed records it with no listener, and every later `blocked (token-missing)` outcome of that session is dropped as unchanged. The shell prints no `Session sync:` line for the whole process while nothing reaches the Hub. 2) Same start, but the Hub answers that the session was deleted: the state turns `stopped` before the subscription; after that `record()` writes no entry for a stopped session, so no outcome ever follows and the person keeps working in a session that will never sync, untold. 3) No timing needed: the shell has session A open, the start drain blocks or fails session B (the listener returns at `change.sessionDir !== sessionDir()`), the person resumes B in the same shell: B's unchanged problem is never printed. This contradicts the user guide ('The shell where a session is open also prints one line, starting `Session sync:`, when that session turns `failing`, `blocked` or `stopped`') and the doc comment of `subscribeSessionSyncNotices` ('a shell that switched sessions hears about the one it shows now'). The `keryx acp` surface does not have the gap: `acpSessionSyncUpdates.resend` reads `sessionSyncStatus` when a client loads a session.",
+      "suggested_fix": "Give the shells the catch-up the agent server already has: when a session becomes the open one (after this subscription is made, and at each place `liveSession` is replaced by an opened or resumed session), read `sessionSyncStatus(liveSession.dir)` and print `sessionSyncStatusText(status)` when the state is `failing`, `blocked` or `stopped`. Putting it inside `subscribeSessionSyncNotices` (print the current problem line once on subscribe, and expose a `sessionOpened()` hook for a switch) fixes the readline shell at the same time. Subscribing earlier alone does not fix path 3. Add a test to src/session/sync/status.test.ts: note a blocked outcome for a session with no subscriber (and with a subscriber whose open session is another), then open that session and expect the line.",
+      "evidence": "src/tui/tui-shell.ts: the subscription is the last statement before `try { await done; }`, after `hostStatus.markReady()` and the initial prompt. src/commands/shell.ts: `const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)({ onOutcome: sessionSyncOutcomeObserver() });` runs before the TUI is launched. src/session/sync/sender.ts: `start()` calls `this.scheduleDrain(this.startDelayMs)` with `DEFAULT_START_DELAY_MS = 1_500`; `drainOnce` iterates `listOutboxEntries(this.deps.dataDir).entries` (all sessions) and calls `this.report(session, attempt.outcome)`; `record()` returns early on `readSessionSyncState(signal.sessionDir)?.stopped !== undefined`. src/session/sync/status.ts: `noteSessionSyncOutcome` writes `shown.set(sessionDir, …)` before iterating listeners and returns early on an unchanged state and reason; `subscribeSessionSyncNotices` returns on `change.sessionDir !== sessionDir()`. src/session/sync/outbox.ts: `enqueueOutboxEntry` keeps `status`, `nextAttemptAt` and `lastError` of an existing entry, so a new turn does not produce a different state. src/acp/session-sync-status.ts: `resend` is the catch-up the shells lack. Read, not run: exec budget is 0.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "session-sync-notices-no-catch-up-on-open",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/tui/tui-shell.ts (subscribeSessionSyncNotices before `await done`; no status read at open or at `liveSession = opened.handle`)",
+          "src/commands/shell.ts (`if (rich.interactive === true) stopSessionSyncNotices = subscribeSessionSyncNotices(() => live?.dir, …)`; same gap in the readline shell)",
+          "src/session/sync/status.ts (`subscribeSessionSyncNotices`: change-only, no current-status read; `noteSessionSyncOutcome`: process-wide dedupe recorded without regard to listeners)",
+          "src/acp/session-sync-status.ts (already correct: `resend` reads the current status on session load)"
+        ],
+        "enumeration_method": "`keryx ctx rg --all -n \"subscribeSessionSyncNotices|sessionSyncOutcomeObserver|noteSessionSyncOutcome|startSessionSyncSender|subscribeSessionSyncStatus\\(\" src apps`: three production subscribers of the feed (tui-shell.ts, shell.ts, acp/session-sync-status.ts) and two production sender starts (shell.ts, acp.ts). Each subscriber was read for a read of `sessionSyncStatus` at session open: only the acp one has it. The desktop client reads the acp update and is covered by `resend`."
+      }
+    }
+  ],
+  "slices": ["slice-10"],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p2b-uploader-30adea`
+- Merge-base: `9f6f352d7c9bce7a15f48690f20457d272c58ffa`, head `9870d1f3f4e46dc2bacd802eaacacc708a390aa5`
+- Scope mode: diff, slice-10 only (read in full: `src/tui/tui-shell.ts` two hunks, `output/hub-remote-sessions/native-command-coverage.json`)
+- Spec compliance gate: ran for what this slice touches. None of AC-1..AC-29 is implemented in this slice; the status indicator is a PR deliverable described in the user guide, not a numbered criterion, so the gap below is `major`, not a spec-gap blocker.
+
+### Summary
+The full-screen shell subscribes to the sync notices correctly as far as lifetime goes: one subscription, ended in `finally`, the print guarded by `destroyed`, no early return between subscribing and `await done`. The defect is what it cannot hear: a problem state recorded before the subscription or while another session was open is deduplicated away by the feed and never printed for the session the person then has open.
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 0  |  info: 0
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- [F-001] major — the shell never prints a sync problem that was recorded before it subscribed or while another session was open (`src/tui/tui-shell.ts`; same shape in `src/commands/shell.ts`; root in `src/session/sync/status.ts`).
+
+### Async & Concurrency
+Covered by F-001 (start drain at 1.5 s versus a subscription made after the pickers). Nothing else.
+
+### Error Handling
+None detected. A listener that throws is dropped by the feed; `io.onSystem` is optional-called.
+
+### Null / Undefined Safety
+None detected. `liveSession` is assigned before this line on every path that reaches it.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+None detected beyond F-001.
+
+### Not verified
+- Nothing was run (exec budget 0). F-001 is from reading the code paths; the 1.5 s race of path 1 and 2 depends on how long start-up and the pickers take, path 3 does not depend on timing.
+- The sha256 and receipt digests in `native-command-coverage.json` were not recomputed; commit d49f5c10c changes that file and `src/session/native-coverage.generated.ts` together, which is all that was checked.
+- The round's test output was not available when the brief was written.
+
+### Routing audit
+- graph_used: no (not-relevant: the payload's `layers` block already listed the affected files; the question was settled by the three feed subscribers)
+- wiki_used: no (not-relevant: intent taken from the user guide and the code comments)
+- ctx_used: yes (`keryx ctx rg`, `keryx ctx run -- git show --stat`)
+- raw_rg_used: no

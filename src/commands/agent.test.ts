@@ -31,6 +31,7 @@ import {
   runAgentTurn,
   sanitizeNudgeToolName,
   scrubControlNonce,
+  scrubControlNonceFromHistory,
   toolCallHash,
 } from "./agent";
 import type { AgentDeps, AgentIO } from "./agent";
@@ -320,8 +321,12 @@ test("runAgentTurn with planFollowThrough opted in: injects the current plan and
   await runAgentTurn(collected.io, deps, history, "hello", { slateSession });
 
   expect(requests).toHaveLength(2);
-  expect(requests[0]?.systemInstruction).toContain("Current execution plan (revision 1)");
-  expect(requests[0]?.systemInstruction).toContain("implement [in_progress]");
+  // The plan rides at the tail of the request, never in the system instruction.
+  expect(requests[0]?.systemInstruction).not.toContain("Current execution plan");
+  const firstMessage = requests[0]?.messages.at(-1)?.content;
+  expect(firstMessage).toStartWith("hello");
+  expect(firstMessage).toContain("Current execution plan (revision 1)");
+  expect(firstMessage).toContain("implement [in_progress]");
   // Flow 347 T6 (AC9): the follow-through nudge is "harness" provenance, not
   // "project" — it is the shell's own synthesized control nudge.
   expect(history.some((message) => message.provenance === "harness" && message.content.includes("actionable items remain"))).toBe(true);
@@ -1031,6 +1036,24 @@ test("flow 347 T17: a task notification echoing the session nonce has it replace
 test("flow 347 T17: scrubControlNonce replaces every occurrence and is identity otherwise", () => {
   expect(scrubControlNonce("a N1 b N1", "N1")).toBe("a [nonce] b [nonce]");
   expect(scrubControlNonce("plain", "N1")).toBe("plain");
+});
+
+test("SEC-W29-001: a history entering a running shell is scrubbed in tool-call arguments as well as in content", () => {
+  const untouched = { role: "user" as const, content: "plain" };
+  const scrubbed = scrubControlNonceFromHistory(
+    [
+      untouched,
+      { role: "assistant" as const, content: "", toolCalls: [{ id: "c1", name: "shell_exec", arguments: '{"command":"echo N1"}' }] },
+      { role: "tool" as const, content: "said N1", toolCallId: "c1" },
+    ],
+    "N1",
+  );
+  expect(JSON.stringify(scrubbed)).not.toContain("N1");
+  expect(scrubbed[1]?.toolCalls?.[0]).toEqual({ id: "c1", name: "shell_exec", arguments: '{"command":"echo [nonce]"}' });
+  expect(scrubbed[2]?.content).toBe("said [nonce]");
+  // A line without the nonce is the same object, and no nonce means nothing to scrub.
+  expect(scrubbed[0]).toBe(untouched);
+  expect(scrubControlNonceFromHistory([untouched], undefined)).toEqual([untouched]);
 });
 
 test("runAgentTurn accepts a completed report containing action stems", async () => {
@@ -2909,6 +2932,10 @@ test("buildAgentSystemInstruction routes wiki enrich intents to keryx wiki enric
   expect(instr).toMatch(/обогати вики|обогатить вики/i);
   expect(instr).toContain("keryx wiki enrich --all --provider zai-coding --model glm-5.2");
   expect(instr).toMatch(/required field|pattern|Never call a tool with an empty object/i);
+  // A tool with no input fields (child_list) must stay callable: a blanket "never call a tool with an empty
+  // object" made a real parent model refuse child_list on every attempt (child channel lane 4A).
+  expect(instr).not.toContain("Never call a tool with an empty object.");
+  expect(instr).toContain("a tool whose input has no fields at all (get_cwd, child_list) is called with `{}`");
   expect(instr).toMatch(/shell_exec/);
   expect(instr).toMatch(/ask_user/);
   expect(instr).toMatch(/recommended/);
@@ -5167,15 +5194,17 @@ test("REGRESSION: a plan published FOR APPROVAL ends the turn — the continuati
     tools: [],
     systemInstruction: "sys",
     idSeq: fixedIdSeq(),
+    reviewGateState: async () => ({ reviewId: "review", packageDir: cwd, blockers: ["missing report"], signature: "open" }),
   };
 
-  await runAgentTurn(io, deps, [], "hello", { slateSession: { dir, cwd, opened: true } });
+  await runAgentTurn(io, deps, [{ role: "assistant", content: "", toolCalls: [{ id: "review", name: "skill_load", arguments: JSON.stringify({ name: "review-orchestrator" }) }] }], "hello", { slateSession: { dir, cwd, opened: true } });
 
   // ONE request: `proposed` is not actionable, so nothing forced a follow-up.
   expect(requests).toHaveLength(1);
   const said = system.join("");
   expect(said).toContain("Published for your approval");
   expect(said).not.toContain("still has actionable items");
+  expect(said).not.toContain("[review-gate]");
 });
 
 // Flow 387 T5: every request of a live session carries the session id as the
@@ -5418,4 +5447,172 @@ test("only the operator's own top-level line switches review-auto on", async () 
   } finally {
     setReviewSystem("inherit");
   }
+});
+
+// Flow 567 T6 (AC4): while a managed review package is open, the review gate runs before a toolless reply is accepted as
+// final. A reply the gate refuses stays in history as an interim message and never reaches `onAssistantText` or the
+// `assistant_final` checkpoint, so the operator does not read a "paused" summary as the answer and then the nudge.
+function managedReviewHistory(): NormalizedMessage[] {
+  return [
+    { role: "user", content: "review PR 7435", provenance: "trusted" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "s1", name: "skill_load", arguments: JSON.stringify({ name: "review-orchestrator" }) }],
+    },
+    { role: "tool", content: "loaded", toolCallId: "s1" } as NormalizedMessage,
+  ];
+}
+
+type ReviewGateScan = NonNullable<AgentDeps["reviewGateState"]>;
+
+const openManagedReview = (cwd: string): Awaited<ReturnType<ReviewGateScan>> => ({
+  reviewId: "pr-1-all",
+  packageDir: path.join(cwd, ".metaproject", "reviews", "pr-1-all"),
+  blockers: ["missing artifacts: report.md"],
+  signature: "open",
+});
+
+async function runToollessReviewTurn(
+  reviewOpen: boolean,
+  rounds: Partial<NormalizedEvent>[][],
+  over: Partial<AgentDeps> = {},
+  options: Parameters<typeof runAgentTurn>[4] = {},
+): Promise<{ history: NormalizedMessage[]; finals: string[]; checkpoints: string[]; requests: NormalizedRequest[] }> {
+  const cwd = await mkdtemp(path.join(tmpdir(), "keryx-review-gate-final-"));
+  const { provider, requests } = scriptedProvider(rounds);
+  const finals: string[] = [];
+  const checkpoints: string[] = [];
+  const io: AgentIO = {
+    write: () => undefined,
+    onSystem: () => undefined,
+    onAssistantText: (text) => finals.push(text),
+    onHistoryChange: (kind) => checkpoints.push(kind),
+  };
+  const history = managedReviewHistory();
+  const reviewGateState: ReviewGateScan = async () => (reviewOpen ? openManagedReview(cwd) : null);
+  await runAgentTurn(
+    io,
+    {
+      provider,
+      providerId: "scripted",
+      modelId: "m",
+      tools: [],
+      systemInstruction: "sys",
+      idSeq: fixedIdSeq(),
+      cwd,
+      maxRounds: 6,
+      reviewGateWait: async () => undefined,
+      reviewGateState,
+      ...over,
+    },
+    history,
+    "continue the review",
+    options,
+  );
+  return { history, finals, checkpoints, requests };
+}
+
+const PAUSED = "Paused: waiting for the reviewers to finish.";
+const reviewNudges = (history: NormalizedMessage[]): NormalizedMessage[] =>
+  history.filter((m) => m.provenance === "harness" && m.content.includes("The managed review"));
+
+test("AC4: with an open review package, a toolless reply the gate refuses is not emitted as final and the nudge is queued", async () => {
+  const { history, finals, checkpoints, requests } = await runToollessReviewTurn(true, [
+    [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "Still waiting." }, { kind: "model_end" }],
+  ]);
+  // The gate held the first stop: the model was asked again.
+  expect(requests).toHaveLength(2);
+  expect(reviewNudges(history)).toHaveLength(1);
+  // The held reply never reached the operator as the turn's answer ...
+  expect(finals).not.toContain(PAUSED);
+  // ... and only the reply the gate let through (nothing changed since the reminder) raised the final checkpoint.
+  expect(finals).toEqual(["Still waiting."]);
+  expect(checkpoints.filter((kind) => kind === "assistant_final")).toHaveLength(1);
+  // It stays in history as an interim message, ahead of the nudge, so the model sees what it said.
+  const pausedAt = history.findIndex((m) => m.role === "assistant" && m.content === PAUSED);
+  const nudgeAt = history.findIndex((m) => m.provenance === "harness" && m.content.includes("The managed review"));
+  expect(pausedAt).toBeGreaterThan(-1);
+  expect(nudgeAt).toBeGreaterThan(pausedAt);
+});
+
+test("AC4: without an open review package, the same toolless reply is final at once, as before", async () => {
+  const { history, finals, checkpoints, requests } = await runToollessReviewTurn(false, [
+    [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "This round must not run." }, { kind: "model_end" }],
+  ]);
+  expect(requests).toHaveLength(1);
+  expect(finals).toEqual([PAUSED]);
+  expect(checkpoints.filter((kind) => kind === "assistant_final")).toHaveLength(1);
+  expect(reviewNudges(history)).toHaveLength(0);
+});
+
+test("AC4: a session that ran no managed review emits the toolless reply first, without scanning for a package", async () => {
+  let scans = 0;
+  const { provider } = scriptedProvider([[{ kind: "text_delta", text: "Here is the answer." }, { kind: "model_end" }]]);
+  const order: string[] = [];
+  const io: AgentIO = {
+    write: () => undefined,
+    onSystem: (text) => order.push(`system:${text.trim()}`),
+    onAssistantText: (text) => order.push(`final:${text}`),
+  };
+  const reviewGateState: ReviewGateScan = async () => {
+    scans += 1;
+    return null;
+  };
+  await runAgentTurn(
+    io,
+    { provider, providerId: "scripted", modelId: "m", tools: [], systemInstruction: "sys", idSeq: fixedIdSeq(), reviewGateState },
+    [],
+    "hello",
+  );
+  expect(scans).toBe(0);
+  expect(order[0]).toBe("final:Here is the answer.");
+});
+
+async function planWithBlockedItem(): Promise<SlateSessionRef> {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-review-gate-blocked-plan-"));
+  await writeSlate(dir, () => ({ anchors: { root: dir, touched: [] }, course: {}, seeds: [] }));
+  await setExecutionPlan(dir, {
+    expectedRevision: 0,
+    items: [
+      { id: "dispatch", title: "Dispatch the reviewers", status: "blocked" },
+      { id: "consolidate", title: "Consolidate the findings", status: "pending" },
+    ],
+  });
+  return { dir, cwd: dir, opened: true };
+}
+
+const followThroughNudges = (history: NormalizedMessage[]): number =>
+  history.filter((m) => m.provenance === "harness" && m.content.includes("actionable items remaining")).length;
+
+test("AC4: a blocked plan item does not disable follow-through while the review package is open", async () => {
+  const slateSession = await planWithBlockedItem();
+  const { history } = await runToollessReviewTurn(
+    true,
+    [
+      [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "Still waiting." }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "Still waiting, again." }, { kind: "model_end" }],
+    ],
+    { planFollowThrough: true },
+    { slateSession },
+  );
+  expect(followThroughNudges(history)).toBe(1);
+});
+
+test("AC4 control: outside a managed review a blocked plan item still stops follow-through", async () => {
+  const slateSession = await planWithBlockedItem();
+  const { history, requests } = await runToollessReviewTurn(
+    false,
+    [
+      [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "This round must not run." }, { kind: "model_end" }],
+    ],
+    { planFollowThrough: true },
+    { slateSession },
+  );
+  expect(followThroughNudges(history)).toBe(0);
+  expect(requests).toHaveLength(1);
 });

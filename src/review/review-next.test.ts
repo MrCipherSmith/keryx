@@ -9,6 +9,7 @@ import { reviewCommand } from "../commands/review";
 import { CONTINUE_LINE, renderNext, reviewNext } from "./review-next";
 import { estimatePackage, planConfirmationFor, writePlanConfirmation } from "./estimate";
 import { buildRunProfile, writeRunProfile } from "./run-profile";
+import { resolveReviewWave } from "./wave-key";
 
 const ORIGINAL_CWD = process.cwd();
 const realError = console.error;
@@ -97,6 +98,23 @@ test("with nothing returned every reviewer is owed its slices (missing), the mod
   expect(existsSync(path.join(pkg, "slices", "retry-state.json"))).toBe(false);
   expect(renderNext(next)).toContain("model: sonnet");
   expect(renderNext(next)).toContain("model: model not recorded");
+});
+
+test("a legacy driver gets a scoped recommendation without fabricating a resolved model", async () => {
+  const ids = await slicePackage({ "src/m/a.ts": 40 });
+  const driverPath = path.join(pkg, "drivers", "review-logic-w1.json");
+  await writeFile(driverPath, JSON.stringify({ reviewer: "review-logic", wave: 1, slices: ids, result: "raw/review-logic-w1.txt" }));
+  const normal = (await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] })).dispatches[0];
+  expect(normal).toMatchObject({ tier: "middle", modelClass: "standard" });
+  expect(normal?.model).toBeUndefined();
+
+  const manifestPath = path.join(pkg, "slices", "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.slices[0].risk = { score: 0.9, why: ["critical scoped change"] };
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const highRisk = (await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] })).dispatches[0];
+  expect(highRisk).toMatchObject({ tier: "strong", modelClass: "expert", tierReason: "Assigned slice has high recorded risk." });
+  expect(highRisk?.model).toBeUndefined();
 });
 
 test("done once every reviewer's finished result covers its slices, whatever shape the reply took", async () => {
@@ -424,4 +442,23 @@ test("old-format state: a retry-state.json from an older build is read, and a re
   expect(next.notRun).toEqual([]);
   expect(next.dispatches.map((entry) => entry.reviewer)).toEqual(["review-style"]);
   expect(await readFile(path.join(pkg, "slices", "retry-state.json"), "utf8")).toContain("review-backend");
+});
+
+test("each dispatch names the review_wave of its original slice wave, so every wave gets its own spawn pool", async () => {
+  await slicePackage({ "src/m/a.ts": 400, "src/m/b.ts": 400, "src/m/c.ts": 400 }, 4000, 4000);
+  const next = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
+  const first = next.dispatches.find((entry) => entry.reviewer === "review-logic");
+  expect(first?.reviewWave).toEqual({ package: pkg, pass: "slices-001" });
+  expect(renderNext(next, root)).toContain(`review_wave: {"package":".metaproject/reviews/r1","pass":"slices-001"}`);
+  await writeFile(path.join(pkg, "manifest.json"), "{}");
+  expect(await resolveReviewWave(root, first!.reviewWave)).toMatchObject({ ok: true });
+});
+test("a later wave of the same reviewer names a later slice pass", async () => {
+  await slicePackage({ "src/m/a.ts": 400, "src/m/b.ts": 400, "src/m/c.ts": 400 }, 4000, 4000);
+  const before = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
+  const w1 = before.dispatches[0]!;
+  await writeRaw("review-logic-w1.txt", { reviewer: "review-logic", status: "DONE", slices: w1.slices }, 1);
+  const after = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
+  const w2 = after.dispatches.find((entry) => entry.reviewer === "review-logic");
+  expect(w2?.reviewWave?.pass).toMatch(/^slices-00[2-9]$/);
 });

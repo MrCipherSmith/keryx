@@ -76,6 +76,12 @@
   padding: 2px 5px;
   font-size: 11px;
 }
+/* Touch targets: the condition of the global .hub-button rule in styles.css, repeated because the rule above is
+   unlayered and wins over it. The header keeps its height: the padding gives way to the taller control. */
+@media (max-width: 767px), (pointer: coarse) {
+  .project-section-header:has(.hub-button) { padding-block: 2px; }
+  .project-section-header .hub-button { min-width: 44px; min-height: 44px; }
+}
 .project-section-hint,
 .project-meta {
   font-size: 11px;

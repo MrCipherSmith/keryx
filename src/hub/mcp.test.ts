@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHubApplication } from "./server";
 import { handleHubMcp } from "./mcp";
+import { HUB_DOCUMENT_KINDS } from "./document-kinds";
 import type { HubApplication, HubFlow, Project, ImportResponse, CodeRevision } from "./contracts";
 
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -71,6 +72,17 @@ test("official SDK initializes, discovers a fixed annotated catalogue, and reads
   expect(data(await c.callTool({ name: "hub_get_document", arguments: { projectId: project.id, documentId: spec.id } })).content).toBe("# MCP task");
   expect(data(await c.callTool({ name: "hub_get_context", arguments: { projectId: project.id } })).fullSnapshot).toBe(true);
   expect(Array.isArray(data(await c.callTool({ name: "hub_get_events", arguments: { projectId: project.id, after: 0 } })).events)).toBe(true);
+});
+
+test("the document tools name every shared document kind and keep their untrusted-content warning", async () => {
+  const tools = (await (await client()).listTools()).tools;
+  for (const name of ["hub_list_documents", "hub_get_document", "hub_get_context"]) {
+    const description = tools.find(tool => tool.name === name)?.description ?? "";
+    // Whole words in list order, so a description cut back to the two earlier kinds fails here.
+    expect(description).toContain(HUB_DOCUMENT_KINDS.join(", "));
+    expect(description).toContain("untrusted");
+  }
+  expect(HUB_DOCUMENT_KINDS).toEqual(["wiki", "spec", "memory", "rule", "skill", "decision"]);
 });
 
 test("managed work tools use authenticated work routes, exact replay and human authority boundaries", async () => {

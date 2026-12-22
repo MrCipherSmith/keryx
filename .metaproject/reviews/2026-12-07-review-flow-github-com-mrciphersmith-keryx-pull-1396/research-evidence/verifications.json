@@ -1,0 +1,86 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "13 findings, 12 confirmed by executed probes (scratch scripts importing the reviewed code by absolute path), 0 refuted, 1 unverifiable",
+  "verifications": [
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "From a temp cwd with HOME in scratch: `bun --no-env-file src/cli.ts sessions sync` -> 'Unknown command: sync. Run `keryx sessions --help` for the list.' exit=1; `session sync x` the same, exit=1."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "label.test.ts (bun test): real Sender in manual mode + acpSessionSyncUpdates, emitSessionSyncSignal turn-completed, flush -> local sessionSyncStatus = pending, updates sent to the desktop = []. Same for off (status none, nothing sent). Stale 'Synced' on the client itself was not rendered."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "subdir.ts: binding saved and mode auto at repo root via HubConnector; same connector with cwd=<root>/pkg -> sessionSyncMode() = 'off'; setSessionSyncMode('off') throws 'This checkout is not connected to Team Hub; run keryx hub connect first.'"
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-004",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "stale.ts: mode auto, fake global fetch calls setSessionSyncMode('off') from a second connector during the submit POST; after submit() sessionSyncMode() = 'auto' and lastRevisionId = r1. The off was overwritten."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-005",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "probe.test.ts: auto entry, fetch held until abort, flush(800) waited 801 ms; after stop() the entry is attempts 0, status pending, no nextAttemptAt (still due). Not shown: the cross-project drain on a --print run, and the 3000 ms value itself (constant, read)."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-006",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "feed.test.ts: blocked/token-missing entry noted with no listener, then subscribeSessionSyncNotices for that session and the same outcome noted twice -> 0 lines printed while sessionSyncStatus = blocked. Control (subscribed first) prints 1 line. Shell wiring itself not run."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-007",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "stale.ts (same run as F-004): sessionSync set to off by a second connector while submit() was in flight; submit's saveBinding({...binding}) restored auto. Result: 'mode after submit: auto'."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-008",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "outbox-run.ts: process A loops read + removeOutboxEntryIfUnchanged, process B does 3000 enqueues and reads back each; 12 rounds -> 11 B revisions found deleted though A never read them (rounds 0,1,2,3,7,10,11). Cross-process lost update reproduced."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-009",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "subdir.ts: mode set to auto under <repo2>/pkg (sessionSyncMode there = auto); hubBindingResolver({cacheRoot})(<repo2> git root) -> undefined, so the sender sees no binding and records nothing."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-010",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "feed.test.ts: (a) outcome before subscribe -> 0 lines; (b) outcome noted while another session was open, then switched to it and same outcome again -> 0 lines. The listener never reads the current status. Shell UI itself not run."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-011",
+      "verdict": "unverifiable",
+      "method": "execution",
+      "evidence": "perf.test.ts: one prefixDigestAt fold = 9 ms at ~5 MB, 178 ms at ~100 MB (100k lines), so the unit cost is real; the 2*k folds per upload were not instrumented, so the multiplicity and the user-visible stall were not reproduced."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-012",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "probe.test.ts: bindings A (:7001) and B (:7002) on two Hub URLs sharing tokenEnv KERYX_HUB_TOKEN, outbox entry of checkout B, sender started with env token for A and real hubBindingResolver, fake fetch -> request to http://127.0.0.1:7002/.../session-sync/settings with 'Bearer TOKEN-ISSUED-BY-HUB-A'."
+    },
+    {
+      "finding": "2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396#F-013",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "probe.test.ts: session from the real createSession (no runMode in the summary): storedSessionRunKind = 'interactive'; syncSession with a fake fetch made 1 request (outcome failed, not refused). createSession has no runMode option. Real --print shell path not run."
+    }
+  ],
+  "stats": { "confirmed": 12, "refuted": 0, "unverifiable": 1, "not_checked": 0 }
+}

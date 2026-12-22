@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { readRoutingSettings } from "../harness/routing/settings";
 import { appendTaskCostRecord } from "../harness/routing/task-cost";
+import { loadModelCapabilityProfile } from "../harness/routing/model-capability-resolve";
 import { routingCommand, type RoutingCommandDeps } from "./routing";
 
 const roots: string[] = [];
@@ -261,3 +262,86 @@ test("routing settings rejects a stale revision and exposes the new class pool",
   expect(JSON.parse(afterRefusal.stdout.join(""))).toEqual(JSON.parse(updatedSettings.stdout.join("")));
   expect(JSON.parse(poolsAfterRefusal.stdout.join(""))).toEqual(JSON.parse(pools.stdout.join("")));
 }, 30_000);
+
+// ---- ADR-0001 model profiles, flow P5: the capability fields of `profile set` ----
+
+test("keryx routing profile set: the new profile fields are stored with source 'operator' in one call", async () => {
+  const d = await deps();
+  const { stdout, stderr } = await capture(() => routingCommand([
+    "profile", "set", "grok/grok-new",
+    "--api", "responses",
+    "--max-output", "64000",
+    "--compact-at", "0.8",
+    "--effort-default", "medium",
+    "--effort-levels", "low,medium,high",
+    "--cache-mode", "key",
+    "--cache-read-ratio", "0.25",
+    "--cache-write-ratio", "1.25",
+    "--quirk", "max-tokens-field=max_completion_tokens",
+    "--quirk", "rejects-unknown-fields=true",
+    "--capability", "reasoning.replay=encrypted-item",
+    "--capability", "cache.keyTransport={\"body\":\"prompt_cache_key\"}",
+    "--context", "500000",
+    "--price-in", "2",
+  ], d));
+  expect(stderr).toEqual([]);
+  expect(stdout.join("\n")).toContain("context=500000 (operator)");
+  expect(stdout.join("\n")).toContain("reasoning.levels = [\"low\",\"medium\",\"high\"] (operator)");
+  const profile = loadModelCapabilityProfile("grok", "grok-new", { dir: d.userConfigDir });
+  expect(profile.api).toMatchObject({ value: "responses", source: "operator" });
+  expect(profile.context.maxOutput).toMatchObject({ value: 64_000, source: "operator" });
+  expect(profile.context.compactAt).toMatchObject({ value: 0.8, source: "operator" });
+  expect(profile.context.window).toMatchObject({ value: 500_000, source: "operator" });
+  expect(profile.reasoning.defaultEffort).toMatchObject({ value: "medium", source: "operator" });
+  expect(profile.reasoning.levels).toMatchObject({ value: ["low", "medium", "high"], source: "operator" });
+  expect(profile.reasoning.replay).toMatchObject({ value: "encrypted-item", source: "operator" });
+  expect(profile.cache.mode).toMatchObject({ value: "key", source: "operator" });
+  expect(profile.cache.keyTransport).toMatchObject({ value: { body: "prompt_cache_key" }, source: "operator" });
+  expect(profile.cache.readRatio).toMatchObject({ value: 0.25, source: "operator" });
+  expect(profile.cache.writeRatio).toMatchObject({ value: 1.25, source: "operator" });
+  expect(profile.price.input).toMatchObject({ value: 2, source: "operator" });
+  expect(profile.quirks).toMatchObject({ value: { maxTokensField: "max_completion_tokens", rejectsUnknownFields: true }, source: "operator" });
+});
+
+test("keryx routing profile set --quirk adds a key to the operator's stored quirks", async () => {
+  const d = await deps();
+  await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--quirk", "temperature=false", "--quirk", "requires-tool-replay=true"], d));
+  await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--quirk", "max-tokens-field=max_completion_tokens"], d));
+  const profile = loadModelCapabilityProfile("grok", "grok-new", { dir: d.userConfigDir });
+  expect(profile.quirks.value).toMatchObject({ temperature: false, requiresToolReplay: true, maxTokensField: "max_completion_tokens" });
+});
+
+test("keryx routing profile set --effort-levels none stores an empty list: no effort control", async () => {
+  const d = await deps();
+  await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--effort-levels", "none"], d));
+  expect(loadModelCapabilityProfile("grok", "grok-new", { dir: d.userConfigDir }).reasoning.levels).toMatchObject({ value: [], source: "operator" });
+});
+
+test("keryx routing profile set: a value the schema rejects writes nothing, even beside a valid one", async () => {
+  const d = await deps();
+  for (const bad of [
+    ["--compact-at", "1.5"],
+    ["--cache-read-ratio", "0"],
+    ["--effort-levels", "low,turbo"],
+    ["--api", "grpc"],
+    ["--cache-mode", "sometimes"],
+    ["--quirk", "max-tokens-field=max_output"],
+    ["--quirk", "colour=blue"],
+    ["--capability", "reasoning.wire={\"kind\":\"field\"}"],
+    ["--capability", "no.such.field=1"],
+    ["--max-output", "lots"],
+  ]) {
+    const { stdout, stderr } = await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--tier", "deep", ...bad], d));
+    expect(stderr.join("\n")).toContain("Usage: keryx routing profile set");
+    expect(stdout).toEqual([]);
+  }
+  const { stdout } = await capture(() => routingCommand(["profile", "list", "--json"], d));
+  const parsed = JSON.parse(stdout.join("")) as { profiles: Array<{ providerId: string; modelId: string }> };
+  expect(parsed.profiles.some((p) => p.providerId === "grok" && p.modelId === "grok-new")).toBe(false);
+});
+
+test("keryx routing profile set: a flag without a value and an unknown flag are refused", async () => {
+  const d = await deps();
+  expect((await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--api"], d))).stderr.join("\n")).toContain("--api needs a value");
+  expect((await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--speed", "fast"], d))).stderr.join("\n")).toContain("Unknown option --speed");
+});

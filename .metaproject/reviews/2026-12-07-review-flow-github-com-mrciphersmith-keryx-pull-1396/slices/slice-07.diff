@@ -1,0 +1,1526 @@
+--- src/session/sync/sync-integration.test.ts
+@@ 1,977 @@
++// Session sync from end to end (hub-session-sync P2b): the session store, the
++// turn signal, the sender, the uploader and the wire, against the real Hub
++// application in this process, read back through the Hub's own routes and from
++// the bytes of its database.
++//
++// No Hub answer is invented. A fault is put around the transport only: a request
++// the Hub never sees, a reply lost after the Hub processed the request, a request
++// that never answers, a Hub restarted between a request and its retry. The clock
++// and the timers are the test's; nothing here sleeps.
++//
++// Every sender of this process hears every signal, as there is one signal bus.
++// An installation only knows the binding of its own checkout, so a signal of
++// another installation's session is nothing to it.
++
++import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
++import { randomUUID } from "node:crypto";
++import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { sessionsSyncCommand } from "../../commands/sessions-sync";
++import type { NormalizedMessage } from "../../harness/provider/types";
++import type { HubServerConfig } from "../../hub/server";
++import {
++  hubSessionSyncSettingsPath,
++  projectSessionSyncSettingsPath,
++  syncedSessionArchivePath,
++  syncedSessionContextPath,
++  syncedSessionPath,
++  syncedSessionsListPath,
++  type ContextResponse,
++  type SessionLine,
++  type SessionTombstone,
++  type SyncedSession,
++} from "../../hub/session-sync/contract";
++import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from "../../hub/session-sync/hub-harness.test-support";
++import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
++import { sessionLeasePath } from "../lease";
++import { createSession, persistHistory, type SessionHandle } from "../store";
++import { canonicalLine } from "./canonical";
++import { buildSyncFixtureSession } from "./fixture.test-support";
++import { HubSyncClient } from "./hub-client";
++import { OUTBOX_BACKOFF_CAP_MS, listOutboxEntries, readOutboxEntry, type OutboxEntry } from "./outbox";
++import { startSessionSyncSender, type SessionSyncBinding, type SessionSyncSender } from "./sender";
++import { FakeTimers, patchSummary, syncWire, turns, until, type Wire, type WireExchange } from "./sender.test-support";
++import { emitSessionSyncSignal, type SessionSyncSignalType } from "./signal";
++import { clearSessionSyncState, readInstallationId, readSessionSyncState, writeSessionSyncState } from "./state";
++import { serializeSessionForUpload } from "./upload-serializer";
++import { sessionSyncLockPath, type UploadOutcome } from "./uploader";
++
++const FLUSH_MS = 60_000;
++const DAY_MS = 24 * 60 * 60 * 1000;
++
++// ── The Hub and the two people on it ────────────────────────────────────────
++
++type Member = { person: Person; token: string };
++
++type World = {
++  h: SyncHarness;
++  projectId: string;
++  operator: Record<string, string>;
++  /** The person most scenarios upload as. */
++  owner: Member;
++  /** A second person with access to the same Hub project. */
++  other: Member;
++};
++
++const worlds: World[] = [];
++
++/** A Hub of its own for one test: nothing one scenario does to the Hub's settings or clock reaches another. */
++async function hub(prefix: string, config?: (directory: string) => Partial<HubServerConfig>): Promise<World> {
++  const h = createSyncHarness({ prefix, ...(config !== undefined ? { config } : {}) });
++  const member = async (claims?: Record<string, unknown>): Promise<Member> => {
++    const person = await h.signIn(claims);
++    return { person, token: (await h.createValue(person)).value };
++  };
++  const owner = await member();
++  const other = await member({ sub: "person-b", email: "other@example.com" });
++  const created = await h.call("/hub/v1/projects", "POST", { ...owner.person.headers, "Idempotency-Key": randomUUID() }, { name: "Integration" });
++  expect(created.status).toBeLessThan(300);
++  const world: World = { h, projectId: ((await created.json()) as { id: string }).id, operator: bearer(h.config.operatorToken), owner, other };
++  worlds.push(world);
++  return world;
++}
++
++// ── An installation: a data directory, a checkout, an environment, a sender ──
++
++type Installation = {
++  readonly name: string;
++  readonly member: Member;
++  /** Everything this installation wrote lives under it. */
++  readonly root: string;
++  readonly dataDir: string;
++  readonly cwd: string;
++  readonly label: string;
++  /** The variable its binding names; the token is read from `env` under this name and nowhere else. */
++  readonly tokenEnv: string;
++  readonly env: Record<string, string | undefined>;
++  readonly wire: Wire;
++  readonly bindings: Map<string, SessionSyncBinding>;
++  readonly outcomes: UploadOutcome[];
++  /** The Hub's clock: one clock for the Hub and every installation. */
++  readonly now: () => Date;
++  timers: FakeTimers;
++  sender: SessionSyncSender;
++  bind(mode: SessionSyncBinding["mode"]): void;
++  /** The process ends and a new one starts on the same data directory: a NEW sender, new timers, the same wire. */
++  restart(): Promise<void>;
++};
++
++const installations: Installation[] = [];
++const roots: string[] = [];
++
++function install(
++  w: World,
++  options: { name: string; member?: Member; mode?: SessionSyncBinding["mode"]; at?: { root: string; dataDir: string; cwd: string } },
++): Installation {
++  let place = options.at;
++  if (place === undefined) {
++    const root = mkdtempSync(path.join(tmpdir(), `keryx-sync-int-${options.name}-`));
++    roots.push(root);
++    place = { root, dataDir: path.join(root, "data"), cwd: path.join(root, `project-${options.name}`) };
++    mkdirSync(place.cwd, { recursive: true });
++  }
++  const { root, dataDir, cwd } = place;
++  const member = options.member ?? w.owner;
++  const tokenEnv = `KERYX_FIXTURE_SYNC_TOKEN_${options.name.toUpperCase()}`;
++  const env: Record<string, string | undefined> = { [tokenEnv]: member.token };
++  const wire = syncWire(w.h);
++  const bindings = new Map<string, SessionSyncBinding>();
++  const outcomes: UploadOutcome[] = [];
++  const label = `machine-${options.name}`;
++  const now = (): Date => new Date(w.h.now());
++  const start = (timers: FakeTimers): SessionSyncSender =>
++    startSessionSyncSender({
++      dataDir, env, fetch: wire.fetch, timers, now,
++      random: () => 0,
++      resolveBinding: async (projectPath) => bindings.get(projectPath),
++      collectGitState: async () => undefined,
++      machineLabel: label,
++      onOutcome: (_session, outcome) => { outcomes.push(outcome); },
++    });
++  const firstTimers = new FakeTimers();
++  const made: Installation = {
++    name: options.name, member, root, dataDir, cwd, label, tokenEnv, env, wire, bindings, outcomes, now,
++    timers: firstTimers,
++    sender: start(firstTimers),
++    bind: (mode) => { bindings.set(cwd, { url: origin, projectId: w.projectId, tokenEnv, mode }); },
++    restart: async () => {
++      made.sender.stop();
++      // The requests the old process had in flight have ended and its upload locks are gone.
++      await until(() => !existsSync(path.join(dataDir, "sync", "locks")) || readdirSync(path.join(dataDir, "sync", "locks")).length === 0, "the stopped sender's uploads to end");
++      made.timers = new FakeTimers();
++      made.sender = start(made.timers);
++    },
++  };
++  made.bind(options.mode ?? "auto");
++  installations.push(made);
++  return made;
++}
++
++// ── Local sessions, written by the real store ───────────────────────────────
++
++type LocalSession = {
++  readonly dir: string;
++  readonly id: string;
++  handle(): SessionHandle;
++  /** Persist the archive, and the context window when it differs from it. */
++  write(archive: readonly NormalizedMessage[], context?: readonly NormalizedMessage[]): void;
++};
++
++function localSession(inst: Installation, options: { provider?: string } = {}): LocalSession {
++  let handle = createSession({ cwd: inst.cwd, dataDir: inst.dataDir, provider: options.provider ?? "fixture-provider", model: "fixture-model" });
++  return {
++    dir: handle.dir, id: handle.summary.id,
++    handle: () => handle,
++    write(archive, context = archive) { handle = persistHistory(handle, context, { archive }); },
++  };
++}
++
++/** The surface states that a turn settled. The call returns nothing, at once, and made no request while it ran. */
++function emit(inst: Installation, handle: SessionHandle, type: SessionSyncSignalType = "turn-completed", interactive = true): void {
++  const requests = inst.wire.log.length;
++  const returned: unknown = emitSessionSyncSignal({ type, handle, surface: "shell-readline", interactive });
++  expect(returned).toBeUndefined();
++  expect(inst.wire.log).toHaveLength(requests);
++}
++
++/** Records the turns signalled so far, fires the drain timers that are pending (never a flush deadline), and waits for the sender to be idle. */
++async function drain(inst: Installation): Promise<void> {
++  await inst.sender.flush(FLUSH_MS);
++  inst.timers.fire((timer) => timer.delayMs !== FLUSH_MS);
++  await inst.sender.flush(FLUSH_MS);
++}
++
++const entryOf = (inst: Installation, local: { dir: string }): OutboxEntry | undefined => readOutboxEntry(local.dir, inst.dataDir);
++const queued = (inst: Installation): string[] => listOutboxEntries(inst.dataDir).entries.map((entry) => entry.sessionId);
++const contents = (lines: readonly { content?: unknown }[]): unknown[] => lines.map((line) => line.content);
++const mutationsSince = (inst: Installation, mark: number): WireExchange[] => inst.wire.log.slice(mark).filter((exchange) => exchange.method !== "GET");
++
++// ── Reading the Hub back ────────────────────────────────────────────────────
++
++type HubCopy = { session: SyncedSession; lines: SessionLine[]; context: ContextResponse };
++
++/** The Hub's record of a session and its archive over all pages, as `token` may read them. */
++const reader = (w: World, token: string): HubSyncClient =>
++  new HubSyncClient({ hubUrl: origin, projectId: w.projectId, token: () => token, fetch: (input, init) => w.h.app.fetch(new Request(input, init)) });
++
++async function hubArchive(w: World, token: string, hubSessionId: string): Promise<Omit<HubCopy, "context">> {
++  const client = reader(w, token);
++  const session = await client.getSession(hubSessionId);
++  const lines: SessionLine[] = [];
++  for (let fromSeq = 0; ; ) {
++    const page = await client.readArchive(hubSessionId, { fromSeq, limit: 3 });
++    expect(page.generation).toBe(session.generation);
++    expect(page.lines.map((entry) => entry.seq)).toEqual(page.lines.map((_entry, index) => fromSeq + index));
++    lines.push(...page.lines.map((entry) => entry.line));
++    fromSeq = page.nextSeq;
++    if (!page.hasMore) break;
++  }
++  return { session, lines };
++}
++
++/** The Hub's whole copy of a session: the record, the archive over all its pages, and the context. */
++async function hubCopy(w: World, token: string, hubSessionId: string): Promise<HubCopy> {
++  return { ...(await hubArchive(w, token, hubSessionId)), context: await reader(w, token).readContext(hubSessionId) };
++}
++
++/** The Hub holds exactly the local history: every archive line in order, none twice, the context, a completed upload. */
++async function expectHubEqualsLocal(w: World, inst: Installation, local: { dir: string }): Promise<HubCopy> {
++  const state = readSessionSyncState(local.dir);
++  expect(state).toBeDefined();
++  const copy = await hubCopy(w, inst.member.token, state!.hubSessionId);
++  const upload = serializeSessionForUpload(local.dir);
++  expect(copy.lines.map(canonicalLine)).toEqual(upload.archive.canonical);
++  expect(copy.context.lines.map(canonicalLine)).toEqual(upload.context.lines.map(canonicalLine));
++  expect(copy.session).toMatchObject({
++    nextSeq: upload.archive.lines.length, prefixDigest: upload.archive.prefixDigest, contextDigest: upload.context.digest, uploadComplete: true,
++  });
++  expect(state!.stopped).toBeUndefined();
++  return copy;
++}
++
++/** Every live synced session `token` may list in the project. */
++async function hubSessions(w: World, token: string): Promise<SyncedSession[]> {
++  const answer = await w.h.call(syncedSessionsListPath(w.projectId, { limit: 500 }), "GET", bearer(token));
++  expect(answer.status).toBe(200);
++  return ((await answer.json()) as { sessions: SyncedSession[] }).sessions;
++}
++
++/** The text of every file under a directory, joined. */
++function filesText(dir: string): string {
++  return (readdirSync(dir, { recursive: true, withFileTypes: true }) as { name: string; parentPath: string; isFile(): boolean }[])
++    .filter((entry) => entry.isFile())
++    .map((entry) => readFileSync(path.join(entry.parentPath, entry.name)).toString("latin1"))
++    .join("\n");
++}
++
++/** `keryx sessions sync`, run in an installation's checkout with what that installation's process has. */
++async function runSyncCommand(inst: Installation, args: string[]): Promise<{ code: number; out: string[]; text: string }> {
++  const out: string[] = [];
++  const code = await sessionsSyncCommand(args, {
++    cwd: inst.cwd, dataDir: inst.dataDir, env: inst.env, fetch: inst.wire.fetch, now: inst.now,
++    random: () => 0,
++    collectGitState: async () => undefined,
++    machineLabel: inst.label,
++    resolveBinding: async (projectPath) => inst.bindings.get(projectPath),
++    write: (line) => { out.push(line); },
++    writeError: (line) => { out.push(line); },
++  });
++  return { code, out, text: out.join("\n") };
++}
++
++// ── The two-installation run (scenarios 1 and 10) ───────────────────────────
++
++type Uploaded = { inst: Installation; local: LocalSession; messages: NormalizedMessage[]; hubSessionId: string };
++
++/**
++ * Three installations on one Hub: `a` and `c` belong to the same person, `b` to
++ * another. Each has its own data directory, checkout path, installation id and
++ * token variable, and each uploads one session in `auto` after a completed turn.
++ */
++async function uploadFromThreeInstallations(w: World): Promise<{ a: Uploaded; b: Uploaded; c: Uploaded }> {
++  const one = async (name: string, member: Member): Promise<Uploaded> => {
++    const inst = install(w, { name, member });
++    const local = localSession(inst);
++    const messages = turns(4, `${name} turn`);
++    local.write(messages);
++    emit(inst, local.handle());
++    await drain(inst);
++    const state = readSessionSyncState(local.dir);
++    expect(state).toBeDefined();
++    expect(queued(inst)).toEqual([]);
++    return { inst, local, messages, hubSessionId: state!.hubSessionId };
++  };
++  return { a: await one("a", w.owner), b: await one("b", w.other), c: await one("c", w.owner) };
++}
++
++beforeAll(() => setEntropyBackendEnabledForTests(true));
++afterAll(() => resetEntropyGateForTests());
++afterEach(() => {
++  for (const inst of installations.splice(0)) inst.sender.stop();
++  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
++  for (const world of worlds.splice(0)) world.h.close();
++});
++
++// ── Scenario 1 (AC17) ───────────────────────────────────────────────────────
++
++describe("two installations and one Hub", () => {
++  test("each uploads its own session with its own origin, owner and private visibility; another person cannot read it; a repeated drain changes nothing; no installation appends to another's session (AC17)", async () => {
++    const w = await hub("sync-int-two-");
++    const { a, b, c } = await uploadFromThreeInstallations(w);
++    const all = [a, b, c];
++
++    // Separate data directories, separate checkout paths, separate installation ids.
++    const installationIds = all.map(({ inst }) => readInstallationId(inst.dataDir));
++    expect(installationIds.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
++    expect(new Set(installationIds).size).toBe(3);
++    expect(new Set(all.map(({ inst }) => inst.dataDir)).size).toBe(3);
++    expect(new Set(all.map(({ inst }) => inst.cwd)).size).toBe(3);
++    expect(new Set(all.map(({ hubSessionId }) => hubSessionId)).size).toBe(3);
++
++    // On the Hub: each session under its own origin and owner, private, with the lines its installation wrote.
++    const before = new Map<Uploaded, HubCopy>();
++    for (const [index, up] of all.entries()) {
++      const copy = await expectHubEqualsLocal(w, up.inst, up.local);
++      expect(copy.session).toMatchObject({
++        id: up.hubSessionId, projectId: w.projectId, ownerId: up.inst.member.person.principalId, visibility: "private", generation: 0, nextSeq: 4,
++        origin: { installationId: installationIds[index]!, localSessionId: up.local.id, projectPath: up.inst.cwd, machineLabel: up.inst.label },
++      });
++      expect(contents(copy.lines)).toEqual(contents(up.messages));
++      before.set(up, copy);
++    }
++    expect(w.owner.person.principalId).not.toBe(w.other.person.principalId);
++
++    // The other person cannot read it: not the record, not the archive, not the context, and it is not in their list.
++    for (const [up, stranger] of [[a, w.other], [b, w.owner], [c, w.other]] as const) {
++      for (const route of [syncedSessionPath, syncedSessionArchivePath, syncedSessionContextPath]) {
++        expect((await w.h.call(route(w.projectId, up.hubSessionId), "GET", bearer(stranger.token))).status).toBe(404);
++      }
++      expect((await hubSessions(w, stranger.token)).map((session) => session.id)).not.toContain(up.hubSessionId);
++    }
++    // The same person on two installations sees both of their own sessions, each with its own origin.
++    expect((await hubSessions(w, w.owner.token)).map((session) => session.id).sort()).toEqual([a.hubSessionId, c.hubSessionId].sort());
++
++    // A repeated drain: no mutating request leaves the machine and the Hub's record is the same, `syncedAt` included.
++    w.h.advance(60_000);
++    for (const up of all) {
++      const mark = up.inst.wire.log.length;
++      emit(up.inst, up.local.handle());
++      emit(up.inst, up.local.handle(), "session-finalized");
++      await drain(up.inst);
++      // The drain did run: it asked the Hub for its settings.
++      expect(up.inst.wire.log.length).toBeGreaterThan(mark);
++      expect(mutationsSince(up.inst, mark)).toEqual([]);
++      expect(up.inst.outcomes.at(-1)).toMatchObject({ kind: "synced", mode: "none", linesSent: 0, contextSent: false, seq: 4 });
++      expect(queued(up.inst)).toEqual([]);
++      expect(await hubCopy(w, up.inst.member.token, up.hubSessionId)).toEqual(before.get(up)!);
++    }
++
++    // An installation that holds another one's sync state (a session directory copied between machines) cannot write to it.
++    const refusals = [
++      { from: c, target: a, status: 403, outcome: { kind: "blocked", reason: "not-origin-installation" } },
++      { from: b, target: a, status: 404, outcome: { kind: "failed", code: "not-found" } },
++      { from: a, target: b, status: 404, outcome: { kind: "failed", code: "not-found" } },
++    ] as const;
++    for (const { from, target, status, outcome } of refusals) {
++      const intruder = localSession(from.inst);
++      intruder.write(turns(6, `${from.inst.name} intruder`));
++      const stolen = readSessionSyncState(target.local.dir)!;
++      writeSessionSyncState(intruder.dir, {
++        hubUrl: stolen.hubUrl, hubProjectId: stolen.hubProjectId, hubSessionId: stolen.hubSessionId, generation: stolen.generation,
++        seq: stolen.seq, contextVersion: stolen.contextVersion, prefixDigest: stolen.prefixDigest,
++        ...(stolen.contextDigest !== undefined ? { contextDigest: stolen.contextDigest } : {}),
++      });
++      const mark = from.inst.wire.log.length;
++      emit(from.inst, intruder.handle());
++      await drain(from.inst);
++
++      const writes = mutationsSince(from.inst, mark);
++      expect(writes.length).toBeGreaterThan(0);
++      // Each write carried the sender's own installation id and was refused.
++      expect(writes.map((exchange) => exchange.body!.installationId)).toEqual(writes.map(() => readInstallationId(from.inst.dataDir)));
++      expect(writes.map((exchange) => exchange.status)).toEqual(writes.map(() => status));
++      expect(from.inst.outcomes.at(-1)).toMatchObject(outcome);
++      // The entry stays with the reason; the target's Hub copy is untouched and the intruder's history is on no Hub session.
++      expect(entryOf(from.inst, intruder)?.lastError?.code).toBe("reason" in outcome ? outcome.reason : outcome.code);
++      expect(await hubCopy(w, target.inst.member.token, target.hubSessionId)).toEqual(before.get(target)!);
++      for (const member of [w.owner, w.other]) {
++        expect((await hubSessions(w, member.token)).map((session) => session.origin.localSessionId)).not.toContain(intruder.id);
++      }
++    }
++  });
++
++  test("the token of each person is read from the variable its binding names, and no file of either installation holds a token value (AC13)", async () => {
++    const w = await hub("sync-int-token-");
++    const { a, b, c } = await uploadFromThreeInstallations(w);
++    const tokens = [w.owner.token, w.other.token];
++    expect(new Set([a, b, c].map(({ inst }) => inst.tokenEnv)).size).toBe(3);
++
++    // The named variable is not set. Another person's token under the default name, and the right one under an
++    // unrelated name, are not looked at: nothing is requested.
++    const d = install(w, { name: "d", member: w.owner });
++    delete d.env[d.tokenEnv];
++    d.env.KERYX_HUB_TOKEN = w.other.token;
++    d.env.KERYX_FIXTURE_UNRELATED_TOKEN = w.owner.token;
++    const local = localSession(d);
++    local.write(turns(3, "d turn"));
++    emit(d, local.handle());
++    await drain(d);
++    expect(d.wire.log).toEqual([]);
++    expect(entryOf(d, local)).toMatchObject({ status: "blocked", lastError: { code: "token-missing" } });
++    expect(d.outcomes.at(-1)).toMatchObject({ kind: "blocked", reason: "token-missing" });
++    expect(readSessionSyncState(local.dir)).toBeUndefined();
++    // The blocked entry is on disk now: it names no token either.
++    expect(tokens.filter((token) => filesText(d.root).includes(token))).toEqual([]);
++
++    // Set under the named variable, with the other person's token still under the default name: the session is the named one's.
++    d.env[d.tokenEnv] = w.owner.token;
++    w.h.advance(OUTBOX_BACKOFF_CAP_MS);
++    await drain(d);
++    expect(entryOf(d, local)).toBeUndefined();
++    expect((await expectHubEqualsLocal(w, d, local)).session.ownerId).toBe(w.owner.person.principalId);
++    expect((await hubSessions(w, w.other.token)).map((session) => session.origin.localSessionId)).toEqual([b.local.id]);
++
++    // A transport that fails with the request's own header in its error text: the failure is recorded, the token is not.
++    local.write(turns(5, "d turn"));
++    d.wire.faults.push({ when: () => true, kind: "before", times: 3, message: `could not send Authorization: Bearer ${w.owner.token}` });
++    emit(d, local.handle());
++    await drain(d);
++    expect(entryOf(d, local)).toMatchObject({ status: "retrying", attempts: 1, lastError: { code: "transport" } });
++    expect(entryOf(d, local)!.lastError!.message).toContain("could not send Authorization");
++    expect(tokens.filter((token) => filesText(d.root).includes(token))).toEqual([]);
++
++    // Nothing either installation wrote holds a token: not the outbox, not a sync state, not a session file, not the checkout.
++    for (const up of [a, b, c, { inst: d, hubSessionId: readSessionSyncState(local.dir)!.hubSessionId }]) {
++      const text = filesText(up.inst.root);
++      // The scan reads the real files: the sync state of the uploaded session is among them.
++      expect(text.includes(up.hubSessionId)).toBe(true);
++      expect(tokens.filter((token) => text.includes(token))).toEqual([]);
++      expect(tokens.filter((token) => JSON.stringify(up.inst.outcomes).includes(token))).toEqual([]);
++    }
++  });
++});
++
++// ── Scenarios 2, 3 and 5: what reaches the Hub ──────────────────────────────
++
++describe("what a completed turn puts on the Hub", () => {
++  test("after one signal the Hub archive is the local archive line for line and the Hub context is the local context; a second turn appends only its lines (AC2)", async () => {
++    const w = await hub("sync-int-turn-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    // A compacted session: the context window is not the archive.
++    const first = turns(6, "first");
++    local.write(first, first.slice(-2));
++
++    emit(a, local.handle());
++    await drain(a);
++    const copy = await expectHubEqualsLocal(w, a, local);
++    expect(contents(copy.lines)).toEqual(contents(first));
++    expect(contents(copy.context.lines)).toEqual(contents(first.slice(-2)));
++    expect(copy.session).toMatchObject({ ownerId: w.owner.person.principalId, visibility: "private", generation: 0, nextSeq: 6, contextVersion: 1 });
++    expect(queued(a)).toEqual([]);
++
++    const second = [...first, ...turns(3, "second")];
++    local.write(second, second.slice(-2));
++    const mark = a.wire.log.length;
++    emit(a, local.handle());
++    await drain(a);
++    const writes = mutationsSince(a, mark);
++    expect(writes.map((exchange) => exchange.route)).toEqual(["append"]);
++    expect(writes[0]!.body).toMatchObject({ expectedGeneration: 0, expectedNextSeq: 6 });
++    expect(contents(writes[0]!.body!.lines as SessionLine[])).toEqual(["second 0", "second 1", "second 2"]);
++    const after = await expectHubEqualsLocal(w, a, local);
++    expect(contents(after.lines)).toEqual(contents(second));
++    expect(contents(after.context.lines)).toEqual(contents(second.slice(-2)));
++    expect(after.session).toMatchObject({ generation: 0, nextSeq: 9, contextVersion: 2 });
++  });
++
++  test("history checkpoints written mid-turn with no signal queue nothing and send nothing; after the signal the Hub's last line is the finished text (AC11)", async () => {
++    const w = await hub("sync-int-checkpoint-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    const question: NormalizedMessage = { role: "user", content: "What is the answer?" };
++    const finished = "The answer is forty-two, and here is why.";
++
++    // The shells persist on every history change, streamed assistant text included.
++    for (const length of [7, 18, 29]) {
++      local.write([question, { role: "assistant", content: finished.slice(0, length) }]);
++      await drain(a);
++      await drain(a);
++      expect(queued(a)).toEqual([]);
++      expect(a.wire.log).toEqual([]);
++      expect(readSessionSyncState(local.dir)).toBeUndefined();
++    }
++    expect(await hubSessions(w, w.owner.token)).toEqual([]);
++
++    local.write([question, { role: "assistant", content: finished }]);
++    await drain(a);
++    expect(a.wire.log).toEqual([]);
++    emit(a, local.handle());
++    await drain(a);
++
++    const copy = await expectHubEqualsLocal(w, a, local);
++    expect(contents(copy.lines)).toEqual([question.content, finished]);
++    expect(copy.lines.at(-1)!.content).toBe(finished);
++    // One upload, of the settled turn: no request ever carried a partial last line.
++    const sent = a.wire.mutations().flatMap((exchange) => (exchange.body!.lines ?? []) as SessionLine[]);
++    expect(contents(sent)).toEqual([question.content, finished]);
++  });
++
++  test("a rewind (the archive cut back, then different turns) opens the next generation and the Hub equals the local history (AC5)", async () => {
++    const w = await hub("sync-int-rewind-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    local.write(turns(6, "before"));
++    emit(a, local.handle());
++    await drain(a);
++    expect((await expectHubEqualsLocal(w, a, local)).session).toMatchObject({ generation: 0, nextSeq: 6, contextVersion: 1 });
++
++    // The rewind cuts the archive back to three lines; the conversation then goes another way, past the old length.
++    local.write(turns(3, "before"));
++    const rewound = [...turns(3, "before"), ...turns(5, "after the rewind")];
++    local.write(rewound, rewound.slice(-4));
++    const mark = a.wire.log.length;
++    emit(a, local.handle());
++    await drain(a);
++
++    expect(mutationsSince(a, mark).map((exchange) => exchange.route)).toEqual(["replace"]);
++    expect(a.outcomes.at(-1)).toMatchObject({ kind: "synced", mode: "replace", linesSent: 8, generation: 1 });
++    const copy = await expectHubEqualsLocal(w, a, local);
++    expect(copy.session).toMatchObject({ generation: 1, nextSeq: 8, contextVersion: 2 });
++    expect(contents(copy.lines)).toEqual(contents(rewound));
++    expect(contents(copy.context.lines)).toEqual(contents(rewound.slice(-4)));
++    expect(copy.context).toMatchObject({ generation: 1, contextVersion: 2 });
++    expect(queued(a)).toEqual([]);
++  });
++});
++
++// ── Scenario 4 (AC3, AC14): interrupted and resumed ─────────────────────────
++
++describe("interrupted and resumed", () => {
++  test("the Hub is unreachable for several turns: each signal returns at once and the entry stays; when the Hub is back the archive equals the local one with no duplicate (AC3)", async () => {
++    const w = await hub("sync-int-unreachable-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    a.wire.faults.push({ when: () => true, kind: "before", times: Number.POSITIVE_INFINITY });
++
++    for (const turn of [1, 2, 3]) {
++      local.write(turns(turn * 2));
++      // `emit` asserts that the call returned nothing and that no request was made while it ran.
++      emit(a, local.handle());
++      await drain(a);
++      expect(entryOf(a, local)).toMatchObject({ sessionId: local.id, status: "retrying", attempts: turn, lastError: { code: "transport" } });
++      expect(a.outcomes.at(-1)).toMatchObject({ kind: "failed", code: "transport", retryable: true });
++      w.h.advance(OUTBOX_BACKOFF_CAP_MS);
++    }
++    // Nothing reached the Hub, and the outbox holds no history line.
++    expect(a.wire.log.length).toBeGreaterThan(0);
++    expect(a.wire.log.every((exchange) => exchange.status === undefined)).toBe(true);
++    expect(await hubSessions(w, w.owner.token)).toEqual([]);
++    expect(filesText(path.join(a.dataDir, "sync")).includes("turn 0")).toBe(false);
++
++    a.wire.faults.length = 0;
++    const mark = a.wire.log.length;
++    await drain(a);
++    expect(entryOf(a, local)).toBeUndefined();
++    expect(mutationsSince(a, mark).map((exchange) => [exchange.route, exchange.status])).toEqual([["synced-sessions", 201], ["append", 200]]);
++    const copy = await expectHubEqualsLocal(w, a, local);
++    expect(contents(copy.lines)).toEqual(contents(turns(6)));
++    expect(await hubSessions(w, w.owner.token)).toHaveLength(1);
++  });
++
++  test("the Hub never answers: the signal still returns at once and the entry stays; a new process delivers the history once (AC3)", async () => {
++    const w = await hub("sync-int-silent-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    a.wire.faults.push({ when: () => true, kind: "hold", times: Number.POSITIVE_INFINITY });
++    local.write(turns(2));
++    emit(a, local.handle());
++    await until(() => entryOf(a, local) !== undefined, "the turn to be recorded");
++    a.timers.fire();
++    await until(() => a.wire.log.length === 1, "the upload to be waiting for the Hub");
++
++    // The request is still open and will never be answered; the next turn's signal returns and is recorded all the same.
++    const revision = entryOf(a, local)!.revision;
++    local.write(turns(5));
++    emit(a, local.handle());
++    await until(() => entryOf(a, local)?.revision !== revision, "the second turn to be recorded");
++    expect(a.wire.log).toHaveLength(1);
++    expect(a.wire.log[0]!.signal?.aborted).toBe(false);
++    expect(entryOf(a, local)).toMatchObject({ status: "pending", attempts: 0 });
++
++    a.wire.faults.length = 0;
++    await a.restart();
++    expect(existsSync(sessionSyncLockPath(local.dir, a.dataDir))).toBe(false);
++    await drain(a);
++    expect(entryOf(a, local)).toBeUndefined();
++    expect(contents((await expectHubEqualsLocal(w, a, local)).lines)).toEqual(contents(turns(5)));
++  });
++
++  test("the reply to an append is lost after the Hub stored the lines, then the process restarts: the new sender converges with no duplicate (AC14)", async () => {
++    const w = await hub("sync-int-lost-reply-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    local.write(turns(5));
++    a.wire.faults.push({ when: (exchange) => exchange.route === "append", kind: "after", times: 3 });
++
++    emit(a, local.handle());
++    await drain(a);
++    // The Hub answered every time; the client heard none of it.
++    expect(a.wire.sent("append").map((exchange) => exchange.status)).toEqual([200, 200, 200]);
++    expect(new Set(a.wire.sent("append").map((exchange) => exchange.body!.operationId)).size).toBe(1);
++    expect(entryOf(a, local)).toMatchObject({ status: "retrying", attempts: 1, lastError: { code: "transport" } });
++    const state = readSessionSyncState(local.dir)!;
++    expect(state.seq).toBe(0);
++    expect((await hubCopy(w, w.owner.token, state.hubSessionId)).lines).toHaveLength(5);
++    // What survives the process is identifiers, counters and the last error: no history line.
++    const stored = filesText(path.join(a.dataDir, "sync"));
++    expect(stored.includes(local.id)).toBe(true);
++    expect(stored.includes("turn 0")).toBe(false);
++
++    await a.restart();
++    w.h.advance(OUTBOX_BACKOFF_CAP_MS);
++    const mark = a.wire.log.length;
++    await drain(a);
++    expect(entryOf(a, local)).toBeUndefined();
++    expect(mutationsSince(a, mark).filter((exchange) => exchange.status === 200)).toEqual([]);
++    const copy = await expectHubEqualsLocal(w, a, local);
++    expect(contents(copy.lines)).toEqual(contents(turns(5)));
++    expect(readSessionSyncState(local.dir)).toMatchObject({ hubSessionId: state.hubSessionId, seq: 5 });
++    expect(await hubSessions(w, w.owner.token)).toHaveLength(1);
++  });
++
++  test("a chunked upload interrupted after its first chunk is resumed by a new sender from the acknowledged line; the Hub ends with a completed upload equal to the local archive (AC14)", async () => {
++    const w = await hub("sync-int-chunks-", () => ({ sessionSync: { maxRequestBytes: 2400 } }));
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    const archive = turns(70);
++    local.write(archive, archive.slice(-2));
++    a.wire.faults.push({ when: (exchange) => exchange.route === "append" && (exchange.body!.expectedNextSeq as number) > 0, kind: "before", times: 3 });
++
++    emit(a, local.handle());
++    await drain(a);
++    expect(entryOf(a, local)).toMatchObject({ status: "retrying", attempts: 1, lastError: { code: "transport" } });
++    const acknowledged = readSessionSyncState(local.dir)!.seq;
++    expect(acknowledged).toBeGreaterThan(0);
++    expect(acknowledged).toBeLessThan(70);
++    const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
++    const partial = await hubArchive(w, w.owner.token, hubSessionId);
++    expect(partial.session).toMatchObject({ nextSeq: acknowledged, uploadComplete: false });
++    expect(contents(partial.lines)).toEqual(contents(archive.slice(0, acknowledged)));
++
++    await a.restart();
++    w.h.advance(OUTBOX_BACKOFF_CAP_MS);
++    const mark = a.wire.log.length;
++    await drain(a);
++    const writes = mutationsSince(a, mark);
++    expect(writes.every((exchange) => exchange.route === "append" && exchange.status === 200)).toBe(true);
++    expect(writes.length).toBeGreaterThan(1);
++    expect(writes[0]!.body).toMatchObject({ expectedNextSeq: acknowledged });
++    // Exactly the lines the Hub did not hold yet, each once.
++    expect(contents(writes.flatMap((exchange) => exchange.body!.lines as SessionLine[]))).toEqual(contents(archive.slice(acknowledged)));
++    expect(entryOf(a, local)).toBeUndefined();
++    const copy = await expectHubEqualsLocal(w, a, local);
++    expect(copy.session).toMatchObject({ id: hubSessionId, nextSeq: 70, uploadComplete: true });
++    expect(contents(copy.lines)).toEqual(contents(archive));
++  });
++
++  test("the Hub restarts between a request and its retry: the lines it stored are not added twice, and a request it never saw is not lost (AC14)", async () => {
++    const w = await hub("sync-int-hub-restart-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    let restarts = 0;
++    /** The Hub goes down and comes back just before the append request with this number (from 1) reaches it. */
++    const restartBeforeAppend = (number: number): void => {
++      let done = false;
++      a.wire.hooks.push(async (exchange) => {
++        if (done || exchange.route !== "append" || a.wire.sent("append").length !== number) return;
++        done = true;
++        restarts += 1;
++        w.h.reopen();
++      });
++    };
++
++    // The Hub stored the append, its reply was lost, then it restarted: the retry is answered from what it stored.
++    local.write(turns(4));
++    a.wire.faults.push({ when: (exchange) => exchange.route === "append", kind: "after", times: 1 });
++    restartBeforeAppend(2);
++    emit(a, local.handle());
++    await drain(a);
++    expect(restarts).toBe(1);
++    expect(a.wire.sent("append").map((exchange) => exchange.status)).toEqual([200, 200]);
++    expect(new Set(a.wire.sent("append").map((exchange) => exchange.body!.operationId)).size).toBe(1);
++    expect(entryOf(a, local)).toBeUndefined();
++    expect(contents((await expectHubEqualsLocal(w, a, local)).lines)).toEqual(contents(turns(4)));
++
++    // The request never reached the Hub, then it restarted: the retry delivers the lines.
++    local.write(turns(7));
++    a.wire.faults.push({ when: (exchange) => exchange.route === "append", kind: "before", times: 1 });
++    restartBeforeAppend(4);
++    emit(a, local.handle());
++    await drain(a);
++    expect(restarts).toBe(2);
++    expect(a.wire.sent("append").map((exchange) => exchange.status)).toEqual([200, 200, undefined, 200]);
++    expect(entryOf(a, local)).toBeUndefined();
++    expect(contents((await expectHubEqualsLocal(w, a, local)).lines)).toEqual(contents(turns(7)));
++    expect(await hubSessions(w, w.owner.token)).toHaveLength(1);
++  });
++});
++
++// ── Scenario 6 (AC6): what never leaves the machine ─────────────────────────
++
++describe("the fixture session on the Hub", () => {
++  test("the bytes of the Hub database hold the session's ordinary lines and none of what must stay on the machine (AC6)", async () => {
++    const w = await hub("sync-int-fixture-");
++    const fixture = await buildSyncFixtureSession();
++    try {
++      const inst = install(w, { name: "fixture", at: { root: fixture.root, dataDir: fixture.dataDir, cwd: fixture.cwd } });
++      emit(inst, fixture.handle);
++      await drain(inst);
++      expect(inst.outcomes.at(-1)).toMatchObject({ kind: "synced", mode: "append" });
++      const copy = await expectHubEqualsLocal(w, inst, { dir: fixture.sessionDir });
++      expect(copy.lines.length).toBeGreaterThan(3);
++      expect(copy.session.origin).toMatchObject({ localSessionId: fixture.sessionId, projectPath: fixture.cwd });
++
++      const bytes = w.h.databaseBytes();
++      // The upload is in these bytes: the check below cannot pass on an empty database.
++      for (const ordinary of ["Rotate the deploy key and show me the deploy log", "The key is rotated and the deploy log shows no errors.", fixture.sessionId]) {
++        expect(bytes.includes(ordinary)).toBe(true);
++      }
++
++      // Everything the fixture declares forbidden. An empty list would prove nothing.
++      expect(fixture.forbidden.length).toBeGreaterThan(0);
++      expect(fixture.forbidden.every((value) => typeof value === "string" && value.length > 0)).toBe(true);
++      expect(fixture.forbidden.filter((value) => bytes.includes(value))).toEqual([]);
++
++      // And by name, each taken from what the builder planted.
++      const lease = readFileSync(path.join(sessionLeasePath(fixture.cwd, fixture.sessionId, fixture.dataDir), "owner.json"), "utf8");
++      expect(lease).toContain(fixture.markers.leaseToken);
++      const { markers } = fixture;
++      const named: Record<string, string> = {
++        projectKey: markers.projectKey,
++        leaseFile: lease,
++        leaseToken: markers.leaseToken,
++        leaseInstanceId: markers.leaseInstanceId,
++        slate: markers.slate,
++        slateArchive: markers.slateArchive,
++        slateFrame: markers.slateFrame,
++        spillPath: markers.spillPath,
++        spillFileName: markers.spillFileName,
++        spillBody: markers.spillBody,
++        remoteTopic: markers.remoteTopic,
++        reasoningText: markers.reasoningText,
++        rawReasoningText: markers.rawReasoningText,
++        replayData: markers.replayData,
++        rewind: markers.rewind,
++        toolResultCredential: markers.toolResultCredential,
++        toolCallCredential: markers.toolCallCredential,
++        rawContentCredential: markers.rawContentCredential,
++        rawToolCallCredential: markers.rawToolCallCredential,
++      };
++      expect(Object.entries(named).filter(([, value]) => value.length === 0).map(([name]) => name)).toEqual([]);
++      expect(Object.entries(named).filter(([, value]) => bytes.includes(value)).map(([name]) => name)).toEqual([]);
++
++      // The same through the Hub's routes, where no page boundary can split a string.
++      const served = JSON.stringify(copy);
++      expect([...fixture.forbidden, ...Object.values(named)].filter((value) => served.includes(value))).toEqual([]);
++      for (const line of [...copy.lines, ...copy.context.lines]) {
++        expect(Object.keys(line)).not.toContain("reasoning");
++        expect(Object.keys(line)).not.toContain("spillPath");
++      }
++    } finally {
++      await fixture.cleanup();
++    }
++  });
++});
++
++// ── Scenario 7 (AC7): the Hub copy was deleted ──────────────────────────────
++
++describe("a Hub copy that was deleted", () => {
++  const deleters = {
++    owner: async (w: World, hubSessionId: string): Promise<void> => {
++      expect((await w.h.call(syncedSessionPath(w.projectId, hubSessionId), "DELETE", bearer(w.owner.token))).status).toBe(200);
++    },
++    retention: async (w: World): Promise<void> => {
++      expect((await w.h.call(hubSessionSyncSettingsPath(), "POST", w.operator, { retentionDays: 30 })).status).toBe(200);
++      w.h.advance(31 * DAY_MS);
++      w.h.reopen(); // the sweep runs when the application starts
++    },
++  } as const;
++
++  for (const deletedBy of ["owner", "retention"] as const) {
++    test(`deleted by ${deletedBy === "owner" ? "its owner" : "retention"}: the next signal stops the session and removes its entry, later signals queue and send nothing, and it is never created again (AC7)`, async () => {
++      const w = await hub(`sync-int-deleted-${deletedBy}-`);
++      const a = install(w, { name: "a" });
++      const local = localSession(a);
++      local.write(turns(3));
++      emit(a, local.handle());
++      await drain(a);
++      await expectHubEqualsLocal(w, a, local);
++      const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
++
++      await deleters[deletedBy](w, hubSessionId);
++      const tombstone = async (): Promise<SessionTombstone | undefined> => {
++        const answer = await w.h.call(syncedSessionPath(w.projectId, hubSessionId), "GET", bearer(w.owner.token));
++        expect(answer.status).toBe(410);
++        return ((await answer.json()) as { error: { code: string; tombstone?: SessionTombstone } }).error.tombstone;
++      };
++      expect(await tombstone()).toMatchObject({ id: hubSessionId, deleted: true, deletedBy });
++      expect(await hubSessions(w, w.owner.token)).toEqual([]);
++
++      // The next turn: refused, recorded as stopped with the deletion as the reason, the entry gone.
++      local.write(turns(5));
++      emit(a, local.handle());
++      await drain(a);
++      expect(a.wire.log.at(-1)).toMatchObject({ route: "append", status: 410 });
++      expect(a.outcomes.at(-1)).toMatchObject({ kind: "stopped", code: "session-deleted" });
++      const stop = readSessionSyncState(local.dir)!;
++      expect(stop).toMatchObject({ hubSessionId, stopped: { code: "session-deleted" } });
++      expect(stop.stopped!.message).toContain(deletedBy === "owner" ? "by its owner" : "retention");
++      expect(entryOf(a, local)).toBeUndefined();
++
++      // Later turns and the finalizer: no request.
++      const requests = a.wire.log.length;
++      local.write(turns(7));
++      emit(a, local.handle());
++      emit(a, local.handle(), "session-finalized");
++      await drain(a);
++      await drain(a);
++      expect(queued(a)).toEqual([]);
++      expect(a.wire.log).toHaveLength(requests);
++
++      // And no entry: in `manual` no drain would clear one, and a session that is not stopped is queued by the same signal.
++      a.bind("manual");
++      const control = localSession(a);
++      control.write(turns(2, "control"));
++      emit(a, local.handle());
++      emit(a, control.handle());
++      await drain(a);
++      expect(queued(a)).toEqual([control.id]);
++      expect(a.wire.log).toHaveLength(requests);
++      a.bind("auto");
++      await drain(a);
++      await expectHubEqualsLocal(w, a, control);
++
++      // Even a client that lost its record of the stop does not get the session back: the Hub refuses to create it
++      // again under that origin and still holds the one tombstone.
++      clearSessionSyncState(local.dir);
++      const mark = a.wire.log.length;
++      emit(a, local.handle());
++      await drain(a);
++      expect(mutationsSince(a, mark).map((exchange) => [exchange.route, exchange.status])).toEqual([["synced-sessions", 410]]);
++      expect(readSessionSyncState(local.dir)).toMatchObject({ hubSessionId, stopped: { code: "session-deleted" } });
++      expect(entryOf(a, local)).toBeUndefined();
++      expect(await tombstone()).toMatchObject({ id: hubSessionId, deletedBy });
++      // No live session of that origin: the only one listed is the control session.
++      expect((await hubSessions(w, w.owner.token)).map((session) => session.origin.localSessionId)).toEqual([control.id]);
++    });
++  }
++});
++
++// ── Scenarios 8 and 9 (AC9, AC10): when nothing is sent ─────────────────────
++
++describe("modes, the administrator's switch and sessions that are never synced", () => {
++  test("manual: signals record the turn and make no request; `keryx sessions sync` then uploads (AC9)", async () => {
++    const w = await hub("sync-int-manual-");
++    const a = install(w, { name: "a", mode: "manual" });
++    const local = localSession(a);
++    local.write(turns(4));
++
++    emit(a, local.handle());
++    emit(a, local.handle(), "session-finalized");
++    await drain(a);
++    await drain(a);
++    expect(a.wire.log).toEqual([]);
++    expect(entryOf(a, local)).toMatchObject({ status: "pending", attempts: 0 });
++    expect(readSessionSyncState(local.dir)).toBeUndefined();
++    expect(await hubSessions(w, w.owner.token)).toEqual([]);
++
++    const result = await runSyncCommand(a, []);
++    expect(result.code).toBe(0);
++    expect(result.text).toContain("sent 4 lines (appended)");
++    expect(result.text.includes(w.owner.token)).toBe(false);
++    expect(entryOf(a, local)).toBeUndefined();
++    expect(contents((await expectHubEqualsLocal(w, a, local)).lines)).toEqual(contents(turns(4)));
++  });
++
++  test("disabled by the operator for the project, then for the Hub: refused with the matching reason, the entry stays, and the drain after re-enabling delivers (AC9)", async () => {
++    const w = await hub("sync-int-disabled-");
++    const a = install(w, { name: "a" });
++    const local = localSession(a);
++    local.write(turns(3));
++    const switches = {
++      project: (enabled: boolean) => w.h.call(projectSessionSyncSettingsPath(w.projectId), "POST", w.operator, { enabled }),
++      hub: (enabled: boolean) => w.h.call(hubSessionSyncSettingsPath(), "POST", w.operator, { enabled }),
++    } as const;
++
++    emit(a, local.handle());
++    for (const side of ["project", "hub"] as const) {
++      expect((await switches[side](false)).status).toBe(200);
++      await drain(a);
++      const reason = `sync-disabled-${side}`;
++      expect(a.outcomes.at(-1)).toMatchObject({ kind: "blocked", reason });
++      expect(entryOf(a, local)).toMatchObject({ status: "blocked", attempts: 0, lastError: { code: reason } });
++      // The command says the same and sends nothing either.
++      const result = await runSyncCommand(a, [local.id]);
++      expect(result.code).toBe(1);
++      expect(result.text).toContain(`blocked (${reason})`);
++      expect(a.wire.mutations()).toEqual([]);
++      expect(readSessionSyncState(local.dir)?.stopped).toBeUndefined();
++      expect(entryOf(a, local)).toMatchObject({ status: "blocked", lastError: { code: reason } });
++      expect((await switches[side](true)).status).toBe(200);
++      w.h.advance(OUTBOX_BACKOFF_CAP_MS);
++    }
++    expect(await hubSessions(w, w.owner.token)).toEqual([]);
++
++    await drain(a);
++    expect(entryOf(a, local)).toBeUndefined();
++    expect(contents((await expectHubEqualsLocal(w, a, local)).lines)).toEqual(contents(turns(3)));
++  });
++
++  test("unattended and external-agent sessions: their signals write nothing, and the command refuses them by id in manual and in auto (AC10)", async () => {
++    const w = await hub("sync-int-run-kinds-");
++    // `manual` first: no drain clears an entry there, so an empty outbox is the signal's doing.
++    const a = install(w, { name: "a", mode: "manual" });
++    const unattended = localSession(a);
++    unattended.write(turns(2, "unattended"));
++    patchSummary(unattended.dir, { runMode: "unattended" });
++    // Nothing on disk marks this one: only the surface says that no person drives it.
++    const headless = localSession(a);
++    headless.write(turns(2, "headless"));
++    const external = localSession(a, { provider: "acp:fixture-agent" });
++    external.write(turns(2, "external"));
++    const interactive = localSession(a);
++    interactive.write(turns(2, "interactive"));
++
++    /** The surface did not state a person drives the first two; the third is an external agent's run record whatever the surface says. */
++    const signalAll = (): void => {
++      for (const type of ["turn-completed", "session-finalized"] as const) {
++        emit(a, unattended.handle(), type, false);
++        emit(a, headless.handle(), type, false);
++        emit(a, external.handle(), type, true);
++      }
++    };
++    signalAll();
++    emit(a, interactive.handle());
++    await drain(a);
++    // The same sender records an interactive session's turn, so the absence of the others is the run kind's doing.
++    expect(queued(a)).toEqual([interactive.id]);
++    expect(a.wire.log).toEqual([]);
++
++    a.bind("auto");
++    signalAll();
++    await drain(a);
++    expect(queued(a)).toEqual([]);
++    await expectHubEqualsLocal(w, a, interactive);
++    // Every request so far belongs to the interactive session.
++    expect(a.wire.sent("synced-sessions").map((exchange) => exchange.body!.localSessionId)).toEqual([interactive.id]);
++    for (const local of [unattended, headless, external]) expect(readSessionSyncState(local.dir)).toBeUndefined();
++
++    for (const mode of ["manual", "auto"] as const) {
++      a.bind(mode);
++      for (const [local, runKind] of [[unattended, "unattended"], [external, "external-agent"]] as const) {
++        const mark = a.wire.log.length;
++        const result = await runSyncCommand(a, [local.id]);
++        expect(result.code).toBe(1);
++        expect(result.text).toContain(`not sent (${runKind})`);
++        expect(a.wire.log).toHaveLength(mark);
++        expect(readSessionSyncState(local.dir)).toBeUndefined();
++      }
++    }
++    expect((await hubSessions(w, w.owner.token)).map((session) => session.origin.localSessionId)).toEqual([interactive.id]);
++    const bytes = w.h.databaseBytes();
++    expect(bytes.includes("interactive 0")).toBe(true);
++    expect(["unattended 0", "headless 0", "external 0"].filter((text) => bytes.includes(text))).toEqual([]);
++  });
++});
+
+--- src/session/sync/upload-plan.test.ts
+@@ 1,374 @@
++import { describe, expect, test } from "bun:test";
++import type { AppendRequest, ReplaceRequest, SessionSyncLimits } from "../../hub/session-sync/contract";
++import { canonicalLine, contextDigest, EMPTY_PREFIX_DIGEST, prefixDigest, prefixDigestAt } from "./canonical";
++import type { CheckoutGitState } from "./git-state";
++import {
++  clip,
++  createRequestOf,
++  fitCount,
++  limitMessage,
++  localLimitViolation,
++  materialOf,
++  metaOf,
++  nextStep,
++  type Acknowledged,
++  type SendStep,
++  type Step,
++  type UploadMaterial,
++} from "./upload-plan";
++import type { SessionUpload, UploadLine, UploadSummary } from "./upload-serializer";
++
++/**
++ * The planning half of the uploader, with no Hub and no files: what one request
++ * carries, which limit a session breaks, and which request comes next.
++ */
++
++const INSTALLATION = "installation-one";
++const NOW = "2026-01-02T03:04:05.000Z";
++const ROOMY: SessionSyncLimits = { maxRequestBytes: 1_000_000, maxLineBytes: 100_000, maxArchiveLines: 1000, maxOwnerBytes: 10_000_000 };
++
++const line = (index: number, size = 40): UploadLine => ({ role: index % 2 === 0 ? "user" : "assistant", content: `${index}:`.padEnd(size, "x") });
++const lines = (count: number, size = 40): UploadLine[] => Array.from({ length: count }, (_, index) => line(index, size));
++const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
++
++const SUMMARY: UploadSummary = { title: "A session", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T01:00:00.000Z", provider: "fixture-provider", model: "fixture-model", messageCount: 2, archiveMessageCount: 4, compactCount: 1 };
++
++function uploadOf(archive: UploadLine[], context: UploadLine[] = archive, summary: Partial<UploadSummary> = {}, projectPath = "/work/checkout"): SessionUpload {
++  const canonical = archive.map(canonicalLine);
++  return {
++    schemaVersion: 1,
++    localSessionId: "local-session-one",
++    projectPath,
++    summary: { ...SUMMARY, ...summary },
++    archive: { lines: archive, canonical, prefixDigest: prefixDigest(canonical) },
++    context: { lines: context, digest: contextDigest(context.map(canonicalLine)) },
++    skippedLines: 0,
++    withheldLines: 0,
++  };
++}
++
++const material = (archive: UploadLine[], context: UploadLine[] = archive, limits: Partial<SessionSyncLimits> = {}): UploadMaterial =>
++  materialOf(uploadOf(archive, context), { ...ROOMY, ...limits }, undefined, NOW);
++
++const fresh = (over: Partial<Acknowledged> = {}): Acknowledged => ({
++  hubSessionId: "hub-session-one", generation: 0, seq: 0, prefixDigest: EMPTY_PREFIX_DIGEST, contextVersion: 0, contextDigest: undefined, uploadComplete: undefined, ...over,
++});
++
++/** The acknowledgement a Hub that accepted `step` would give. */
++function acknowledge(ack: Acknowledged, step: SendStep): Acknowledged {
++  if (step.kind === "context") return { ...ack, contextVersion: step.body.context.contextVersion, contextDigest: step.body.context.digest };
++  const { body } = step;
++  // Every planned append and replace states the digest it results in.
++  if (body.resultPrefixDigest === undefined) throw new Error("a planned request without a result prefix digest");
++  const context = body.context === undefined ? {} : { contextVersion: body.context.contextVersion, contextDigest: body.context.digest };
++  return {
++    ...ack, ...context,
++    generation: step.kind === "replace" ? ack.generation + 1 : ack.generation,
++    seq: (step.kind === "replace" ? 0 : ack.seq) + body.lines.length,
++    prefixDigest: body.resultPrefixDigest,
++    uploadComplete: body.more !== true,
++  };
++}
++
++function sendOf(step: Step): SendStep {
++  if (step.kind === "refresh" || step.kind === "done") throw new Error(`expected a request, got ${step.kind}`);
++  return step;
++}
++const appendOf = (step: Step): AppendRequest => {
++  const send = sendOf(step);
++  if (send.kind !== "append") throw new Error(`expected an append, got ${send.kind}`);
++  return send.body;
++};
++const replaceOf = (step: Step): ReplaceRequest => {
++  const send = sendOf(step);
++  if (send.kind !== "replace") throw new Error(`expected a replace, got ${send.kind}`);
++  return send.body;
++};
++
++// ── Metadata ────────────────────────────────────────────────────────────────
++
++describe("clip", () => {
++  test("a text within the bound is returned as it is", () => {
++    expect(clip("abc", 3)).toBe("abc");
++    expect(clip("", 0)).toBe("");
++  });
++
++  test("a longer text is cut to the bound", () => {
++    expect(clip("abcdef", 4)).toBe("abcd");
++  });
++
++  test("a surrogate pair is never cut in half", () => {
++    const pair = "\u{1F600}";
++    expect(pair.length).toBe(2);
++    expect(clip(`ab${pair}cd`, 3)).toBe("ab");
++    expect(clip(`ab${pair}cd`, 4)).toBe(`ab${pair}`);
++  });
++});
++
++describe("metadata strings are clipped to the protocol's bounds", () => {
++  const GIT = { remote: "git.example.test/fixture-org/fixture-repo", branch: "trunk", head: "b".repeat(40), dirty: true };
++  const meta = (summary: Partial<UploadSummary>, git: Partial<CheckoutGitState> = {}) => metaOf(uploadOf(lines(1), lines(1), summary), { ...GIT, ...git } satisfies CheckoutGitState, NOW);
++  const request = (machineLabel: string, projectPath: string) =>
++    createRequestOf(materialOf(uploadOf(lines(1), lines(1), {}, projectPath), ROOMY, GIT, NOW), INSTALLATION, machineLabel);
++
++  const cases: { field: string; bound: number; sent: (value: string) => string | undefined }[] = [
++    { field: "title", bound: 2000, sent: (value) => meta({ title: value }).title },
++    { field: "provider", bound: 200, sent: (value) => meta({ provider: value }).provider },
++    { field: "model", bound: 200, sent: (value) => meta({ model: value }).model },
++    { field: "createdAt", bound: 64, sent: (value) => meta({ createdAt: value }).createdAt },
++    { field: "updatedAt", bound: 64, sent: (value) => meta({ updatedAt: value }).updatedAt },
++    { field: "parentSessionId", bound: 200, sent: (value) => meta({ parentSessionId: value }).parentSessionId },
++    { field: "git.remote", bound: 2000, sent: (value) => meta({}, { remote: value }).git.remote },
++    { field: "git.branch", bound: 500, sent: (value) => meta({}, { branch: value }).git.branch },
++    { field: "git.head", bound: 200, sent: (value) => meta({}, { head: value }).git.head },
++    { field: "projectPath", bound: 4096, sent: (value) => request("label", value).projectPath },
++    { field: "machineLabel", bound: 500, sent: (value) => request(value, "/work/checkout").machineLabel },
++  ];
++
++  test.each(cases)("$field is kept up to $bound characters and cut beyond", ({ bound, sent }) => {
++    const exact = "a".repeat(bound - 1) + "z";
++    expect(sent(exact)).toBe(exact);
++    expect(sent(`${exact}-and-more`)).toBe(exact);
++  });
++
++  test("the fields that are not strings pass through, and a missing value has the contract's empty form", () => {
++    const bare = metaOf({ ...uploadOf(lines(1)), summary: { title: "A session", messageCount: 2.9, archiveMessageCount: -3, compactCount: Number.NaN } }, undefined, NOW);
++    expect(bare).toEqual({
++      title: "A session", provider: "", model: "", createdAt: NOW, updatedAt: NOW,
++      messageCounts: { context: 2, archive: 0 }, compactionCount: 0,
++      git: { remote: "", branch: "", head: "", dirty: false },
++    });
++    expect("parentSessionId" in bare).toBe(false);
++    expect(meta({}).git).toEqual(GIT);
++  });
++
++  test("the create request carries the origin and the metadata and no visibility or line", () => {
++    const made = request("fixture-laptop", "/work/checkout");
++    expect(Object.keys(made).sort()).toEqual(["installationId", "localSessionId", "machineLabel", "meta", "projectPath"]);
++    expect(made).toMatchObject({ installationId: INSTALLATION, localSessionId: "local-session-one", machineLabel: "fixture-laptop", projectPath: "/work/checkout" });
++  });
++});
++
++// ── Sizes and limits ────────────────────────────────────────────────────────
++
++describe("fitCount", () => {
++  test("counts the lines that fit, a comma between each two", () => {
++    expect(fitCount([10, 10, 10], 0, 32)).toBe(3);
++    expect(fitCount([10, 10, 10], 0, 31)).toBe(2);
++    expect(fitCount([10, 10, 10], 0, 21)).toBe(2);
++    expect(fitCount([10, 10, 10], 0, 20)).toBe(1);
++    expect(fitCount([10, 10, 10], 0, 9)).toBe(0);
++  });
++
++  test("starts at the given line and stops at the first that does not fit", () => {
++    expect(fitCount([100, 10, 10], 1, 21)).toBe(2);
++    expect(fitCount([10, 100, 10], 0, 50)).toBe(1);
++    expect(fitCount([10, 10], 2, 50)).toBe(0);
++    expect(fitCount([], 0, 50)).toBe(0);
++    expect(fitCount([10], 0, -5)).toBe(0);
++  });
++});
++
++describe("localLimitViolation", () => {
++  test("a session within every limit has none", () => {
++    expect(localLimitViolation(material(lines(5)), fresh(), INSTALLATION)).toBeUndefined();
++    expect(localLimitViolation(material(lines(5), lines(5), { maxArchiveLines: 5 }), fresh(), INSTALLATION)).toBeUndefined();
++  });
++
++  test("more archive lines than allowed: the limit, the maximum and the actual count", () => {
++    const message = localLimitViolation(material(lines(6), lines(2), { maxArchiveLines: 5 }), fresh(), INSTALLATION);
++    expect(message).toBe(limitMessage("the archive", { kind: "archive-lines", max: 5, actual: 6 }));
++    expect(message).toContain("archive-lines");
++    expect(message).toContain("the maximum is 5, the actual value is 6");
++  });
++
++  test("an archive line over the line limit is named by its index and its size", () => {
++    const archive = [line(0), line(1, 300), line(2, 400)];
++    const size = bytes(archive[1]);
++    expect(localLimitViolation(material(archive, lines(1), { maxLineBytes: size - 1 }), fresh(), INSTALLATION)).toBe(
++      limitMessage("archive line 1", { kind: "line-bytes", max: size - 1, actual: size }),
++    );
++    expect(localLimitViolation(material([line(0), line(1, 300)], lines(1), { maxLineBytes: size }), fresh(), INSTALLATION)).toBeUndefined();
++  });
++
++  test("a context line over the line limit is refused too, though the archive is fine", () => {
++    const context = [line(0), line(1), line(2, 300)];
++    const size = bytes(context[2]);
++    expect(localLimitViolation(material(lines(3), context, { maxLineBytes: size - 1 }), fresh(), INSTALLATION)).toBe(
++      limitMessage("context line 2", { kind: "line-bytes", max: size - 1, actual: size }),
++    );
++  });
++
++  test("every line is measured, also the ones the Hub already holds", () => {
++    const archive = [line(0, 300), line(1), line(2)];
++    const ack = fresh({ seq: 2, prefixDigest: prefixDigestAt(archive.map(canonicalLine), 2) });
++    expect(localLimitViolation(material(archive, lines(1), { maxLineBytes: 200 }), ack, INSTALLATION)).toContain("archive line 0");
++  });
++
++  test("the archive length is reported before a line size", () => {
++    const message = localLimitViolation(material([line(0, 300), line(1)], lines(1), { maxArchiveLines: 1, maxLineBytes: 100 }), fresh(), INSTALLATION);
++    expect(message).toContain("archive-lines");
++  });
++
++  test("a line that fits no request alone is a request-size violation", () => {
++    const archive = [line(0), line(1, 900)];
++    const message = localLimitViolation(material(archive, lines(1), { maxRequestBytes: 1200 }), fresh(), INSTALLATION);
++    expect(message).toContain("a request carrying archive line 1 alone");
++    expect(message).toContain("request-bytes");
++    expect(message).toContain("the maximum is 1200");
++    // The same line under a limit that leaves room for the envelope is fine.
++    expect(localLimitViolation(material(archive, lines(1), { maxRequestBytes: 4000 }), fresh(), INSTALLATION)).toBeUndefined();
++  });
++
++  test("a context window that fits no request beside the metadata is a request-size violation", () => {
++    const message = localLimitViolation(material(lines(2), lines(30, 100), { maxRequestBytes: 2000 }), fresh(), INSTALLATION);
++    expect(message).toContain("a request carrying the context window and the metadata");
++    expect(message).toContain("request-bytes");
++  });
++});
++
++// ── The next request ────────────────────────────────────────────────────────
++
++describe("nextStep", () => {
++  test("a first upload that fits is one closing append with every line, the context and the metadata", () => {
++    const m = material(lines(4), lines(2));
++    const body = appendOf(nextStep(m, fresh(), INSTALLATION));
++    expect(body).toEqual({
++      operationId: body.operationId, installationId: INSTALLATION,
++      expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_PREFIX_DIGEST,
++      lines: m.upload.archive.lines, resultPrefixDigest: m.upload.archive.prefixDigest,
++      context: { contextVersion: 1, lines: m.upload.context.lines, digest: m.upload.context.digest },
++      meta: m.meta,
++    });
++    expect(body.operationId).toMatch(/^[0-9a-f-]{36}$/);
++    expect("more" in body).toBe(false);
++  });
++
++  test("each plan is a new operation", () => {
++    const m = material(lines(2));
++    expect(appendOf(nextStep(m, fresh(), INSTALLATION)).operationId).not.toBe(appendOf(nextStep(m, fresh(), INSTALLATION)).operationId);
++  });
++
++  test("lines after an acknowledged prefix are appended from it; an unchanged context is not sent again", () => {
++    const m = material(lines(5), lines(2));
++    const ack = fresh({ generation: 3, seq: 3, prefixDigest: prefixDigestAt(m.upload.archive.canonical, 3), contextVersion: 7, contextDigest: m.upload.context.digest, uploadComplete: true });
++    const body = appendOf(nextStep(m, ack, INSTALLATION));
++    expect(body).toMatchObject({ expectedGeneration: 3, expectedNextSeq: 3, expectedPrefixDigest: ack.prefixDigest, lines: m.upload.archive.lines.slice(3), resultPrefixDigest: m.upload.archive.prefixDigest, meta: m.meta });
++    expect("context" in body).toBe(false);
++    expect("more" in body).toBe(false);
++
++    const changed = appendOf(nextStep(m, { ...ack, contextDigest: "another" }, INSTALLATION));
++    expect(changed.context).toMatchObject({ contextVersion: 8, digest: m.upload.context.digest });
++  });
++
++  test("an archive too large for one request goes in chunks that each fit, in order, and only the last one closes", () => {
++    const m = material(lines(12, 200), lines(2), { maxRequestBytes: 1600 });
++    expect(localLimitViolation(m, fresh(), INSTALLATION)).toBeUndefined();
++    const sent: AppendRequest[] = [];
++    let ack = fresh();
++    for (let guard = 0; guard < 50; guard += 1) {
++      const step = nextStep(m, ack, INSTALLATION);
++      if (step.kind === "done") break;
++      const body = appendOf(step);
++      expect(body).toMatchObject({ expectedGeneration: 0, expectedNextSeq: ack.seq, expectedPrefixDigest: ack.prefixDigest });
++      sent.push(body);
++      ack = acknowledge(ack, sendOf(step));
++      expect(body.resultPrefixDigest).toBe(prefixDigestAt(m.upload.archive.canonical, ack.seq));
++    }
++    expect(sent.length).toBeGreaterThan(2);
++    expect(sent.flatMap((body) => body.lines)).toEqual(m.upload.archive.lines);
++    for (const body of sent) expect(bytes(body)).toBeLessThanOrEqual(1600);
++    for (const body of sent.slice(0, -1)) {
++      expect(body.more).toBe(true);
++      expect(body.lines.length).toBeGreaterThan(0);
++      expect("context" in body).toBe(false);
++      expect("meta" in body).toBe(false);
++    }
++    const last = sent.at(-1)!;
++    expect("more" in last).toBe(false);
++    expect(last.context).toMatchObject({ contextVersion: 1, digest: m.upload.context.digest });
++    expect(last.meta).toEqual(m.meta);
++    expect(ack).toMatchObject({ seq: 12, uploadComplete: true, contextVersion: 1 });
++    // A chunk is as full as the limit allows: one more line would not have fitted.
++    const first = sent[0]!;
++    const oneMore = { ...first, lines: m.upload.archive.lines.slice(0, first.lines.length + 1) };
++    expect(bytes(oneMore) + 256).toBeGreaterThan(1600);
++  });
++
++  test("every line on the Hub but the upload not completed: an empty closing append says nothing follows", () => {
++    const m = material(lines(3), lines(2));
++    const ack = fresh({ seq: 3, prefixDigest: m.upload.archive.prefixDigest, contextVersion: 1, contextDigest: m.upload.context.digest, uploadComplete: false });
++    const body = appendOf(nextStep(m, ack, INSTALLATION));
++    expect(body).toMatchObject({ expectedNextSeq: 3, lines: [], resultPrefixDigest: m.upload.archive.prefixDigest, meta: m.meta });
++    expect("more" in body).toBe(false);
++    expect("context" in body).toBe(false);
++  });
++
++  test("an equal archive with a changed context is a context request of the next version", () => {
++    const m = material(lines(3), lines(2));
++    const ack = fresh({ generation: 2, seq: 3, prefixDigest: m.upload.archive.prefixDigest, contextVersion: 4, contextDigest: "an-older-context", uploadComplete: true });
++    expect(nextStep(m, ack, INSTALLATION)).toEqual({
++      kind: "context",
++      body: { operationId: expect.any(String), installationId: INSTALLATION, expectedGeneration: 2, context: { contextVersion: 5, lines: m.upload.context.lines, digest: m.upload.context.digest } },
++    });
++    // A state file without a context digest: the context is sent rather than assumed.
++    expect(nextStep(m, { ...ack, contextDigest: undefined }, INSTALLATION).kind).toBe("context");
++  });
++
++  test("nothing differs: done when the Hub said the upload is complete, a refresh when this call does not know", () => {
++    const m = material(lines(3), lines(2));
++    const ack = fresh({ seq: 3, prefixDigest: m.upload.archive.prefixDigest, contextVersion: 1, contextDigest: m.upload.context.digest });
++    expect(nextStep(m, { ...ack, uploadComplete: true }, INSTALLATION)).toEqual({ kind: "done" });
++    expect(nextStep(m, { ...ack, uploadComplete: undefined }, INSTALLATION)).toEqual({ kind: "refresh" });
++  });
++
++  test("a local archive shorter than the acknowledged one, or with a changed earlier line, is replaced", () => {
++    const m = material(lines(3), lines(2));
++    const shorter = fresh({ generation: 4, seq: 5, prefixDigest: "digest-of-five-lines", contextVersion: 2, contextDigest: m.upload.context.digest, uploadComplete: true });
++    const body = replaceOf(nextStep(m, shorter, INSTALLATION));
++    expect(body).toEqual({
++      operationId: body.operationId, installationId: INSTALLATION, expectedGeneration: 4,
++      lines: m.upload.archive.lines, resultPrefixDigest: m.upload.archive.prefixDigest,
++      // A replace always carries the context, changed or not, and the metadata.
++      context: { contextVersion: 3, lines: m.upload.context.lines, digest: m.upload.context.digest },
++      meta: m.meta,
++    });
++    expect("more" in body).toBe(false);
++    expect("expectedNextSeq" in body).toBe(false);
++
++    const edited = fresh({ seq: 2, prefixDigest: "digest-of-other-lines" });
++    expect(sendOf(nextStep(m, edited, INSTALLATION)).kind).toBe("replace");
++  });
++
++  test("a replace too large for one request opens the generation with a chunk and the appends finish it", () => {
++    const m = material(lines(12, 200), lines(2), { maxRequestBytes: 1800 });
++    expect(localLimitViolation(m, fresh(), INSTALLATION)).toBeUndefined();
++    let ack = fresh({ generation: 1, seq: 20, prefixDigest: "digest-of-twenty-lines", contextVersion: 1, contextDigest: m.upload.context.digest, uploadComplete: true });
++    const first = sendOf(nextStep(m, ack, INSTALLATION));
++    const opening = replaceOf(first);
++    expect(opening.more).toBe(true);
++    expect(opening.lines.length).toBeGreaterThan(0);
++    expect(opening.lines.length).toBeLessThan(12);
++    expect(opening.context.contextVersion).toBe(2);
++    expect(bytes(opening)).toBeLessThanOrEqual(1800);
++
++    ack = acknowledge(ack, first);
++    const kinds: string[] = [];
++    const rest = [...opening.lines];
++    for (let guard = 0; guard < 50; guard += 1) {
++      const step = nextStep(m, ack, INSTALLATION);
++      kinds.push(step.kind);
++      if (step.kind === "done") break;
++      const body = appendOf(step);
++      expect(body.expectedGeneration).toBe(2);
++      expect(bytes(body)).toBeLessThanOrEqual(1800);
++      rest.push(...body.lines);
++      ack = acknowledge(ack, sendOf(step));
++    }
++    expect(kinds.at(-1)).toBe("done");
++    expect(new Set(kinds.slice(0, -1))).toEqual(new Set(["append"]));
++    expect(rest).toEqual(m.upload.archive.lines);
++    // The context went with the replace and is not sent a second time.
++    expect(ack).toMatchObject({ generation: 2, seq: 12, contextVersion: 2, uploadComplete: true });
++  });
++});
+
+--- src/session/sync/upload-serializer.test.ts
+@@ 1,30 @@
+ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+ import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+ import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
+ import { redactSensitiveText } from "../../security/redact";
+ import { readPendingHistory } from "../preservation";
+ import { COLLAPSED_HEADER } from "../prune";
+ import { persistHistory } from "../store";
+-import { EMPTY_PREFIX_DIGEST, canonicalLine, decideArchiveUpload, prefixDigest } from "./canonical";
++import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine, contextDigest, decideArchiveUpload, prefixDigest } from "./canonical";
+ import { buildSyncFixtureSession, type SyncFixtureSession } from "./fixture.test-support";
+ import { collectCheckoutGitState } from "./git-state";
+ import {
+   PROJECT_KEY_WITHHELD_MARKER,
+   SESSION_FILE_WITHHELD_MARKER,
+   SessionUploadUnreadableError,
+   serializeSessionForUpload,
+   type UploadLine,
+ } from "./upload-serializer";
+ 
+ const LINE_KEYS = new Set([
+   "role", "content", "ts", "kind", "source", "provenance", "injected", "toolCalls", "toolCallId", "isError",
+   "collapsed", "trailStep", "packed", "terminalContinuation", "outputWithheld",
+ ]);
+ const UPLOAD_KEYS = ["archive", "context", "localSessionId", "projectPath", "schemaVersion", "skippedLines", "summary", "withheldLines"];
+ 
+ const HUNTER = "hunter2".repeat(2);
+ const OPAQUE = ["K9dQnR2zVbT8", "pXeYfWmC1oLa", "HsJtUvBgNq3r", "DcZk0AI"].join("");
+ /** Inputs on which one redaction pass is not the last word: a second pass changes its output. */
+ const NON_IDEMPOTENT_INPUTS: ReadonlyArray<readonly [string, string]> = [
+
+--- src/session/sync/upload-serializer.test.ts
+@@ 247,287 @@
+       kind: "message",
+       toolCalls: [{ id: "call_raw", name: "shell_exec", arguments: '{"command":"deploy --key [REDACTED:secret]"}' }],
+     });
+     expect(upload.context.lines.at(-1)).toEqual(raw as UploadLine);
+   });
+ 
+   test("uploaded text is a fixed point of the redaction pass", () => {
+     for (const line of allLines()) {
+       expect(redactSensitiveText(line.content)).toBe(line.content);
+       for (const call of line.toolCalls ?? []) {
+         expect(redactSensitiveText(call.arguments)).toBe(call.arguments);
+       }
+     }
+   });
+ 
+   test("the digests are those of the uploaded lines", () => {
+     const upload = serializeSessionForUpload(fixture.sessionDir);
+ 
+     expect(upload.archive.canonical).toEqual(upload.archive.lines.map(canonicalLine));
+     expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
+-    expect(upload.context.digest).toBe(prefixDigest(upload.context.lines.map(canonicalLine)));
++    expect(upload.context.digest).toBe(contextDigest(upload.context.lines.map(canonicalLine)));
+     expect(upload.context.digest).not.toBe(upload.archive.prefixDigest);
+     expect(upload.archive.canonical.every((line) => !line.includes('"ts"'))).toBe(true);
+   });
+ 
+   test("serializing the same directory twice gives a deep-equal result", () => {
+     expect(serializeSessionForUpload(fixture.sessionDir)).toEqual(serializeSessionForUpload(fixture.sessionDir));
+   });
+ 
+   test("the history checkpoint supersedes the files beside it, as it does for the store", () => {
+     const before = serializeSessionForUpload(fixture.sessionDir);
+     const stale = `${JSON.stringify({ role: "user", content: "a stale copy", ts: "2020-01-01T00:00:00.000Z", kind: "message" })}\n`;
+     const files = ["archive.jsonl", "context.jsonl"].map((name) => path.join(fixture.sessionDir, name));
+     const originals = files.map((file) => readFileSync(file, "utf8"));
+ 
+     try {
+       for (const file of files) writeFileSync(file, stale);
+       expect(serializeSessionForUpload(fixture.sessionDir)).toEqual(before);
+     } finally {
+       files.forEach((file, index) => writeFileSync(file, originals[index] ?? ""));
+     }
+
+--- src/session/sync/upload-serializer.test.ts
+@@ 341,381 @@
+ 
+   const line = (fields: Record<string, unknown>): string => JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", kind: "message", ...fields });
+ 
+   /** A session directory with plain files and no history checkpoint; `null` leaves a file out. */
+   function plainSession(files: { summary?: unknown; context?: string | null; archive?: string | null; raw?: boolean }): string {
+     const created = mkdtempSync(path.join(tmpdir(), "keryx-sync-plain-"));
+     roots.push(created);
+     const dir = path.join(files.raw === true ? created : realpathSync(created), "sessions", "project", "11111111-2222-4333-8444-555555555555");
+     mkdirSync(dir, { recursive: true });
+     const summary = files.summary === undefined ? { id: "11111111-2222-4333-8444-555555555555", projectPath: "/work/project", projectKey: "%2Fwork%2Fproject" } : files.summary;
+     if (summary !== null) writeFileSync(path.join(dir, "summary.json"), typeof summary === "string" ? summary : JSON.stringify(summary));
+     if (files.context !== null) writeFileSync(path.join(dir, "context.jsonl"), files.context ?? "");
+     if (files.archive !== null) writeFileSync(path.join(dir, "archive.jsonl"), files.archive ?? "");
+     return dir;
+   }
+ 
+   test("a session with no history yet serializes to no lines and the empty digest", () => {
+     const upload = serializeSessionForUpload(plainSession({}));
+ 
+     expect(upload.archive).toEqual({ lines: [], canonical: [], prefixDigest: EMPTY_PREFIX_DIGEST });
+-    expect(upload.context).toEqual({ lines: [], digest: EMPTY_PREFIX_DIGEST });
++    expect(upload.context).toEqual({ lines: [], digest: EMPTY_CONTEXT_DIGEST });
+     expect(upload.summary).toEqual({ title: "Untitled", messageCount: 0, archiveMessageCount: 0, compactCount: 0 });
+     expect(upload.skippedLines).toBe(0);
+     expect(upload.withheldLines).toBe(0);
+     expect(Object.keys(upload).sort()).toEqual(UPLOAD_KEYS);
+   });
+ 
+   test("without a checkpoint the files beside the summary are what is read", () => {
+     const dir = plainSession({ archive: `${line({ role: "user", content: "one" })}\n${line({ role: "assistant", content: "two" })}\n`, context: `${line({ role: "assistant", content: "two" })}\n` });
+     const upload = serializeSessionForUpload(dir);
+ 
+     expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["one", "two"]);
+     expect(upload.context.lines.map((entry) => entry.content)).toEqual(["two"]);
+   });
+ 
+   test("a session from before the context/archive split is read from transcript.jsonl", () => {
+     const dir = plainSession({ context: null, archive: null });
+     writeFileSync(path.join(dir, "transcript.jsonl"), `${line({ role: "user", content: "legacy" })}\n`);
+ 
+     const upload = serializeSessionForUpload(dir);
+ 
+
+--- src/session/sync/upload-serializer.test.ts
+@@ 382,423 @@
+     expect(upload.context.lines.map((entry) => entry.content)).toEqual(["legacy"]);
+     // With no archive file the store reads the context as the archive; so does the upload.
+     expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["legacy"]);
+   });
+ 
+   test("an archive that is absent or yields no line is the context, as it is for the store", () => {
+     const context = `${line({ role: "user", content: "one" })}\n${line({ role: "assistant", content: "two" })}\n`;
+     const variants: ReadonlyArray<readonly [string, string | null, number]> = [
+       ["absent", null, 0],
+       ["empty", "", 0],
+       ["blank lines only", "\n  \n", 0],
+       ["corrupt lines only", "{not json\n[1]\n", 2],
+     ];
+ 
+     for (const [name, archive, skipped] of variants) {
+       const upload = serializeSessionForUpload(plainSession({ context, archive }));
+ 
+       expect({ name, archive: upload.archive.lines }).toEqual({ name, archive: upload.context.lines });
+       expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["one", "two"]);
+       expect(upload.archive.canonical).toEqual(upload.context.lines.map(canonicalLine));
+-      expect(upload.archive.prefixDigest).toBe(upload.context.digest);
++      expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
++      expect(upload.context.digest).toBe(contextDigest(upload.archive.canonical));
+       // The context's lines are read once: nothing of it is counted twice.
+       expect({ name, skipped: upload.skippedLines }).toEqual({ name, skipped });
+     }
+   });
+ 
+   test("a working-memory frame line is withheld from either file, whatever else it carries", () => {
+     const frame = line({ role: "user", content: "Anchors:\n  root: /work/project", provenance: "project", injected: true, slateFrame: true });
+     const kept = line({ role: "user", content: "kept" });
+     const notAFrame = line({ role: "assistant", content: "not a frame", slateFrame: "true" });
+     const upload = serializeSessionForUpload(
+       plainSession({ archive: `${frame}\n${kept}\n${notAFrame}\n`, context: `${frame}\n${JSON.stringify({ slateFrame: true })}\n${kept}\n` }),
+     );
+ 
+     expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["kept", "not a frame"]);
+     expect(upload.context.lines.map((entry) => entry.content)).toEqual(["kept"]);
+     expect(upload.withheldLines).toBe(3);
+     expect(upload.skippedLines).toBe(0);
+     expect(JSON.stringify(upload)).not.toContain("Anchors");
+     expect(JSON.stringify(upload)).not.toContain("slateFrame");
+   });

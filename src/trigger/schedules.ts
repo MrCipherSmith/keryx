@@ -22,7 +22,17 @@ import { execFile } from "node:child_process";
 import { accessSync, constants as fsConstants, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadTriggersConfig, triggerEntryProblems, type AgentTaskAction, type ConfirmedRunner, type TriggerEntry } from "./config";
+import {
+  DEFAULT_GATE_FALLBACK_MINUTES,
+  DEFAULT_GATE_TIMEOUT_SECONDS,
+  GATE_MAX_STDOUT_BYTES,
+  loadTriggersConfig,
+  triggerEntryProblems,
+  type AgentTaskAction,
+  type AgentTaskGate,
+  type ConfirmedRunner,
+  type TriggerEntry,
+} from "./config";
 import { nextCronRuns, parseCadence } from "./cron";
 import { DIGEST_DEFAULT_REPOS, DIGEST_DEFAULT_TOPIC, DIGEST_DEFAULT_MEMORY_MB } from "./digest-config";
 import { DIGEST_TOOL_IDS, grantedToolSpec } from "./granted-tools";
@@ -44,6 +54,8 @@ import { REVIEW_STALL_MINUTES_DEFAULT } from "./review-config";
 import { addConfirmedSchedule, removeStoredSchedule, setScheduleEnabled, triggerReportsDir } from "./store";
 import { configDirInsideProjectReason, scheduleKeyPath } from "./schedule-key";
 import { pinGrantedBinary, resolvesInsideProject, type BinaryPin } from "./granted-binary";
+import { gateArgumentPaths, GATE_MAX_STDERR_BYTES, pinGate } from "./gate";
+import { GATE_MAX_ITEMS } from "./gate-guard";
 import { verifyStoredSchedule } from "./schedule-verify";
 import { cardSafe } from "../lib/card-safe";
 
@@ -65,7 +77,11 @@ export function nestedAgentScheduleRefusal(env: Readonly<Record<string, string |
   );
 }
 
-/** What a caller asks for. Everything money-shaped is required; the rest has safe defaults. */
+/**
+ * What a caller asks for. Rates and ceiling are optional (owner decision 2026-11-18: cost is reported,
+ * never a gate): rates only price the report, and a ceiling is informational ("over the ceiling" in
+ * the report, never a stop). The rest has safe defaults.
+ */
 export interface ScheduleRequest {
   readonly name: string;
   /** A cron expression or a phrase `parseCadence` understands ("every 4 hours"). */
@@ -73,10 +89,15 @@ export interface ScheduleRequest {
   readonly prompt: string;
   readonly provider: string;
   readonly model: string;
-  readonly rates: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
-  readonly ceilingUsd: number;
+  readonly rates?: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
+  readonly ceilingUsd?: number;
   readonly maxSeconds?: number;
-  readonly permissionMode?: "ask" | "trust";
+  /**
+   * `ask` (default): every command that needs approval is DENIED, since nobody answers an unattended run.
+   * `trust`: non-destructive commands run in the sandbox. `auto`: every command runs in the sandbox except
+   * those that touch credentials or hit another hard floor.
+   */
+  readonly permissionMode?: "ask" | "trust" | "auto";
   readonly network?: "off" | "full" | "allowlist";
   /** Required, non-empty when `network === "allowlist"` (flow 301). */
   readonly domains?: readonly string[];
@@ -96,6 +117,17 @@ export interface ScheduleRequest {
    * `keryx review run --autonomous` for the pull request. `prompt` is unused and may be empty.
    */
   readonly review?: { readonly ref: string; readonly budgetMinutes?: number; readonly budgetTokens?: number; readonly stallMinutes?: number };
+  /**
+   * Flow 562: a command run before each model turn to find work (`../trigger/gate.ts`).
+   * `command[0]` is a program on PATH or an absolute path; the rest are its arguments,
+   * passed verbatim (no shell). Pinned and signed with the schedule. Not for a digest or a review.
+   */
+  readonly gate?: {
+    readonly command: readonly string[];
+    readonly timeoutSeconds?: number;
+    readonly fallbackIntervalMinutes?: number;
+    readonly failOn?: readonly string[];
+  };
 }
 
 export interface DraftContext {
@@ -107,24 +139,10 @@ export interface DraftContext {
   /** The account a granted program acts as. Default: `gh api user --jq .login`, run from the project root. */
   readonly accountOf?: (program: string, bin: string) => Promise<string | undefined>;
   /**
-   * Whether `provider` is known to report token usage on every response, and so can be
-   * priced (flow 302: the "Known" gap in 0.2.158's CHANGELOG — a drafted schedule could
-   * store and install a timer whose every fire refused with `dispatch-refused
-   * (provider-usage-unknown)`). Mirrors `providerReportsUsage`
-   * (`src/commands/trigger-dispatch.ts`), which the dispatcher itself checks at run
-   * time; every operator surface (`keryx schedule add`, `/schedule`, `schedule_create`)
-   * injects THAT function, so a draft's refusal agrees with what a real dispatch would
-   * do, including the OpenAI-compatible registry's `streamUsage` entries (grok,
-   * deepseek, …) this core zone cannot name on its own (RULE 1: a core owner never
-   * imports an adapter). Default: the three adapters this zone CAN name without
-   * importing anything — `anthropic`, `openai`, `gemini`.
-   */
-  readonly providerReportsUsage?: (provider: string) => boolean;
-  /**
    * Resolve whether `provider`/`model` has a usable credential in this environment —
    * the SAME resolution `defaultMakeProvider` performs at run time
-   * (`providerHasUsableCredential`, `src/commands/trigger-dispatch.ts`), injected for
-   * the same reason `providerReportsUsage` is: core may not import the client-zone
+   * (`providerHasUsableCredential`, `src/commands/trigger-dispatch.ts`), injected
+   * because core may not import the client-zone
    * provider construction that resolution needs. Every operator surface injects it, so
    * a draft never stores an entry whose every fire will refuse at run time for want of
    * a credential. Absent here, no credential check runs — a direct/library caller of
@@ -134,12 +152,6 @@ export interface DraftContext {
     provider: string,
     model: string,
   ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
-}
-
-/** `DraftContext.providerReportsUsage`'s default: the three native adapters this core zone can name without an adapter import. */
-const NATIVE_USAGE_PROVIDERS = new Set(["anthropic", "openai", "gemini"]);
-function defaultProviderReportsUsage(provider: string): boolean {
-  return NATIVE_USAGE_PROVIDERS.has(provider);
 }
 
 export interface ScheduleDraft {
@@ -191,8 +203,15 @@ function defaultAccountOf(): (program: string, bin: string) => Promise<string | 
   };
 }
 
+/** The card's one-line gloss of each permission mode. In an unattended run `ask` means deny: nobody answers. */
+const SCHEDULE_MODE_CARD_NOTE: Readonly<Record<"ask" | "trust" | "auto", string>> = {
+  ask: " (read-only: every command that would need approval is DENIED, because nobody answers an unattended run)",
+  trust: " (the agent can run non-destructive shell commands in the sandbox)",
+  auto: " (the agent can run any shell command in the sandbox, except those that touch credentials or hit another hard floor)",
+};
+
 /** A review runs in the review-autonomous profile (trust, inside the OS sandbox); other schedules default to read-only. */
-function scheduleMode(request: ScheduleRequest): "ask" | "trust" {
+function scheduleMode(request: ScheduleRequest): "ask" | "trust" | "auto" {
   return request.permissionMode ?? (request.review !== undefined ? "trust" : "ask");
 }
 
@@ -208,16 +227,9 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   const bins: Record<string, string> = {};
   const binDigests: Record<string, BinaryPin> = {};
   const problems: string[] = [];
-  // Flow 302: refuse before anything else runs — a provider that cannot be priced, or
-  // that has no usable credential, must never reach a stored entry or an installed timer.
-  const reportsUsage = ctx.providerReportsUsage ?? defaultProviderReportsUsage;
-  if (!reportsUsage(request.provider)) {
-    problems.push(
-      `provider: "${request.provider}" is not known to report token usage on every response, so this schedule's cost ` +
-        "could not be counted against its ceiling — refusing to draft. Use anthropic, openai, gemini, or a registry " +
-        "provider whose entry sets streamUsage (for example grok, deepseek).",
-    );
-  }
+  // Flow 302: refuse before anything else runs — a provider with no usable credential must never reach
+  // a stored entry or an installed timer. (A provider that reports no token usage is NOT refused: its
+  // runs report "cost unknown". Owner decision 2026-11-18: cost is reported, never a gate.)
   if (ctx.checkCredential !== undefined) {
     const credential = await ctx.checkCredential(request.provider, request.model);
     if (!credential.ok) problems.push(`provider: ${credential.reason}`);
@@ -253,6 +265,24 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
         "Install keryx globally (for example `npm install -g` or a release binary) and create the schedule from that keryx.",
     );
   }
+  // Flow 562: the gate's program and every file argument are pinned now and signed with the entry.
+  let gate: AgentTaskGate | undefined;
+  if (request.gate !== undefined) {
+    if (isDigest || request.review !== undefined) {
+      problems.push("gate: a gate belongs to a free-form agent task — not to a digest or a review");
+    } else {
+      const pinned = pinGate(request.gate.command, ctx.projectRoot);
+      if (!pinned.ok) problems.push(...pinned.problems);
+      else {
+        gate = {
+          ...pinned.gate,
+          ...(request.gate.timeoutSeconds !== undefined ? { timeoutSeconds: request.gate.timeoutSeconds } : {}),
+          ...(request.gate.fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: request.gate.fallbackIntervalMinutes } : {}),
+          ...(request.gate.failOn !== undefined && request.gate.failOn.length > 0 ? { failOn: [...request.gate.failOn] } : {}),
+        };
+      }
+    }
+  }
   const accountOf = ctx.accountOf ?? defaultAccountOf();
   const accounts: string[] = [];
   for (const [program, bin] of Object.entries(bins)) {
@@ -273,8 +303,8 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
       provider: request.provider,
       model: request.model,
       permissionMode: scheduleMode(request),
-      rates: { inputUsdPerMTok: request.rates.inputUsdPerMTok, outputUsdPerMTok: request.rates.outputUsdPerMTok },
-      ceilingUsd: request.ceilingUsd,
+      ...(request.rates !== undefined ? { rates: { inputUsdPerMTok: request.rates.inputUsdPerMTok, outputUsdPerMTok: request.rates.outputUsdPerMTok } } : {}),
+      ...(request.ceilingUsd !== undefined ? { ceilingUsd: request.ceilingUsd } : {}),
       ...(request.maxSeconds !== undefined ? { maxSeconds: request.maxSeconds } : {}),
     },
     grants: {
@@ -305,6 +335,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
           },
         }
       : {}),
+    ...(gate !== undefined ? { gate } : {}),
   };
   const entry: Record<string, unknown> = {
     name: request.name,
@@ -329,7 +360,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
     nextRuns,
     plan,
     linger,
-    card: renderCard({ request, tools, repos, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger }),
+    card: renderCard({ request, tools, repos, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger, gate }),
   };
   return { ok: true, draft };
 }
@@ -347,6 +378,7 @@ function renderCard(input: {
   accounts: readonly string[];
   plan: InstallPlan;
   linger: string;
+  gate: AgentTaskGate | undefined;
 }): string[] {
   const { request, plan } = input;
   const network = request.network ?? "off";
@@ -373,8 +405,10 @@ function renderCard(input: {
       : request.review !== undefined
         ? `review: autonomous review (profile review-autonomous) of ${request.review.ref}, nobody at the keyboard — questions are answered by the safe default and journaled; stops at ${request.review.budgetMinutes ?? "no"} min / ${request.review.budgetTokens ?? "no"} tokens and after ${request.review.stallMinutes ?? REVIEW_STALL_MINUTES_DEFAULT} min without progress; reviews the source only (no browser checks); trusts the OS sandbox`
         : `prompt: ${request.prompt}`,
-    `runner: ${request.provider}/${request.model}, mode ${scheduleMode(request)}${scheduleMode(request) === "trust" ? " (the agent can run shell commands in the sandbox)" : " (read-only: every command is denied)"}`,
-    `budget: ceiling $${request.ceilingUsd} for this schedule (the project-wide ceiling also applies), max ${request.maxSeconds ?? 600}s per run, rates $${request.rates.inputUsdPerMTok}/$${request.rates.outputUsdPerMTok} per M tokens in/out`,
+    `runner: ${request.provider}/${request.model}, permission mode ${scheduleMode(request)}${SCHEDULE_MODE_CARD_NOTE[scheduleMode(request)]}`,
+    `cost: reported in every run's report, never a limit${request.ceilingUsd !== undefined ? ` — a run over its $${request.ceilingUsd} ceiling is reported "over the ceiling" and not stopped` : ""}; ${
+      request.rates !== undefined ? `rates $${request.rates.inputUsdPerMTok}/$${request.rates.outputUsdPerMTok} per M tokens in/out` : "no rates, so the cost reads \"cost unknown\""
+    }; max ${request.maxSeconds ?? 600}s per run`,
     `network: ${
       network === "full"
         ? FULL_NETWORK_CARD_WARNING
@@ -394,12 +428,34 @@ function renderCard(input: {
         `  ${program}: script wrapper ${input.bins[program]} (interpreter ${interpreter}) — pinned; it runs from an empty directory, so it cannot see the project`,
     ),
     ...(tools.length > 0 ? [`  repositories: ${input.repos.join(", ")}`, `  account: ${input.accounts.join("; ") || "unknown"}`] : []),
+    ...(input.gate !== undefined ? gateCardLines(input.gate) : []),
     ...(digest !== undefined
       ? ["install: none — `keryx serve` runs this schedule (there is no OS timer); keep `keryx serve` running"]
       : [`install: ${plan.backend} — ${plan.location}`, `runs: ${plan.execStart}`, lingerLine]),
     `signing key: ${scheduleKeyPath()} (outside the project; the installed timer is pinned to it)`,
     "the machine must be on; a missed run is caught up once at the next boot/wake (systemd Persistent=true, launchd) — never by cron",
   ].map(cardSafe);
+}
+
+/**
+ * Flow 562: what the card says about a gate. The operator confirms exactly this command.
+ * The limits are read from the constants that enforce them, never restated as literals.
+ */
+function gateCardLines(gate: AgentTaskGate): string[] {
+  const pinnedArgs = Object.entries(gate.argPins ?? {});
+  const namesPaths = gate.argv.slice(1).some((arg) => gateArgumentPaths(arg).some((p) => path.isAbsolute(p)));
+  return [
+    `gate (run by keryx OUTSIDE the sandbox with YOUR credentials and network, before every model turn): ${gate.argv.map((a) => JSON.stringify(a)).join(" ")}`,
+    `  program pinned: ${gate.pin.realpath}${gate.pin.interpreter !== undefined ? ` (script; interpreter ${gate.pin.interpreter.realpath} pinned)` : ""}; runs from an empty directory, no shell`,
+    ...(pinnedArgs.length > 0
+      ? [`  argument files pinned: ${pinnedArgs.map(([index, pin]) => `${JSON.stringify(pin.realpath)} (argument ${index})`).join(", ")}`]
+      : []),
+    ...(namesPaths
+      ? ["  a gate may not create or rewrite the files its arguments name: a changed pinned file, or a file that appears later at a path an argument names, refuses the run (keep state in \"handled:\" lines)"]
+      : []),
+    `  no output → no model turn ("skipped, no work"); each output line is a work item passed to the turn (redacted, at most ${GATE_MAX_ITEMS}); a "handled: <item>" line removes that item`,
+    `  limits: ${gate.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS}s timeout, ${GATE_MAX_STDOUT_BYTES / 1024} KB output, ${GATE_MAX_STDERR_BYTES / 1024} KB stderr; a network or credential failure starts nothing; any other failure${gate.failOn !== undefined ? ` (or output matching ${gate.failOn.map((p) => `/${p}/`).join(", ")})` : ""} starts one full run at most every ${gate.fallbackIntervalMinutes ?? DEFAULT_GATE_FALLBACK_MINUTES} min`,
+  ];
 }
 
 export interface CreateResult {

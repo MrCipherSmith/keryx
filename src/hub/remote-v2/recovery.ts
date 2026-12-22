@@ -3,7 +3,9 @@ import { fail } from "../domain";
 import type { HubState } from "../store";
 import type { RemoteRepository } from "./storage";
 import type { HumanAuthority, MachineRecord, OperationRecord, QueueRow, RunRow, SessionRow } from "./model";
+import { claimedQueueRow } from "./queue-request";
 import { control, endRun, id, iso, saveSession, scoped, version } from "./guards";
+import { settleRefusedState } from "./refused-events";
 export type ReconciliationRow = { report: Control["ReconciliationReport"]; receipt: Control["ReconciliationReceipt"] };
 /**
  * A crashed session whose only uncertain run a human resolved lost. Hub then delivers a resume although it holds no verified baseline:
@@ -36,7 +38,7 @@ export function resolveRun(state: HubState, repo: RemoteRepository, authority: H
   if (!receipt || !report || receipt.machineId !== machine.machineId || receipt.ledgerId !== machine.ledgerId || receipt.runId !== run.runId || receipt.sessionId !== run.sessionId || receipt.turnId !== run.turnId || receipt.checkoutId !== run.checkoutId || receipt.projectId !== run.projectId || receipt.expectedRunVersion !== run.version || receipt.reportDigest !== canonicalDigest(report) || Date.now() - Date.parse(receipt.receivedAt) > 30000 || report.commandDigest !== run.commandDigest || receipt.observation === "unknown") fail(409, "recovery-required", "Matching fresh local reconciliation required");
   if (run.state !== "unknown") fail(409, "stale-reference", "Only uncertain runs may be resolved");
   if (body.decision === "lost" && receipt.observation !== "confirmed-stopped") fail(409, "recovery-required", "Locally confirmed absence required for lost resolution");
-  run.reconciliationId = receipt.reconciliationId; run.observedAt = report.observedAt;
+  run.reconciliationId = receipt.reconciliationId; run.observedAt = report.observedAt; settleRefusedState(run);
   const lost = receipt.observation !== "owned-running";
   if (lost) endRun(repo, run, "lost");
   else {
@@ -52,8 +54,8 @@ export function resolveRun(state: HubState, repo: RemoteRepository, authority: H
     if (row.record.activeRunId === run.runId) {
       row.record = { ...row.record, state: "recovery-required", activeRunId: null, activeTurnId: null }; row.lostRecovery = { runId: run.runId, reconciliationId: receipt.reconciliationId };
       // A restarted native host never takes queued input as authorization: its queued items come back suspended. Hub projects the
-      // same, so nothing queued behind the lost run is admitted automatically; a human reauthorizes or removes it.
-      for (const queued of repo.all<QueueRow>("remote_queue", { sessionId: run.sessionId })) if (queued.item.state === "queued" && !queued.admissionCommandId) { queued.item = { ...queued.item, state: "suspended" }; repo.put("remote_queue", queued.item.queueItemId, queued, { sessionId: queued.sessionId, projectId: queued.projectId, machineId: queued.machineId, seq: queued.item.position }); }
+      // same, so nothing queued behind the lost run is admitted automatically; a human reauthorizes or removes it. That includes an item whose own admission was refused earlier.
+      for (const queued of repo.all<QueueRow>("remote_queue", { sessionId: run.sessionId })) if (queued.item.state === "queued" && !claimedQueueRow(repo, queued)) { queued.item = { ...queued.item, state: "suspended" }; repo.put("remote_queue", queued.item.queueItemId, queued, { sessionId: queued.sessionId, projectId: queued.projectId, machineId: queued.machineId, seq: queued.item.position }); }
     }
     saveSession(repo, row);
   }

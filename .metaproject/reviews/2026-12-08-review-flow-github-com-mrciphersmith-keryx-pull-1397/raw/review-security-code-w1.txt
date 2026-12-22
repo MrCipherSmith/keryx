@@ -1,0 +1,72 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "slice-02 read in full (2269 lines). It holds only records of flow 532: seven dispatch files, flow.json, seven resolved-context files and five worker results. No executable code, no query, no credential, token, cookie or key value is in the slice. The security statements the records make were compared with the code at the head and hold: (1) results/T12.json 'tombstone shape validated before use' matches tombstoneOf in apps/hub-web/src/features/session-library/api.ts:54-62, and ApiError.detail in apps/hub-web/src/api/client.ts:113-128 is taken only from an object-shaped `error`; (2) results/T6.json 'stored text is never evaluated or injected as HTML; only http and https links survive in Markdown; ids are encoded into routes' matches transcript.tsx:71 (assistant text through Markdown with safeLinksOnly, every other role in <pre>), components/Markdown.tsx (skipHtml, reviewUrl keeps http/https without userinfo, images rendered as their alt text) and api.ts:22-24 (encodeURIComponent on project and session ids, and on the cursor at api.ts:42); (3) results/T9.json 'openssl run with an argument array; no token, cookie or assertion leaves the fixture process or reaches the evidence' matches apps/hub-web/tests/browser-support.mjs:308 (spawnSync with an argument array, stdout ignored) and :418 (the ready line prints origin, port, key digest of the public key, project and session facts, no jwt, cookie or bearer value); operator and agent tokens of the fixture are random per run (:344-345). One info finding: the records commit absolute paths of the author's machine. No blocker, major or minor.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+      "line": null,
+      "quote": "\"Root: /Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e. Before the first write run",
+      "problem": "The committed flow records carry absolute paths of the author's machine: the home directory with the local account name in the `Root:` constraint of all seven dispatch files, and the per-user scratch directory `/private/tmp/claude-502/s/160539317601/scratchpad/...` in dispatch/T13.json, dispatch/T9.json, results/T13.json and results/T9.json. The same dispatch files state in their own constraints that the repository is public and must hold no personal data, and agent-conduct item 4 says no personal data in commits.",
+      "impact": "No attack vector: a local account name and a temporary directory name give no access to anything, so this asks for no change by itself. It is recorded because the rule the records quote and the records disagree. It is the established practice of this repository, not something this change introduces: `keryx ctx rg -l \"/Users/\" .metaproject/flows` lists 156 files of earlier flow packages with the same shape, so under shared law 4 it is a standing decision and stays `info`.",
+      "suggested_fix": "None required for this pull request. If the owner wants the rule and the records to agree, it is one decision for the flow tooling (write the root as a placeholder or a path relative to the repository when a dispatch is saved), not an edit of these files.",
+      "evidence": "Read of slice-02: dispatch/T10.json, T12.json, T13.json, T5.json, T6.json, T7.json, T9.json each hold the `Root: /Users/...` constraint; scratch paths in dispatch/T13.json and dispatch/T9.json descriptions and in the `artifacts` of results/T13.json and results/T9.json. Precedent enumerated with `keryx ctx rg -l \"/Users/\" .metaproject/flows`: 156 files (120 listed by the tool, among them flows 528, 515, 469, 312, 185).",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "flow-records-absolute-local-paths",
+      "blocking_merge": false,
+      "location_class": "pr-process",
+      "publication": "omit"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-02"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## Security Review
+
+### Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: diff, slice-02 only (the supplied text; the diff was not rebuilt)
+- Changed files reviewed: 20, all under `.metaproject/flows/532-2026-12-08-hss-p4b-session-library/` (dispatch/T5,T6,T7,T9,T10,T12,T13; flow.json; resolved/T5,T6,T7,T9,T10,T12,T13; results/T6,T9,T10,T12,T13)
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 1
+
+### Findings
+
+### [F-001] Flow records commit absolute paths of the author's machine
+- **Severity**: info
+- **File**: `.metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json` (same line in the six other dispatch files; scratch paths in dispatch/T13, dispatch/T9, results/T13, results/T9)
+- **Attack vector**: none; a local account name and a temporary directory name open nothing.
+- **Problem**: the records quote "no personal data" for a public repository and carry the home directory path themselves.
+- **Why it matters**: only the disagreement between the rule and the records. Standing practice: 156 earlier flow files have the same shape.
+- **Fix**: none for this pull request; a tooling decision if the owner wants one.
+
+### Clean Areas
+- Secrets and credentials: no token, cookie, key, assertion or password value anywhere in the slice.
+- Injection, authorization, IDOR, input validation, cryptography, CSRF, path traversal, open redirect, React patterns: the slice has no code. The records' own statements on these were checked against the head and hold (sites in the summary above: `api.ts:22-24,42,54-62`, `client.ts:113-128`, `transcript.tsx:71`, `components/Markdown.tsx`, `tests/browser-support.mjs:308,344-345,418`).
+- Records against code: no security claim in results/T6, T9, T12 or T13 was found contradicted.
+
+### Not verified
+- The feature code, the tests and the Hub test file belong to other slices; I read only the sites named above, to check the records' claims, not as a review of those files.
+- `hooks.ts`, `owner-controls.tsx`, `session-view.tsx`, `list.tsx`, `transcript-model.ts`, `mobile-pwa.e2e.mjs` and `web-library.http.test.ts` were not read.
+- No command was run beyond `keryx ctx rg` / `keryx ctx read` and file reads; no test, no build (exec budget 0).
+- The payload's `layers` block was empty and `memory` returned no entry; neither was used.
+- `.metaproject/index.md` was not read: the dispatch named every input.
+
+Routing audit: graph_used: not-relevant (records only, dispatch named the files); wiki_used: not-relevant; ctx_used: yes; raw_rg_used: no.

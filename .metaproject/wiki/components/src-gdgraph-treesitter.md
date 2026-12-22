@@ -16,38 +16,39 @@ VerifiedScope: sha256:6ec0f3354d12d15bbde85c75e187ee5a879be69dc9bcf2704cf2594f15
 
 ## Overview
 
-The module parses supported source files with `web-tree-sitter` and adds typed symbol nodes and call edges to the graph. It isolates the optional parser runtime behind a capability seam, so graph construction can proceed without a symbol layer when the runtime or required grammar assets are unavailable.
+The module parses TypeScript, TSX, JavaScript, Java and Python source with `web-tree-sitter` and adds typed symbol nodes and call edges to `src/gdgraph`'s graph. The five grammar languages are the `GrammarLanguage` union in `grammars.ts`. It isolates the optional parser runtime and its WASM grammars behind `src/capability`'s capability seam, so graph construction proceeds without a symbol layer when the runtime, a grammar, or both are unavailable.
 
-`adapter.ts` owns runtime integration and the per-file parse flow. `extract.ts` walks syntax trees through a minimal `TsNode` interface, keeping extraction logic separate from the parser dependency. `grammars.ts` resolves language grammar assets through the asset resolver.
+`adapter.ts` owns capability resolution, runtime integration, and the per-file parse flow. `extract.ts` walks syntax trees through a minimal `TsNode` interface, keeping extraction logic free of any dependency on the parser package. `grammars.ts` resolves per-language WASM grammar assets through `src/assets`'s resolver.
 
 ## How it works
 
-The adapter loads the parser runtime and grammar assets, creates parsers for the supported languages, and parses input files. It normalizes the runtime API so it can accommodate the incompatible export shapes described for `web-tree-sitter` versions 0.22 and 0.25.
+`adapter.ts`'s `createTreesitterSpec` builds the `gdgraph.treesitter` capability spec; `resolveTreesitterCapability` resolves it. It first tries a literal `await import("web-tree-sitter")` — a compiled binary cannot trace the seam's own dynamic `await import(spec.optionalDependency)`, so the literal form is the path that actually bundles the dependency in that build — and only falls back to the generic `resolveCapability` in `src/capability/seam.ts` when that literal import fails (package genuinely not installed).
 
-For each parsed file, the extractor walks the syntax tree and collects symbols such as functions, arrow functions, methods, classes, and interfaces. It also records call candidates and emits `defines` edges from the file to its symbols. Calls that can be matched to a symbol in the same file are resolved during extraction. After processing the files, the adapter attempts to resolve remaining calls across files by name; it resolves only unambiguous matches and leaves unknown or ambiguous targets as `unresolved-call` edges.
+`TreesitterAdapter.isAvailable()` resolves each configured language's grammar via `grammars.ts`'s `resolveGrammar`/`resolveGrammars` (WASM assets pinned in `.metaproject/assets.lock.json`, verified through `src/assets`'s `resolveAsset`) and loads it through `normalizeParserApi`, a version-tolerant shim over `web-tree-sitter`'s two shipped shapes (0.22's default-exported `Parser` class vs 0.25's named `Parser`/`Language` exports). Each language gets its own `GrammarDiagnosis`: `missing` when the dependency or the grammar asset never resolved, `incompatible` when the asset resolved and verified but the installed runtime refused to load it (an ABI/version mismatch) — two distinct outcomes with two distinct remedies, summarized into one line by `describeGrammarDiagnoses`. The capability is available once at least one language reaches `ok`.
 
-The capability checks whether the parser runtime can be loaded and whether grammar assets resolve. If the capability is unavailable, graph construction omits the symbol layer rather than failing.
+`TreesitterAdapter.run()` then parses each file with the grammar `grammars.ts`'s `grammarForFile` selects by extension, and hands the parsed root to `extract.ts`'s `extractSymbolLayer`. That walk tracks the enclosing class/interface container and nearest enclosing symbol (for call attribution), recognizes functions, arrow/const-assigned functions, methods, classes, and interfaces across the TS/JS/Java/Python node-type sets, and emits a `defines` edge from the file to each symbol. A call is resolved to a same-file symbol by name during this per-file pass — unless the callee's name is one of `BUILTIN_METHOD_NAMES` (the frozen set of `Object`/`Array`/`String`/`Math`/`Map`/`Promise`/`RegExp`/`console`, etc. method names) reached through a receiver other than `this`/`self`/`super`, in which case it is left `unresolved-call` rather than wrongly matched to an unrelated project symbol of the same name. After all files are extracted, `resolveCrossFileCalls` makes one further pass over the aggregated symbols and calls, upgrading an `unresolved-call` to a resolved `calls` edge only when its name maps to exactly one symbol in the whole set; an ambiguous or unmatched name stays unresolved, and any resulting self-edge is dropped.
 
 ## Key concepts
 
-- **Symbol node:** A graph node representing an extracted declaration. It includes a stable ID based on the file path and symbol name, with a line suffix when needed to distinguish duplicate base IDs in a file. Nodes also carry kind, source location, language, and a rendered signature.
-- **Call edge:** A directed relationship. `defines` links a file to a symbol, `calls` links a symbol to a resolved target, and `unresolved-call` preserves a call whose target could not be identified uniquely.
-- **Grammar assets:** Language-specific WASM grammar files resolved at runtime. Their availability is required for the tree-sitter capability to run.
-- **Capability seam:** The adapter exposes a capability specification for the graph builder to resolve. This keeps tree-sitter enrichment optional.
+- **Symbol node:** A graph node for one extracted declaration (`function`, `method`, `class`, or `interface`). Its id is `<path>#<Container>.<name>`, or `<path>#<name>` with no container. Ids that collide within one file are disambiguated after extraction. A node carries its kind, path, container, start and end line, language, and a rendered signature.
+- **Call edge:** A directed relationship: `defines` (file to its symbol, always resolved), `calls` (symbol to a resolved target symbol), or `unresolved-call` (a call whose target could not be identified, carrying the raw callee expression).
+- **Built-in method guard (`BUILTIN_METHOD_NAMES`):** A call on a non-self receiver whose method name matches a frozen list of ECMAScript intrinsic / `console` methods is never resolved by name — it stays `unresolved-call` so `x.get(...)` on an unknown receiver is not wrongly matched to an unrelated project symbol named `get`. A bare call, or one on `this`/`self`/`super`, is always eligible for name resolution.
+- **Grammar asset / `GrammarDiagnosis`:** A language's WASM grammar, resolved and sha256-verified through `src/assets`. Diagnosis is `ok`, `missing` (never resolved), or `incompatible` (resolved but the runtime rejected it) — distinct outcomes with distinct remedies.
+- **Capability seam:** `createTreesitterSpec`/`resolveTreesitterCapability` expose the `gdgraph.treesitter` capability for `src/gdgraph/enrich.ts` to resolve; a compiled-binary fast path tries a literal `import("web-tree-sitter")` before falling back to the generic seam.
 
 ## Main flows
 
 ### Parse and extract
 
-The adapter processes input files in path order, selects a parser for each file's language, and passes the parsed root node to the extractor. The extractor identifies declarations and call expressions, tracks enclosing containers and symbols, and returns the per-file symbols and edges.
+`TreesitterAdapter.run()` processes input files in path order, selects a parser via `grammarForFile` for each file's language, and parses it. `extractSymbolLayer` walks the resulting root node, collecting symbols and call candidates while tracking enclosing containers/symbols, and returns the per-file, per-file-resolved symbols and call edges (same-file calls resolved by name; others left as `unresolved-call`).
 
 ### Resolve calls across files
 
-After per-file extraction, the adapter aggregates symbols and call edges. It uses symbol names to resolve an unresolved call only when that name identifies a unique symbol across the processed files. Unknown and ambiguous calls remain unresolved. Self-edges are dropped from the final call results.
+After every file's `extractSymbolLayer` call, `TreesitterAdapter.run()` passes the aggregated symbols and calls to `resolveCrossFileCalls`. It resolves an `unresolved-call` by name only when that name identifies exactly one symbol across all processed files (skipping names in `BUILTIN_METHOD_NAMES` the same way the per-file pass does); ambiguous or unmatched names remain unresolved, and self-edges are dropped from the final result.
 
 ### Check capability availability
 
-Before running the capability, the graph builder checks whether the parser runtime can be loaded and whether grammar assets can be resolved. If either requirement is missing, the adapter reports the capability as unavailable and the graph builder proceeds without the symbol layer.
+`src/gdgraph/enrich.ts`'s `enrichBuildWithSymbols` calls `resolveTreesitterCapability`, which tries the literal `web-tree-sitter` import, then `TreesitterAdapter.isAvailable()`, which resolves grammars and attempts to load each one, recording a `GrammarDiagnosis` per language. If none reach `ok`, `resolveTreesitterCapability` returns `null`, the build logs a single warn-once via `describeGrammarDiagnoses`, and `buildGraph` proceeds without writing `symbols.jsonl`/`calls.jsonl`.
 
 ---
 

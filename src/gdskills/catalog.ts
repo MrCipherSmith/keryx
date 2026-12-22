@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageAssetRoot } from "../lib/package-assets";
 import { ORCHESTRATORS_INLINE_NOTE } from "../lib/orchestrators-inline";
 import { parseSkillFrontmatter } from "./skill-frontmatter";
 
@@ -334,6 +334,11 @@ export const BUNDLED_GDSKILLS: BundledSkill[] = [
     "Stop your own tree emitting and teaching the old name before anyone argues a removal date.",
     "Remove by refusing the name with the reason; move the schemaVersion when a payload field goes; identify a retired shipped file by content hash, not by name.",
   ]),
+  skill("openspec-read", "quality", ["recommended", "full"], "Browse OpenSpec requirements, changes, and source evidence in the current checkout.", [
+    "List current specs, active changes, or archived changes by collection.",
+    "Search the current checkout and open source sections with the reported digest.",
+    "Cite repository-relative source paths and report incomplete results.",
+  ]),
   skill("test-gen", "quality", ["recommended", "full"], "Generate tests for a file or module using local patterns and existing test stack.", [
     "Discover test framework and nearby test examples.",
     "Generate tests that cover behavior, edge cases, and errors.",
@@ -348,6 +353,11 @@ export const BUNDLED_GDSKILLS: BundledSkill[] = [
     "Define semantic tokens before components; never introduce a second styling system.",
     "Implement hover, focus-visible, active, disabled, loading, empty, error, sparse and dense states.",
     "Verify renders at 1440, 768 and 390 px, fix the top three problems, at most three rounds; state checks not run.",
+  ]),
+  skill("ux-guidelines", "quality", ["recommended", "full"], "Apply research-backed UX guidelines (NN/g, cross-checked, with confidence per rule) when building, reviewing or answering best-practice questions.", [
+    "Load the surface checklist and only the reference entries it names; cite a guideline ID for every rule applied or reported.",
+    "Keep contested guidelines contested and take review severity from ui-anti-slop.mdc or the canonical rubric, never from an impact hint.",
+    "In review mode walk the top tasks first, then report findings, what works, checks not run and the limits of an agent-only inspection.",
   ]),
   skill("dependency-update", "quality", ["full"], "Plan and verify dependency upgrades.", [
     "Classify updates by risk.",
@@ -536,31 +546,12 @@ function renderedSkill(
 
 export type BundledSkillRouting = { description: string; triggers: string[] };
 
-/**
- * The bundled `SKILL.md` of a skill, or `undefined` when it ships none.
- *
- * Two candidates — the pair install.ts resolves for the same tree: next to this
- * module when running from source, and `../src/gdskills/bundled` from the built
- * `dist/` (the npm package ships `src/gdskills/bundled`; see package.json
- * `files`).
- */
+/** The bundled skill file in this copy of Keryx, when the skill ships one. */
 export function bundledSkillMarkdownPath(category: string, name: string): string | undefined {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return [
-    path.join(here, "bundled", "skills", category, name, "SKILL.md"),
-    path.join(here, "..", "src", "gdskills", "bundled", "skills", category, name, "SKILL.md"),
-  ].find((candidate) => existsSync(candidate));
+  const file = path.join(packageAssetRoot(), "src/gdskills/bundled/skills", category, name, "SKILL.md");
+  return existsSync(file) ? file : undefined;
 }
 
-/**
- * The path segment every `bundledSkillMarkdownPath` candidate resolves
- * through, once `..` segments are normalized away: `<pkg>/src/gdskills/bundled`
- * in the source layout, and — because the built package ships its
- * `src/gdskills/bundled` tree verbatim (see package.json `files`) and the
- * second candidate walks `dist/../src/gdskills/bundled/...` — the same
- * `src/gdskills/bundled` segment in the bundled layout too, regardless of
- * whether the build emits `dist/gdskills/**` or one bundled `dist/cli.js`.
- */
 const BUNDLED_TREE_MARKER = path.join("src", "gdskills", "bundled");
 
 /**

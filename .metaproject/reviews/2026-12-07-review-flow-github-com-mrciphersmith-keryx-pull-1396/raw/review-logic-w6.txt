@@ -1,0 +1,19 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-logic","status":"DONE","findings":[],"slices":["slice-07"]}
+
+## Logic Review (wave 6, slice-07)
+
+Scope: test-only slice. The first part of src/session/sync/sync-integration.test.ts (scenarios 1-10 up to the run-kinds test; the file continues in other slices), all of src/session/sync/upload-plan.test.ts, and three hunks of upload-serializer.test.ts.
+
+Result: no blocker, major or minor findings.
+
+What I checked:
+- Every import the slice relies on exists at head (clip, metaOf, materialOf, createRequestOf, nextStep, EMPTY_CONTEXT_DIGEST, contextDigest, prefixDigestAt in src/session/sync; syncWire, turns, patchSummary in sender.test-support.ts).
+- The upload-serializer.test.ts edits are consistent with the split between prefixDigest and contextDigest: an empty context expects EMPTY_CONTEXT_DIGEST, and the archive-fallback case now compares each digest with its own function instead of treating them as equal.
+- Each scenario asserts that its fault path actually ran (wire log length, request statuses, operation id reuse) before asserting convergence, so none can pass vacuously. The drain, restart and lock-wait helpers are deterministic (fake timers and the Hub's clock).
+- No test sleeps; the fixed-point and byte-scan checks guard against an empty database or an empty forbidden list.
+
+Not verified: the tests were not run (the brief's test run had not finished). The slice shows only the first 979 lines of sync-integration.test.ts as a diff hunk of 977 lines; I read all of it.

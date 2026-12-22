@@ -13,8 +13,9 @@
 
 import { readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import type { NormalizedToolDefinition } from "../../provider/types";
+import type { AgentDeps, AgentIO } from "../../../commands/agent";
 import { resolveSpillReadable } from "../output-spill";
 
 /** The content-returning result of an interactive tool invocation. */
@@ -33,6 +34,33 @@ export interface InteractiveToolResult {
     full: string;
     render: (savedTo: string | undefined) => string;
   };
+  /** `shell_exec` only: how the command ended, as facts rather than the words in `output` (ADR-0003). */
+  shellRun?: ShellRunFacts;
+  /**
+   * Set by the driver, never by a tool: the call's operator card was put to a person and not confirmed. `unanswered` is
+   * how long it waited when nobody answered; absent, the person said no. The review gate reads it (completion-gate.ts).
+   */
+  unconfirmedCard?: { tool: string; package?: string; unanswered?: string };
+}
+
+/**
+ * How one `shell_exec` command ended. The assistant chat's shell audit journal reads it; the model sees `output` only.
+ *
+ *   `exited`       ran to its end; `exitCode` says how
+ *   `killed`       stopped by keryx (`killReason`: idle, over-cap, …)
+ *   `timed-out`    the per-command deadline killed it
+ *   `aborted`      the run's own stop killed it
+ *   `running`      still running as a background task (`taskId`)
+ *   `not-started`  refused or failed before it ran
+ *   `unknown`      its exit status was lost
+ */
+export interface ShellRunFacts {
+  readonly status: "exited" | "killed" | "timed-out" | "aborted" | "running" | "not-started" | "unknown";
+  readonly exitCode?: number;
+  readonly killReason?: string;
+  readonly taskId?: string;
+  /** Bytes the command wrote to stdout and stderr together, when they were counted. */
+  readonly outputBytes?: number;
 }
 
 /**
@@ -49,6 +77,8 @@ export interface InteractiveToolResult {
  * says "stop waiting", never "stop the work".
  */
 export interface InteractiveToolContext {
+  /** Native reviewer only: the operator owns this wait, independently of tool permission or approval. */
+  onReviewerWait?: (waiting: boolean) => void;
   /** Aborted when the operator interrupts the turn this call belongs to. */
   signal?: AbortSignal;
   /**
@@ -62,7 +92,7 @@ export interface InteractiveToolContext {
    * remote topic (the approval mirror or a Telegram-started turn), `local` when it came from this shell. Set
    * only together with {@link confirmationToken}; a tool that records the operator's decision labels it from here.
    */
-  confirmationVia?: "local" | "remote";
+  confirmationVia?: "local" | "remote" | "auto";
   /** Flow 464 (AC1): the Telegram user id that pressed the remote card, and when. Set only with `confirmationVia: "remote"`. */
   confirmationPressedBy?: number;
   confirmationPressedAt?: string;
@@ -71,6 +101,47 @@ export interface InteractiveToolContext {
    * the review arbiter can tell a question that may have been shaped by that content and never decide it.
    */
   untrustedContentSeen?: boolean;
+  /**
+   * The id the host shows the person for THIS call, when it has one that differs from the model's own
+   * (`keryx acp --profile shell`: the `tool_call` the client was shown). `spawn_subagent` copies it onto
+   * its fleet events as `parentToolCallId` so a surface can link a subagent to the call that spawned it.
+   * Absent in `keryx shell`; every other tool ignores it.
+   */
+  toolCallId?: string;
+  /**
+   * `spawn_subagent` only: the parent turn's own gate — its approver, permission mode, plan posture and
+   * auto-approval notice, read live. A `general` child answers its mutating calls through exactly these,
+   * so it has the parent's permissions and no more. Every other tool ignores it.
+   */
+  parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation"> & {
+    /** The parent's publish-lease view, so a child's `git push` meets the same floor as the parent's. */
+    busLeases?: AgentDeps["busLeases"];
+    /**
+     * A host that audits what runs under its gate (the assistant chat's shell audit, ADR-0003): a child under this
+     * gate reports every tool call and result here, with who it is. It only listens; nothing it does reaches the child.
+     */
+    observeTool?: SubagentToolObserver;
+  };
+}
+
+/** A subagent running under its parent's gate, as `spawn_subagent` names it to {@link SubagentToolObserver}. */
+export interface SubagentIdentity {
+  /** The child's worker id in this process (`sub:<n>`), also on its fleet events and its approval asks (`subagentId`). */
+  readonly id: string;
+  /** The label the parent gave it, or `sub-<n>`. */
+  readonly label: string;
+  /** The child's mode (`general`). */
+  readonly mode: string;
+  /** The folder the child works in. */
+  readonly cwd: string;
+  /** The host's id for the `spawn_subagent` call that started it ({@link InteractiveToolContext.toolCallId}). */
+  readonly spawnToolCallId?: string;
+}
+
+/** What a child under the parent's gate reports of its own tool calls. Never throws into the child. */
+export interface SubagentToolObserver {
+  onToolCall(name: string, input: string, who: SubagentIdentity): void;
+  onToolResult(name: string, result: InteractiveToolResult, who: SubagentIdentity): void;
 }
 
 /** A tool the interactive agent can offer to the model and execute for content. */
@@ -98,11 +169,38 @@ export interface InteractiveTool {
         readonly token?: string;
         /** Flow 456: the question the dialog asks (`ApprovalMeta.cardTitle`). Absent: the schedule wording. */
         readonly title?: string;
+        /** Why Auto mode may not answer this card although the tool has `autoModeGrant`: the operator is asked instead. */
+        readonly autoModeRefusal?: string;
       }
     | { readonly error: string }
   >;
+  /**
+   * Whether THIS call needs the `confirmation` card. Absent: every call does. False: the call goes through the ordinary
+   * gate of its risk and mode (the assistant's `project_request_answer` on a request it may answer itself; a request it
+   * may not answer always takes the card). Synchronous, with no side effect.
+   */
+  confirmationApplies?: (input: Record<string, unknown>) => boolean;
   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
   confirmationDeclined?: (token: string) => void;
+  /**
+   * The session's `auto` permission mode answers this tool's card itself (`confirmationVia: "auto"`): the operator chose
+   * Auto for decisions of this kind. Only a card whose effect stays inside local review state carries it; a GitHub write
+   * never does. A hook's ask still asks.
+   */
+  autoModeGrant?: boolean;
+  /**
+   * A refusal the tool can state from the call's input and the session's state alone, before anyone is asked to
+   * approve the call: the driver returns it as the call's result and does not ask. Undefined when the call may go
+   * on to its approval. Read only for a `delegate`-risk tool (`spawn_subagent`'s managed start in `ask` mode,
+   * keryx-external-child-channel D-11) and a `write`-risk tool (the assistant's `project_session_send` to a
+   * project the registry does not hold, flow 541); synchronous, with no side effect.
+   */
+  refuseBeforeApproval?: (input: Record<string, unknown>) => InteractiveToolResult | undefined;
+  /**
+   * One line, in keryx's words, saying what a `write`-risk call acts on, shown on its approval (`ApprovalMeta.summary`):
+   * the assistant's `project_request_answer` names the request it answers. Synchronous, with no side effect.
+   */
+  approvalSummary?: (input: Record<string, unknown>) => string | undefined;
 }
 
 /** Read-file output cap so a tool result stays modest. */
@@ -127,7 +225,7 @@ interface ReadPart {
  * `nextLine` is set when the file continues past what was returned; the text is
  * cut at the last whole line so the continuation starts cleanly.
  */
-async function readFromLine(
+export async function readFromLine(
   stream: ReadableStream<Uint8Array>,
   startLine: number,
   cap: number,
@@ -189,7 +287,7 @@ async function readFromLine(
  * paging notice when the source continues. `source` names what was read in the
  * notice ("a 4096-byte file", "the file").
  */
-function readPartResult(part: ReadPart, startLine: number, source: string): InteractiveToolResult {
+export function readPartResult(part: ReadPart, startLine: number, source: string): InteractiveToolResult {
   if (part.nextLine === undefined) {
     return { output: part.text, isError: false };
   }
@@ -314,10 +412,39 @@ function realpathThroughAncestors(absolute: string): string | undefined {
  * so the spilled output the model is told about is openable. Omitted (subagents,
  * trigger/ACP rosters — none of which spill) → project root only, as before.
  */
+export function resolveReferenceFolders(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 16) throw new Error("Expected at most 16 reference folders");
+  const folders = new Set<string>();
+  for (const path of value) {
+    if (typeof path !== "string" || !isAbsolute(path) || /\p{Cc}/u.test(path)) {
+      throw new Error("Reference folders must be absolute paths without control characters");
+    }
+    try {
+      const folder = realpathSync(path);
+      if (!statSync(folder).isDirectory()) throw new Error("Not a directory");
+      folders.add(folder);
+    } catch {
+      throw new Error(`Reference folder is missing or not a directory: ${path}`);
+    }
+  }
+  return [...folders];
+}
+
 export function builtinReadOnlyTools(
   root: string,
-  options: { getSessionDir?: () => string | undefined } = {},
+  options: { getSessionDir?: () => string | undefined; referenceFolders?: readonly string[] } = {},
 ): InteractiveTool[] {
+  const folders = options.referenceFolders ?? [];
+  const referenceTarget = (path: string): string | null => {
+    if (folders.length === 0 || !isAbsolute(path)) return null;
+    const target = realpathThroughAncestors(resolve(path));
+    if (target === undefined) return null;
+    for (const folder of folders) {
+      const rel = relative(folder, target);
+      if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) return target;
+    }
+    return null;
+  };
   const getCwd: InteractiveTool = {
     definition: {
       name: "get_cwd",
@@ -342,7 +469,7 @@ export function builtinReadOnlyTools(
     },
     invoke: async (input) => {
       const requested = typeof input.path === "string" ? input.path : ".";
-      const target = confineToRoot(root, requested);
+      const target = confineToRoot(root, requested) ?? referenceTarget(requested);
       if (target === null) {
         return { output: `path escapes the project root: ${requested}`, isError: true };
       }
@@ -388,7 +515,7 @@ export function builtinReadOnlyTools(
       // Flow 387 T14: the project root first; failing that, ONLY the live session's
       // spilled-output directory (read-only, realpath-confined, absolute paths).
       const target =
-        confineToRoot(root, requested) ?? resolveSpillReadable(options.getSessionDir?.(), requested);
+        confineToRoot(root, requested) ?? referenceTarget(requested) ?? resolveSpillReadable(options.getSessionDir?.(), requested);
       if (target === null) {
         return {
           output:
@@ -424,5 +551,15 @@ export function builtinReadOnlyTools(
     },
   };
 
-  return [getCwd, listDir, readFileTool];
+  const tools = [getCwd, listDir, readFileTool];
+  if (folders.length > 0) tools.push({
+    definition: {
+      name: "list_reference_folders",
+      description: "List configured read-only reference folders. Use their absolute paths with list_dir and read_file.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      risk: "read",
+    },
+    invoke: async () => ({ output: JSON.stringify(folders), isError: false }),
+  });
+  return tools;
 }

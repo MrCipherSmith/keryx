@@ -1,0 +1,43 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-highload",
+  "status": "DONE",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/flow.json",
+      "quote": "\"value\": \"200531777+MrCipherSmith@users.noreply.github.com\"",
+      "title": "Flow record stores a derived git identity (GitHub noreply address) in a public repository",
+      "pattern": "Personal data in a flow record (shared law, scope note of the brief)",
+      "failure_mode": "Not a concurrency or load defect. flow.json repeats the signer address 18 times in `signatures` and `history`. It is a GitHub noreply address, not a private mailbox, and the flow CLI wrote it with basis \"derived\" (the one who ran the command, not necessarily the signer). The repository is public, so the identity is published with every confirmation. Only worth a look if the owner wants no account-id string in committed flow files; it is the project's own flow tooling output.",
+      "suggested_fix": "Optional: record confirmations with an explicit `--signed-by` handle instead of the derived address, or accept this as known flow-CLI output."
+    }
+  ]
+}
+```
+
+## High-Load Review
+
+Scope: PR 1396, base 9f6f352d7, head 9870d1f3f. Slice read in full: slice-02. Load profile: not provided; concrete triggers considered: several sessions sharing one checkout and a retried or concurrent flow command. Files reviewed: `.metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T5..T11,T13.json`, `flow.json`, `resolved/T5,T10,T13.implement.json`. The slice holds only the flow's own planning records (machine-written dispatch, resolved-context and state JSON); no production code, no concurrency-bearing source.
+
+Summary: Nothing in this slice runs under concurrency or load, so no race, resource, retry or idempotency defect can originate here. The dispatch inputs are consistent with each other (task ids, acceptance-criterion refs, file lists and the stated file-ownership boundaries between parallel lanes, e.g. T5/T7 not touching each other's files and T10/T13 splitting status.ts reading). Stats: blocker 0 | major 0 | minor 0 | info 1.
+
+Not verified: the behaviour described in the dispatches (sender, uploader, outbox, lock handling) is implemented in other slices and was not read here. The round's test output was not available (`Not run: tests-to-run`).
+
+Findings by group:
+- CLI / Multi-Session: None detected in this slice. The dispatches themselves state git-concurrency rules (no stash, no blanket add) for parallel lanes.
+- Concurrency & Races: None detected.
+- Resources: None detected.
+- Caching: None detected.
+- Lock Contention: None detected.
+- Async / Queues: None detected.
+- Retry / Timeout / Circuit Breaker: None detected.
+- Idempotency & Distributed Invariants: None detected.
+- Other: F-001 (info), a derived GitHub noreply identity repeated in flow.json.
+
+Clean Areas: Parts 0, A to G reviewed against this slice; no code to apply them to.

@@ -26,39 +26,36 @@ Summary: "`src/metrics` groups 27 file(s). Depends on `scripts/benchmark`, `src/
 
 ## Overview
 
-`src/metrics` serves as the centralized metrics subsystem of the application. It owns the shared type definitions and exposes benchmarking, oracle-running, and lifecycle utilities to the rest of the codebase. The module is a key dependency of the benchmark script and provides integration points for health checks, command handlers, and test infrastructure.
+`src/metrics` holds the metric vocabulary and measurement helpers keryx uses to record runs and score benchmarks. It defines the execution-run record and a rate type that refuses to report a number without trials. It also contains the scorers that turn benchmark outputs into paired-benchmark manifests. By the code graph, `scripts/benchmark` is its largest importer; `src/commands`, `src/health` and `src/testing` import it as well.
 
 ## How it works
 
-The module's public surface is `src/metrics/index.ts`. This single entry point imports 10 internal files and re-exports the public API for consumers. All external callers should import from this file rather than reaching into submodules directly.
+`index.ts` re-exports ten modules: `benchmark`, `compare`, `collector`, `events`, `lifecycle`, `lightweight`, `provenance`, `record`, `schema` and `types`. The scorers (`oracle-runner`, `safety-runner`, `ablation-runner`, `comparative`, `leakage`, `gold`, `ir`, `preflight`, `inventory`, `pair-store`) are not re-exported and are imported by path.
 
-`types.ts` provides the shared type definitions with no internal imports, making it the most independent file in the module. Eleven other files depend on it, allowing type-safe metric definitions without pulling in additional dependencies.
+`types.ts` has no imports. It declares the reliability levels (`exact`, `estimated`, `unknown`), run modes, retry records, and the `ExecutionRunRecord` and `ExecutionEvent` shapes.
 
-`benchmark.ts` is the most widely imported file with 18 module dependencies. It serves as the main integration point for benchmark-related functionality and is the primary interface for the `scripts/benchmark` script.
+`benchmark.ts` declares the paired-benchmark manifest types, their validators (`validatePairedBenchmark` and `validatePairedBenchmarkV2`), the rate types, and the judge-panel types. Its `wilsonInterval` and `deriveRate` compute 95% Wilson intervals and return an unmeasured rate when there are no trials.
 
-Three specialized utilities complement the core benchmark functionality:
-- `oracle-runner.ts` handles oracle-style execution and expected-behavior comparisons
-- `lifecycle.ts` manages lifecycle transitions and phase coordination
-- `leakage.ts` provides leakage detection or measurement capabilities
+Scoring is split by ladder. `oracle-runner.ts` is a pure scorer: it computes IR metrics through `ir.ts` and builds a `paired-3-5-v2` manifest. It never runs git or gdgraph; the producer `scripts/benchmark/run-express-oracle.ts` does that. `gold.ts` derives gold affected sets from co-change and import-graph data, and `leakage.ts` checks gold artifacts and answer reachability inside an agent's tree.
 
-The module includes `ablation-runner.ts` (imported by 10 modules) for ablation study support.
+`lifecycle.ts` writes a run's JSON and Markdown into `runs/` and updates `latest.json`, then reads that pointer back with a freshness status. `collector.ts`, `record.ts`, `schema.ts`, `events.ts`, `compare.ts` and `lightweight.ts` build, validate, render, aggregate and compare execution-run records.
 
-Test coverage is provided by `service.test.ts`, which imports 7 files to exercise the service behavior in a controlled test environment.
+`safety-runner.ts` and `ablation-runner.ts` build safety and ablation manifests. `comparative.ts` builds and validates a two-leg report. `preflight.ts` runs a fixed set of checks against budget and protocol evidence. `inventory.ts` collects graph and wiki inventories and compares them before and after. `pair-store.ts` keeps pair records and quarantine entries.
 
 ## Key concepts
 
-- **Metric types** – defined in `types.ts`; the shared data shapes used throughout the module and its consumers.
-- **Benchmark** – a measurable unit of work exposed through `benchmark.ts`, used by 18 importers as the primary integration point.
-- **Oracle runner** – the specialization in `oracle-runner.ts` responsible for running oracle checks or expected-behavior comparisons.
-- **Lifecycle** – the state and phase handling in `lifecycle.ts` that coordinates when metrics are collected and finalized.
-- **Ablation runner** – supports systematic removal or modification of components for experimental analysis.
-- **Leakage** – detection or measurement of unintended data leakage in metric collection.
+- **Reliability** – `exact`, `estimated` or `unknown`, attached to metric values, provenance sources and retries so a consumer can tell a measurement from an estimate.
+- **Rate with interval** – `RateWithCI` is a `MeasuredRate` with a 95% Wilson interval, or an `UnmeasuredRate` whose `rate` and `ci95` are `null` and whose `incomplete` marker is `no-trials`. Zero trials never read as 0%.
+- **Execution run record** – `ExecutionRunRecord`, which ties a run to its provenance, metrics, retries, final status and artifact paths.
+- **Paired benchmark** – the manifest shape checked by `validatePairedBenchmark` and `validatePairedBenchmarkV2`, with ladders `metastore`, `harness` and `comparative`. The minimum run counts are `STOCHASTIC_MIN_RUNS` (3) and `DETERMINISTIC_MIN_RUNS` (1).
+- **Judge panel** – three judges score 0 to 2. `strict` means all three give 2; `lenient` means at least two do.
+- **Immutable run and latest pointer** – `writeRunArtifacts` refuses to overwrite an existing run record and updates `latest.json`. `readLatestPointer` checks that pointer against the record and the requested provenance.
 
 ## Main flows
 
-- **Consumption**: a caller imports from `index.ts`, which re-exports the metric types and utilities needed by commands, health checks, and tests.
-- **Benchmarking**: `scripts/benchmark` imports from this module and uses `benchmark.ts` together with `types.ts` to produce and consume typed benchmark results.
-- **Specialized execution**: oracle checks and lifecycle phases are handled by `oracle-runner.ts` and `lifecycle.ts`; `service.test.ts` verifies the behavior of these paths.
+- **Recording a run**: `createExecutionRunRecord` in `collector.ts` builds an `ExecutionRunRecord`. `writeRunArtifacts` passes the record through the security guard when given a `cwd`, runs `validateRunRecord`, and then writes `runs/<run_id>.json`, `runs/<run_id>.md` and `latest.json`. It throws if the run JSON already exists.
+- **Reading the latest run**: `readLatestPointer` returns `missing`; `stale` for an invalid pointer, a missing or escaping record, or a `run_id` that does not match; `mismatch` when commit, branch or worktree differ from the request or from the record; otherwise `fresh`.
+- **Scoring a benchmark**: a producer such as `scripts/benchmark/run-express-oracle.ts` supplies system output and gold ids. `oracle-runner.ts` computes the IR metrics and builds the manifest, which must pass `validatePairedBenchmark`.
 
 ---
 

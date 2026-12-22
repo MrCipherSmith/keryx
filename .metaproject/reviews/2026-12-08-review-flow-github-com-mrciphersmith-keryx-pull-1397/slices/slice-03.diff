@@ -1,0 +1,2143 @@
+--- apps/hub-web/CONTRACTS.md
+@@ 1,21 @@
+ # Shared frontend contract
+ 
+ Features: A owns src/features/workflow.tsx exports ProjectsView, OverviewView, FlowsView and src/i18n/workflow.en.ts, workflow.ru.ts (default plain dictionary exports). B owns src/features/context.tsx exports DocumentsView, ProposalsView, RevisionsView, DeliveryView, HistoryView and src/i18n/context.en.ts, context.ru.ts. Views take no required props.
+ 
+ `useHub()` from src/app/hub-context.tsx exports {projectId:string|null,principal:Principal,scopeKey:number,location:{projectId:string|null,tab:Tab,documentId?:string,flowId?:string,revisionId?:string},navigate(partial):void,refresh():Promise<void>}. Tab = overview|flows|documents|proposals|code|delivery|history. query keys features [scopeKey,projectId,...].
+ 
+ `getJson<T>(path:string,signal?:AbortSignal):Promise<T>`, `postJson<T>(path:string,body:unknown):Promise<T>` from src/api/client.ts. Paths relative /hub/v1. ApiError status/code/message. postJson retains operation Idempotency-Key for identical route+payload+session on ambiguous error, drops after success; no automatic retries. Session clearing aborts requests and rejects late result delivery.
+ 
+ `useDraft<T>(key:string,initial:T)` from src/state/drafts.ts returns [T,set(next:T|((old:T)=>T)),clear(expected?:T):boolean]. Memory only, scoped by session via central clear and caller's project/entity key. Capture baseVersion in draft; never silently replace from refetch.
+ 
+ Canonical DTO type exports from src/api/types.ts. `useTranslation('workflow'|'context'|'common')`; namespace-qualified common keys supported. Common statuses key status.<wire-value>, labels loading/retry/refresh/save/cancel/error/empty/required.
+ 
+ Optional shared UI in components/ui.tsx: Button nativebutton props with variant primary|secondary|danger|ghost; Panel {title?,description?,children,className?}; Field {label,children,hint?}; Input/Select/Textarea nativeprops; Notice {children,tone?:error|success|info}; StatusBadge {status:string}; EmptyState {children}; PageHeading {title,description?,action?}. Workers may use Tailwind semantic native controls.
+ 
+ `Markdown` from components/Markdown.tsx {content:string} safe ReactMarkdown without rawHTML, unsafeURLfiltered. `formatDate(value:string,language:string)` from i18n/format.ts.
+ 
+ Native forms noValidate + localized explicitvalidation. Guard human actions principal.kind==='human'; backend retainsauthority. Tailwind utilities are preferred; feature-local CSS is permitted for cohesive layouts such as machine cards and managed work. Such styles must use a feature-specific class prefix and shared theme variables. No inline styles. Locale and non-sensitive appearance preferences may persist. Private query caches and ordinary drafts stay in memory. Unresolved mutation envelopes are the explicit exception: `state/pending.ts` stores them in tab-scoped `sessionStorage` under an authenticated principal/project scope, with a validated versioned format, 128 KiB per entry, 512 KiB total and eight entries. No credentials belong there. Clearing the session removes these envelopes; malformed, unavailable or over-quota storage blocks the mutation rather than discarding its operation identity.
+ 
++Session library (`src/features/session-library/`): `Tab` also holds `library` (and `sessions`, `machines`, `runs`, `work`, `tokens`); `location.syncedSessionId` is the `synced` address parameter, set only on the `library` view of a project and never the id of a live `session`. The feature takes the DTO types of `src/hub/session-sync/contract.ts` as types only (the module imports `node:crypto`) and builds the paths itself without the `/hub/v1` prefix; the routes and their answers are the contract of `docs/requirements/hub-session-sync/protocol.md` and are not restated here. Query keys are `[scopeKey, "synced-sessions" | "synced-session" | "synced-session-archive", projectId, ...]`. `deleteJson<T>(path)` from src/api/client.ts is the delete counterpart of `postJson`. Texts live in the `library` namespace (`src/i18n/library.en.ts`, `library.ru.ts`). Synced history is never written to browser storage, an unresolved mutation envelope included: visibility and delete are not recorded in `state/pending.ts`.
++
+ On successful submission pass the mutation variable snapshot to clear(submittedDraft). It returns false if a newer immutable draft object exists; preserve it and show common:draftPreserved. clear() remains unconditional for an explicit user reset.
+
+--- apps/hub-web/README.md
+@@ 22,73 @@
+ ```
+ 
+ When changing production inputs, build before the freshness check. `check:hub-web` runs this package's TypeScript, ESLint and Vitest checks and then checks the embedded artifact. Tests use the `.case.ts` / `.case.tsx` suffix so root Bun tests do not execute them without the app DOM runner.
+ 
+ The build embeds exact generated HTML, hashed JavaScript/CSS chunks, favicon, web manifest, PNG install icons (embedded base64, with an `encoding` field) and the service worker in `src/hub/web-assets.generated.ts`. The worker source is the template `public/sw.js`; the build writes the final `/sw.js` from it last, with the shell (every other embedded path, each with the SHA-256 of the bytes the Hub serves there) and a cache name derived from those pairs, so a changed path or a changed content changes the script and the cache name. The template must hold each of its two placeholders exactly once, and the build refuses an asset under a path prefix the worker never answers (`/hub/`, `/api`, `/mcp`, `/healthz`). At install the worker fetches every shell path without the HTTP cache and stores the answers only when each one is the page's own direct successful answer and its bytes have the digest of this build; any other content, such as the sign-in page of an access proxy or a body rewritten on the way, refuses the whole install and the application keeps working without a worker. A deployment that rewrites the served HTML, scripts or styles in transit therefore gets no installed worker. The worker answers only same-origin GETs of its shell paths, writes a cache only at install and never touches API, MCP, health or WebSocket traffic. Page loads take the network first and fall back to the cached page only when the network fails. It is registered by `src/register-service-worker.ts` in production builds only, after the page has loaded. The page links the manifest with `crossorigin="use-credentials"`, so the browser sends the session of an access proxy when it fetches it. Keep that generated module with its source change. `web.ts` is only a facade. No frontend dependency installation is required to run an extracted server archive, standalone binary or the runtime Docker image. The source package includes frontend inputs and lockfile for regeneration.
+ 
+ `--check` verifies a deterministic source/configuration/lockfile digest and asset content digests. Root build and source packaging refuse stale assets. Runtime assets use exact allowlisted paths; query parameters implement reloadable navigation without a server catch-all route. Production builds contain no source maps or data-URL assets and retain the existing CSP.
+ 
+ ## Browser test of the installable application at phone width
+ 
+ `tests/mobile-pwa.e2e.mjs` drives a real browser against the embedded build and the deterministic two-process serve fixture (a Hub and a machine started as their own process). It is a Bun script, not a Vitest case, and `check:hub-web` does not run it.
+ 
+ ```sh
+ bun run build:hub-web
+ KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs
+ KERYX_PLAYWRIGHT_CHANNEL=chrome bun --no-env-file apps/hub-web/tests/mobile-pwa.e2e.mjs --cells=en-375,en-320,ru-375,en-desktop --out=<dir>
+ ```
+ 
+ It needs a browser automation library that is not a dependency of this repository: set `KERYX_PLAYWRIGHT_MODULE` to the directory of an installed copy, or leave it unset for the default path named in `tests/browser-support.mjs`. `KERYX_PLAYWRIGHT_CHANNEL` picks an installed browser instead of a bundled one. The test reads the embedded assets, so build after every source change. Nothing else is needed: the fixture uses a deterministic provider and no account.
+ 
+-A cell is `<language>-<size>`: `en` or `ru`, and `320` (320x568, touch), `375` (375x812, touch) or `desktop` (1366x900). The default is `en-375`; `--cells=en-375,en-320,ru-375,en-desktop` runs the four cells this package is checked with. A cell finds controls by the words of its language. Each cell runs the same ten steps: installability, the session list, the transcript, sending, stopping a running turn, allowing and denying an approval, the data access statement, the cache contents (paths and content digests against the served worker script) and an offline reload, each against Hub records, files and processes of the fixture machine. Every screen is probed for sideways scroll, for controls outside the viewport and for clipped button text. In the phone cells every operated control must measure at least 44 by 44 CSS pixels, and three places are measured on the way to the session list: the project name in the header (at least 60 CSS pixels wide), the section header actions of the project Overview (at least 44 CSS pixels tall), and the Documents reader after scrolling a long document that the cell imports through the Hub API (the first toolbar button is not covered by the back bar). The script prints one JSON line per cell, with those measurements, and exits non-zero on any failed assertion or when a fixture, browser or profile could not be released.
++A cell is `<language>-<size>`: `en` or `ru`, and `320` (320x568, touch), `375` (375x812, touch) or `desktop` (1366x900). The default is `en-375`; `--cells=en-375,en-320,ru-375,en-desktop` runs the four cells this package is checked with. A cell finds controls by the words of its language. Each cell runs the same seventeen steps. The first ten are installability, the session list, the transcript, sending, stopping a running turn, allowing and denying an approval, the data access statement, the cache contents (paths and content digests against the served worker script) and an offline reload, each against Hub records, files and processes of the fixture machine. Every screen is probed for sideways scroll, for controls outside the viewport and for clipped button text. In the phone cells every operated control must measure at least 44 by 44 CSS pixels, and three places are measured on the way to the session list: the project name in the header (at least 60 CSS pixels wide), the section header actions of the project Overview (at least 44 CSS pixels tall), and the Documents reader after scrolling a long document that the cell imports through the Hub API (the first toolbar button is not covered by the back bar). The script prints one JSON line per cell, with those measurements, and exits non-zero on any failed assertion or when a fixture, browser or profile could not be released.
++
++Steps 11 to 17 of a cell are the session library. Only a person can own a synced session and the serve fixture signs in with a shared token, so these steps start a second Hub process, the session-library fixture of `tests/browser-support.mjs`, with per-person sign-in. That process seeds, through the sync routes of [protocol.md](../../docs/requirements/hub-session-sync/protocol.md), three sessions of the signed-in person (a private one of 450 lines that holds every line shape and long unbroken text, a shared one and one to delete) and a shared and a private session of a second person. The Hub accepts per-person sign-in only behind an HTTPS origin and with an assertion signed by its identity provider, so the fixture process holds a signing key, answers the Hub's key request from that key, and runs a TLS edge on loopback that adds the person's assertion to every request; the browser is started with the origin `https://hub.example` mapped to that edge and with the edge's one certificate accepted. This needs `openssl` on `PATH`. The steps cover the list (against the Hub's own list, with the other person's private session absent), an open transcript (every line shape, `Show more lines` through three archive pages, no composer), sharing through the confirmation and back, delete through the confirmation, another person's session without owner controls, what Cache Storage, `localStorage`, `sessionStorage` and IndexedDB hold, and opening the library offline. On each library screen the document must not scroll sideways (`scrollWidth <= clientWidth`), and in the phone cells every button, link, form control and fold summary inside the library must measure at least the touch size that `src/styles.css` sets for `.hub-button` under `(max-width: 767px), (pointer: coarse)`; the script reads that value from the stylesheet. A full-page picture is not taken of a long transcript; those screens save only what the screen shows.
+ 
+ `--out=<dir>` is a directory: it receives `mobile-pwa-evidence.json`, and the screenshots go to `<dir>/shots` unless `--shots=<dir>` names another. Without `--out` the script makes a new temporary directory and prints its path. Nothing printed, and nothing in the evidence file or the screenshots, holds a token, a cookie or an Authorization header; the session cookie exists only in the temporary browser profile of a cell, which is removed when the cell ends.
+ 
+ ## State and authentication
+ 
+ - TanStack Query owns server payloads. Keys include authenticated session scope and project/entity identifiers.
+ - Zustand holds in-memory drafts only. Dirty drafts retain their original base version; query refresh does not rebase them.
+ - Only non-sensitive RU/EN and appearance preferences are persisted, under `keryx.hub.locale` and `keryx.hub.theme`; private data and credentials are never written to browser storage.
+ - 401 and revoked-role 403 clear identity, drafts, operation keys and query cache. Ordinary permission denial preserves the valid identity.
+ - Mutation retries are explicit. An identical uncertain operation retains its idempotency key; capacity fails closed rather than evicting unresolved keys.
+ - Cloudflare bootstrap occurs once per attempt; failures require explicit retry. SSO-disabled deployments retain token login. Legacy shared-token principals are labeled as shared token access rather than verified personal profiles.
+ 
++## Session library
++
++The project tab `library` ("Session library", after "Sessions") reads the synced sessions of the open project that the signed-in principal may see: a list, a read-only transcript, and for the owner a visibility control and delete. The page uses the routes of [protocol.md](../../docs/requirements/hub-session-sync/protocol.md) as they are; the Hub gained no route, storage or authorization code for it. The code is `src/features/session-library/`, the texts are `src/i18n/library.en.ts` and `library.ru.ts`, and its own styles carry the `session-library` prefix.
++
++- Address: `?project=<id>&view=library`, and `&synced=<hubSessionId>` for an open session. The separate parameter keeps a live `session` id from ever being read as a stored one; `synced` is read only on the `library` view of a project.
++- Every principal that can open the project sees the tab. A shared sign-in lists the sessions shared with the project and is told that its own sessions need a per-person sign-in. The owner is the principal whose id equals `session.ownerId`; only the owner gets the visibility control and delete, and a refusal the Hub still returns is shown as its own message.
++- Query keys start with the client scope, so a sign-out drops the data. Nothing of a session is written to `localStorage`, `sessionStorage`, IndexedDB or the Cache API, and no draft holds it. The address carries the session id and nothing else of it.
++- The list loads 50 sessions at a time and a transcript 200 lines at a time, each with a "Show more" control. A line of an unknown shape is shown as folded JSON text, never dropped.
++- Tests: `tests/session-library.case.tsx` (list, open session, owner controls, failure and race states), `tests/session-library-transcript.case.tsx` (line shapes and paging) and `tests/session-library-storage.case.tsx` (no browser store is touched), with the fake Hub in `tests/session-library-support.tsx`. The Hub side of the same behaviour, through the browser path, is `src/hub/session-sync/web-library.http.test.ts`, and the sentences of the data access panel are pinned in `src/hub/data-access-statement.test.ts`.
++
++Not part of this page: continuing or restoring a session, a link from a live shell to its stored copy (the live-shell summary carries no session identifier), and the `keryx hub status` statement of who can read synced history.
++
+ ## Workspace presentation
+ 
+ Global Machines and Flows views keep authorized project ownership. Machine cards aggregate paginated session reads; a plus sign marks incomplete session counts. Flow context is the active run association, never an assumed permanent session property. Criterion counts and human acceptance are shown separately; per-criterion evidence coverage is not available in the current API.
+ 
+ Light/dark/system themes share semantic tokens; theme changes do not alter private caches, drafts or authority. Global remote views subscribe to each authorized project, reconcile on connection, and retain scoped invalidation/coalescing. Project Flow views keep list and board layouts.
+
+--- apps/hub-web/src/api/client.ts
+@@ 1,28 @@
+ import i18next, { type TFunction } from "i18next";
+ export class ApiError extends Error {
+   constructor(
+     public status: number,
+     public code: string,
+     message: string,
++    /** The parsed `error` object of a refused reply, when the Hub sent one; shape unchecked. */
++    public readonly detail?: Readonly<Record<string, unknown>>,
+   ) {
+     super(message);
+     this.name = "ApiError";
+   }
+ }
+ let generation = 0;
+ let controller = new AbortController();
+ let onAuthLoss: (error: ApiError) => void = () => undefined;
+ const operations = new Map<string, string>();
+ export type NativeWorkHint = Readonly<{ attemptId: string; attemptVersion: number }>;
+ export function setAuthLossHandler(handler: (error: ApiError) => void) {
+   onAuthLoss = handler;
+ }
+ export function resetClient() {
+   controller.abort();
+   controller = new AbortController();
+   generation++;
+   operations.clear();
+   return generation;
+ }
+
+--- apps/hub-web/src/api/client.ts
+@@ 98,147 @@
+   } catch {
+     const authResponse =
+       response.status === 401 ||
+       (response.status < 400 &&
+         (response.redirected ||
+           response.headers.get("content-type")?.includes("text/html")));
+     const error = new ApiError(
+       authResponse ? 401 : response.status >= 500 ? response.status : 502,
+       authResponse ? "access-login-required" : "invalid-response",
+       "Unreadable server response",
+     );
+     lost(error);
+     throw error;
+   }
+   if (scope !== generation) throw aborted();
+   if (!response.ok) {
+     const detail =
+       typeof result === "object" && result !== null && "error" in result
+         ? result.error
+         : undefined;
+-    const value =
++    const known =
+       typeof detail === "object" && detail !== null
+         ? (detail as Record<string, unknown>)
+-        : {};
++        : undefined;
++    const value = known ?? {};
+     const error = new ApiError(
+       response.status,
+       typeof value.code === "string" ? value.code : "request-failed",
+       typeof value.message === "string" ? value.message : "Request failed",
++      known,
+     );
+     if (response.status < 500) operations.delete(op);
+     lost(error);
+     throw error;
+   }
+   operations.delete(op);
+   return result as T;
+ }
+ export function getJson<T>(path: string, signal?: AbortSignal) {
+   return request<T>(path, "GET", undefined, signal);
+ }
+ export function postJson<T>(path: string, body: unknown) {
+   return request<T>(path, "POST", body);
+ }
+ export function deleteJson<T>(path: string) {
+   return request<T>(path, "DELETE");
+ }
+ export function errorMessage(
+   error: unknown,
+   t: TFunction = i18next.t.bind(i18next),
+
+--- apps/hub-web/src/app/App.tsx
+@@ 13,53 @@
+   LayoutDashboard,
+   GitBranch,
+   BookOpen,
+   MessageSquare,
+   Code2,
+   Send,
+   History,
+   RefreshCw,
+   LogOut,
+   FolderKanban,
+   Monitor,
+   MessagesSquare,
+   Play,
+   Menu,
+   PanelLeftClose,
+   PanelLeftOpen,
+   X,
+   Layers,
+   Settings2,
+   KeyRound,
++  Archive,
+ } from "lucide-react";
+ import type { Principal, Project } from "../api/types";
+ import {
+   ApiError,
+   deleteJson,
+   errorMessage,
+   getJson,
+   postJson,
+   resetClient,
+   setAuthLossHandler,
+ } from "../api/client";
+ import { useRemoteEvents } from "../api/remote-hooks";
+ import { useDraftStore } from "../state/drafts";
+ import { HubContext, isPerPersonSignIn } from "./hub-context";
+ import { DataAccessStatement } from "./data-access";
+ import {
+   navigate,
+   resetNavigation,
+   tabs,
+   useLocation,
+
+--- apps/hub-web/src/app/App.tsx
+@@ 115,159 @@
+   })),
+ );
+ const MachinesView = lazy(() =>
+   import("../features/remote").then((module) => ({
+     default: module.MachinesView,
+   })),
+ );
+ const SessionsView = lazy(() =>
+   import("../features/remote").then((module) => ({
+     default: module.SessionsView,
+   })),
+ );
+ const RunsView = lazy(() =>
+   import("../features/remote").then((module) => ({ default: module.RunsView })),
+ );
+ const PersonalTokensView = lazy(() =>
+   import("../features/personal-tokens").then((module) => ({
+     default: module.PersonalTokensView,
+   })),
+ );
++const SessionLibraryView = lazy(() =>
++  import("../features/session-library/view").then((module) => ({
++    default: module.SessionLibraryView,
++  })),
++);
+ function RemoteUpdates({ projectIds }: { projectIds: string[] }) {
+   const online = useRemoteEvents(projectIds);
+   const { t } = useTranslation("remote");
+   return (
+     <p role="status" className="mb-4 text-xs text-slate-500">
+       {t(online ? "connected" : "disconnected")}
+     </p>
+   );
+ }
+ export const queryClient = new QueryClient({
+   defaultOptions: {
+     queries: { retry: false, refetchOnWindowFocus: false, staleTime: 15000 },
+     mutations: { retry: false },
+   },
+ });
+ let bootstrapPending:
+   | Promise<{ principal: Principal | null; sso: boolean }>
+   | undefined;
+ async function bootstrap() {
+   if (!bootstrapPending)
+
+--- apps/hub-web/src/app/App.tsx
+@@ 177,217 @@
+           ).principal,
+           sso: true,
+         };
+       }
+     })().finally(() => {
+       bootstrapPending = undefined;
+     });
+   return bootstrapPending;
+ }
+ const icons: Record<Tab, typeof LayoutDashboard> = {
+   overview: LayoutDashboard,
+   flows: GitBranch,
+   work: Layers,
+   documents: BookOpen,
+   proposals: MessageSquare,
+   code: Code2,
+   delivery: Send,
+   history: History,
+   machines: Monitor,
+   sessions: MessagesSquare,
++  library: Archive,
+   runs: Play,
+   tokens: KeyRound,
+ };
+ function PersonalSettings({ principal, closeMenu }: { principal: Principal; closeMenu: () => void }) {
+   const { i18n, t } = useTranslation();
+   const client = useQueryClient();
+   const personal = isPerPersonSignIn(principal);
+   const key = ["personal-settings", principal.id];
+   const preferences = useQuery({
+     queryKey: key,
+     queryFn: ({ signal }) => getJson<HubPreferences>("/preferences", signal),
+     enabled: personal,
+   });
+   const save = useMutation({
+     mutationFn: (patch: Partial<HubPreferences>) => postJson<HubPreferences>("/preferences", patch),
+     onSuccess: (value) => client.setQueryData(key, value),
+   });
+   const language = preferences.data?.language;
+   useEffect(() => {
+     if (language) void i18n.changeLanguage(language);
+
+--- apps/hub-web/src/app/App.tsx
+@@ 351,391 @@
+   const menuTrigger = useRef<HTMLButtonElement>(null);
+   const navRef = useRef<HTMLElement>(null);
+   const projects = useQuery({
+     queryKey: [scopeKey, "projects"],
+     queryFn: ({ signal }) =>
+       getJson<{ projects: Project[] }>("/projects", signal),
+   });
+   const projectId = location.projectId;
+   const active = projects.data?.projects.find((p) => p.id === projectId);
+   const views: Record<Tab, React.ReactNode> = {
+     overview: <OverviewView />,
+     work: <ManagedWorkView />,
+     flows: projectId ? <FlowsView /> : <GlobalFlowsView />,
+     documents: <DocumentsView />,
+     proposals: <ProposalsView />,
+     code: <RevisionsView />,
+     delivery: <DeliveryView />,
+     history: <HistoryView />,
+     machines: <MachinesView />,
+     sessions: <SessionsView />,
++    library: <SessionLibraryView />,
+     runs: <RunsView />,
+     tokens: <PersonalTokensView />,
+   };
+   const action = async (fn: () => Promise<void>) => {
+     if (busy) return;
+     setBusy(true);
+     setError(null);
+     try {
+       await fn();
+     } catch (e) {
+       setError(e);
+     } finally {
+       setBusy(false);
+     }
+   };
+   const closeMenu = () => {
+     setMenu(false);
+     menuTrigger.current?.focus();
+   };
+   useEffect(() => {
+
+--- apps/hub-web/src/app/App.tsx
+@@ 393,435 @@
+       navRef.current?.querySelector("button")?.focus();
+   }, [menu]);
+   const switchProject = (nextProjectId: string | null) => {
+     navigate({
+       projectId: nextProjectId,
+       tab: location.tab === "machines" || location.tab === "flows" || location.tab === "tokens" ? location.tab : "overview",
+       flowId: undefined,
+       machineId: undefined,
+     });
+   };
+   const navTabs = projectId
+     ? tabs
+     : (["overview", "flows", "machines"] as Tab[]);
+   const label = (tab: Tab) =>
+     tab === "work"
+       ? ru
+         ? "Работа над проектом"
+         : "Managed work"
+       : ["machines", "sessions", "runs"].includes(tab)
+         ? t(tab, { ns: "remote" })
+-        : t("nav." + tab);
++        : tab === "library"
++          ? t("nav", { ns: "library" })
++          : t("nav." + tab);
+   return (
+     <HubContext.Provider
+       value={{
+         projectId,
+         principal,
+         scopeKey,
+         location,
+         navigate,
+         refresh: onRefresh,
+       }}
+     >
+       <div className={"app-shell" + (railCollapsed ? " rail-collapsed" : "")}>
+         <a className="skip-link" href="#main-content">
+           {ru ? "К содержимому" : "Skip to content"}
+         </a>
+         <aside
+           id="hub-sidebar"
+           className={"sidebar " + (menu ? "sidebar-open" : "")}
+           onKeyDown={(event) => {
+             if (menu && event.key === "Escape") {
+
+--- apps/hub-web/src/app/App.tsx
+@@ 457,497 @@
+               aria-label={ru ? "Закрыть навигацию" : "Close navigation"}
+               onClick={closeMenu}
+             >
+               <X size={18} />
+             </button>
+           </div>
+           <nav ref={navRef} className="nav-list" aria-label={t("appName")}>
+             {navTabs.map((tab) => {
+               const Icon = icons[tab];
+               return (
+                 <button
+                   type="button"
+                   key={tab}
+                   onClick={() => {
+                     navigate({
+                       tab,
+                       documentId: undefined,
+                       flowId: undefined,
+                       revisionId: undefined,
+                       sessionId: undefined,
++                      syncedSessionId: undefined,
+                       liveShellId: undefined,
+                       runId: undefined,
+                       machineId: undefined,
+                     });
+                     setMenu(false);
+                     document.getElementById("main-content")?.focus();
+                   }}
+                   aria-label={label(tab)}
+                   title={label(tab)}
+                   aria-current={location.tab === tab ? "page" : undefined}
+                   className={
+                     "nav-item " + (location.tab === tab ? "nav-active" : "")
+                   }
+                 >
+                   <Icon size={17} aria-hidden="true" />
+                   <span className="nav-label">{label(tab)}</span>
+                 </button>
+               );
+             })}
+           </nav>
+
+--- apps/hub-web/src/app/data-access.tsx
+@@ 1,30 @@
+ import { useEffect, useId, useRef, useState } from "react";
+ import { useTranslation } from "react-i18next";
+ import { ShieldQuestion, X } from "lucide-react";
+ import { Button } from "../components/ui";
+ 
+ /** Keys under `dataAccess.statements`, in reading order; a later phase appends its own.
+- * src/hub/data-access-statement.test.ts pins the roles, the shared identities and that an agent credential and a bare
+- * token get no session read; the other sentences were checked by reading the Hub code and have no test. */
+-export const dataAccessStatements = ["stored", "queued", "readers", "shells", "shared", "machines", "agents", "host"] as const;
++ * src/hub/data-access-statement.test.ts pins the roles, the shared identities, that an agent credential and a bare
++ * token get no session read, and the four synced* sentences (private and project-visible reads, plain-text storage);
++ * the other sentences were checked by reading the Hub code and have no test. */
++export const dataAccessStatements = ["stored", "queued", "readers", "shells", "shared", "machines", "agents", "host", "syncedStored", "syncedPrivate", "syncedProject", "syncedHost"] as const;
+ 
+ export function DataAccessStatement() {
+   const { t } = useTranslation("common");
+   const [open, setOpen] = useState(false);
+   const root = useRef<HTMLDivElement>(null);
+   const trigger = useRef<HTMLButtonElement>(null);
+   const heading = useRef<HTMLHeadingElement>(null);
+   const titleId = useId();
+   const panelId = useId();
+   const close = () => {
+     setOpen(false);
+     trigger.current?.focus();
+   };
+   useEffect(() => {
+     if (!open) return;
+     heading.current?.focus();
+     const closeOutside = (event: PointerEvent) => {
+       if (event.target instanceof Node && !root.current?.contains(event.target))
+         setOpen(false);
+     };
+
+--- apps/hub-web/src/app/navigation.ts
+@@ 1,151 @@
+ import { useSyncExternalStore } from "react";
+ export type Tab =
+   | "overview"
+   | "flows"
+   | "documents"
+   | "proposals"
+   | "code"
+   | "delivery"
+   | "history"
+   | "machines"
+   | "sessions"
++  | "library"
+   | "runs"
+   | "work"
+   | "tokens";
+ export type HubLocation = {
+   projectId: string | null;
+   tab: Tab;
+   documentId?: string;
+   flowId?: string;
+   intentId?: string;
+   attemptId?: string;
+   revisionId?: string;
+   sessionId?: string;
++  /** A session stored on the Hub and open in the library; never the id of a live session. */
++  syncedSessionId?: string;
+   liveShellId?: string;
+   runId?: string;
+   machineId?: string;
+ };
+ export const tabs: Tab[] = [
+   "overview",
+   "flows",
+   "documents",
+   "proposals",
+   "code",
+   "delivery",
+   "history",
+   "machines",
+   "sessions",
++  "library",
+   "runs",
+   "work",
+ ];
+ /** Pages reached from the person's settings menu, not from the sidebar list. */
+ const menuTabs: Tab[] = ["tokens"];
+ function read(): HubLocation {
+   const p = new URLSearchParams(window.location.search);
+   const candidate = p.get("view");
+   const projectId = p.get("project");
+   const sessionId = p.get("session") ?? undefined;
+   const liveShellId = candidate === "sessions" && projectId && !sessionId
+     ? p.get("shell") || undefined
+     : undefined;
++  const syncedSessionId = candidate === "library" && projectId
++    ? p.get("synced") || undefined
++    : undefined;
+   return {
+     projectId,
+     tab:
+       tabs.includes(candidate as Tab) || menuTabs.includes(candidate as Tab)
+         ? (candidate as Tab)
+         : "overview",
+     documentId: p.get("document") ?? undefined,
+     flowId: p.get("flow") ?? undefined,
+     revisionId: p.get("revision") ?? undefined,
+     sessionId,
+     ...(liveShellId ? { liveShellId } : {}),
++    ...(syncedSessionId ? { syncedSessionId } : {}),
+     runId: p.get("run") ?? undefined,
+     machineId: p.get("machine") ?? undefined,
+     ...(p.get("intent") ? { intentId: p.get("intent")! } : {}),
+     ...(p.get("attempt") ? { attemptId: p.get("attempt")! } : {}),
+   };
+ }
+ let location = read();
+ const listeners = new Set<() => void>();
+ function emit() {
+   location = read();
+   listeners.forEach((l) => l());
+ }
+ window.addEventListener("popstate", emit);
+ export function navigate(patch: Partial<HubLocation>, replace = false) {
+   const next = { ...location, ...patch };
+   if (patch.projectId !== undefined && patch.projectId !== location.projectId) {
+     next.documentId = patch.documentId;
+     next.flowId = patch.flowId;
+     next.revisionId = patch.revisionId;
+     next.sessionId = patch.sessionId;
++    next.syncedSessionId = patch.syncedSessionId;
+     next.liveShellId = patch.liveShellId;
+     next.runId = patch.runId;
+     next.machineId = patch.machineId;
+     next.intentId = patch.intentId;
+     next.attemptId = patch.attemptId;
+   }
+   if (patch.flowId !== undefined && patch.flowId !== location.flowId) {
+     next.intentId = patch.intentId;
+     next.attemptId = patch.attemptId;
+   }
++  if (next.tab !== "library" || !next.projectId) next.syncedSessionId = undefined;
+   if (patch.tab && patch.tab !== "work") {
+     next.intentId = undefined;
+     next.attemptId = undefined;
+   }
+   const p = new URLSearchParams();
+   if (next.projectId) p.set("project", next.projectId);
+   if (next.tab !== "overview") p.set("view", next.tab);
+   if (next.documentId) p.set("document", next.documentId);
+   if (next.flowId) p.set("flow", next.flowId);
+   if (next.revisionId) p.set("revision", next.revisionId);
+   if (next.sessionId) p.set("session", next.sessionId);
+   if (next.projectId && next.tab === "sessions" && !next.sessionId && next.liveShellId) {
+     p.set("shell", next.liveShellId);
+   }
++  if (next.syncedSessionId) p.set("synced", next.syncedSessionId);
+   if (next.runId) p.set("run", next.runId);
+   if (next.machineId) p.set("machine", next.machineId);
+   if (next.intentId) p.set("intent", next.intentId);
+   if (next.attemptId) p.set("attempt", next.attemptId);
+   const url = "/" + (p.size ? "?" + p.toString() : "");
+   window.history[replace ? "replaceState" : "pushState"]({}, "", url);
+   emit();
+ }
+ export function resetNavigation() {
+   navigate(
+     {
+       projectId: null,
+       tab: "overview",
+       documentId: undefined,
+       flowId: undefined,
+       revisionId: undefined,
+       sessionId: undefined,
++      syncedSessionId: undefined,
+       runId: undefined,
+       machineId: undefined,
+       intentId: undefined,
+       attemptId: undefined,
+     },
+     true,
+   );
+ }
+ export function useLocation() {
+   return useSyncExternalStore(
+     (callback) => {
+       listeners.add(callback);
+       return () => listeners.delete(callback);
+     },
+     () => location,
+   );
+ }
+
+--- apps/hub-web/src/features/session-library/api.ts
+@@ 1,98 @@
++import i18next from "i18next";
++import { ApiError, deleteJson, errorMessage, getJson, postJson } from "../../api/client";
++import type {
++  ArchiveResponse,
++  DeleteSyncedSessionResponse,
++  GetSyncedSessionResponse,
++  ListSyncedSessionsResponse,
++  SessionTombstone,
++  SessionVisibility,
++  SetVisibilityResponse,
++  SyncedSession,
++} from "../../../../../src/hub/session-sync/contract";
++
++/** Sessions asked per list page and lines per archive page; the Hub allows up to 500 and 2000. */
++export const LIST_PAGE_SIZE = 50;
++export const ARCHIVE_PAGE_SIZE = 200;
++
++/**
++ * Mirror the route builders of src/hub/session-sync/contract.ts without the /hub/v1 prefix the client
++ * adds. That module imports node:crypto, so the browser bundle takes only its types.
++ */
++const collectionPath = (projectId: string) => "/projects/" + encodeURIComponent(projectId) + "/synced-sessions";
++const sessionPath = (projectId: string, sessionId: string) =>
++  collectionPath(projectId) + "/" + encodeURIComponent(sessionId);
++
++/** Every key starts with the client scope, so a sign-out drops the data with the scope. */
++export const libraryKeys = {
++  list: (scopeKey: number, projectId: string) => [scopeKey, "synced-sessions", projectId] as const,
++  session: (scopeKey: number, projectId: string, sessionId: string) =>
++    [scopeKey, "synced-session", projectId, sessionId] as const,
++  archive: (scopeKey: number, projectId: string, sessionId: string) =>
++    [scopeKey, "synced-session-archive", projectId, sessionId] as const,
++};
++
++/** A session as the Hub answers for it: live, or deleted and the reader is its owner. */
++export type SessionRead =
++  | { state: "live"; session: SyncedSession }
++  | { state: "deleted"; tombstone: SessionTombstone | null };
++
++export function listSessions(projectId: string, cursor: string | undefined, signal: AbortSignal) {
++  const query =
++    "?limit=" + LIST_PAGE_SIZE + (cursor === undefined ? "" : "&cursor=" + encodeURIComponent(cursor));
++  return getJson<ListSyncedSessionsResponse>(collectionPath(projectId) + query, signal);
++}
++
++export function readArchivePage(projectId: string, sessionId: string, fromSeq: number, signal: AbortSignal) {
++  return getJson<ArchiveResponse>(
++    sessionPath(projectId, sessionId) + "/archive?fromSeq=" + fromSeq + "&limit=" + ARCHIVE_PAGE_SIZE,
++    signal,
++  );
++}
++
++/** The tombstone a 410 `session-deleted` reply carries, or null when it is missing or of another shape. */
++function tombstoneOf(error: ApiError): SessionTombstone | null {
++  const value = error.detail?.tombstone;
++  if (typeof value !== "object" || value === null) return null;
++  const { id, projectId, ownerId, deleted, deletedAt, deletedBy } = value as Record<string, unknown>;
++  if (typeof id !== "string" || typeof projectId !== "string" || typeof ownerId !== "string") return null;
++  if (deleted !== true || typeof deletedAt !== "string") return null;
++  if (deletedBy !== "owner" && deletedBy !== "retention") return null;
++  return { id, projectId, ownerId, deleted, deletedAt, deletedBy };
++}
++
++export async function readSession(projectId: string, sessionId: string, signal: AbortSignal): Promise<SessionRead> {
++  const path = sessionPath(projectId, sessionId);
++  try {
++    return { state: "live", session: (await getJson<GetSyncedSessionResponse>(path, signal)).session };
++  } catch (error) {
++    if (error instanceof ApiError && error.status === 410 && error.code === "session-deleted")
++      return { state: "deleted", tombstone: tombstoneOf(error) };
++    throw error;
++  }
++}
++
++export async function setSessionVisibility(projectId: string, sessionId: string, visibility: SessionVisibility) {
++  const result = await postJson<SetVisibilityResponse>(sessionPath(projectId, sessionId) + "/visibility", { visibility });
++  return result.session;
++}
++
++export async function deleteSession(projectId: string, sessionId: string) {
++  return (await deleteJson<DeleteSyncedSessionResponse>(sessionPath(projectId, sessionId))).tombstone;
++}
++
++/** A reply the Hub definitely refused: the request changed nothing. Anything else leaves the result unknown. */
++export function isDefiniteRefusal(error: unknown) {
++  return error instanceof ApiError && error.status >= 400 && error.status < 500;
++}
++
++export function isMissing(error: unknown) {
++  return error instanceof ApiError && error.status === 404;
++}
++
++/** The library's own sentence for a refusal of these routes; any other failure reads as it does elsewhere in the application. */
++export function libraryErrorMessage(error: unknown): string {
++  if (error instanceof ApiError && i18next.exists("errors." + error.code, { ns: "library" }))
++    return i18next.t("errors." + error.code, { ns: "library" }) + " (" + error.code + ")";
++  return errorMessage(error);
++}
+
+--- apps/hub-web/src/features/session-library/facts.tsx
+@@ 1,26 @@
++import { useTranslation } from "react-i18next";
++import type { SyncedSession } from "../../../../../src/hub/session-sync/contract";
++import { formatDate } from "../../i18n/format";
++
++const SHORT_COMMIT_LENGTH = 7;
++
++export function sessionTitle(session: SyncedSession, untitled: string) {
++  return session.title.trim() || untitled;
++}
++
++/** What the list and the open session both say about a session: visibility, owner, machine, sync time, git state. */
++export function SessionFacts({ session }: { session: SyncedSession }) {
++  const { t, i18n } = useTranslation("library");
++  const language = i18n.language.startsWith("ru") ? "ru" : "en";
++  const { branch, head } = session.git;
++  const git = branch && head ? t("git", { branch, commit: head.slice(0, SHORT_COMMIT_LENGTH) }) : branch || head.slice(0, SHORT_COMMIT_LENGTH);
++  return (
++    <p className="session-library-facts">
++      <span className="session-library-visibility">{t("visibilityShown." + session.visibility)}</span>
++      <span>{t("owner", { owner: session.ownerLabel })}</span>
++      <span>{t("machine", { machine: session.origin.machineLabel })}</span>
++      <span>{t("synced", { date: formatDate(session.syncedAt, language) })}</span>
++      {git ? <span>{git}</span> : null}
++    </p>
++  );
++}
+
+--- apps/hub-web/src/features/session-library/hooks.ts
+@@ 1,155 @@
++import { useEffect, useRef, useState } from "react";
++import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
++import type {
++  ListSyncedSessionsResponse,
++  SessionTombstone,
++  SyncedSession,
++} from "../../../../../src/hub/session-sync/contract";
++import { useHub } from "../../app/hub-context";
++import { libraryKeys, listSessions, readArchivePage, readSession, type SessionRead } from "./api";
++
++type ListPages = InfiniteData<ListSyncedSessionsResponse, string | undefined>;
++
++/**
++ * Every read of the library sends its request whatever the browser reports about the connection.
++ * By default the query library holds a read back while the browser is offline: it then neither
++ * loads nor fails, and the page has no error and no Retry to show. Sent, the request fails as a
++ * connection error and reaches the states the page has for a failed read. With this mode the query
++ * library also does not read again by itself when the connection returns: Retry does.
++ */
++const ATTEMPT_OFFLINE = { networkMode: "always" } as const;
++
++/** The sessions the Hub lists for the caller in this project, page by page, in the Hub's order. */
++export function useSyncedSessionList(projectId: string) {
++  const { scopeKey } = useHub();
++  return useInfiniteQuery({
++    ...ATTEMPT_OFFLINE,
++    queryKey: libraryKeys.list(scopeKey, projectId),
++    queryFn: ({ pageParam, signal }) => listSessions(projectId, pageParam, signal),
++    initialPageParam: undefined as string | undefined,
++    getNextPageParam: (last) => last.nextCursor,
++  });
++}
++
++/**
++ * The listed sessions, each once. The Hub orders by sync time, so a session synced while the person
++ * pages can come back on a later page; the first place it was shown is kept.
++ */
++export function listedSessions(pages: readonly ListSyncedSessionsResponse[]): SyncedSession[] {
++  const seen = new Set<string>();
++  return pages
++    .flatMap((page) => page.sessions)
++    .filter((session) => (seen.has(session.id) ? false : (seen.add(session.id), true)));
++}
++
++export function useSyncedSession(projectId: string, sessionId: string) {
++  const { scopeKey } = useHub();
++  return useQuery({
++    ...ATTEMPT_OFFLINE,
++    queryKey: libraryKeys.session(scopeKey, projectId, sessionId),
++    queryFn: ({ signal }) => readSession(projectId, sessionId, signal),
++  });
++}
++
++/** The stored lines of a session, page by page from the first sequence number; never the whole archive at once. */
++export function useSessionArchive(projectId: string, sessionId: string) {
++  const { scopeKey } = useHub();
++  const client = useQueryClient();
++  const queryKey = libraryKeys.archive(scopeKey, projectId, sessionId);
++  const query = useInfiniteQuery({
++    ...ATTEMPT_OFFLINE,
++    queryKey,
++    queryFn: ({ pageParam, signal }) => readArchivePage(projectId, sessionId, pageParam, signal),
++    initialPageParam: 0,
++    // A page that reports more but moved nowhere would be asked again forever.
++    getNextPageParam: (last) => (last.hasMore && last.nextSeq > last.fromSeq ? last.nextSeq : undefined),
++  });
++  /** Drops every loaded page and reads the archive again from its first line, with the session record. */
++  const reload = () => {
++    void client.invalidateQueries({ queryKey: libraryKeys.session(scopeKey, projectId, sessionId) });
++    void client.resetQueries({ queryKey });
++  };
++  return { query, reload };
++}
++
++/**
++ * Writes of the library's cached data. They go through the query client, not through component
++ * state, so a reply that lands after its view was left still reaches the list.
++ */
++export function useLibraryCache(projectId: string) {
++  const { scopeKey } = useHub();
++  const client = useQueryClient();
++  const listKey = libraryKeys.list(scopeKey, projectId);
++  const editList = (edit: (sessions: SyncedSession[]) => SyncedSession[]) =>
++    client.setQueryData<ListPages>(listKey, (old) =>
++      old ? { ...old, pages: old.pages.map((page) => ({ ...page, sessions: edit(page.sessions) })) } : old,
++    );
++  /** The list is read again even while it is not on screen, so going back shows the Hub's state. */
++  const rereadList = () => void client.invalidateQueries({ queryKey: listKey, refetchType: "all" });
++  return {
++    sessionChanged(session: SyncedSession) {
++      const read: SessionRead = { state: "live", session };
++      client.setQueryData(libraryKeys.session(scopeKey, projectId, session.id), read);
++      editList((sessions) => sessions.map((item) => (item.id === session.id ? session : item)));
++      rereadList();
++    },
++    sessionDeleted(sessionId: string, tombstone: SessionTombstone) {
++      const read: SessionRead = { state: "deleted", tombstone };
++      client.setQueryData(libraryKeys.session(scopeKey, projectId, sessionId), read);
++      client.removeQueries({ queryKey: libraryKeys.archive(scopeKey, projectId, sessionId) });
++      editList((sessions) => sessions.filter((item) => item.id !== sessionId));
++      rereadList();
++    },
++    /** After a request whose result the page does not know: the Hub's state replaces the page's. */
++    reread(sessionId: string) {
++      void client.invalidateQueries({ queryKey: libraryKeys.session(scopeKey, projectId, sessionId) });
++      rereadList();
++    },
++  };
++}
++
++/**
++ * The error to show for a query. A retry of a load that never succeeded clears the query's error
++ * while it runs; the page keeps showing the last one until a load succeeds.
++ */
++export function useStickyError(error: unknown, succeeded: boolean) {
++  const [kept, setKept] = useState<unknown>(null);
++  useEffect(() => {
++    if (error != null) setKept(error);
++    else if (succeeded) setKept(null);
++  }, [error, succeeded]);
++  return error ?? (succeeded ? null : kept);
++}
++
++/**
++ * Moves focus to a named element after the next render, for elements that mount or change with the
++ * result of an action. With `within`, only while focus is still inside that area or lost to the page
++ * body: a reply that lands later must not take focus from a control the person has moved to.
++ */
++export function useFocusAfterRender() {
++  const elements = useRef(new Map<string, HTMLElement>());
++  const wanted = useRef<{ target: string; within?: string } | null>(null);
++  const [, setTick] = useState(0);
++  useEffect(() => {
++    const next = wanted.current;
++    const element = next && elements.current.get(next.target);
++    if (!next || !element) return;
++    wanted.current = null;
++    if (next.within) {
++      const active = document.activeElement;
++      const area = elements.current.get(next.within);
++      if (active && active !== document.body && !area?.contains(active)) return;
++    }
++    element.focus();
++  });
++  return {
++    focus(target: string, within?: string) {
++      wanted.current = { target, within };
++      setTick((tick) => tick + 1);
++    },
++    register: (target: string) => (element: HTMLElement | null) => {
++      if (element) elements.current.set(target, element);
++      else elements.current.delete(target);
++    },
++  };
++}
+
+--- apps/hub-web/src/features/session-library/list.tsx
+@@ 1,94 @@
++import { useEffect } from "react";
++import { useTranslation } from "react-i18next";
++import { isPerPersonSignIn, useHub } from "../../app/hub-context";
++import { Button, EmptyState, Notice, PageHeading, Panel } from "../../components/ui";
++import { libraryErrorMessage } from "./api";
++import { SessionFacts, sessionTitle } from "./facts";
++import { listedSessions, useFocusAfterRender, useStickyError, useSyncedSessionList } from "./hooks";
++
++/** Where focus goes when the list comes back: the row that was open, or the status region after a delete. */
++export type ListFocus = { row: string } | "announcer" | null;
++
++export function SessionList({
++  projectId,
++  deletedTitle,
++  initialFocus,
++  onOpen,
++}: {
++  projectId: string;
++  deletedTitle: string | null;
++  initialFocus: ListFocus;
++  onOpen: (sessionId: string) => void;
++}) {
++  const { principal } = useHub();
++  const { t, i18n } = useTranslation("library");
++  const list = useSyncedSessionList(projectId);
++  const { focus, register } = useFocusAfterRender();
++  useEffect(() => {
++    if (initialFocus) focus(initialFocus === "announcer" ? "announcer" : "row:" + initialFocus.row);
++  }, []);
++  const sessions = list.data ? listedSessions(list.data.pages) : undefined;
++  // A failed next page keeps its own message beside the control; this one is for the list as a whole.
++  const loadError = useStickyError(list.isFetchNextPageError ? null : list.error, list.isSuccess);
++  return (
++    <div className="session-library space-y-5">
++      <PageHeading title={t("title")} description={t("description")} />
++      <p className="session-library-access">{t("access")}</p>
++      {isPerPersonSignIn(principal) ? null : <Notice>{t("sharedSignIn")}</Notice>}
++      <Panel title={t("listTitle")}>
++        <div
++          ref={register("announcer")}
++          role="status"
++          tabIndex={-1}
++          data-testid="session-library-announcer"
++          className="text-sm text-slate-700 empty:sr-only"
++        >
++          {deletedTitle === null ? "" : t("deletedNotice", { title: deletedTitle })}
++        </div>
++        {loadError != null ? (
++          <Notice tone="error">
++            {t("loadFailed")} {libraryErrorMessage(loadError)}{" "}
++            <Button variant="secondary" disabled={list.isFetching} onClick={() => void list.refetch()}>
++              {i18n.t("retry", { ns: "common" })}
++            </Button>
++          </Notice>
++        ) : list.isPending ? (
++          <EmptyState>{i18n.t("loading", { ns: "common" })}</EmptyState>
++        ) : null}
++        {sessions && sessions.length === 0 && !list.hasNextPage ? <EmptyState>{t("empty")}</EmptyState> : null}
++        {sessions && sessions.length > 0 ? (
++          <ul className="session-library-rows">
++            {sessions.map((session) => (
++              <li key={session.id} data-testid={"synced-session-" + session.id} className="session-library-row">
++                <div className="session-library-row-title">
++                  <button
++                    ref={register("row:" + session.id)}
++                    type="button"
++                    className="session-library-open"
++                    onClick={() => onOpen(session.id)}
++                  >
++                    {sessionTitle(session, t("untitled"))}
++                  </button>
++                  {session.ownerId === principal.id ? <span className="session-library-badge">{t("yours")}</span> : null}
++                </div>
++                <SessionFacts session={session} />
++              </li>
++            ))}
++          </ul>
++        ) : null}
++        {list.hasNextPage ? (
++          <div className="session-library-more">
++            <Button variant="secondary" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
++              {list.isFetchingNextPage ? t("loadingMore") : t("showMore")}
++            </Button>
++            {list.isFetchNextPageError ? (
++              <p role="alert">
++                {t("moreFailed")} {libraryErrorMessage(list.error)}
++              </p>
++            ) : null}
++          </div>
++        ) : null}
++      </Panel>
++    </div>
++  );
++}
+
+--- apps/hub-web/src/features/session-library/owner-controls.tsx
+@@ 1,195 @@
++import { useEffect, useId, useRef, useState } from "react";
++import { useTranslation } from "react-i18next";
++import type { SessionVisibility, SyncedSession } from "../../../../../src/hub/session-sync/contract";
++import { Button, Panel } from "../../components/ui";
++import { deleteSession, isDefiniteRefusal, libraryErrorMessage, setSessionVisibility } from "./api";
++import { useFocusAfterRender, useLibraryCache } from "./hooks";
++
++const VISIBILITIES: readonly SessionVisibility[] = ["private", "project"];
++
++/** The owner's two actions on a synced session: who can read it, and deleting the Hub copy. */
++export function OwnerControls({
++  projectId,
++  session,
++  title,
++  onDeleted,
++}: {
++  projectId: string;
++  session: SyncedSession;
++  title: string;
++  onDeleted: () => void;
++}) {
++  const { t } = useTranslation("library");
++  const cache = useLibraryCache(projectId);
++  const ids = useId();
++  const { focus, register } = useFocusAfterRender();
++  const mounted = useRef(true);
++  useEffect(() => {
++    mounted.current = true;
++    return () => {
++      mounted.current = false;
++    };
++  }, []);
++  const [busy, setBusy] = useState<"visibility" | "delete" | null>(null);
++  const [confirming, setConfirming] = useState<"share" | "delete" | null>(null);
++  const [visibilityError, setVisibilityError] = useState<{ error: unknown; wanted: SessionVisibility } | null>(null);
++  const [deleteError, setDeleteError] = useState<unknown>(null);
++  const [announced, setAnnounced] = useState<SessionVisibility | null>(null);
++
++  /**
++   * A change whose reply was lost can turn out applied: once the re-read session shows the wanted
++   * value, the error no longer holds. Say so through the status region, as a confirmed change does.
++   */
++  useEffect(() => {
++    if (!visibilityError || visibilityError.wanted !== session.visibility) return;
++    setVisibilityError(null);
++    setAnnounced(session.visibility);
++    focus("announcer", "controls");
++  }, [visibilityError, session.visibility]);
++
++  const changeVisibility = async (wanted: SessionVisibility) => {
++    setBusy("visibility");
++    setVisibilityError(null);
++    setAnnounced(null);
++    try {
++      cache.sessionChanged(await setSessionVisibility(projectId, session.id, wanted));
++      if (mounted.current) {
++        setConfirming(null);
++        setAnnounced(wanted);
++        focus("announcer", "controls");
++      }
++    } catch (error) {
++      cache.reread(session.id);
++      if (mounted.current) {
++        setVisibilityError({ error, wanted });
++        setConfirming(null);
++        focus("choice:" + wanted, "controls");
++      }
++    } finally {
++      if (mounted.current) setBusy(null);
++    }
++  };
++
++  const choose = (wanted: SessionVisibility) => {
++    if (wanted === session.visibility) return;
++    if (wanted === "private") return void changeVisibility(wanted);
++    setVisibilityError(null);
++    setConfirming("share");
++    focus("cancel");
++  };
++
++  const remove = async () => {
++    setBusy("delete");
++    setDeleteError(null);
++    setAnnounced(null);
++    try {
++      const tombstone = await deleteSession(projectId, session.id);
++      // Read before the cache write: that write takes these controls off the page.
++      const shown = mounted.current;
++      cache.sessionDeleted(session.id, tombstone);
++      if (shown) onDeleted();
++    } catch (error) {
++      cache.reread(session.id);
++      if (mounted.current) {
++        setDeleteError(error);
++        setConfirming(null);
++        focus("delete", "controls");
++      }
++    } finally {
++      if (mounted.current) setBusy(null);
++    }
++  };
++
++  const failure = (lead: string, error: unknown) => (
++    <p role="alert" className="session-library-error">
++      {lead} {libraryErrorMessage(error)}
++      {isDefiniteRefusal(error) ? "" : " " + t("uncertain")}
++    </p>
++  );
++  const cancel = (returnTo: string) => (
++    <Button
++      ref={register("cancel")}
++      variant="secondary"
++      disabled={busy !== null}
++      onClick={() => {
++        setConfirming(null);
++        focus(returnTo);
++      }}
++    >
++      {t("cancel")}
++    </Button>
++  );
++
++  return (
++    <Panel title={t("controlsTitle")}>
++      <div ref={register("controls")} className="session-library-controls">
++        <div
++          ref={register("announcer")}
++          role="status"
++          tabIndex={-1}
++          data-testid="synced-session-announcer"
++          className="text-sm text-slate-700 empty:sr-only"
++        >
++          {announced === null ? "" : t("visibilityChanged." + announced, { title })}
++        </div>
++        <section className="session-library-control">
++          <div role="group" aria-label={t("visibilityLabel")} className="session-library-choice">
++            {VISIBILITIES.map((value) => (
++              <Button
++                key={value}
++                ref={register("choice:" + value)}
++                variant="secondary"
++                aria-pressed={session.visibility === value}
++                disabled={busy !== null}
++                onClick={() => choose(value)}
++              >
++                {t("visibilityChoice." + value)}
++              </Button>
++            ))}
++          </div>
++          {confirming === "share" ? (
++            <div role="group" aria-labelledby={ids + "-share"} className="session-library-confirm">
++              <p id={ids + "-share"}>{t("shareConfirm", { title })}</p>
++              <div className="session-library-actions">
++                <Button disabled={busy !== null} onClick={() => void changeVisibility("project")}>
++                  {busy === "visibility" ? t("saving") : t("shareConfirmAction")}
++                </Button>
++                {cancel("choice:project")}
++              </div>
++            </div>
++          ) : null}
++          {visibilityError ? failure(t("visibilityFailed"), visibilityError.error) : null}
++        </section>
++        <section className="session-library-control">
++          {confirming === "delete" ? (
++            <div role="group" aria-labelledby={ids + "-delete"} className="session-library-confirm">
++              <p id={ids + "-delete"}>{t("deleteConfirm", { title })}</p>
++              <div className="session-library-actions">
++                <Button variant="danger" disabled={busy !== null} onClick={() => void remove()}>
++                  {busy === "delete" ? t("deleting") : t("deleteConfirmAction")}
++                </Button>
++                {cancel("delete")}
++              </div>
++            </div>
++          ) : (
++            <div className="session-library-actions">
++              <Button
++                ref={register("delete")}
++                variant="danger"
++                disabled={busy !== null}
++                onClick={() => {
++                  setDeleteError(null);
++                  setConfirming("delete");
++                  focus("cancel");
++                }}
++              >
++                {t("delete")}
++              </Button>
++            </div>
++          )}
++          {deleteError != null ? failure(t("deleteFailed"), deleteError) : null}
++        </section>
++      </div>
++    </Panel>
++  );
++}
+
+--- apps/hub-web/src/features/session-library/session-library.css
+@@ 1,209 @@
++/* The session library: a list of synced sessions and one open session with its stored transcript.
++   Every block may shrink (min-width: 0) and every text may break, so a 320 px page never scrolls sideways. */
++.session-library {
++  min-width: 0;
++}
++.session-library-access {
++  max-width: 78ch;
++  font-size: 12px;
++  line-height: 1.55;
++  color: var(--hub-muted);
++  overflow-wrap: anywhere;
++}
++.session-library-rows {
++  border-block-start: 1px solid var(--hub-border);
++}
++.session-library-row {
++  display: grid;
++  gap: 4px;
++  min-width: 0;
++  padding: 10px 4px;
++  border-block-end: 1px solid var(--hub-border);
++}
++.session-library-row-title {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 8px;
++  min-width: 0;
++}
++.session-library-open {
++  min-width: 0;
++  padding: 2px 4px;
++  border-radius: 5px;
++  font-size: 14px;
++  font-weight: 600;
++  text-align: start;
++  color: var(--hub-ink);
++  overflow-wrap: anywhere;
++}
++.session-library-open:hover {
++  background: var(--hub-subtle);
++}
++.session-library-open:focus-visible {
++  outline: 2px solid var(--hub-accent);
++  outline-offset: 1px;
++}
++.session-library-badge,
++.session-library-visibility {
++  flex-shrink: 0;
++  padding: 1px 6px;
++  border-radius: 5px;
++  background: var(--hub-subtle);
++  font-size: 11px;
++  font-weight: 600;
++  color: var(--hub-muted);
++}
++.session-library-badge {
++  background: var(--hub-accent-soft);
++  color: var(--hub-accent);
++}
++.session-library-facts {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 2px 12px;
++  min-width: 0;
++  padding-inline: 4px;
++  font-size: 12px;
++  line-height: 1.6;
++  color: var(--hub-muted);
++}
++.session-library-facts > span {
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++.session-library-session .hub-page-heading h1 {
++  outline: none;
++  overflow-wrap: anywhere;
++}
++.session-library-session .hub-page-heading .session-library-facts {
++  margin-block-start: 6px;
++  padding-inline: 0;
++}
++.session-library-controls,
++.session-library-control,
++.session-library-confirm {
++  display: grid;
++  gap: 10px;
++  min-width: 0;
++}
++.session-library-controls {
++  gap: 16px;
++}
++.session-library-choice,
++.session-library-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++.session-library-choice > [aria-pressed="true"] {
++  border-color: var(--hub-accent);
++  background: var(--hub-accent-soft);
++  color: var(--hub-accent);
++}
++.session-library-confirm {
++  padding: 10px 12px;
++  border: 1px solid var(--hub-border);
++  border-radius: 7px;
++  background: var(--hub-canvas);
++  font-size: 13px;
++  line-height: 1.55;
++  overflow-wrap: anywhere;
++}
++/* A status line names the session, and a title can be one long unbroken word. */
++.session-library [role="status"] {
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++.session-library-error,
++.session-library-more > [role="alert"] {
++  font-size: 13px;
++  color: var(--hub-danger, #b91c1c);
++  overflow-wrap: anywhere;
++}
++.session-library-more {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 8px 12px;
++  min-width: 0;
++  padding-block-start: 12px;
++  font-size: 13px;
++}
++.session-library-more > p {
++  min-width: 0;
++  flex: 1 1 14rem;
++}
++/* The page scrolls, not a box inside it: a long history on a phone needs one scroller. */
++.session-library-transcript .session-transcript-body {
++  max-height: none;
++  min-height: 0;
++  overflow: visible;
++}
++.session-library-transcript-state {
++  padding: 12px;
++}
++.session-library-transcript .session-message-content,
++.session-library-transcript .markdown {
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++.session-library-transcript .markdown pre {
++  max-width: 100%;
++  overflow-x: auto;
++}
++.session-library-fold {
++  min-width: 0;
++  margin-block-start: 6px;
++  border: 1px solid var(--hub-border);
++  border-radius: 6px;
++  font-size: 12px;
++}
++.session-library-fold > summary {
++  display: flex;
++  align-items: center;
++  padding: 4px 8px;
++  cursor: pointer;
++  color: var(--hub-muted);
++  overflow-wrap: anywhere;
++}
++.session-library-fold > summary:focus-visible {
++  outline: 2px solid var(--hub-accent);
++  outline-offset: 1px;
++}
++/* Folded text can be long and unbroken (JSON, a path, a minified line): it wraps, and a tall block scrolls in itself. */
++.session-library-fold > pre {
++  max-height: 24rem;
++  margin: 0;
++  padding: 8px;
++  border-block-start: 1px solid var(--hub-border);
++  overflow: auto;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  font-size: 12px;
++  line-height: 1.55;
++}
++.session-library-withheld {
++  margin-block-start: 6px;
++  font-size: 12px;
++  font-style: italic;
++  color: var(--hub-muted);
++}
++/* Touch targets: the condition of the global .hub-button rule in styles.css, repeated here because this
++   stylesheet is unlayered and its own controls (the row button, the fold summaries) are not .hub-button. */
++@media (max-width: 767px), (pointer: coarse) {
++  .session-library-open {
++    display: flex;
++    align-items: center;
++    min-width: 44px;
++    min-height: 44px;
++  }
++  .session-library-fold > summary {
++    min-height: 44px;
++  }
++  .session-library .hub-button {
++    min-width: 44px;
++    min-height: 44px;
++  }
++}
+
+--- apps/hub-web/src/features/session-library/session-view.tsx
+@@ 1,84 @@
++import { useEffect } from "react";
++import { useTranslation } from "react-i18next";
++import type { SessionTombstone } from "../../../../../src/hub/session-sync/contract";
++import { useHub } from "../../app/hub-context";
++import { Button, EmptyState, Notice } from "../../components/ui";
++import { formatDate } from "../../i18n/format";
++import { isMissing, libraryErrorMessage } from "./api";
++import { SessionFacts, sessionTitle } from "./facts";
++import { useFocusAfterRender, useStickyError, useSyncedSession } from "./hooks";
++import { OwnerControls } from "./owner-controls";
++import { LibraryTranscript } from "./transcript";
++
++function DeletedNotice({ tombstone }: { tombstone: SessionTombstone | null }) {
++  const { t, i18n } = useTranslation("library");
++  const language = i18n.language.startsWith("ru") ? "ru" : "en";
++  return (
++    <Notice>
++      <p>
++        {tombstone
++          ? t("deleted." + tombstone.deletedBy, { date: formatDate(tombstone.deletedAt, language) })
++          : t("deleted.unknown")}
++      </p>
++      <p>{t("deleted.local")}</p>
++    </Notice>
++  );
++}
++
++/** One synced session: what the Hub holds of it, read-only, and for its owner who can read it and delete. */
++export function SyncedSessionView({
++  projectId,
++  sessionId,
++  onBack,
++  onDeleted,
++}: {
++  projectId: string;
++  sessionId: string;
++  onBack: () => void;
++  onDeleted: (title: string) => void;
++}) {
++  const { principal } = useHub();
++  const { t, i18n } = useTranslation("library");
++  const read = useSyncedSession(projectId, sessionId);
++  const error = useStickyError(read.error, read.isSuccess);
++  const { focus, register } = useFocusAfterRender();
++  useEffect(() => focus("title"), []);
++  const live = read.data?.state === "live" ? read.data.session : undefined;
++  const title = live ? sessionTitle(live, t("untitled")) : t("sessionHeading");
++  return (
++    <div className="session-library session-library-session space-y-5">
++      <Button className="session-library-back" variant="ghost" onClick={onBack}>
++        <span aria-hidden="true">←</span> {t("back")}
++      </Button>
++      <header className="hub-page-heading">
++        <div>
++          <h1 ref={register("title")} tabIndex={-1}>
++            {title}
++          </h1>
++          {live ? <SessionFacts session={live} /> : null}
++        </div>
++      </header>
++      {error != null ? (
++        <Notice tone="error">
++          {isMissing(error) ? t("missing") : t("sessionLoadFailed") + " " + libraryErrorMessage(error)}{" "}
++          <Button variant="secondary" disabled={read.isFetching} onClick={() => void read.refetch()}>
++            {i18n.t("retry", { ns: "common" })}
++          </Button>
++        </Notice>
++      ) : read.isPending ? (
++        <EmptyState>{i18n.t("loading", { ns: "common" })}</EmptyState>
++      ) : null}
++      {read.data?.state === "deleted" ? <DeletedNotice tombstone={read.data.tombstone} /> : null}
++      {live ? (
++        <>
++          <p className="session-library-access">{t("readOnly")}</p>
++          {live.uploadComplete ? null : <Notice>{t("uploadIncomplete")}</Notice>}
++          {live.ownerId === principal.id ? (
++            <OwnerControls projectId={projectId} session={live} title={title} onDeleted={() => onDeleted(title)} />
++          ) : null}
++          <LibraryTranscript projectId={projectId} sessionId={sessionId} />
++        </>
++      ) : null}
++    </div>
++  );
++}
+
+--- apps/hub-web/src/features/session-library/transcript-model.ts
+@@ 1,87 @@
++import type { SessionLine } from "../../../../../src/hub/session-sync/contract";
++
++export type TranscriptToolCall = { id: string; name: string; arguments: string };
++
++/**
++ * One stored line as the page shows it. A line the client's uploader wrote is a message or a tool
++ * result; the Hub stores any JSON object, so everything else is kept whole as `unknown`.
++ */
++export type TranscriptEntry =
++  | {
++      kind: "message";
++      id: string;
++      seq: number;
++      role: "system" | "user" | "assistant";
++      text: string;
++      ts?: string;
++      compaction: boolean;
++      outputWithheld: boolean;
++      toolCalls: TranscriptToolCall[];
++    }
++  | {
++      kind: "tool-result";
++      id: string;
++      seq: number;
++      text: string;
++      ts?: string;
++      toolCallId?: string;
++      isError: boolean;
++      outputWithheld: boolean;
++    }
++  | { kind: "unknown"; id: string; seq: number; json: string };
++
++const MESSAGE_ROLES: ReadonlySet<unknown> = new Set(["system", "user", "assistant"]);
++
++/** The tool calls of a line; `null` when the field is present in a shape the page cannot show as calls. */
++function toolCallsOf(value: unknown): TranscriptToolCall[] | null {
++  if (value === undefined) return [];
++  if (!Array.isArray(value)) return null;
++  const calls: TranscriptToolCall[] = [];
++  for (const item of value) {
++    if (typeof item !== "object" || item === null) return null;
++    const { id, name, arguments: text } = item as Record<string, unknown>;
++    if (typeof name !== "string" || (text !== undefined && typeof text !== "string")) return null;
++    calls.push({ id: typeof id === "string" ? id : "", name, arguments: text ?? "" });
++  }
++  return calls;
++}
++
++function toEntry(generation: number, seq: number, line: SessionLine): TranscriptEntry {
++  const id = "g" + generation + ":" + seq;
++  const { role, content } = line;
++  const ts = typeof line.ts === "string" && line.ts ? { ts: line.ts } : {};
++  const outputWithheld = line.outputWithheld === true;
++  if (typeof content === "string" && role === "tool")
++    return {
++      kind: "tool-result",
++      id,
++      seq,
++      text: content,
++      ...ts,
++      ...(typeof line.toolCallId === "string" ? { toolCallId: line.toolCallId } : {}),
++      isError: line.isError === true,
++      outputWithheld,
++    };
++  const toolCalls = toolCallsOf(line.toolCalls);
++  if (typeof content === "string" && MESSAGE_ROLES.has(role) && toolCalls)
++    return {
++      kind: "message",
++      id,
++      seq,
++      role: role as "system" | "user" | "assistant",
++      text: content,
++      ...ts,
++      compaction: line.kind === "compaction",
++      outputWithheld,
++      toolCalls,
++    };
++  return { kind: "unknown", id, seq, json: JSON.stringify(line, null, 2) };
++}
++
++/** Maps one archive page to transcript entries: one entry per stored line, in the page's order, none dropped. */
++export function toTranscriptEntries(
++  generation: number,
++  lines: readonly { seq: number; line: SessionLine }[],
++): TranscriptEntry[] {
++  return lines.map(({ seq, line }) => toEntry(generation, seq, line));
++}
+
+--- apps/hub-web/src/features/session-library/transcript.tsx
+@@ 1,160 @@
++import { useMemo, type ReactNode } from "react";
++import { useTranslation } from "react-i18next";
++import type { TFunction } from "i18next";
++import { Markdown } from "../../components/Markdown";
++import { Button, EmptyState, Notice } from "../../components/ui";
++import { formatDate } from "../../i18n/format";
++import { ChatTranscript, type ChatTranscriptEntry } from "../remote/session-transcript";
++import "../remote/session-workspace.css";
++import { libraryErrorMessage } from "./api";
++import { useSessionArchive, useStickyError } from "./hooks";
++import { toTranscriptEntries, type TranscriptEntry } from "./transcript-model";
++
++function Fold({ label, text }: { label: string; text: string }) {
++  return (
++    <details className="session-library-fold">
++      <summary>{label}</summary>
++      <pre>{text}</pre>
++    </details>
++  );
++}
++
++function Line({ mark, tone, heading, time, children }: {
++  mark: string;
++  tone: string;
++  heading: string;
++  time?: string;
++  children: ReactNode;
++}) {
++  return (
++    <li className={"session-message " + tone}>
++      <span className="session-avatar" aria-hidden="true">{mark}</span>
++      <div className="min-w-0">
++        <div className="session-message-header">
++          <strong>{heading}</strong>
++          {time ? <span>{time}</span> : null}
++        </div>
++        {children}
++      </div>
++    </li>
++  );
++}
++
++const MESSAGE_LOOK = {
++  user: { mark: "U", tone: "human" },
++  assistant: { mark: "A", tone: "assistant" },
++  system: { mark: "S", tone: "system" },
++} as const;
++
++function renderEntry(entry: TranscriptEntry, t: TFunction<"library">, language: string): ReactNode {
++  if (entry.kind === "unknown")
++    return (
++      <Line mark="?" tone="tool-summary" heading={"#" + entry.seq}>
++        <Fold label={t("unknownLine")} text={entry.json} />
++      </Line>
++    );
++  const time = entry.ts ? formatDate(entry.ts, language) : undefined;
++  const withheld = entry.outputWithheld ? <p className="session-library-withheld">{t("outputWithheld")}</p> : null;
++  if (entry.kind === "tool-result")
++    return (
++      <Line mark="T" tone="tool-summary" heading={t(entry.isError ? "toolError" : "toolResult")} time={time}>
++        <Fold label={t("toolOutput")} text={entry.text} />
++        {withheld}
++      </Line>
++    );
++  const look = MESSAGE_LOOK[entry.role];
++  return (
++    <Line {...look} heading={entry.compaction ? t("compaction") : t("roles." + entry.role)} time={time}>
++      {entry.text ? (
++        <div className="session-message-content">
++          {/* Stored text is someone's input: only http and https links stay links. */}
++          {entry.role === "assistant" ? <Markdown content={entry.text} safeLinksOnly /> : <pre>{entry.text}</pre>}
++        </div>
++      ) : null}
++      {entry.toolCalls.map((call, index) => (
++        <Fold key={index} label={t("toolCall", { name: call.name })} text={call.arguments} />
++      ))}
++      {withheld}
++    </Line>
++  );
++}
++
++function toChatEntry(entry: TranscriptEntry, t: TFunction<"library">, language: string): ChatTranscriptEntry {
++  return {
++    message: {
++      id: entry.id,
++      role: entry.kind === "message" ? entry.role : "system",
++      content: entry.kind === "unknown" ? entry.json : entry.text,
++    },
++    render: () => renderEntry(entry, t, language),
++  };
++}
++
++/** The archive of a synced session as a read-only transcript: no composer, and nothing here changes the history. */
++export function LibraryTranscript({ projectId, sessionId }: { projectId: string; sessionId: string }) {
++  const { t, i18n } = useTranslation("library");
++  const language = i18n.language.startsWith("ru") ? "ru" : "en";
++  const { query, reload } = useSessionArchive(projectId, sessionId);
++  const pages = query.data?.pages;
++  // Sequence numbers restart when a session is uploaded again; a page of another generation is not mixed in.
++  const current = pages?.filter((page) => page.generation === pages[0]?.generation);
++  const replaced = !!pages && current?.length !== pages.length;
++  const entries = useMemo(
++    () => (current ?? []).flatMap((page) => toTranscriptEntries(page.generation, page.lines)).map((entry) => toChatEntry(entry, t, language)),
++    [query.data, t, language],
++  );
++  const firstError = useStickyError(query.isFetchNextPageError ? null : query.error, query.isSuccess);
++  const more = !replaced && query.hasNextPage;
++  return (
++    <section className="session-transcript session-library-transcript" aria-label={t("transcript")}>
++      <header className="session-transcript-header">
++        <h2>{t("transcript")}</h2>
++      </header>
++      {firstError != null ? (
++        <div className="session-library-transcript-state">
++          <Notice tone="error">
++            {t("transcriptFailed")} {libraryErrorMessage(firstError)}{" "}
++            <Button variant="secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>
++              {i18n.t("retry", { ns: "common" })}
++            </Button>
++          </Notice>
++        </div>
++      ) : query.isPending ? (
++        <div className="session-library-transcript-state">
++          <EmptyState>{i18n.t("loading", { ns: "common" })}</EmptyState>
++        </div>
++      ) : null}
++      {pages && entries.length === 0 && !more && !replaced ? (
++        <div className="session-library-transcript-state">
++          <EmptyState>{t("transcriptEmpty")}</EmptyState>
++        </div>
++      ) : null}
++      {entries.length > 0 || more || replaced ? (
++        <ChatTranscript entries={entries}>
++          {more || replaced || query.isFetchNextPageError ? (
++            <div className="session-library-more">
++              {replaced ? (
++                <>
++                  <p>{t("generationChanged")}</p>
++                  <Button variant="secondary" onClick={reload}>
++                    {t("reloadTranscript")}
++                  </Button>
++                </>
++              ) : null}
++              {more ? (
++                <Button variant="secondary" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
++                  {query.isFetchingNextPage ? t("loadingMore") : t("showMoreLines")}
++                </Button>
++              ) : null}
++              {query.isFetchNextPageError ? (
++                <p role="alert">
++                  {t("transcriptMoreFailed")} {libraryErrorMessage(query.error)}
++                </p>
++              ) : null}
++            </div>
++          ) : null}
++        </ChatTranscript>
++      ) : null}
++    </section>
++  );
++}
+
+--- apps/hub-web/src/features/session-library/view.tsx
+@@ 1,45 @@
++import { useState } from "react";
++import { useHub } from "../../app/hub-context";
++import { SessionList, type ListFocus } from "./list";
++import { SyncedSessionView } from "./session-view";
++import "./session-library.css";
++
++/** The session library of the open project: the list, or the session the address names. */
++export function SessionLibraryView() {
++  const { projectId, location, navigate } = useHub();
++  const [deletedTitle, setDeletedTitle] = useState<string | null>(null);
++  const [listFocus, setListFocus] = useState<ListFocus>(null);
++  if (!projectId) return null;
++  const openId = location.syncedSessionId;
++  if (openId)
++    return (
++      // Keyed by the session: nothing of one open session, a request in flight included, reaches the next.
++      <SyncedSessionView
++        key={openId}
++        projectId={projectId}
++        sessionId={openId}
++        onBack={() => {
++          setDeletedTitle(null);
++          setListFocus({ row: openId });
++          navigate({ syncedSessionId: undefined });
++        }}
++        onDeleted={(title) => {
++          setDeletedTitle(title);
++          setListFocus("announcer");
++          navigate({ syncedSessionId: undefined });
++        }}
++      />
++    );
++  return (
++    <SessionList
++      projectId={projectId}
++      deletedTitle={deletedTitle}
++      initialFocus={listFocus}
++      onOpen={(sessionId) => {
++        setDeletedTitle(null);
++        setListFocus(null);
++        navigate({ syncedSessionId: sessionId });
++      }}
++    />
++  );
++}
+
+--- apps/hub-web/src/i18n/common.en.ts
+@@ 1,28 @@
+ export default {
+  interfaceSettings: "Interface settings",
+  dataAccess: {
+   open: "Who can read session data",
+   title: "Who can read session data",
+-  lead: "This is about the sessions listed under “Sessions” and the running shells shared with a project.",
++  lead: "This is about the sessions listed under “Sessions”, the running shells shared with a project, and the session library of synced sessions.",
+   close: "Close",
+   statements: {
+    stored: "For each session listed under “Sessions” the Hub stores, in its own database, the session record, the message history, run events and approvals.",
+    queued: "The Hub also stores messages that wait in the queue, and the records of operations and of commands sent to the machine; these records contain the text of messages.",
+    shells: "A running shell shared with a project is held in the memory of the Hub server while it is shared, not in its database.",
+    readers: "Anyone signed in to this Hub as a person, with the operator or reviewer role, can read the sessions and the shared running shells of the projects they can open.",
+    shared: "A shared access token is one identity for everyone who holds it: the Hub cannot tell those people apart, and each of them can read what any signed-in person can read.",
+    machines: "The credential of an enrolled machine can read the session record and the operation receipts of the sessions that machine hosts. It cannot read their message history from the Hub, nor the sessions of other machines.",
+-   agents: "An agent credential cannot read these sessions or shared running shells.",
++   agents: "An agent credential cannot read the sessions listed under “Sessions” or the shared running shells. It can read a stored session in the session library that is visible to the project.",
+    host: "Whoever runs the Hub server, the person or organisation that can reach its database and backups, can read everything it stores, with or without a Hub account.",
++   syncedStored: "A synced session in the session library is stored by the Hub as its message history and context, without application-level encryption.",
++   syncedPrivate: "A private synced session can be read only by its owner. Another person of the project, a shared access token and an agent credential cannot read it.",
++   syncedProject: "A synced session visible to the project can be read by everyone who can open the project, a shared access token and an agent credential included.",
++   syncedHost: "Whoever runs the Hub server can read all synced sessions, private ones too.",
+   },
+  },
+  draftPreserved:'Saved the submitted version. Your newer draft has been kept.',appName:'Team Hub',tagline:'Shared context. Human decisions.',projects:'Projects',project:'Project',selectProject:'Select a project',loading:'Loading…',retry:'Retry',refresh:'Refresh',save:'Save',cancel:'Cancel',error:'Error',empty:'Nothing here yet',required:'Complete all required fields.',close:'Close',search:'Search',unknown:'Unknown',signOut:'Sign out',language:'Interface language',tokenIdentity:'Token access · shared principal',verifiedIdentity:'Verified identity',reviewOnly:'Review only',human:'Human',agent:'Agent',operator:'Operator',reviewer:'Reviewer',back:'Back',details:'Details',version:'Version',source:'Source',statusLabel:'Status',createdAt:'Created',noProject:'Choose a project to open its shared workspace.',
+  nav:{overview:'Overview',flows:'Flows',documents:'Documents',proposals:'Proposals',code:'Code',delivery:'Delivery',history:'History'},
+  auth:{title:'Sign in to Keryx Hub',subtitle:'Secure access to shared project knowledge and decisions.',checking:'Checking your sign-in…',access:'Continue with Cloudflare',denied:'Sign-in could not be completed.',token:'Human access token',tokenHelp:'Use an operator or reviewer token. Agents connect through the API.',signIn:'Sign in',recovery:'For recovery, use the local or SSH-tunneled Bearer API. Public sign-in is protected by Cloudflare Access.',reload:'Open the sign-in page',expired:'Your session ended. Sign in again to continue.',safeLogout:'The server returned an unsafe logout destination.'},
+  errors:{'invalid-body':'The Hub refused this request: it is malformed or too large.','pending-operation-limit':'Too many unresolved operations. Reconcile an earlier operation before creating another.',unknown:'The request could not be completed.','network-error':'Connection interrupted. Retry an unchanged operation to reconcile its result.','invalid-response':'Unexpected server response. Refresh your sign-in if needed.','access-login-required':'Cloudflare sign-in is required.','unauthorized':'Your session has expired.','access-denied':'This identity no longer has access.','human-required':'A human decision is required.','origin-denied':'The request origin is not allowed.','version-conflict':'This item changed. Your draft is preserved; review the latest version.','idempotency-conflict':'This operation key belongs to a different request.','review-bundle-not-deliverable':'This package is for review only and cannot be integrated.','spec-changed':'The pinned specification changed. Review it before continuing.','not-found':'The requested item was not found.','quota-exceeded':'This request exceeds the allowed size.'},
+  status:{initializing:'Draft',ready:'Ready','in-progress':'In progress',implemented:'Awaiting acceptance',completing:'Completing',done:'Done',pending:'Pending',accepted:'Accepted',rejected:'Rejected',published:'Published',conflict:'Conflict',failed:'Failed',unreviewed:'Unreviewed',snapshot:'Snapshot','review-bundle':'Review bundle',wiki:'Wiki',spec:'Specification'}
+ };
+
+--- apps/hub-web/src/i18n/common.ru.ts
+@@ 1,28 @@
+ export default {
+  interfaceSettings: "Настройки интерфейса",
+  dataAccess: {
+   open: "Кто может читать данные сессий",
+   title: "Кто может читать данные сессий",
+-  lead: "Речь о сессиях из раздела «Сессии» и о запущенных оболочках, доступных проекту.",
++  lead: "Речь о сессиях из раздела «Сессии», о запущенных оболочках, доступных проекту, и о библиотеке синхронизированных сессий.",
+   close: "Закрыть",
+   statements: {
+    stored: "Для каждой сессии из раздела «Сессии» Hub хранит в собственной базе данных запись сессии, историю сообщений, события запусков и подтверждения.",
+    queued: "Hub также хранит сообщения, ожидающие в очереди, и записи операций и команд, отправленных на машину; в этих записях есть текст сообщений.",
+    shells: "Запущенная оболочка, доступная проекту, находится в памяти сервера Hub, пока к ней открыт доступ, а не в его базе данных.",
+    readers: "Любой человек, вошедший в этот Hub с ролью оператора или ревьюера, может читать сессии и доступные запущенные оболочки тех проектов, которые ему открыты.",
+    shared: "Общий токен доступа — это одна учётная запись на всех, у кого он есть: Hub не различает этих людей, и каждый из них читает всё, что доступно любому вошедшему человеку.",
+    machines: "Учётные данные зарегистрированной машины позволяют прочитать запись сессии и квитанции операций только тех сессий, которые размещены на этой машине. Историю сообщений из Hub и сессии других машин по ним прочитать нельзя.",
+-   agents: "Учётные данные агента не дают читать эти сессии и доступные запущенные оболочки.",
++   agents: "Учётные данные агента не дают читать сессии из раздела «Сессии» и доступные запущенные оболочки. Сохранённую сессию из библиотеки, видимую проекту, агент прочитать может.",
+    host: "Тот, кто запускает сервер Hub, — человек или организация с доступом к его базе данных и резервным копиям, — может прочитать всё, что в нём хранится, даже без учётной записи в Hub.",
++   syncedStored: "Синхронизированная сессия из библиотеки хранится в Hub как история сообщений и контекст, без шифрования на уровне приложения.",
++   syncedPrivate: "Личную синхронизированную сессию может прочитать только владелец. Другой человек из проекта, общий токен доступа и учётные данные агента её не прочитают.",
++   syncedProject: "Синхронизированную сессию, видимую проекту, читает каждый, кто может открыть проект, в том числе общий токен доступа и учётные данные агента.",
++   syncedHost: "Тот, кто запускает сервер Hub, может прочитать все синхронизированные сессии, в том числе личные.",
+   },
+  },
+  draftPreserved:'Отправленная версия сохранена. Ваш новый черновик сохранён отдельно.',appName:'Командный хаб',tagline:'Общий контекст. Решения людей.',projects:'Проекты',project:'Проект',selectProject:'Выберите проект',loading:'Загрузка…',retry:'Повторить',refresh:'Обновить',save:'Сохранить',cancel:'Отмена',error:'Ошибка',empty:'Пока ничего нет',required:'Заполните обязательные поля.',close:'Закрыть',search:'Поиск',unknown:'Неизвестно',signOut:'Выйти',language:'Язык интерфейса',tokenIdentity:'Вход по токену · общая учётная запись',verifiedIdentity:'Подтверждённая учётная запись',reviewOnly:'Только для ревью',human:'Человек',agent:'Агент',operator:'Оператор',reviewer:'Ревьюер',back:'Назад',details:'Подробности',version:'Версия',source:'Источник',statusLabel:'Статус',createdAt:'Создано',noProject:'Выберите проект, чтобы открыть общее рабочее пространство.',
+  nav:{overview:'Обзор',flows:'Потоки',documents:'Документы',proposals:'Предложения',code:'Код',delivery:'Публикация',history:'История'},
+  auth:{title:'Вход в Keryx Hub',subtitle:'Защищённый доступ к общим знаниям и решениям проекта.',checking:'Проверяем вход…',access:'Продолжить через Cloudflare',denied:'Не удалось выполнить вход.',token:'Токен доступа человека',tokenHelp:'Используйте токен оператора или ревьюера. Агенты подключаются через API.',signIn:'Войти',recovery:'Для восстановления используйте Bearer API локально или через SSH-туннель. Публичный вход защищён Cloudflare Access.',reload:'Открыть страницу входа',expired:'Сессия завершена. Войдите снова, чтобы продолжить.',safeLogout:'Сервер вернул небезопасный адрес выхода.'},
+  errors:{'invalid-body':'Hub отклонил запрос: он искажён или слишком велик.','pending-operation-limit':'Слишком много операций с неизвестным результатом. Сначала проверьте результат одной из предыдущих.',unknown:'Не удалось выполнить запрос.','network-error':'Соединение прервано. Повторите неизменённую операцию для проверки результата.','invalid-response':'Неожиданный ответ сервера. При необходимости обновите вход.','access-login-required':'Нужно войти через Cloudflare.','unauthorized':'Ваша сессия истекла.','access-denied':'У этой учётной записи больше нет доступа.','human-required':'Это действие требует решения человека.','origin-denied':'Источник запроса не разрешён.','version-conflict':'Данные изменились. Черновик сохранён — проверьте актуальную версию.','idempotency-conflict':'Этот ключ операции относится к другому запросу.','review-bundle-not-deliverable':'Этот пакет предназначен только для ревью и не может быть интегрирован.','spec-changed':'Закреплённая спецификация изменилась. Проверьте её перед продолжением.','not-found':'Запрошенный элемент не найден.','quota-exceeded':'Размер запроса превышает ограничение.'},
+  status:{initializing:'Черновик',ready:'Готов к работе','in-progress':'В работе',implemented:'На приёмке',completing:'Завершение',done:'Завершён',pending:'Ожидает решения',accepted:'Принято',rejected:'Отклонено',published:'Опубликовано',conflict:'Конфликт',failed:'Ошибка',unreviewed:'Не проверено',snapshot:'Снимок','review-bundle':'Пакет ревью',wiki:'Вики',spec:'Спецификация'}
+ };
+
+--- apps/hub-web/src/i18n/index.ts
+@@ 1,67 @@
+ import acceptanceEn from "./acceptance.en";
+ import acceptanceRu from "./acceptance.ru";
+ import workEn from "./work.en";
+ import workRu from "./work.ru";
+ import i18n from "i18next";
+ import { initReactI18next } from "react-i18next";
+ import commonEn from "./common.en";
+ import commonRu from "./common.ru";
+ import workflowEn from "./workflow.en";
+ import workflowRu from "./workflow.ru";
+ import remoteEn from "./remote.en";
+ import remoteRu from "./remote.ru";
+ import contextEn from "./context.en";
+ import contextRu from "./context.ru";
+ import tokensEn from "./tokens.en";
+ import tokensRu from "./tokens.ru";
++import libraryEn from "./library.en";
++import libraryRu from "./library.ru";
+ export const localeKey = "keryx.hub.locale";
+ let language = "ru";
+ try {
+   const saved = localStorage.getItem(localeKey);
+   if (saved === "ru" || saved === "en") language = saved;
+ } catch {
+   /* Storage may be unavailable; locale fallback remains usable. */
+ }
+ void i18n
+   .use(initReactI18next)
+   .init({
+     resources: {
+       en: {
+         acceptance: acceptanceEn,
+         work: workEn,
+         common: commonEn,
+         workflow: workflowEn,
+         context: contextEn,
+         remote: remoteEn,
+         tokens: tokensEn,
++        library: libraryEn,
+       },
+       ru: {
+         acceptance: acceptanceRu,
+         work: workRu,
+         common: commonRu,
+         workflow: workflowRu,
+         context: contextRu,
+         remote: remoteRu,
+         tokens: tokensRu,
++        library: libraryRu,
+       },
+     },
+     lng: language,
+     fallbackLng: "ru",
+     defaultNS: "common",
+     interpolation: { escapeValue: false },
+     returnNull: false,
+   });
+ i18n.on("languageChanged", (lang) => {
+   document.documentElement.lang = lang;
+   try {
+     localStorage.setItem(localeKey, lang === "en" ? "en" : "ru");
+   } catch {
+     /* Language changes still work without storage. */
+   }
+ });
+ document.documentElement.lang = language;
+ export default i18n;
+
+--- apps/hub-web/src/i18n/library.en.ts
+@@ 1,96 @@
++export default {
++  nav: "Session library",
++  title: "Session library",
++  description:
++    "Sessions that Keryx checkouts of this project synced to this Hub. Here they can be read, not continued.",
++  access:
++    "Synced history is stored on this Hub without application-level encryption. A private session can be read by its owner; a project session by everyone with access to the project, agents and shared tokens included; whoever runs the Hub can read all of it.",
++  sharedSignIn:
++    "You are signed in with a shared token, so you see only sessions shared with the project. Your own sessions need a per-person sign-in.",
++  listTitle: "Synced sessions",
++  empty: "No synced sessions are visible to you in this project yet.",
++  loadFailed: "The sessions could not be loaded.",
++  moreFailed: "More sessions could not be loaded.",
++  showMore: "Show more",
++  loadingMore: "Loading…",
++  untitled: "Untitled session",
++  yours: "Yours",
++  owner: "Owner: {{owner}}",
++  machine: "Machine: {{machine}}",
++  synced: "Synced {{date}}",
++  git: "{{branch}} @ {{commit}}",
++  visibilityShown: {
++    private: "Private",
++    project: "Shared with the project",
++  },
++  back: "Back to the session library",
++  sessionHeading: "Synced session",
++  readOnly: "This is the copy stored on the Hub. It is read-only.",
++  uploadIncomplete:
++    "The upload of this session is still in progress, so the end of the history may be missing.",
++  sessionLoadFailed: "The session could not be loaded.",
++  missing: "This session was not found or is not shared with you.",
++  deleted: {
++    owner: "You deleted this session from the Hub on {{date}}.",
++    retention: "The Hub's retention rule deleted this session on {{date}}.",
++    unknown: "This session was deleted from the Hub.",
++    local: "The session on your machine is not affected.",
++  },
++  controlsTitle: "Owner's controls",
++  visibilityLabel: "Who can read this session",
++  visibilityChoice: {
++    private: "Only me",
++    project: "Project",
++  },
++  shareConfirm:
++    "Share “{{title}}” with the project? Everyone with access to this project will be able to read it, agents and shared tokens included.",
++  shareConfirmAction: "Share with the project",
++  saving: "Saving…",
++  cancel: "Cancel",
++  visibilityFailed: "The visibility could not be changed.",
++  visibilityChanged: {
++    private: "Only you can read “{{title}}” now.",
++    project: "“{{title}}” is now shared with the project.",
++  },
++  uncertain:
++    "The Hub did not confirm the request, so the result is unknown. The session is being read again.",
++  delete: "Delete from the Hub",
++  deleteConfirm:
++    "Delete “{{title}}” from the Hub? The Hub copy is removed, the session on your machine stays, sync stops for it, and this cannot be undone.",
++  deleteConfirmAction: "Confirm delete",
++  deleting: "Deleting…",
++  deleteFailed: "The session could not be deleted.",
++  deletedNotice: "“{{title}}” was deleted from the Hub.",
++  transcript: "Transcript",
++  transcriptEmpty: "The Hub holds no lines of this session yet.",
++  transcriptFailed: "The transcript could not be loaded.",
++  transcriptMoreFailed: "More of the transcript could not be loaded.",
++  showMoreLines: "Show more lines",
++  generationChanged:
++    "This session was uploaded again while you were reading, so the lines above are from the earlier upload.",
++  reloadTranscript: "Reload the transcript",
++  roles: {
++    user: "User",
++    assistant: "Assistant",
++    system: "System",
++  },
++  toolCall: "Tool call: {{name}}",
++  toolResult: "Tool result",
++  toolError: "Tool error",
++  toolOutput: "Output",
++  outputWithheld: "The full output stayed on the origin machine.",
++  compaction: "Summary of earlier history",
++  unknownLine: "Line of unknown shape",
++  errors: {
++    "not-found": "This session was not found or is not shared with you.",
++    "session-deleted": "This session was deleted from the Hub.",
++    "not-owner": "Only the owner of a session can change it.",
++    "project-scope-denied": "Your access does not cover this project.",
++    "invalid-request": "The Hub did not accept this request.",
++    "agent-read-only": "This credential is read-only.",
++    "agent-scope-denied": "This credential does not cover this project.",
++    "hub-busy": "The Hub is busy. Try again in a moment.",
++    "hub-stopping": "The Hub is stopping. Try again once it is back.",
++    "internal-error": "The Hub failed to answer this request.",
++  },
++} as const;
+
+--- apps/hub-web/src/i18n/library.ru.ts
+@@ 1,96 @@
++export default {
++  nav: "Библиотека сессий",
++  title: "Библиотека сессий",
++  description:
++    "Сессии, которые рабочие копии этого проекта синхронизировали с этим Hub. Здесь их можно читать, но не продолжать.",
++  access:
++    "Синхронизированная история хранится на этом Hub без шифрования на уровне приложения. Приватную сессию читает её владелец; сессию проекта — все, у кого есть доступ к проекту, включая агентов и общие токены; тот, кто управляет Hub, может прочитать всё.",
++  sharedSignIn:
++    "Вы вошли по общему токену, поэтому видите только сессии, открытые проекту. Для собственных сессий нужен персональный вход.",
++  listTitle: "Синхронизированные сессии",
++  empty: "В этом проекте пока нет синхронизированных сессий, которые вам видны.",
++  loadFailed: "Не удалось загрузить сессии.",
++  moreFailed: "Не удалось загрузить следующие сессии.",
++  showMore: "Показать ещё",
++  loadingMore: "Загрузка…",
++  untitled: "Сессия без названия",
++  yours: "Ваша",
++  owner: "Владелец: {{owner}}",
++  machine: "Машина: {{machine}}",
++  synced: "Синхронизирована {{date}}",
++  git: "{{branch}} @ {{commit}}",
++  visibilityShown: {
++    private: "Приватная",
++    project: "Открыта проекту",
++  },
++  back: "Назад к библиотеке сессий",
++  sessionHeading: "Синхронизированная сессия",
++  readOnly: "Это копия, которая хранится на Hub. Она доступна только для чтения.",
++  uploadIncomplete:
++    "Выгрузка этой сессии ещё не завершена, поэтому конец истории может отсутствовать.",
++  sessionLoadFailed: "Не удалось загрузить сессию.",
++  missing: "Эта сессия не найдена или не открыта вам.",
++  deleted: {
++    owner: "Вы удалили эту сессию с Hub {{date}}.",
++    retention: "Правило хранения Hub удалило эту сессию {{date}}.",
++    unknown: "Эта сессия удалена с Hub.",
++    local: "Сессия на вашей машине не затронута.",
++  },
++  controlsTitle: "Управление владельца",
++  visibilityLabel: "Кто может читать эту сессию",
++  visibilityChoice: {
++    private: "Только я",
++    project: "Проект",
++  },
++  shareConfirm:
++    "Открыть «{{title}}» проекту? Её смогут читать все, у кого есть доступ к этому проекту, включая агентов и общие токены.",
++  shareConfirmAction: "Открыть проекту",
++  saving: "Сохранение…",
++  cancel: "Отмена",
++  visibilityFailed: "Не удалось изменить видимость.",
++  visibilityChanged: {
++    private: "Теперь «{{title}}» можете читать только вы.",
++    project: "«{{title}}» теперь открыта проекту.",
++  },
++  uncertain:
++    "Hub не подтвердил запрос, поэтому результат неизвестен. Сессия читается заново.",
++  delete: "Удалить с Hub",
++  deleteConfirm:
++    "Удалить «{{title}}» с Hub? Копия на Hub будет удалена, сессия на вашей машине останется, синхронизация для неё прекратится, и отменить это нельзя.",
++  deleteConfirmAction: "Подтвердить удаление",
++  deleting: "Удаление…",
++  deleteFailed: "Не удалось удалить сессию.",
++  deletedNotice: "«{{title}}» удалена с Hub.",
++  transcript: "История",
++  transcriptEmpty: "На Hub пока нет строк этой сессии.",
++  transcriptFailed: "Не удалось загрузить историю.",
++  transcriptMoreFailed: "Не удалось загрузить продолжение истории.",
++  showMoreLines: "Показать следующие строки",
++  generationChanged:
++    "Пока вы читали, эта сессия была выгружена заново, поэтому строки выше относятся к прежней выгрузке.",
++  reloadTranscript: "Загрузить историю заново",
++  roles: {
++    user: "Пользователь",
++    assistant: "Ассистент",
++    system: "Система",
++  },
++  toolCall: "Вызов инструмента: {{name}}",
++  toolResult: "Результат инструмента",
++  toolError: "Ошибка инструмента",
++  toolOutput: "Вывод",
++  outputWithheld: "Полный вывод остался на исходной машине.",
++  compaction: "Сводка предыдущей истории",
++  unknownLine: "Строка неизвестного вида",
++  errors: {
++    "not-found": "Эта сессия не найдена или не открыта вам.",
++    "session-deleted": "Эта сессия удалена с Hub.",
++    "not-owner": "Изменять сессию может только её владелец.",
++    "project-scope-denied": "Ваш доступ не распространяется на этот проект.",
++    "invalid-request": "Hub не принял этот запрос.",
++    "agent-read-only": "Эти учётные данные только для чтения.",
++    "agent-scope-denied": "Эти учётные данные не распространяются на этот проект.",
++    "hub-busy": "Hub занят. Повторите попытку чуть позже.",
++    "hub-stopping": "Hub останавливается. Повторите попытку, когда он снова заработает.",
++    "internal-error": "Hub не смог ответить на этот запрос.",
++  },
++} as const;

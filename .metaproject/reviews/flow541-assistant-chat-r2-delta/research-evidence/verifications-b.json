@@ -1,0 +1,26 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "3 findings, 3 executed, 3 confirmed. All repros ran outside the worktree (scratch /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-b); worktree HEAD 77c422b46, git status entry count unchanged (13) before and after.",
+  "verifications": [
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "cd <scratch> && bun test ./f001.dom.test.ts -> 2 pass, 0 fail. The test mounts the real AssistantSettings (worktree apps/desktop/src) with an api whose configShow/configSet call keryx's real loadAssistantConfig/setAssistantConfigValue on a temp assistant dir (config show mapping copied from src/commands/assistant.ts configShowView). Initial config: chat.provider=anthropic, chat.model=opus; models list anthropic/opus, anthropic/sonnet, ollama/qwen. Repro: after the tab loaded, the chat's own model switch is played with the real rememberAssistantChatModel({providerId:'ollama',modelId:'qwen'}); then Chat model -> sonnet, Save chat model. Printed: writes=[[\"configSet\",\"chat.model\",\"sonnet\"]] stored={\"provider\":\"ollama\",\"model\":\"sonnet\"} shownAfter=[\"anthropic\",\"sonnet\"] (readAssistantChatSelection on the dir). Control (no chat switch): same single chat.model write, stored={\"provider\":\"anthropic\",\"model\":\"sonnet\"}. So Settings writes only the key that differs from its load-time snapshot, with no re-read, and the stored pair is one neither surface chose while the tab still shows anthropic. Not executed: that the next chat process then fails its first prompt on the unknown model (needs a live keryx ACP with providers)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-015",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "First attempt (copy of apps/desktop/src-tauri + full cargo test) failed with ENOSPC (disk full) before compiling assistant_chat.rs; no verdict is built on it and its target dir was deleted. The executed repro: a minimal crate (<scratch>/f015-crate) whose src/chat.rs is lines 1-527 of `git show HEAD:apps/desktop/src-tauri/src/assistant_chat.rs` verbatim (constants, PendingRequests, Delivery, InFlight, ChatInner and its whole impl) with only the three crate::bridge/crate::process/tauri `use` lines removed and a unit stub for StartInfo; deps serde/serde_json. `cargo test --offline -- --nocapture --test-threads=1` -> 3 passed, 0 failed. Printed: (ended path, = agent_exited/assistant_acp_stop) claim_send('7') + queue_send to project-3, then ended(): 'take_delivery after ended = Some((\"run tests\", 1))', 'waiter.try_recv = Err(\"Empty\")' (no cancelled answer), the view's finish_delivery accepted = true, then launched(): 'finish_send(old gen) = None' (the answer to keryx is dropped). (launch/restart path) claim+queue then launched(): 'take_delivery after relaunch = Some(1); in_flight empty = true; waiter = Err(\"Empty\")'. Control: claim+queue then the agent's $/cancel_request line: 'take_delivery after cancel = None; waiter = Ok(Failed { reason: \"cancelled: ...nothing was sent\" })' -- the harness does observe a withdrawal when one happens. Dev bridge mirror is a site-check only (keryx ctx rg over apps/desktop/dev/bridge.ts): assistantChatStop (754-763) and the proc exit handler (717-724) clear pending/turns only, launch (683-686) clears inFlight; none calls withdrawSend (658) or touches deliveries."
+    },
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-027",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Scratch copy of apps/desktop/src (byte-identical to HEAD: git diff --quiet HEAD -- apps/desktop/src) plus tauri.conf.json and a node_modules symlink; test src/assistant/f027.dom.test.tsx = the FakeAssistant/mount harness of AssistantChat.dom.test.tsx with a hold on session/new replies and the session id of every prompt recorded. `bun test src/assistant/f027.dom.test.tsx` -> 2 pass, 0 fail. Repro: old topic answered in chat-1, click New chat, while session/new is unanswered type + Enter. Printed: 'during session/new: composerDisabled=false promptsBeforeAnswer=[\"old topic\",\"sent during new chat\"] sessions=[\"chat-1\",\"chat-1\"]'; after release: storedId=chat-2, messageVisible=false (the message is gone from the view), a follow-up in the new chat is not sent but queued (followUpSent=false, followUpQueued=[\"follow-up\"]) because the hidden chat-1 turn holds l.turn. Control (Enter after session/new answered): promptSessions=[\"chat-1\",\"chat-2\"], messageVisible=true. Not executed: the approval-answered-cancelled consequence (no permission request was raised in the repro)."
+    }
+  ],
+  "stats": { "confirmed": 3, "refuted": 0, "unverifiable": 0, "not_checked": 0 }
+}

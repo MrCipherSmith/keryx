@@ -1,0 +1,68 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Wave 2, slice-03 (flow 531 resolved rule manifests, the desktop session-sync indicator, the user guide, CLI reference and requirement documents). No exploitable or reachable security defect in this slice. One info: the guide's list of what is uploaded leaves out the installation identifier the create request carries.",
+  "findings": [
+    {
+      "id": "SEC-W2-001",
+      "severity": "info",
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "line": null,
+      "quote": "- the absolute path of the project, as text to display, and the name of the\n  machine (its host name).",
+      "problem": "The section 'What is uploaded, and what never is' reads as the complete list of what leaves the machine, and it does not name the installation identifier. The uploader passes it into the create request (`createRequestOf(material, env.installationId, env.machineLabel)` in src/session/sync/uploader.ts), and the append, replace and context requests carry `installationId` as well (protocol.md, Idempotency).",
+      "impact": "No attacker gain: the identifier is a random UUID written by src/session/sync/state.ts (`installationId: randomUUID()`), not derived from the machine or the person. A reader who takes the list as exhaustive is told slightly less than what the Hub stores about the installation.",
+      "suggested_fix": "Add one bullet to the 'Uploaded' list: a random identifier of this Keryx installation, which the Hub uses to accept writes only from the installation that created the copy.",
+      "evidence": "src/session/sync/uploader.ts `const request = createRequestOf(material, env.installationId, env.machineLabel);`; src/session/sync/state.ts `installationId: randomUUID()`; the guide's own last section says 'Only the Keryx installation that created a Hub copy writes to it', which presupposes the identifier. The request body beyond these two arguments was not enumerated field by field in this wave.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-sync-guide-uploaded-list-omits-installation-id",
+      "location_class": "in-diff",
+      "publication": "finding"
+    }
+  ],
+  "slices": ["slice-03"],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## Security Review — wave 2 (slice-03)
+
+### Scope
+- Branch: `feat-/hss-p2b-uploader-30adea`
+- Merge-base: `9f6f352d7c9bce7a15f48690f20457d272c58ffa`, head `9870d1f3f4e46dc2bacd802eaacacc708a390aa5`
+- Scope mode: diff, supplied slice (slice-03 read in full, lines 1-2239)
+- Files in the slice: 5 flow `resolved/*.json` manifests, `apps/desktop/src/panels/SideTabs.dom.test.tsx`, `apps/desktop/src/session/{SessionSyncStatus.tsx,SessionView.tsx,reducer.ts,sessionSync.ts,sessionSync.test.ts}`, `apps/desktop/src/styles.css`, `docs/docs/{cli-reference.md,index.md,guides/team-hub-session-sync.md}`, `docs/requirements/hub-session-sync/{README,implementation-plan,protocol,specification}.md`, `mkdocs.yml`
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 1
+
+### Findings
+- **SEC-W2-001 (info)** `docs/docs/guides/team-hub-session-sync.md`: the "Uploaded" list does not name the installation identifier that the create and upload requests carry. It is a random UUID; no attacker impact. Suggested: one more bullet.
+
+### Verified clean (with the sites it rests on)
+- **Secrets / personal data in the flow records**: the five `resolved/T*.json` files hold rule paths, sha256 digests of rule files, byte counts and reasons only. No credential, token, host name or personal path.
+- **XSS / injection in the desktop indicator**: `SessionSyncStatus.tsx` renders `sessionSyncLabel` (a fixed table, `SESSION_SYNC_LABEL`) as text and `sessionSyncTitle` as a `title` attribute through React, which escapes both (the test asserts `&#x27;`). No `dangerouslySetInnerHTML`, `eval` or URL built from the update. The class name is `is-${sync.state}` where `state` passed `STATES.find(...)`, a closed list, so a wire value cannot inject a class or reach an inherited property (`"toString"` is refused, tested).
+- **Boundary validation of the `_keryx/session_sync` update**: `readSessionSyncState` in `sessionSync.ts` refuses a non-object, an unknown state and non-string `reason`/`message`; the reducer takes it only for a held session (`!d.held` returns false) and clears it in `releaseConversation`, so a released or remote session shows no stale state. `SessionView.tsx` draws it only for `visible && !host && ready`.
+- **What the tooltip text can contain**: `message` is `sessionSyncStatusLine`/`sessionSyncStatusText` (`src/session/sync/status.ts`), built from the state, a reason code, the recorded detail and the NAME of the token variable, passed through `terminalSafe`. The detail originates in `src/session/sync/hub-client.ts`, where `scrubDetail` cuts the token out of Hub and transport text and bounds it to 300 characters; the original error is not kept as `cause`.
+- **Documentation claims about the token and transport** (the guide, the CLI reference and specification 7.1 say the token is read at send time and never stored or printed, and that a remote Hub needs HTTPS): `hub-client.ts` reads `this.token()` per request, sends it only in the `Authorization` header with `redirect: "error"`, and builds error text from method, path, status and the scrubbed Hub message; `sender.ts` reads `deps.env[binding.tokenEnv]` after `ENV_NAME.test(tokenEnv)`; `src/hub/connector.ts` `status()` refuses a stored `http:` URL whose host is not `localhost`/`127.0.0.1`/`[::1]` and any URL with userinfo, query or fragment, and `sender.ts` takes the URL from that `status.connection`.
+- **"Works until you revoke it"**: `src/hub/session-sync/personal-tokens.ts` has `revokedAt` and no expiry field; the sentence matches the Hub code at this head.
+- **`KERYX_SESSION_SYNC=off`**: `sender.ts` returns `INERT_SENDER` when the variable is `off`, as the guide and the reference state.
+- **Disclosure**: the guide states that history is stored without application-level encryption and is readable by the Hub operator, and that the absolute project path and the host name are uploaded.
+
+### Not verified
+- No test, build or `mkdocs build` was run (exec budget 0; the round's test output was "Not run").
+- `git log`/`git blame` history of these files was not read; no finding here rests on a deliberate-choice question.
+- The upload serializer, outbox, sender and uploader bodies belong to other slices; they were opened only where a sentence of this slice's documents makes a security claim about them. The claim that the remote is uploaded without credentials (`src/session/sync/git-state.ts`, P2a, already on the base branch) and the redaction claims were not re-checked in this wave.
+- Layers: the payload's `wiki` and `memory` layers were empty; no `keryx gdgraph`/`wiki`/`memory` query was run because the slice raised no question the code read did not settle.
+
+Routing audit: graph_used: no (not-relevant: every site was named by the slice or the documents); wiki_used: no (payload layer empty, intent stated in the specification read in the slice); ctx_used: yes (`keryx ctx rg`, `keryx ctx read`); raw_rg_used: no.

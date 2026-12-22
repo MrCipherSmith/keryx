@@ -1,6 +1,6 @@
 import {expect,test} from 'bun:test';
 import path from 'node:path';
-import {bridgeHarness,wait,newFilePatch,type Session} from './bridge.test-support';
+import {bridgeHarness,gated,wait,newFilePatch,type Session} from './bridge.test-support';
 import {okReply,callRound} from '../../commands/agent.test-helpers';
 import {success,hubSessionPending} from '../../hub/remote-v2/fixture.test-support';
 import type {Control} from '../../remote-control/protocol';
@@ -13,6 +13,11 @@ async function settled(attempt:()=>Promise<Response>){let response!:Response;awa
 function queuedWorkspaceCommand(log:string[]):NativeCommandContribution{return {entry:{commandName:'risk',summary:'Queued workspace fixture',handlerId:'native.fixture.risk',inputSchema:{type:'object',additionalProperties:false,properties:{},required:[]},resultSchema:{type:'string',maxLength:32768},mutationClass:'workspace',states:['idle'],busyPolicy:'queue-at-idle',confirmation:'none',availability:'available',reason:'explicit-test-fixture'},async execute(){log.push('command');return {actual:true};}};}
 async function reauthorize(s:Session,lease:Control['ControllerLease'],item:Control['QueueItem']){return settled(async()=>{const current=await s.read();const page=await s.queue();const now=page.items.find(i=>i.queueItemId===item.queueItemId)!;return s.post(`/queue/${item.queueItemId}/reauthorize`,{expectedSessionVersion:current.version,expectedQueueVersion:page.queueVersion,expectedItemVersion:now.version,queueItemId:item.queueItemId,originalOperationId:item.operationId,expectedConfigVersion:current.config.configVersion,controller:s.binding(lease),association:{mode:'ad-hoc',profileConsentVersion:1}});});}
 
+/** Answers a configuration change's confirmation card with allow-once, pinned to the session as it is now. */
+async function allowConfig(s:Session,lease:Control['ControllerLease'],operationId:string){
+ const shown=await wait(()=>s.operation<Control['ConfigReceipt']>(operationId),v=>v.status==='confirmation-required');
+ await success(await settled(async()=>{const c=await s.read();return s.post('/config/confirm',{expectedSessionVersion:c.version,controller:s.binding(lease),confirmationId:shown.confirmation!.confirmationId,operationDigest:shown.confirmation!.operationDigest,policyDigest:shown.confirmation!.policyDigest,decision:'allow-once'});}));
+}
 const states=async(s:Session)=>(await s.queue()).items.filter(i=>i.state!=='removed').sort((a,b)=>a.position-b.position).map(i=>[i.kind,i.state]);
 test('controller claim refreshes pins when an applied native release overtakes its captured snapshot',async()=>{
  const m=await h.machine();const s=m.session,first=(await s.claim()).lease;
@@ -76,7 +81,9 @@ test('R2.1 a mixed queue across a controller generation change keeps FIFO, suspe
  const first=(await s.claim()).lease;const turn=await s.turn(first,'Busy behind an approval');await s.approval(turn.runId!);
  // Behind the busy run: a literal message, a queued configuration and a queued workspace command, then a replacement of the message.
  const message=await s.turn(first,'Queued literal message');expect(message.status).toBe('queued');
- expect((await success<Control['ConfigReceipt']>(await settled(async()=>{const c=await s.read();return s.post('/config',{expectedSessionVersion:c.version,expectedConfigVersion:1,controller:s.binding(first),baselineCandidateId:'scripted:m',reasoningEffort:'low',routing:c.config.routing,busyPolicy:'queue-at-idle'},undefined,'PUT');}))).status).toBe('queued');
+ // Flow 550: a configuration change keeps the stored level, so the queued change turns routing on; a routing change asks first, and the allowed change queues.
+ const queuedConfig=await success<Control['ConfigReceipt']>(await settled(async()=>{const c=await s.read();return s.post('/config',{expectedSessionVersion:c.version,expectedConfigVersion:1,controller:s.binding(first),baselineCandidateId:'scripted:m',reasoningEffort:'none',routing:{...c.config.routing,enabled:true},busyPolicy:'queue-at-idle'},undefined,'PUT');}));expect(queuedConfig.status).toBe('queued');
+ await allowConfig(s,first,queuedConfig.operationId);await wait(s.queue,v=>v.items.some(i=>i.operationId===queuedConfig.operationId&&i.state==='queued'));
  expect((await success<Control['CommandOutcome']>(await settled(()=>s.invoke(first,'risk',{},{busyPolicy:'queue-at-idle',association:{mode:'ad-hoc',profileConsentVersion:1}})))).status).toBe('queued');
  const original=(await wait(s.queue,v=>v.items.length>=3)).items.find(i=>i.operationId===message.operationId)!;
  await success(await settled(async()=>{const c=await s.read();const p=await s.queue();const it=p.items.find(i=>i.queueItemId===original.queueItemId)!;return s.post(`/queue/${original.queueItemId}`,{expectedSessionVersion:c.version,controller:s.binding(first),expectedQueueVersion:p.queueVersion,expectedItemVersion:it.version,text:'Replacement literal message',queueItemId:original.queueItemId},undefined,'PATCH');}));
@@ -93,7 +100,9 @@ test('R2.1 a mixed queue across a controller generation change keeps FIFO, suspe
  await Bun.sleep(500);expect(await states(s)).toEqual([['message','suspended'],['config','queued'],['command','queued']]);expect(m.provider.requests).toHaveLength(1);expect(log).toEqual([]);expect((await s.read()).config.configVersion).toBe(1);
  expect((await reauthorize(s,second,suspended[0]!)).status).toBe(200);
  // The message turn runs once with the replacement text, then the configuration applies once; the command pinned to the old configuration is suspended again.
- await wait(()=>states(s),v=>v[1]?.[1]==='applied'&&v[2]?.[1]==='suspended');const config=await s.read();expect(config.config.configVersion).toBe(2);expect(config.config.reasoningEffort).toBe('low');
+ // The reauthorized configuration is a new operation, so its routing change asks again before it applies.
+ const replacement=(await s.queue()).items.find(i=>i.kind==='config'&&i.state==='queued')!;await allowConfig(s,second,replacement.operationId);
+ await wait(()=>states(s),v=>v[1]?.[1]==='applied'&&v[2]?.[1]==='suspended');const config=await s.read();expect(config.config.configVersion).toBe(2);expect(config.config.routing.enabled).toBe(true);expect(config.config.reasoningEffort).toBe('none');
  expect(m.provider.requests).toHaveLength(2);expect(JSON.stringify(m.provider.requests[1])).toContain('Replacement literal message');expect(JSON.stringify(m.provider.requests[1])).not.toContain('Queued literal message');expect(log).toEqual([]);
  const pinned=(await s.queue()).items.find(i=>i.kind==='command'&&i.state==='suspended')!;expect((await reauthorize(s,second,pinned)).status).toBe(200);
  await wait(async()=>log.length,v=>v===1);const admitted=await wait(async()=>(await s.queue()).items.find(i=>i.kind==='command'&&i.state==='admitted'),v=>v!==undefined);expect((await wait(()=>s.operation<Control['CommandOutcome']>(admitted!.operationId),v=>v.status==='applied')).result).toBe('{"actual":true}');await Bun.sleep(300);
@@ -137,4 +146,81 @@ test('R2.3 an answer after the confirmation card naturally expired is refused an
 test('R2.3 without a composition override a native confirmation card stays answerable for the frozen 120 s',async()=>{
  const m=await h.machine({candidates:[localCandidate,metered],scripts:[okReply]});const s=m.session;const lease=(await s.claim()).lease;const before=Date.now();const {card:shown}=await card(s,lease);
  const window=Date.parse(shown!.confirmation!.expiresAt)-before;expect(window).toBeGreaterThan(115_000);expect(window).toBeLessThanOrEqual(120_000+5_000);
+});
+
+// Review r5 root B: `reasoning`'s catalogue entry allows only `reject`. Sent to wait for the idle boundary, it is refused at the
+// Hub's invoke route by the host's own rule, so no machine of any release receives it. A machine before the RR-201 host fix
+// queued it as a config item that no Hub delivery admits, which fenced the session's queue for good.
+test('review r5 root B: the Hub refuses a reasoning command sent to wait for idle at its route, and the session stays healthy',async()=>{
+ const m=await h.machine({scripts:[okReply,okReply]});const s=m.session;const release=gated(m.provider);
+ const lease=(await s.claim()).lease;const turn=await s.turn(lease,'Busy until the test releases it');await s.waitRun(turn.runId!,v=>v.state==='running');
+ try{
+  const refused=await settled(()=>s.invoke(lease,'reasoning',{effort:'low'},{busyPolicy:'queue-at-idle'}));
+  expect(refused.status).toBe(409);expect(await refused.json()).toMatchObject({error:{code:'session-busy'}});
+  // Refused at the route: the machine was sent nothing to refuse, and nothing is queued anywhere.
+  expect((await h.hubCommands()).filter(c=>c.envelope.kind==='invoke-command')).toEqual([]);
+  expect(await states(s)).toEqual([]);
+  release();
+  await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(s.read,v=>v.state==='idle');
+  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
+  // Idle does not make the policy acceptable either; sent as its entry allows, the same command applies.
+  const idleRefused=await settled(()=>s.invoke(lease,'reasoning',{effort:'low'},{busyPolicy:'queue-at-idle'}));expect(idleRefused.status).toBe(409);
+  const chosen=await success<Control['CommandOutcome']>(await settled(()=>s.invoke(lease,'reasoning',{effort:'low'})));
+  expect((await wait(()=>s.operation<Control['CommandOutcome']>(chosen.operationId),v=>v.status!=='queued')).status).toBe('applied');
+  expect((await wait(s.read,v=>v.config.reasoningEffort==='low')).config.configVersion).toBe(2);
+  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
+  const next=await s.turn(lease,'After the refused command');await s.waitRun(next.runId!,v=>v.state==='succeeded');
+  expect(m.provider.requests.at(-1)?.options?.reasoning).toBe('low');
+  expect(await states(s)).toEqual([]);
+ } finally {release();}
+});
+
+// Review r5 (verifier observation): the host refuses a lowered `reasoning` sent with `reject` behind a running turn. A busy
+// refusal precedes every effect, so it is reported as busy; reported as `forbidden`, the bridge answered recovery-required and
+// the Hub's session kept its pending operation, refusing every later mutation as session-busy.
+test('review r5: a reasoning command refused busy behind a running turn settles the Hub, and later mutations go through',async()=>{
+ const m=await h.machine({scripts:[okReply,okReply]});const s=m.session;const release=gated(m.provider);
+ const lease=(await s.claim()).lease;const turn=await s.turn(lease,'Busy until the test releases it');await s.waitRun(turn.runId!,v=>v.state==='running');
+ try{
+  const invoked=await success<Control['CommandOutcome']>(await settled(()=>s.invoke(lease,'reasoning',{effort:'low'})));
+  expect(await wait(()=>s.operation<Control['CommandOutcome']>(invoked.operationId),v=>v.status==='rejected')).toMatchObject({status:'rejected',errorCode:'busy'});
+  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
+  expect((await h.hubCommands()).filter(c=>c.receipt?.errorCode==='recovery-required')).toEqual([]);
+  release();
+  await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(s.read,v=>v.state==='idle');
+  const chosen=await success<Control['CommandOutcome']>(await settled(()=>s.invoke(lease,'reasoning',{effort:'low'})));
+  expect((await wait(()=>s.operation<Control['CommandOutcome']>(chosen.operationId),v=>v.status!=='queued')).status).toBe('applied');
+  expect((await s.read()).config).toMatchObject({configVersion:2,reasoningEffort:'low'});
+ } finally {release();}
+});
+
+/** `reasoning` under an entry that lets it wait: the host lowers it and queues a config item backed by the CommandInvoke, the item a machine before the RR-201 host fix queued under any entry. */
+const waitingReasoning:NativeCommandContribution={entry:{commandName:'reasoning',summary:'Set reasoning effort',handlerId:'native.reasoning',inputSchema:{type:'object',additionalProperties:false,properties:{effort:{type:'string',maxLength:16,enum:['none','minimal','low','medium','high','xhigh','max']}},required:['effort']},resultSchema:{type:'string',maxLength:32768},mutationClass:'session',states:['idle','busy','paused'],busyPolicy:'queue-at-idle',confirmation:'none',availability:'available',reason:'explicit-test-fixture'},async execute(){throw new Error('The host lowers reasoning; this handler never runs');}};
+// Review r5 root B: a config item whose request is a lowered command, not a ConfigChange, is listed in the Hub queue, never
+// delivered as a config change, and removed through the Hub; the session then takes a turn.
+test('review r5 root B: a config item queued from a reasoning command is listed, never delivered, removed through the Hub, and the session then takes a turn',async()=>{
+ const m=await h.machine({contributions:[waitingReasoning],scripts:[okReply,okReply]});const s=m.session;const release=gated(m.provider);
+ const lease=(await s.claim()).lease;const turn=await s.turn(lease,'Busy until the test releases it');await s.waitRun(turn.runId!,v=>v.state==='running');
+ try{
+  const invoked=await success<Control['CommandOutcome']>(await settled(()=>s.invoke(lease,'reasoning',{effort:'low'},{busyPolicy:'queue-at-idle'})));
+  const listed=(await wait(s.queue,v=>v.items.some(i=>i.operationId===invoked.operationId))).items.find(i=>i.operationId===invoked.operationId)!;
+  expect(listed).toMatchObject({kind:'config',state:'queued'});
+  release();
+  await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(s.read,v=>v.state==='idle');
+  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
+  // Idle with the item at the head: the Hub never delivers it as a config change, and it fences the queue. A delivery is written with the
+  // idle projection the waits above observed (same transaction), so its command row and pending slot exist by now; no sleep is needed.
+  expect(hubSessionPending(h.hub().dataDir,s.sessionId)).toBe(false);
+  expect((await h.hubCommands()).filter(c=>c.envelope.kind==='change-config')).toEqual([]);
+  expect(await states(s)).toEqual([['config','queued']]);
+  expect((await s.read()).config).toMatchObject({configVersion:1,reasoningEffort:'none'});
+  // The operator removes it through the Hub: the machine's own remove-queue takes it out.
+  const removed=await settled(async()=>{const c=await s.read();const p=await s.queue();const it=p.items.find(i=>i.queueItemId===listed.queueItemId)!;return s.post(`/queue/${listed.queueItemId}`,{expectedSessionVersion:c.version,controller:s.binding(lease),expectedQueueVersion:p.queueVersion,expectedItemVersion:it.version,queueItemId:listed.queueItemId},undefined,'DELETE');});
+  expect(removed.status).toBe(200);
+  expect(await wait(()=>states(s),v=>v.length===0)).toEqual([]);
+  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
+  const next=await s.turn(lease,'After the removal');await s.waitRun(next.runId!,v=>v.state==='succeeded');
+  expect(m.provider.requests).toHaveLength(2);expect((await s.read()).config).toMatchObject({configVersion:1,reasoningEffort:'none'});
+  expect((await h.hubCommands()).filter(c=>c.receipt?.errorCode==='recovery-required')).toEqual([]);
+ } finally {release();}
 });

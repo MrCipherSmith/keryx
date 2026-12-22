@@ -1,0 +1,11 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": ["slice-01"],
+  "summary": "Wave 1 (flow 530 records, apps/desktop tests, fixture). No degradation findings. Verified clean: reducer.test.ts keeps the pre-existing Telegram-turn tests untouched and adds a mixed Telegram/Hub test ('a Hub turn and a Telegram turn do not end each other') that fails if the shared remoteTurn slot confused the two sources; the 'finished with no started' and 'another turn's end' cases pin the identity check that replaced the Telegram generation/updateId compare; the load-replay test ('keryx's re-send during a session/load') covers session/load of a held session keeping the share state; hub-share.fixture drives the real useAcpSession hook, and the 'no-extension' scenario proves a keryx without _keryx/hub_share gets no switch and no command. Flow records (description, plan, journal, acceptance criteria) read as requirements only. Graph consumers: not enumerated for this wave (no shared export changed in these files); the symbol consumers were traced by reading in wave 2.",
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}

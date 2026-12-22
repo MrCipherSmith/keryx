@@ -1,0 +1,688 @@
+--- src/hub/client-command.ts
+@@ 1,86 @@
+ import { HubConnector } from "../hub/connector";
+-import type { HubDocumentScanner } from "../hub/connector";
++import type { HubDocumentScanner, SessionSyncMode } from "../hub/connector";
+ import { validateWatchInterval, watchHubContext } from "../hub/context-watch";
+ export const HUB_HELP = `keryx hub — Team Hub prototype
+   serve                                      Start Hub from KERYX_HUB_* environment
+   status                                     Show local binding; no network or credentials
+   work <command>                             Managed work metadata; use work --help
+   mcp --url <http(s)://host/mcp> [--token-env <name>]
+                                              Bridge remote Hub MCP over local stdio; no checkout needed
+   connect --url <http(s)://host> --project <id> [--token-env <name>]
+   import [--token-env <name>]                 Import bounded OpenSpec, wiki, memory, rules, skills and decisions Markdown;
+                                              documents with a secret finding are withheld and listed on stderr
+   sync [--watch [--interval <seconds>]] [--token-env <name>]
+                                              Refresh context; foreground watch defaults to 15 seconds (5..3600)
+   submit --message <text> [--token-env <name>] Upload tracked file snapshot/delta
+   fetch --delivery <id> [--token-env <name>]   Fetch/verify publication receipt; preview only
+   pull [--revision <id>] [--apply] [--token-env <name>]
+                                              Preview selected code; apply with recovery checkpoint
++  session-sync [off|manual|auto]              Show or set whether this checkout's sessions sync to the Hub; no network or token
+ Credentials: KERYX_HUB_TOKEN by default; binding never stores tokens.
+ Run checkout commands from the intended checkout; mcp needs no checkout. Pull leaves Git HEAD/index unchanged; commit or inspect normally.
+ `;
++const SESSION_SYNC_USAGE = "Usage: keryx hub session-sync [off|manual|auto]";
++const SESSION_SYNC_MODES: readonly SessionSyncMode[] = ["off", "manual", "auto"];
++async function sessionSyncCommand(args: string[], options: { cwd: string }): Promise<void> {
++    const connector = new HubConnector(options);
++    if (!args.length) {
++        console.log(`Session sync: ${await connector.sessionSyncMode()}`);
++        return;
++    }
++    const mode = SESSION_SYNC_MODES.find(candidate => candidate === args[0]);
++    if (args.length > 1 || !mode)
++        throw Error(`Unknown session-sync argument. ${SESSION_SYNC_USAGE}`);
++    const binding = await connector.setSessionSyncMode(mode);
++    console.log(`Session sync: ${mode}`);
++    if (mode !== "off")
++        console.log(`Synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator. Syncing needs a personal token in the environment variable ${binding.tokenEnv}.`);
++}
+ export function printHubHelp(help = HUB_HELP): void {
+     console.log(help);
+ }
+ export async function hubCommand(args: string[], machineHandler?: (args: string[]) => Promise<void>, help = HUB_HELP, serveHandler?: () => Promise<void>, importScanner?: (cwd: string) => Promise<HubDocumentScanner>): Promise<void> {
+     if (args[0] === "work") {
+         const { runWorkCommand } = await import("./work/cli");
+         await runWorkCommand(args.slice(1));
+         return;
+     }
+     if (!args.length || args.includes("--help") || args.includes("-h")) {
+         printHubHelp(help);
+         return;
+     }
+     const [command, ...rest] = args;
+     if (command === "machine") {
+         if (!machineHandler) throw new Error("Machine commands require the full Keryx executor installation; this package contains the Hub context client only.");
+         await machineHandler(rest);
+         return;
+     }
+     const allowed: Record<string, string[]> = {
+-        fetch: ["--delivery", "--token-env"], serve: [], status: [], mcp: ["--url", "--token-env"], connect: ["--url", "--project", "--token-env"], import: ["--token-env"], sync: ["--token-env", "--watch", "--interval"], submit: ["--message", "--token-env"], pull: ["--revision", "--apply", "--token-env"]
++        fetch: ["--delivery", "--token-env"], serve: [], status: [], mcp: ["--url", "--token-env"], connect: ["--url", "--project", "--token-env"], import: ["--token-env"], sync: ["--token-env", "--watch", "--interval"], submit: ["--message", "--token-env"], pull: ["--revision", "--apply", "--token-env"], "session-sync": []
+     };
+     if (!command || !allowed[command])
+         throw Error("Unknown hub command; use keryx hub --help");
++    if (command === "session-sync") {
++        await sessionSyncCommand(rest, { cwd: process.cwd() });
++        return;
++    }
+     const flags = new Map<string, string>();
+     for (let i = 0; i < rest.length; i++) {
+         const flag = rest[i]!;
+         if (!allowed[command]!.includes(flag) || flags.has(flag))
+             throw Error(command === "mcp" ? "Invalid hub mcp arguments; use keryx hub --help" : `Unknown or repeated hub argument: ${flag}`);
+         if (flag === "--apply" || flag === "--watch") {
+             flags.set(flag, "true");
+             continue;
+         }
+         const value = rest[++i];
+         if (!value || value.startsWith("--"))
+             throw Error(`Missing value for ${flag}`);
+         flags.set(flag, value);
+     }
+     if (flags.has("--interval") && !flags.has("--watch")) throw Error("--interval requires --watch");
+     const intervalText = flags.get("--interval");
+     const intervalSeconds = intervalText === undefined ? 15 : Number(intervalText);
+     if (intervalText !== undefined && !/^\d+$/.test(intervalText)) throw Error("Invalid watch interval; use an integer from 5 through 3600");
+     if (flags.has("--watch")) validateWatchInterval(intervalSeconds);
+     if (command === "serve") {
+
+--- src/hub/connector.ts
+@@ 1,46 @@
+ import { createHash, randomUUID } from "node:crypto";
+ import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat as statFile, writeFile } from "node:fs/promises";
+ import { homedir } from "node:os";
+ import { dirname, join, resolve, relative } from "node:path";
+ import { revisionOperand } from "../lib/git-revision";
+ import { hasControls, hubGit, safeHubPath, validateHubRemote } from "./git-delivery";
+ import type { CodeRevision, Delivery, HubDocumentKind, ImportResponse, Project, RevisionChange, RevisionFile } from "./contracts";
+ import { HUB_DOCUMENT_KINDS, HUB_IMPORT_ROOTS, importKindForPath } from "./document-kinds";
+ import { acquireContextLock, HubSyncCancelled, HubSyncError, mergeContext, readContext, replaceContextFile, requestContext } from "./context-sync";
+ export type HubBinding = {
+     url: string;
+     projectId: string;
+     checkoutId: string;
+     tokenEnv: string;
+     gitCommonDir?: string;
+     lastRevisionId?: string;
+     lastAppliedRevisionId?: string;
++    /** Whether this checkout's interactive sessions sync to the Hub; absent means `off`. Read it with `readSessionSyncMode`. */
++    sessionSync?: SessionSyncMode;
+ };
++/** `off` sends nothing, `manual` sends on command, `auto` sends after every completed turn. */
++export type SessionSyncMode = "off" | "manual" | "auto";
++/** The mode a stored binding value names; anything that is not exactly `manual` or `auto` is `off`, so a damaged value never enables sync. */
++export function readSessionSyncMode(value: unknown): SessionSyncMode {
++    return value === "manual" || value === "auto" ? value : "off";
++}
+ type ImportDocument = { path: string; kind: HubDocumentKind; content: string };
+ /**
+  * Secret scan of one document about to be uploaded: the policy ids it matched, empty when clean. Injected, because the Team Hub
+  * package ships `src/hub` alone and holds no security module.
+  */
+ export type HubDocumentScanner = (document: ImportDocument) => Promise<{ policies: string[] }>;
+ /** A document an import did not upload. Carries the path and policy ids only, never content or a matched value. */
+ export type HubWithheldDocument = { path: string; kind: HubDocumentKind; reason: "secret-finding" | "scan-failed"; policies: string[] };
+ export type HubImportResult = { imported: number; proposals: number; withheld: HubWithheldDocument[] };
+ /** A Hub answer outside 2xx: its HTTP status and the error code of its body, when it sent one. */
+ export class HubRequestError extends Error {
+     constructor(readonly status: number, readonly code: string | undefined, message: string) {
+         super(message);
+         this.name = "HubRequestError";
+     }
+ }
+ /** Roots no other root contains: walking each once reaches every nested root's files exactly once. */
+ const OUTERMOST_IMPORT_ROOTS = HUB_IMPORT_ROOTS.map(entry => entry.root).filter(root => !HUB_IMPORT_ROOTS.some(other => root.startsWith(`${other.root}/`)));
+ type HubConnectionStatus =
+     | { ok: true; connection: Pick<HubBinding, "url" | "projectId" | "checkoutId"> | null }
+
+--- src/hub/connector.ts
+@@ 131,193 @@
+         }
+         try {
+             const value: unknown = JSON.parse(contents);
+             if (!value || typeof value !== "object" || Array.isArray(value) ||
+                 !("url" in value) || typeof value.url !== "string" ||
+                 !("projectId" in value) || typeof value.projectId !== "string" ||
+                 !("checkoutId" in value) || typeof value.checkoutId !== "string")
+                 return { ok: false, error: "invalid-binding" };
+             const { url, projectId, checkoutId } = value;
+             const parsed = new URL(url);
+             if (url.trim() !== url || hasControls(url, true) ||
+                 !["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash ||
+                 (parsed.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)) ||
+                 !/^[A-Za-z0-9._-]+$/.test(projectId) || !/^[A-Za-z0-9._-]+$/.test(checkoutId))
+                 return { ok: false, error: "invalid-binding" };
+             return { ok: true, connection: { url, projectId, checkoutId } };
+         } catch {
+             return { ok: false, error: "invalid-binding" };
+         }
+     }
++    /** The session sync mode of the trusted binding; `off` when there is no binding or it cannot be read or is invalid. Never throws. */
++    async sessionSyncMode(): Promise<SessionSyncMode> {
++        try {
++            const status = await this.status();
++            if (!status.ok || !status.connection)
++                return "off";
++            return readSessionSyncMode((await this.binding()).sessionSync);
++        }
++        catch {
++            return "off";
++        }
++    }
++    /** Stores the mode in both binding copies and keeps every other field; refuses a checkout that is not connected. */
++    async setSessionSyncMode(mode: SessionSyncMode): Promise<HubBinding> {
++        const status = await this.status();
++        if (!status.ok)
++            throw Error(status.error === "unreadable-binding" ? "Cannot read Hub connection binding." : "Invalid Hub connection binding.");
++        if (!status.connection)
++            throw Error("This checkout is not connected to Team Hub; run keryx hub connect first.");
++        const binding: HubBinding = { ...await this.binding(), sessionSync: mode };
++        await this.saveBinding(binding);
++        return binding;
++    }
+     private async saveBinding(binding: HubBinding): Promise<void> {
+         const meta = await exists(dirname(this.bindingPath));
+         if (meta?.isSymbolicLink())
+             throw Error("Metaproject directory cannot be a symlink");
+         await atomic(this.trustedBindingPath, binding);
+         await atomic(this.bindingPath, binding);
+     }
+     private token(binding?: HubBinding): string {
+         const token = this.options.token ?? process.env[this.options.tokenEnv ?? binding?.tokenEnv ?? "KERYX_HUB_TOKEN"];
+         if (!token)
+             throw Error("Hub token environment variable is empty");
+         return token;
+     }
+     async request<T>(path: string, body?: unknown, key = randomUUID(), binding?: HubBinding): Promise<T> {
+         const b = binding ?? await this.binding();
+         const response = await fetch(`${b.url}/hub/v1${path}`, {
+             method: body === undefined ? "GET" : "POST", headers: {
+                 Authorization: `Bearer ${this.token(b)}`, "Content-Type": "application/json", ...(body === undefined ? {} : { "Idempotency-Key": key })
+             }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30000), redirect: "error"
+         });
+
+--- src/hub/connector.ts
+@@ 206,248 @@
+         const parsed = new URL(url);
+         if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash)
+             throw Error("Invalid Hub URL");
+         if (parsed.protocol === "http:" && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname))
+             throw Error("Remote Hub requires HTTPS");
+         if (!/^[A-Za-z0-9._-]+$/.test(projectId) || hasControls(projectId, true))
+             throw Error("Invalid project ID");
+         let old: HubBinding | undefined;
+         try {
+             old = await this.binding();
+         }
+         catch (e) {
+             if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+                 throw e;
+         }
+         if (old && (old.projectId !== projectId || old.url !== url.replace(/\/$/, "")))
+             throw Error("Checkout already bound to another Hub/project");
+         const binding: HubBinding = {
+             url: url.replace(/\/$/, ""), projectId, checkoutId: old?.checkoutId ?? randomUUID(), tokenEnv: this.options.tokenEnv ?? "KERYX_HUB_TOKEN"
+         };
++        const keptSessionSync = readSessionSyncMode(old?.sessionSync);
++        if (keptSessionSync !== "off")
++            binding.sessionSync = keptSessionSync;
+         await this.request(`/projects/${encodeURIComponent(projectId)}`, undefined, undefined, binding);
+         try {
+             binding.gitCommonDir = String(await hubGit(this.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+         }
+         catch {
+             // Documentation-only checkouts do not require Git metadata.
+         }
+         await this.saveBinding(binding);
+         return binding;
+     }
+     private cache(binding: HubBinding) {
+         return join(this.options.cacheRoot ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "keryx", "hub"), digest(`${binding.url}/${binding.projectId}`));
+     }
+     /** Uploads the documents below the import roots that pass the secret scan; `imported` counts uploaded documents only. */
+     async importDocuments(): Promise<HubImportResult> {
+         const scanDocument = this.options.scanDocument;
+         if (!scanDocument)
+             throw Error("Hub import needs the secret scan of the full Keryx installation; no document was read or sent");
+         const binding = await this.binding();
+         const collected = await this.collectImportDocuments();
+
+--- src/hub/session-sync/digest-vectors.fixture.json
+@@ 1,135 @@
++{
++  "description": "Digest vectors shared by the client canonical module and the Hub contract. Expected values are fixed data: compute them once, never at test time.",
++  "cases": [
++    {
++      "name": "empty list: the two seeds",
++      "lines": [],
++      "expected": {
++        "lines": [],
++        "archiveDigest": "e20a7998f893c43b430019dcc66e3f7bcf9a9edb75c1d8778fe8b67b90f3a80c",
++        "contextDigest": "79d27ebd5c98e03f50a99dfe5a3975114885980ed919175085a27ad1ce6dec79"
++      }
++    },
++    {
++      "name": "top-level ts is left out",
++      "lines": [
++        {"role":"user","content":"hello","ts":"2026-01-01T00:00:00.000Z","kind":"message"}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"content\":\"hello\",\"kind\":\"message\",\"role\":\"user\"}","lineDigest":"5c92f3c2574938a3804e07525db5490850aebc03ac073717e7d60dfacdd5fd42","archivePrefixDigest":"d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9"}
++        ],
++        "archiveDigest": "d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9",
++        "contextDigest": "10e4e8556efc6e6fee6a92f781be5f0e191fa8be8efd121e75bb4f6f8b4dcc0c"
++      }
++    },
++    {
++      "name": "the same line without ts has the same digest",
++      "lines": [
++        {"role":"user","content":"hello","kind":"message"}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"content\":\"hello\",\"kind\":\"message\",\"role\":\"user\"}","lineDigest":"5c92f3c2574938a3804e07525db5490850aebc03ac073717e7d60dfacdd5fd42","archivePrefixDigest":"d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9"}
++        ],
++        "archiveDigest": "d3ea9f5f1237e42b3f211cbe3e7fbad24f97b31586bede5906f98e473588e2b9",
++        "contextDigest": "10e4e8556efc6e6fee6a92f781be5f0e191fa8be8efd121e75bb4f6f8b4dcc0c"
++      }
++    },
++    {
++      "name": "nested ts is kept",
++      "lines": [
++        {"role":"tool","content":"out","ts":"2026-01-01T00:00:00.000Z","meta":{"ts":"inner-1"}}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"content\":\"out\",\"meta\":{\"ts\":\"inner-1\"},\"role\":\"tool\"}","lineDigest":"84153c35dfff0ec4102a07f41ce2029f11d1bd9abd6eab1b01ce91cef6bd98e6","archivePrefixDigest":"09b8e9f2b7203938d4d623b67f535a59a7cd94c31d19a292a021ab83e3c69f08"}
++        ],
++        "archiveDigest": "09b8e9f2b7203938d4d623b67f535a59a7cd94c31d19a292a021ab83e3c69f08",
++        "contextDigest": "9ae939e3c1518ffcd59221a653737be5414cf314a61870a42df973e02130d429"
++      }
++    },
++    {
++      "name": "unsorted keys at two depths",
++      "lines": [
++        {"role":"assistant","content":"x","zeta":{"b":2,"a":{"y":1,"x":0}},"alpha":1}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"alpha\":1,\"content\":\"x\",\"role\":\"assistant\",\"zeta\":{\"a\":{\"x\":0,\"y\":1},\"b\":2}}","lineDigest":"7378d208910f8ad447ea444680b62b4470406d9ccb5fd19e9be6a084d8953847","archivePrefixDigest":"807ce284fae0759d9fdd36e735c98675d1428a0aee65f63c78c5455ba1764ea9"}
++        ],
++        "archiveDigest": "807ce284fae0759d9fdd36e735c98675d1428a0aee65f63c78c5455ba1764ea9",
++        "contextDigest": "3afe02cbf112f4c511d4facfbfc2964630538ba53b232a2f327986dafab32302"
++      }
++    },
++    {
++      "name": "array order matters",
++      "lines": [
++        {"role":"assistant","content":"","items":[{"id":"b"},{"id":"a"}],"nested":[[2,1],[3]]},
++        {"role":"assistant","content":"","items":[{"id":"a"},{"id":"b"}],"nested":[[1,2],[3]]}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"content\":\"\",\"items\":[{\"id\":\"b\"},{\"id\":\"a\"}],\"nested\":[[2,1],[3]],\"role\":\"assistant\"}","lineDigest":"62f38f7865c4c317ce1e1eba4bc8c724b71ce74233d2688d8ea516948af169d6","archivePrefixDigest":"9f8371b27e3de6d488ad169e5ce671ee65ec351b330cd2e289c06629b26d91e8"},
++          {"canonical":"{\"content\":\"\",\"items\":[{\"id\":\"a\"},{\"id\":\"b\"}],\"nested\":[[1,2],[3]],\"role\":\"assistant\"}","lineDigest":"00ae5cd51cb74a6ec8150380dd011db5cf9c9f37dea077eadc478d3a552c519f","archivePrefixDigest":"d18a043b0be44787519b3f7c7f08f22bbd8c9dd982cebb67b6eda069b71138cd"}
++        ],
++        "archiveDigest": "d18a043b0be44787519b3f7c7f08f22bbd8c9dd982cebb67b6eda069b71138cd",
++        "contextDigest": "65864fdbd4ddda40e2eee4b71d581707cd1f02ba0d0c34ef34ad33d1bd586505"
++      }
++    },
++    {
++      "name": "an own __proto__ key is an ordinary sorted key",
++      "lines": [
++        {"role":"user","content":"p","__proto__":{"polluted":true,"a":1},"b":2}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"__proto__\":{\"a\":1,\"polluted\":true},\"b\":2,\"content\":\"p\",\"role\":\"user\"}","lineDigest":"cd7dee7f35575763c2420603c60ae8a46d93f19d79c851c375064b4449de4111","archivePrefixDigest":"7235727c3dd7d9750de2a5d6819a360f3e535e5a10e488243e069c6cb4e33c87"}
++        ],
++        "archiveDigest": "7235727c3dd7d9750de2a5d6819a360f3e535e5a10e488243e069c6cb4e33c87",
++        "contextDigest": "412c09f0963a7763e7b90f7ae6a97d44c33a27b57162b49efceea5480c3203f8"
++      }
++    },
++    {
++      "name": "non-ASCII text and an astral-plane character",
++      "lines": [
++        {"role":"user","content":"caf\u00e9 \u041f\u0440\u0438\u0432\u0435\u0442 \u65e5\u672c\u8a9e \ud83d\ude80 done"}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"content\":\"café Привет 日本語 🚀 done\",\"role\":\"user\"}","lineDigest":"16e79bfa52bee9a41ca8a433f49f18c92ebec686bc736631b0869b8687a88541","archivePrefixDigest":"e756c3fc01cefebb66c62cee029f6fad64f15f94fd4d4698f8f12b42c1a0f789"}
++        ],
++        "archiveDigest": "e756c3fc01cefebb66c62cee029f6fad64f15f94fd4d4698f8f12b42c1a0f789",
++        "contextDigest": "ccd52575dbefa42cf4b0ee2dd8dd79b05c5443fd70da587601aa87d5177b2b9e"
++      }
++    },
++    {
++      "name": "numbers: negative zero and floats",
++      "lines": [
++        {"role":"tool","content":"n","values":[-0,0,1.5,0.1,-2.25,1e21,123456789.125,1e-7]}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"content\":\"n\",\"role\":\"tool\",\"values\":[0,0,1.5,0.1,-2.25,1e+21,123456789.125,1e-7]}","lineDigest":"0a118513c1bb3e048f2cbe0eab40a81c266ec01de7a2136b2d5bc8f9db691d75","archivePrefixDigest":"c5e612db84e37bce4835321e97af462c7f09a7602cbba8cf0b46765e8324e495"}
++        ],
++        "archiveDigest": "c5e612db84e37bce4835321e97af462c7f09a7602cbba8cf0b46765e8324e495",
++        "contextDigest": "2789b31163707df3983c8533d96ad15e0a24a204f1a6db31b2babef9396ac06a"
++      }
++    },
++    {
++      "name": "tool-call shaped assistant line",
++      "lines": [
++        {"role":"assistant","content":"","ts":"2026-02-02T02:02:02.000Z","kind":"message","provenance":"model","toolCalls":[{"id":"call_1","name":"read_file","arguments":"{\"path\":\"a.txt\"}"},{"id":"call_2","name":"run","arguments":"{}"}]},
++        {"role":"tool","content":"ok","toolCallId":"call_1","isError":true,"trailStep":2}
++      ],
++      "expected": {
++        "lines": [
++          {"canonical":"{\"content\":\"\",\"kind\":\"message\",\"provenance\":\"model\",\"role\":\"assistant\",\"toolCalls\":[{\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\",\"id\":\"call_1\",\"name\":\"read_file\"},{\"arguments\":\"{}\",\"id\":\"call_2\",\"name\":\"run\"}]}","lineDigest":"a74f2a11694868478ea669e3746f888118a02a0712a691e64c0f335ea3c7a89e","archivePrefixDigest":"8c594c46bfb68d809d41e3c4bd8a31b50c844a6d8b9df45bde9c887f24207608"},
++          {"canonical":"{\"content\":\"ok\",\"isError\":true,\"role\":\"tool\",\"toolCallId\":\"call_1\",\"trailStep\":2}","lineDigest":"a3441e618cc437c1381b3800fb5677cb8d99c7f561cffd0e0d4375593c2f3ab9","archivePrefixDigest":"7d2c09a99179806fae5e3702c50a5b769b1995f4921bb2c569f07a3c3b32e557"}
++        ],
++        "archiveDigest": "7d2c09a99179806fae5e3702c50a5b769b1995f4921bb2c569f07a3c3b32e557",
++        "contextDigest": "4cb05cad17347218e4a28f021ab167402410434b544f958d0a25f9b0aee718aa"
++      }
++    }
++  ]
++}
+
+--- src/hub/session-sync-mode.test.ts
+@@ 1,184 @@
++import { afterEach, beforeEach, expect, test } from "bun:test";
++import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { HubConnector, readSessionSyncMode } from "./connector";
++import type { HubBinding } from "./connector";
++import { hubCommand, HUB_HELP } from "./client-command";
++
++const HUMAN = "human-token-at-least-32-characters-long";
++type Fixture = Awaited<ReturnType<typeof fixture>>;
++
++/** An in-process Hub with one project and a checkout bound to it; the config root follows XDG_CONFIG_HOME so the command finds the same binding. */
++async function fixture() {
++    const { createHubApplication } = await import("./server");
++    const root = await realpath(await mkdtemp(join(tmpdir(), "hub-session-sync-")));
++    const app = createHubApplication({ dataDir: join(root, "db"), operatorToken: HUMAN, agentToken: "agent-token-at-least-32-characters-long" });
++    const server = Bun.serve({ port: 0, fetch: request => app.fetch(request) });
++    const headers = { Authorization: `Bearer ${HUMAN}`, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() };
++    const created = await fetch(`${server.url}hub/v1/projects`, { method: "POST", headers, body: JSON.stringify({ name: "session sync" }) });
++    const project = await created.json() as { id: string };
++    const cwd = join(root, "checkout");
++    await mkdir(cwd);
++    const xdg = join(root, "xdg");
++    const cacheRoot = join(xdg, "keryx", "hub");
++    const options = { cwd, token: HUMAN, cacheRoot, tokenEnv: "TEAM_SYNC_TOKEN" };
++    const connector = new HubConnector(options);
++    const url = server.url.toString();
++    await connector.connect(url, project.id);
++    return {
++        root, cwd, xdg, url, projectId: project.id, connector, options,
++        mirror: () => join(cwd, ".metaproject", "hub.json"),
++        async copies(): Promise<[HubBinding, HubBinding]> {
++            const trusted = await connector.binding();
++            return [trusted, JSON.parse(await readFile(join(cwd, ".metaproject", "hub.json"), "utf8")) as HubBinding];
++        },
++        async close() {
++            server.stop(true);
++            app.close();
++            await rm(root, { recursive: true, force: true });
++        }
++    };
++}
++
++let current: Fixture | undefined;
++const previous = { cwd: process.cwd(), xdg: process.env.XDG_CONFIG_HOME, log: console.log };
++let printed: string[] = [];
++beforeEach(() => {
++    printed = [];
++    console.log = (...parts: unknown[]) => { printed.push(parts.join(" ")); };
++});
++afterEach(async () => {
++    console.log = previous.log;
++    process.chdir(previous.cwd);
++    if (previous.xdg === undefined) delete process.env.XDG_CONFIG_HOME;
++    else process.env.XDG_CONFIG_HOME = previous.xdg;
++    await current?.close();
++    current = undefined;
++});
++async function open(): Promise<Fixture> {
++    current = await fixture();
++    process.env.XDG_CONFIG_HOME = current.xdg;
++    process.chdir(current.cwd);
++    return current;
++}
++
++test("a freshly connected checkout has session sync off", async () => {
++    const f = await open();
++    expect(await f.connector.sessionSyncMode()).toBe("off");
++    await hubCommand(["session-sync"]);
++    expect(printed).toEqual(["Session sync: off"]);
++});
++
++test("each mode is stored and read back", async () => {
++    const f = await open();
++    for (const mode of ["manual", "auto", "off"] as const) {
++        await f.connector.setSessionSyncMode(mode);
++        expect(await f.connector.sessionSyncMode()).toBe(mode);
++        expect(await new HubConnector(f.options).sessionSyncMode()).toBe(mode);
++    }
++});
++
++test("a hand-edited bad value reads as off and the pure reader fails closed", async () => {
++    const f = await open();
++    await f.connector.setSessionSyncMode("auto");
++    const trusted = await f.connector.binding();
++    const path = join(f.xdg, "keryx", "hub", "bindings");
++    const { readdir } = await import("node:fs/promises");
++    const [file] = await readdir(path);
++    await writeFile(join(path, file!), JSON.stringify({ ...trusted, sessionSync: "AUTO" }));
++    expect(await f.connector.sessionSyncMode()).toBe("off");
++    for (const value of ["", "Manual", "on", 1, true, null, undefined, {}, ["auto"]])
++        expect(readSessionSyncMode(value)).toBe("off");
++    expect(readSessionSyncMode("manual")).toBe("manual");
++    expect(readSessionSyncMode("auto")).toBe("auto");
++});
++
++test("an unconnected or unreadable binding reads as off without throwing", async () => {
++    const f = await open();
++    const lone = join(f.root, "lone");
++    await mkdir(lone);
++    expect(await new HubConnector({ cwd: lone, cacheRoot: f.options.cacheRoot }).sessionSyncMode()).toBe("off");
++    const { readdir } = await import("node:fs/promises");
++    const dir = join(f.xdg, "keryx", "hub", "bindings");
++    const [file] = await readdir(dir);
++    await writeFile(join(dir, file!), "{not json");
++    expect(await f.connector.sessionSyncMode()).toBe("off");
++});
++
++test("re-connecting to the same Hub and project keeps the mode", async () => {
++    const f = await open();
++    await f.connector.setSessionSyncMode("manual");
++    const again = await new HubConnector(f.options).connect(f.url, f.projectId);
++    expect(again.sessionSync).toBe("manual");
++    expect(await f.connector.sessionSyncMode()).toBe("manual");
++});
++
++test("an unknown argument is refused with the usage line", async () => {
++    const f = await open();
++    for (const args of [["session-sync", "sometimes"], ["session-sync", "auto", "extra"], ["session-sync", "--watch"]])
++        await expect(hubCommand(args)).rejects.toThrow("Usage: keryx hub session-sync [off|manual|auto]");
++    expect(await f.connector.sessionSyncMode()).toBe("off");
++});
++
++test("a checkout that is not connected refuses to set a mode", async () => {
++    const f = await open();
++    const lone = join(f.root, "lone");
++    await mkdir(lone);
++    process.chdir(lone);
++    await expect(hubCommand(["session-sync", "auto"])).rejects.toThrow("not connected");
++    await expect(new HubConnector({ cwd: lone, cacheRoot: f.options.cacheRoot }).setSessionSyncMode("manual")).rejects.toThrow("not connected");
++    await hubCommand(["session-sync"]);
++    expect(printed).toEqual(["Session sync: off"]);
++});
++
++test("setting a mode keeps every other binding field and updates both copies", async () => {
++    const f = await open();
++    await f.connector.submit("nothing").catch(() => undefined);
++    const [before] = await f.copies();
++    const withExtras: HubBinding = { ...before, lastRevisionId: "rev-1", lastAppliedRevisionId: "rev-0" };
++    await writeFile(f.mirror(), JSON.stringify(withExtras));
++    const dir = join(f.xdg, "keryx", "hub", "bindings");
++    const { readdir } = await import("node:fs/promises");
++    const [file] = await readdir(dir);
++    await writeFile(join(dir, file!), JSON.stringify(withExtras));
++    await f.connector.setSessionSyncMode("manual");
++    const [trusted, mirror] = await f.copies();
++    expect(trusted).toEqual({ ...withExtras, sessionSync: "manual" });
++    expect(mirror).toEqual(trusted);
++});
++
++test("the command prints the privacy notice and the token variable for manual and auto only", async () => {
++    const f = await open();
++    await hubCommand(["session-sync", "manual"]);
++    expect(printed[0]).toBe("Session sync: manual");
++    expect(printed[1]).toContain("private to its author by default");
++    expect(printed[1]).toContain("without application-level encryption");
++    expect(printed[1]).toContain("Hub operator");
++    expect(printed[1]).toContain("TEAM_SYNC_TOKEN");
++    printed = [];
++    await hubCommand(["session-sync", "auto"]);
++    expect(printed).toHaveLength(2);
++    printed = [];
++    await hubCommand(["session-sync", "off"]);
++    expect(printed).toEqual(["Session sync: off"]);
++    printed = [];
++    await hubCommand(["session-sync"]);
++    expect(printed).toEqual(["Session sync: off"]);
++    expect(await f.connector.sessionSyncMode()).toBe("off");
++});
++
++test("hub status output is unchanged by the mode", async () => {
++    const f = await open();
++    const before = await f.connector.status();
++    await f.connector.setSessionSyncMode("auto");
++    expect(await f.connector.status()).toEqual(before);
++});
++
++test("the help lists the subcommand, also after the standalone client rewrites it", () => {
++    expect(HUB_HELP).toContain("session-sync [off|manual|auto]");
++    const standalone = HUB_HELP.replace(/^ {2}serve.*\n/m, "").replace(/^ {2}import.*\n(?: {8,}.*\n)?/m, "");
++    expect(standalone).toContain("session-sync [off|manual|auto]");
++    expect(standalone).not.toContain("  serve ");
++    expect(standalone).toContain("  sync [--watch");
++});
+
+--- src/hub/session-sync/digest-vectors.test.ts
+@@ 1,58 @@
++import { readFileSync } from "node:fs";
++import { describe, expect, test } from "bun:test";
++import {
++  EMPTY_ARCHIVE_DIGEST,
++  EMPTY_CONTEXT_DIGEST,
++  canonicalLine,
++  contextDigest,
++  extendPrefixDigest,
++  lineDigest,
++  type SessionLine,
++} from "./contract";
++
++// The fixture is shared with the client's own test (`src/session/sync/digest-vectors.test.ts`):
++// both sides must compute the same digests for the same lines. Nothing here
++// imports the client.
++
++type VectorCase = {
++  name: string;
++  lines: SessionLine[];
++  expected: {
++    lines: { canonical: string; lineDigest: string; archivePrefixDigest: string }[];
++    archiveDigest: string;
++    contextDigest: string;
++  };
++};
++
++const MIN_CASES = 10;
++
++const fixture = JSON.parse(readFileSync(new URL("./digest-vectors.fixture.json", import.meta.url), "utf8")) as {
++  cases: VectorCase[];
++};
++
++describe("digest vectors shared with the client", () => {
++  test("the fixture holds at least the stated number of cases", () => {
++    expect(fixture.cases.length).toBeGreaterThanOrEqual(MIN_CASES);
++  });
++
++  for (const vector of fixture.cases) {
++    test(vector.name, () => {
++      expect(vector.expected.lines).toHaveLength(vector.lines.length);
++      let prefix = EMPTY_ARCHIVE_DIGEST;
++      vector.lines.forEach((line, index) => {
++        const expected = vector.expected.lines[index]!;
++        expect(canonicalLine(line)).toBe(expected.canonical);
++        expect(lineDigest(line)).toBe(expected.lineDigest);
++        prefix = extendPrefixDigest(prefix, line);
++        expect(prefix).toBe(expected.archivePrefixDigest);
++      });
++      expect(prefix).toBe(vector.expected.archiveDigest);
++      expect(contextDigest(vector.lines)).toBe(vector.expected.contextDigest);
++    });
++  }
++
++  test("the seeds are the documented literals", () => {
++    expect(EMPTY_ARCHIVE_DIGEST).toBe("e20a7998f893c43b430019dcc66e3f7bcf9a9edb75c1d8778fe8b67b90f3a80c");
++    expect(EMPTY_CONTEXT_DIGEST).toBe("79d27ebd5c98e03f50a99dfe5a3975114885980ed919175085a27ad1ce6dec79");
++  });
++});
+
+--- src/lib/test-preload.ts
+@@ 74,121 @@
+ // every prompt and tool call refused.
+ //
+ // The overwhelming majority of tests inject a fake `HookRuntime` directly (or
+ // never touch the hook-wiring seam at all) and have no opinion about
+ // `KERYX_HOOKS`; defaulting it to `"off"` here matches what those tests
+ // already assume. A test that deliberately exercises the real runtime sets
+ // `KERYX_HOOKS` itself (to `"off"` explicitly for its off-path assertions, or
+ // deletes/overrides it around the real-runtime path it wants to test) — this
+ // only fills in the default when the test leaves the variable untouched.
+ if (process.env.KERYX_HOOKS === undefined) {
+   process.env.KERYX_HOOKS = "off";
+ }
+ 
+ // `keryx review start|attach|ingest` of a pull request target asks `gh pr view` for the PR's own base (flow 460). A test that
+ // reaches it without the `prBase` seam would run a real `gh` against GitHub (up to 15 s offline); off by default here. A test of
+ // the real reader sets `KERYX_REVIEW_PR_BASE` to something else around a stand-in `gh` on PATH (src/commands/review-pr-base.test.ts).
+ if (process.env.KERYX_REVIEW_PR_BASE === undefined) {
+   process.env.KERYX_REVIEW_PR_BASE = "off";
+ }
+ 
++// The session sync client (flow 531) is OFF for every test. `keryx shell` and `keryx acp` start a sender that drains the
++// outbox of the data directory and uploads to the Team Hub the checkout is bound to; a test that runs either command
++// without redirecting the data directory would drain the developer's real outbox. Tests of the sender itself pass their
++// own `env`, which the switch is read from, so they are not affected.
++if (process.env.KERYX_SESSION_SYNC === undefined) {
++  process.env.KERYX_SESSION_SYNC = "off";
++}
++
+ // Sweep the roots left by earlier runs.
+ //
+ // Without this every `bun test` left a directory behind — 23 had accumulated on
+ // the machine a review measured. The obvious fix, an `exit` handler, does not
+ // work: `bun test` fires neither `exit` nor `beforeExit`, verified directly
+ // before writing this. So the cleanup runs at START and removes roots older
+ // than an hour, which is far longer than any suite and therefore cannot touch a
+ // concurrent run's directory.
+ //
+ // What that bounds, stated accurately: accumulation per HOUR, not to a single
+ // leftover. A comment here claimed the latter and a review counted 16 live
+ // roots to disprove it. Ten runs in ten minutes still leave ten directories
+ // until the next run an hour later sweeps them.
+ const STALE_MS = 60 * 60 * 1_000;
+ try {
+   const now = Date.now();
+   for (const entry of readdirSync(tmpdir(), { withFileTypes: true })) {
+     if (!entry.isDirectory() || !entry.name.startsWith("keryx-test-config-")) {
+       continue;
+     }

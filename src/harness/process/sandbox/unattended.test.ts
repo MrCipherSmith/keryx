@@ -39,10 +39,10 @@ describe("AC13: an unattended run never runs uncontained — every opt-out and e
     expect(plan.ok).toBe(false);
   });
 
-  test("a non-Linux host refuses (the hardened profile is bwrap-only in this version)", () => {
-    const plan = planUnattendedSandbox(input({ platform: "darwin" }));
+  test("a host that is neither Linux nor macOS refuses", () => {
+    const plan = planUnattendedSandbox(input({ platform: "win32" }));
     expect(plan.ok).toBe(false);
-    if (!plan.ok) expect(plan.reason).toContain("Linux (bubblewrap) only");
+    if (!plan.ok) expect(plan.reason).toContain("Linux (bubblewrap) and macOS (Seatbelt) only");
   });
 
   test("no launcher on PATH refuses", () => {
@@ -165,7 +165,7 @@ describe("AC13: the plan is built from allow lists", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Live containment — real bwrap, real probes.
+// Live containment — real bwrap, real probes. (macOS: unattended-darwin.test.ts.)
 // ---------------------------------------------------------------------------
 
 const live = planUnattendedSandbox({
@@ -176,7 +176,7 @@ const live = planUnattendedSandbox({
   env: process.env,
   home: homedir(),
 });
-const liveAvailable = live.ok;
+const liveAvailable = live.ok && live.kind === "bubblewrap";
 
 describe.skipIf(!liveAvailable)("AC13 (live): what a command inside the unattended sandbox can reach", () => {
   let base = "";
@@ -311,14 +311,14 @@ describe.skipIf(!liveAvailable)("AC13 (live): what a command inside the unattend
       const found = runInside(
         "command -v find >/dev/null || exit 1; find / \\( -path /proc -o -path /sys -o -path /usr -o -path /dev -o -path /nix/store -o -path /snap \\) -prune -o -type s -print -quit 2>/dev/null; echo end",
         false,
-        75_000,
+        180_000,
       );
       expect(found).toEqual({ code: 0, out: "end\n" });
       expect(runInside("ls -A /run")).toEqual({ code: 0, out: "" });
     },
-    // Ubuntu runners can need more than 20 seconds for the host filesystem
-    // walk. Let the subprocess deadline report a hang before Bun's deadline.
-    90_000,
+    // The full walk has exceeded 75 seconds on GitHub-hosted Ubuntu. Give the
+    // subprocess room to finish and let its deadline report a hang before Bun's.
+    195_000,
   );
 
   test.each([

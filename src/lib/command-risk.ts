@@ -608,6 +608,9 @@ export function isDestructiveCommand(command: string): boolean {
  */
 const CREDENTIAL_MARKERS: readonly string[] = [
   "permissions.json",
+  "menu-decisions",
+  ".answer.json",
+  ".ack.json",
   "auth.json",
   ".local/share/keryx",
   ".config/keryx",
@@ -794,6 +797,7 @@ export function touchesFlowConfirm(command: string): boolean {
 const SCHEDULER_CONTROL_PATTERNS: readonly RegExp[] = [
   /\bschedule\s+(?:add|remove|pause|resume|run)\b/,
   /\btrigger\s+(?:schedule|install)\b/,
+  /\bassistant\s+autostart\s+(?:on|off)\b/,
   /\btrigger\s+run\b[^\n;&|]*--schedule\b/,
   /\bcrontab\b/,
   /\bsystemctl\b[^\n;&|]*\b(?:enable|reenable|link|start|restart|reload-or-restart|try-restart|daemon-reload|edit|disable|stop|mask|unmask|preset|revert|set-property|set-environment|import-environment)\b/,
@@ -946,6 +950,8 @@ function segmentControlsScheduler(input: readonly string[], cwdHint: string, dep
   if (cmd === "systemctl" && positional.some((w) => SYSTEMCTL_CONTROL_VERBS.has(w))) return true;
   for (let i = 0; i + 1 < positional.length; i++) {
     if (positional[i] === "schedule" && SCHEDULE_VERBS.has(positional[i + 1]!)) return true;
+    // Starting the assistant at login: the same system scheduler, installed by keryx.
+    if (positional[i] === "autostart" && positional[i - 1] === "assistant" && (positional[i + 1] === "on" || positional[i + 1] === "off")) return true;
     if (positional[i] === "trigger" && (positional[i + 1] === "schedule" || positional[i + 1] === "install")) return true;
     if (positional[i] === "trigger" && positional[i + 1] === "run" && rest.includes("--schedule")) return true;
   }
@@ -1557,20 +1563,16 @@ export function touchesChunkEstimateAnswer(raw: string): boolean {
 }
 
 /**
- * Flow 451: `keryx review publish` posts a review to GitHub under the operator's name, so it asks in every permission mode
+ * Publishing a GitHub review acts under the operator's name, so both publication routes ask in every permission mode
  * and no answer is remembered; the body is shown to the operator before they say yes. Parsed words, like the waiver, so a
  * split or escaped spelling and a `review` verb the shell assembles are seen too. Pure.
  */
 export function touchesReviewPublish(raw: string): boolean {
   return anySimpleCommand(joinContinuations(raw), (words) => {
-    const args = keryxArgs(words);
-    if (args === undefined) return false;
-    const lower = args.map((w) => w.toLowerCase());
-    if (lower[0] === "ctx" && lower[1] === "rg") return false;
-    const review = lower.indexOf("review");
-    if (review < 0) return false;
-    const rest = args.slice(review + 1);
-    return lower.slice(review + 1).includes("publish") || (rest[0] !== undefined && wordIsOpaque(rest[0]));
+    const [group, verb] = keryxArgs(words) ?? [];
+    if (group?.toLowerCase() !== "review" || verb === undefined) return false;
+    const subcommand = verb.toLowerCase();
+    return subcommand === "publish" || subcommand === "desk-publish" || wordIsOpaque(verb);
   });
 }
 
@@ -1647,7 +1649,7 @@ function isOperatorReviewForm(args: readonly string[]): boolean {
 }
 
 /**
- * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}) and `keryx hub machine pair|allow|configure|unpair` are decisions only the operator takes
+ * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1) and `keryx assistant config set switches.*` are decisions only the operator takes
  * (their CLI needs a terminal; inside keryx shell the operator answers a card instead). A `shell_exec` of one of them always
  * asks, in every permission mode, and no answer is remembered. Parsed words like {@link touchesReviewPublish}, so a split or
  * escaped spelling and a verb the shell assembles (`learn $V`, `keryx $H machine pair`) are seen too. Pure.
@@ -1673,6 +1675,12 @@ export function touchesOperatorDecision(raw: string): boolean {
       const machine = lower.indexOf("machine", hub + 1);
       const rest = args.slice(machine + 1);
       if (machine >= 0 && (lower.slice(machine + 1).some((w) => HUB_MACHINE_OPERATOR_VERBS.has(w)) || (rest[0] !== undefined && wordIsOpaque(rest[0])))) return true;
+    }
+    const assistant = lower.indexOf("assistant");
+    if (assistant >= 0) {
+      const rest = args.slice(assistant + 1);
+      // The switches decide what the assistant may do itself: an agent never flips one unasked.
+      if (lower.slice(assistant + 1).includes("answer") || (lower.includes("config") && lower.slice(assistant + 1).some((w) => w.startsWith("switches."))) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
     }
     const external = lower.indexOf("external");
     if (external >= 0) {

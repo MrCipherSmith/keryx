@@ -1,0 +1,28 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-architecture","status":"DONE","findings":[],"slices":["slice-05"]}
+
+## Architecture Review (wave 4, slice-05)
+
+### Summary
+Slice-05 adds the `session-sync` mode to the Hub binding (`src/hub/connector.ts`, `src/hub/client-command.ts`), the shared digest fixture with its Hub-side test, the mode test, and the test-preload switch. Dependency direction is sound: `src/hub` imports nothing from `src/session` or the client (the Hub-side vector test states and keeps that), and the client sender imports `readSessionSyncMode` from `src/hub/connector` (outer to inner, public export). The mode lives on `HubBinding` and is read through a pure fail-closed reader; `connect()` carries it across re-connect; the command is registered in the existing `allowed` table and the standalone-client help rewrite is covered by a test. `new HubConnector({cwd})` is built the same way as in the other hub commands (`work/cli.ts`, `quick-start-command.ts`), so no new boundary pattern is introduced.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 0  |  info: 0
+
+### Layer Violations
+None detected.
+### Dependency Direction
+None detected. Checked with `keryx ctx rg "new HubConnector\("` and the payload's affected-files list; no `src/hub` -> `src/session` import in the diff.
+### Module Boundary Violations
+None detected.
+### Design Pattern Misuse
+None detected.
+### Dependency Inversion
+None detected.
+### Framework-Specific
+N/A - not detected in stack.
+
+Not verified: the rest of the PR (other slices); nothing was run (read-only, exec budget 0).

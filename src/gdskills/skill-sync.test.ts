@@ -15,7 +15,8 @@ const CONTRACTS = ".metaproject/core/gdskills/contracts";
 const instructionFiles = [
   "orchestration/flow-orchestrator/SKILL.md",
   "orchestration/task-implementer/SKILL.md",
-  "orchestration/job-orchestrator/SKILL.md",
+  // job-orchestrator's dispatch instructions (2.5, 2.7) live in its detail document.
+  "orchestration/job-orchestrator/SKILL.detail.md",
   "orchestration/job-orchestrator/orchestrator-prompt.md",
   "quality/tests-creator/SKILL.md",
 ] as const;

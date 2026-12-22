@@ -1,0 +1,17 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<prompt>",
+    "--output-format",
+    "stream-json",
+    "-r",
+    "<session id of turn1-ok>"
+  ],
+  "prompt": "What was the code word I asked you to remember? Do not use any tools. Reply with only the word.",
+  "notes": "Same resume started from a different directory: grok finds the session, runs it in its ORIGINAL cwd (see init.cwd) and says so on stderr. Exit 0."
+}

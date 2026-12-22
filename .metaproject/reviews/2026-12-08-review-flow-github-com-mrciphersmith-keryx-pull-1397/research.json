@@ -1,0 +1,1089 @@
+{
+  "version": 1,
+  "scopeReviewed": false,
+  "rawReconciled": true,
+  "obligations": [
+    {
+      "id": "review-architecture-w2:F-001",
+      "source": "raw/review-architecture-w2.txt",
+      "question": "Is review-architecture finding F-001 (The session-library feature imports two internal files of the remote feature instead of its public s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-001",
+      "reason": "carried into the consolidated report as R1-001",
+      "finding": "R1-001"
+    },
+    {
+      "id": "review-architecture-w2:F-002",
+      "source": "raw/review-architecture-w2.txt",
+      "question": "Is review-architecture finding F-002 (The route builders of src/hub/session-sync/contract.ts (syncedSessionsPath, syncedSessionPath, synce) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-002",
+      "reason": "carried into the consolidated report as R1-002",
+      "finding": "R1-002"
+    },
+    {
+      "id": "review-architecture-w3:F-001",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-001 (The module that every browser script imports for helpers is now also a process entry point: startLib) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-003",
+      "reason": "carried into the consolidated report as R1-003",
+      "finding": "R1-003"
+    },
+    {
+      "id": "review-architecture-w3:F-002",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-002 (The test writes the feature's archive query key by hand, although the feature exports the builder: h) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-004",
+      "reason": "carried into the consolidated report as R1-004",
+      "finding": "R1-004"
+    },
+    {
+      "id": "review-degradation-w1:F-001",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-001 (Two worker results in the committed package state a condition the head no longer has, and nothing in) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-005",
+      "reason": "carried into the consolidated report as R1-005",
+      "finding": "R1-005"
+    },
+    {
+      "id": "review-degradation-w1:F-002",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-002 (Three results carry a timestamp_utc later than the commit that contains them. The head commit f8ed34) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-006",
+      "reason": "carried into the consolidated report as R1-006",
+      "finding": "R1-006"
+    },
+    {
+      "id": "review-degradation-w1:F-003",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-003 (T5 and T7 were dispatched with output_contract schema subagent-result (dispatch/T5.json, dispatch/T7) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-007",
+      "reason": "carried into the consolidated report as R1-007",
+      "finding": "R1-007"
+    },
+    {
+      "id": "review-degradation-w2:DEG-W2-001",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding DEG-W2-001 (The library's three query keys put a feature name before the project id (`[scopeKey, \"synced-session) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-008",
+      "reason": "carried into the consolidated report as R1-008",
+      "finding": "R1-008"
+    },
+    {
+      "id": "review-frontend-w1:F-001",
+      "source": "raw/review-frontend-w1.txt",
+      "question": "Is review-frontend finding F-001 (The result's timestamp is later than the commit that holds the file. Head f8ed34b3c was committed at) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-006 (canonical of the same defect raised by review-degradation-w1)",
+      "reason": "same site and same defect as R1-006; merged as a duplicate",
+      "finding": "R1-006"
+    },
+    {
+      "id": "review-frontend-w2:F-001",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding F-001 (The open session is rendered from `read.data` whatever the last read answered. When a re-read is ref) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-009",
+      "reason": "carried into the consolidated report as R1-009",
+      "finding": "R1-009"
+    },
+    {
+      "id": "review-frontend-w2:F-002",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding F-002 (`sessionChanged` and `sessionDeleted` write the confirmed result into the session query without canc) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-015 (canonical of the same defect raised by review-highload-w2)",
+      "reason": "same site and same defect as R1-015; merged as a duplicate",
+      "finding": "R1-015"
+    },
+    {
+      "id": "review-frontend-w2:F-003",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding F-003 (`useFocusAfterRender` keeps a focus request for as long as its target is not mounted: `wanted.curren) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-010",
+      "reason": "carried into the consolidated report as R1-010",
+      "finding": "R1-010"
+    },
+    {
+      "id": "review-frontend-w2:F-004",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding F-004 (Frontend law 3 (an API call made from a component's handler) applies to `changeVisibility` and `remo) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-011",
+      "reason": "carried into the consolidated report as R1-011",
+      "finding": "R1-011"
+    },
+    {
+      "id": "review-frontend-w2:F-005",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding F-005 (Frontend law 4 (`public` on a class member) applies to the new parameter property of `ApiError`. Rep) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-012",
+      "reason": "carried into the consolidated report as R1-012",
+      "finding": "R1-012"
+    },
+    {
+      "id": "review-frontend-w2:fu1",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is the parent follow-up from review-frontend done or ruled out, and where is that recorded? Run F-001 as a test: a session read that succeeds and then answers 404 on re-read; check whether the facts line and the transcript stay on the page.",
+      "status": "finding",
+      "evidence": "report.md finding R1-009; premise judge upheld it",
+      "reason": "the follow-up asks for a failing test of R1-009; it is written first in fix task T14 of flow 532, not in this read-only round",
+      "finding": "R1-009"
+    },
+    {
+      "id": "review-frontend-w2:fu2",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is the parent follow-up from review-frontend done or ruled out, and where is that recorded? Run F-002 as a test: hold a session GET open, let a visibility POST succeed, then release the GET with the old visibility; check which value the control shows.",
+      "status": "finding",
+      "evidence": "research-evidence/verifications.json: confirmed by site-check",
+      "reason": "the follow-up asks for a failing test of R1-015; it is written first in fix task T14 of flow 532",
+      "finding": "R1-015"
+    },
+    {
+      "id": "review-frontend-w3:F-001",
+      "source": "raw/review-frontend-w3.txt",
+      "question": "Is review-frontend finding F-001 (The test writes the archive query key out by hand instead of building it with `libraryKeys.archive(s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-004 (canonical of the same defect raised by review-architecture-w3)",
+      "reason": "same site and same defect as R1-004; merged as a duplicate",
+      "finding": "R1-004"
+    },
+    {
+      "id": "review-frontend-w4:F-001",
+      "source": "raw/review-frontend-w4.txt",
+      "question": "Is review-frontend finding F-001 (In the test \"the controls are absent while the session is loading\" the intercept is `hub.intercept =) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-013",
+      "reason": "carried into the consolidated report as R1-013",
+      "finding": "R1-013"
+    },
+    {
+      "id": "review-frontend-w4:F-002",
+      "source": "raw/review-frontend-w4.txt",
+      "question": "Is review-frontend finding F-002 (The focus return to the opened row is pinned only for the page's own \"Back to the session library\" b) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-014",
+      "reason": "carried into the consolidated report as R1-014",
+      "finding": "R1-014"
+    },
+    {
+      "id": "review-highload-w2:F-001",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-001 (Concurrency A2, read-modify-write on a shared cache entry with no cancellation. `sessionChanged` and) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-015",
+      "reason": "carried into the consolidated report as R1-015",
+      "finding": "R1-015"
+    },
+    {
+      "id": "review-highload-w2:F-002",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-002 (Resource B6, observation only. `postJson` and `deleteJson` record an operation key per distinct requ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-016",
+      "reason": "carried into the consolidated report as R1-016",
+      "finding": "R1-016"
+    },
+    {
+      "id": "review-layout-w1:LY-001",
+      "source": "raw/review-layout-w1.txt",
+      "question": "Is review-layout finding LY-001 (Unverified: the worst real case of this page, the longest catalog at the narrowest supported width, ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-017",
+      "reason": "carried into the consolidated report as R1-017",
+      "finding": "R1-017"
+    },
+    {
+      "id": "review-layout-w1:LY-002",
+      "source": "raw/review-layout-w1.txt",
+      "question": "Is review-layout finding LY-002 (Unverified: several rendered states of the library have boxes of their own and were never on screen ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-018",
+      "reason": "carried into the consolidated report as R1-018",
+      "finding": "R1-018"
+    },
+    {
+      "id": "review-logic-w1:F-001",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-001 (plan.md (status \"fixed for freeze\") says three sentences are appended to the data access panel. The ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-019",
+      "reason": "carried into the consolidated report as R1-019",
+      "finding": "R1-019"
+    },
+    {
+      "id": "review-logic-w1:F-002",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-002 (tasks.md says task definitions live in it, and its table \"Task definitions of this flow\" ends at T11) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-020",
+      "reason": "carried into the consolidated report as R1-020",
+      "finding": "R1-020"
+    },
+    {
+      "id": "review-logic-w1:F-003",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-003 (The field list of `UploadLine` in context.md reads as complete and omits `trailStep?: number` (src/s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-021",
+      "reason": "carried into the consolidated report as R1-021",
+      "finding": "R1-021"
+    },
+    {
+      "id": "review-logic-w1:F-004",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-004 (context.md says P2b is not merged, and description.md gives \"P2b is changing in an open pull request) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-022",
+      "reason": "carried into the consolidated report as R1-022",
+      "finding": "R1-022"
+    },
+    {
+      "id": "review-logic-w2:F-001",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-001 (All seven dispatch files (T5, T6, T7, T9, T10, T12, T13) carry the same provenance.created_at, 2026-) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-023",
+      "reason": "carried into the consolidated report as R1-023",
+      "finding": "R1-023"
+    },
+    {
+      "id": "review-logic-w2:F-002",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-002 (results/T12.json and results/T10.json are not in the shape their dispatches ask for (`\"schema\": \"sub) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-024",
+      "reason": "carried into the consolidated report as R1-024",
+      "finding": "R1-024"
+    },
+    {
+      "id": "review-logic-w2:F-003",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-003 (The dependency lists of flow.json do not match the order the work needed. T11 (review) depends on T5) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-025",
+      "reason": "carried into the consolidated report as R1-025",
+      "finding": "R1-025"
+    },
+    {
+      "id": "review-logic-w2:F-004",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-004 (All seven dispatch files point the worker at `rules/process/git-concurrency.mdc`. No file exists at ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-026",
+      "reason": "carried into the consolidated report as R1-026",
+      "finding": "R1-026"
+    },
+    {
+      "id": "review-logic-w2:F-005",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-005 (The T10 dispatch gives two instructions that cannot both be followed: the task says no tests are nee) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-027",
+      "reason": "carried into the consolidated report as R1-027",
+      "finding": "R1-027"
+    },
+    {
+      "id": "review-logic-w3:F-001",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-001 (`sessionChanged` writes the Hub's confirmed session into the `synced-session` query with `setQueryDa) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-015 (canonical of the same defect raised by review-highload-w2)",
+      "reason": "same site and same defect as R1-015; merged as a duplicate",
+      "finding": "R1-015"
+    },
+    {
+      "id": "review-logic-w3:F-002",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-002 (The page decides what to show from `read.data` alone, and a failed re-read keeps the previous data. ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-009 (canonical of the same defect raised by review-frontend-w2)",
+      "reason": "same site and same defect as R1-009; merged as a duplicate",
+      "finding": "R1-009"
+    },
+    {
+      "id": "review-logic-w3:F-003",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-003 (`useFocusAfterRender` keeps a focus request until its target element exists, with no end: when the t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-010 (canonical of the same defect raised by review-frontend-w2)",
+      "reason": "same site and same defect as R1-010; merged as a duplicate",
+      "finding": "R1-010"
+    },
+    {
+      "id": "review-logic-w3:fu1",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is the parent follow-up from review-logic done or ruled out, and where is that recorded? F-001 rests on @tanstack/react-query 5.105.0 letting an in-flight fetch overwrite a later setQueryData. This reviewer could not run anything (exec_budget_s 0). A red test in apps/hub-web/tests/session",
+      "status": "finding",
+      "evidence": "research-evidence/verifications.json: confirmed by site-check against the query library source",
+      "reason": "same follow-up as review-frontend-w2:fu2; the red test is part of fix task T14",
+      "finding": "R1-015"
+    },
+    {
+      "id": "review-logic-w4:F-001",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-001 (`runLibraryFixture` installs its SIGTERM/SIGINT handlers only after the Hub is started, both people ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-028",
+      "reason": "carried into the consolidated report as R1-028",
+      "finding": "R1-028"
+    },
+    {
+      "id": "review-logic-w4:F-002",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-002 (Step 17's comment allows the page to read the list by itself after the connection returns, while the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-051 (canonical of the same defect raised by review-testing-practices-w2)",
+      "reason": "same site and same defect as R1-051; merged as a duplicate",
+      "finding": "R1-051"
+    },
+    {
+      "id": "review-logic-w5:F-001",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-001 (The test title says the other person's delete is refused and does not revive the session, but the bo) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-029",
+      "reason": "carried into the consolidated report as R1-029",
+      "finding": "R1-029"
+    },
+    {
+      "id": "review-logic-w5:F-002",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-002 (`route(web, \"visibility\", id)` always posts `{ visibility: \"project\" }`. In two tests the session is) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-030",
+      "reason": "carried into the consolidated report as R1-030",
+      "finding": "R1-030"
+    },
+    {
+      "id": "review-logic-w5:F-003",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-003 (The AC6 test is titled \"a synced session outlives its live share\", but the live shell it shares (a r) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-031",
+      "reason": "carried into the consolidated report as R1-031",
+      "finding": "R1-031"
+    },
+    {
+      "id": "review-logic-w5:F-004",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-004 (The three new pins report a broken fact through `pinned`, whose message (`STATEMENT`) tells the edit) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-032",
+      "reason": "carried into the consolidated report as R1-032",
+      "finding": "R1-032"
+    },
+    {
+      "id": "review-logic-w5:F-005",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-005 (The test builds by hand a second page that repeats a session of the first page, and pins `listedSess) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-033",
+      "reason": "carried into the consolidated report as R1-033",
+      "finding": "R1-033"
+    },
+    {
+      "id": "review-performance-w1:F-001",
+      "source": "raw/review-performance-w1.txt",
+      "question": "Is review-performance finding F-001 (The transcript keeps every loaded archive page mounted and rebuilds the whole entry list whenever `q) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-034",
+      "reason": "carried into the consolidated report as R1-034",
+      "finding": "R1-034"
+    },
+    {
+      "id": "review-performance-w1:F-002",
+      "source": "raw/review-performance-w1.txt",
+      "question": "Is review-performance finding F-002 (The list is an infinite query, and a re-read of an infinite query fetches every page it holds, one a) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-035",
+      "reason": "carried into the consolidated report as R1-035",
+      "finding": "R1-035"
+    },
+    {
+      "id": "review-performance-w2:PERF-W2-001",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding PERF-W2-001 (Each transcript line with a timestamp calls formatDate, and formatDate (apps/hub-web/src/i18n/format) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-036",
+      "reason": "carried into the consolidated report as R1-036",
+      "finding": "R1-036"
+    },
+    {
+      "id": "review-performance-w2:PERF-W2-002",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding PERF-W2-002 (The archive infinite query keeps every loaded page under the query client's defaults (`staleTime: 15) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-037",
+      "reason": "carried into the consolidated report as R1-037",
+      "finding": "R1-037"
+    },
+    {
+      "id": "review-performance-w2:PERF-W2-003",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding PERF-W2-003 (Fold puts the whole text of a tool call's arguments, a tool result or an unknown line into the DOM a) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-038",
+      "reason": "carried into the consolidated report as R1-038",
+      "finding": "R1-038"
+    },
+    {
+      "id": "review-pr-contract-w1:PC-001",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR body lists the requirements package under Documentation and edits its delivery state: README.) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-039",
+      "reason": "carried into the consolidated report as R1-039",
+      "finding": "R1-039"
+    },
+    {
+      "id": "review-pr-contract-w1:PC-002",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding PC-002 (The flow's own journal records that P2b was merged into the branch and into this one before the bund) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-040",
+      "reason": "carried into the consolidated report as R1-040",
+      "finding": "R1-040"
+    },
+    {
+      "id": "review-pr-contract-w2:PC-001",
+      "source": "raw/review-pr-contract-w2.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR body says \"Covers AC-31, AC-32 and the rest of AC-26\" and the unchanged phase-split text of i) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-041",
+      "reason": "carried into the consolidated report as R1-041",
+      "finding": "R1-041"
+    },
+    {
+      "id": "review-pr-contract-w2:PC-002",
+      "source": "raw/review-pr-contract-w2.txt",
+      "question": "Is review-pr-contract finding PC-002 (Unverified claim: the PR body states \"Hub tests — `src/hub/session-sync`, the statement pins, the se) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-042",
+      "reason": "carried into the consolidated report as R1-042",
+      "finding": "R1-042"
+    },
+    {
+      "id": "review-pr-contract-w3:PC-001",
+      "source": "raw/review-pr-contract-w3.txt",
+      "question": "Is review-pr-contract finding PC-001 (Claim of the PR body: \"**Data access panel** — four sentences on who can read synced history, the sh) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-043",
+      "reason": "carried into the consolidated report as R1-043",
+      "finding": "R1-043"
+    },
+    {
+      "id": "review-pr-contract-w4:PC-001",
+      "source": "raw/review-pr-contract-w4.txt",
+      "question": "Is review-pr-contract finding PC-001 (The body says \"Data access panel — four sentences on who can read synced history\". The diff adds fou) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-043 (canonical of the same defect raised by review-pr-contract-w3)",
+      "reason": "same site and same defect as R1-043; merged as a duplicate",
+      "finding": "R1-043"
+    },
+    {
+      "id": "review-pr-contract-w4:PC-002",
+      "source": "raw/review-pr-contract-w4.txt",
+      "question": "Is review-pr-contract finding PC-002 (Unverified from this lane. The body claims the real-browser run passes steps 1-17 in four cells (en-) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-044",
+      "reason": "carried into the consolidated report as R1-044",
+      "finding": "R1-044"
+    },
+    {
+      "id": "review-pr-contract-w5:PC-1",
+      "source": "raw/review-pr-contract-w5.txt",
+      "question": "Is review-pr-contract finding PC-1 (The PR body says \"Covers AC-31, AC-32 and the rest of AC-26.\" and the unchanged delivery-split line ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-041 (canonical of the same defect raised by review-pr-contract-w2)",
+      "reason": "same site and same defect as R1-041; merged as a duplicate",
+      "finding": "R1-041"
+    },
+    {
+      "id": "review-pr-contract-w5:PC-2",
+      "source": "raw/review-pr-contract-w5.txt",
+      "question": "Is review-pr-contract finding PC-2 (The file header, left unchanged by the diff, says: \"What is stored, what a machine credential reads ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-045",
+      "reason": "carried into the consolidated report as R1-045",
+      "finding": "R1-045"
+    },
+    {
+      "id": "review-pr-contract-w5:PC-3",
+      "source": "raw/review-pr-contract-w5.txt",
+      "question": "Is review-pr-contract finding PC-3 (Specification 7.2 lists three refusals the page shows as their own message. The tests in session-lib) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-046",
+      "reason": "carried into the consolidated report as R1-046",
+      "finding": "R1-046"
+    },
+    {
+      "id": "review-security-code-w1:F-001",
+      "source": "raw/review-security-code-w1.txt",
+      "question": "Is review-security-code finding F-001 (The committed flow records carry absolute paths of the author's machine: the home directory with the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-047",
+      "reason": "carried into the consolidated report as R1-047",
+      "finding": "R1-047"
+    },
+    {
+      "id": "review-security-code-w2:SEC-W2-001",
+      "source": "raw/review-security-code-w2.txt",
+      "question": "Is review-security-code finding SEC-W2-001 (The open-session page decides what to show from `read.data` alone, and a failed re-read does not cle) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-009 (canonical of the same defect raised by review-frontend-w2)",
+      "reason": "same site and same defect as R1-009; merged as a duplicate",
+      "finding": "R1-009"
+    },
+    {
+      "id": "review-security-code-w2:SEC-W2-002",
+      "source": "raw/review-security-code-w2.txt",
+      "question": "Is review-security-code finding SEC-W2-002 (`encodeURIComponent` leaves '.' and '..' unchanged, and the session id comes straight from the `sync) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-048",
+      "reason": "carried into the consolidated report as R1-048",
+      "finding": "R1-048"
+    },
+    {
+      "id": "review-testing-practices-w1:F-001",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-001 (The test `a reply that lands after the page was left writes nothing to the screen and raises no erro) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-049",
+      "reason": "carried into the consolidated report as R1-049",
+      "finding": "R1-049"
+    },
+    {
+      "id": "review-testing-practices-w1:F-002",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-002 (Dispatch T5 asks the worker to \"report which mutations you ran\", because the Hub test pins existing ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-007 (canonical of the same defect raised by review-degradation-w1)",
+      "reason": "same site and same defect as R1-007; merged as a duplicate",
+      "finding": "R1-007"
+    },
+    {
+      "id": "review-testing-practices-w1:F-003",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-003 (After T12 removed the second request, this test sends the same reply as the `no tombstone` case of t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-050",
+      "reason": "carried into the consolidated report as R1-050",
+      "finding": "R1-050"
+    },
+    {
+      "id": "review-testing-practices-w1:fu1",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is the parent follow-up from review-testing-practices done or ruled out, and where is that recorded? Run mutant_candidates M1-M6 through `keryx review mutate`: none was run here (read-only dispatch, exec_budget_s 0). M4-M6 are the three shape checks of `tombstoneOf` that results/T12.json claims as va",
+      "status": "narrowed",
+      "evidence": "research-evidence/mutation-1.md: 26 mutants run by the orchestrator with `keryx review mutate`, 14 killed, 12 survived",
+      "reason": "the mutants this follow-up lists were run",
+      "remains": "the survivors (tombstone shape checks, 410 code check, 5xx bound, paging guard, next-page error split, focus guard, navigation clause) have no assertion until fix task T14 adds one"
+    },
+    {
+      "id": "review-testing-practices-w2:F-001",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-001 (Step 17 is titled `Retry loads the list once online`, and the script computes the number that would ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-051",
+      "reason": "carried into the consolidated report as R1-051",
+      "finding": "R1-051"
+    },
+    {
+      "id": "review-testing-practices-w2:F-002",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-002 (The one `wrong shape` fixture breaks every check of `tombstoneOf` at once (apps/hub-web/src/features) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-052",
+      "reason": "carried into the consolidated report as R1-052",
+      "finding": "R1-052"
+    },
+    {
+      "id": "review-testing-practices-w2:F-003",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-003 (The test reaches the state through the query client with a hand-written copy of `libraryKeys.archive) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-004 (canonical of the same defect raised by review-architecture-w3)",
+      "reason": "same site and same defect as R1-004; merged as a duplicate",
+      "finding": "R1-004"
+    },
+    {
+      "id": "review-testing-practices-w2:F-004",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-004 (The content checks of the four synced-history sentences are uneven between the languages. English pi) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-053",
+      "reason": "carried into the consolidated report as R1-053",
+      "finding": "R1-053"
+    },
+    {
+      "id": "review-testing-practices-w2:fu1",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is the parent follow-up from review-testing-practices done or ruled out, and where is that recorded? Run mutant_candidates M-01 to M-12 with `keryx review mutate` (nearest suites: tests/navigation.case.tsx for M-01 to M-04, tests/session-library-transcript.case.tsx for M-05 to M-09, M-11, M-12, tests",
+      "status": "narrowed",
+      "evidence": "research-evidence/mutation-1.md: 26 mutants run by the orchestrator with `keryx review mutate`, 14 killed, 12 survived",
+      "reason": "the mutants this follow-up lists were run",
+      "remains": "the survivors (tombstone shape checks, 410 code check, 5xx bound, paging guard, next-page error split, focus guard, navigation clause) have no assertion until fix task T14 adds one"
+    },
+    {
+      "id": "review-testing-practices-w3:W3-F-001",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding W3-F-001 (The loop `a visibility change refused with ${code} keeps the old value and shows its own message bes) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-054",
+      "reason": "carried into the consolidated report as R1-054",
+      "finding": "R1-054"
+    },
+    {
+      "id": "review-testing-practices-w3:W3-F-002",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding W3-F-002 (The title names two behaviours and the body exercises one. After the owner's delete the test lists a) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-029 (canonical of the same defect raised by review-logic-w5)",
+      "reason": "same site and same defect as R1-029; merged as a duplicate",
+      "finding": "R1-029"
+    },
+    {
+      "id": "review-testing-practices-w3:W3-F-003",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding W3-F-003 (The helper's comment says the visibility request \"always asks for the opposite of \\\"private\\\" so a w) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-030 (canonical of the same defect raised by review-logic-w5)",
+      "reason": "same site and same defect as R1-030; merged as a duplicate",
+      "finding": "R1-030"
+    },
+    {
+      "id": "review-testing-practices-w3:W3-F-004",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding W3-F-004 (The pin for the sentence \"a private synced session can be read only by its owner\" makes fifteen read) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-055",
+      "reason": "carried into the consolidated report as R1-055",
+      "finding": "R1-055"
+    },
+    {
+      "id": "review-testing-practices-w3:W3-F-005",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding W3-F-005 (The pull request states the rule \"a `5xx` or a network failure is shown as result unknown; a `4xx` i) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-056",
+      "reason": "carried into the consolidated report as R1-056",
+      "finding": "R1-056"
+    },
+    {
+      "id": "review-testing-practices-w3:W3-F-006",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding W3-F-006 (The three new pins go through `pinned`, whose failure text tells the author to correct `dataAccess.s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-032 (canonical of the same defect raised by review-logic-w5)",
+      "reason": "same site and same defect as R1-032; merged as a duplicate",
+      "finding": "R1-032"
+    },
+    {
+      "id": "review-testing-practices-w3:fu1",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is the parent follow-up from review-testing-practices done or ruled out, and where is that recorded? Run mutant_candidates M7-M14 through `keryx review mutate` against tests/session-library.case.tsx: none was run here (read-only dispatch, exec_budget_s 0). M7 is the gate behind W3-F-005; M13 is the f",
+      "status": "narrowed",
+      "evidence": "research-evidence/mutation-1.md: 26 mutants run by the orchestrator with `keryx review mutate`, 14 killed, 12 survived",
+      "reason": "the mutants this follow-up lists were run",
+      "remains": "the survivors (tombstone shape checks, 410 code check, 5xx bound, paging guard, next-page error split, focus guard, navigation clause) have no assertion until fix task T14 adds one"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-001",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-001 (Criterion: Nielsen #6 (recognition), Nielsen #4 (consistency). The fold summary is set to display: f) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-057",
+      "reason": "carried into the consolidated report as R1-057",
+      "finding": "R1-057"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-002",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-002 (Criterion: WCAG 3.3.2 Labels or Instructions, Nielsen #2. The question the two buttons answer, 'Who ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-058",
+      "reason": "carried into the consolidated report as R1-058",
+      "finding": "R1-058"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-003",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-003 (Criterion: Nielsen #9 (error recovery in plain language), State: error. The library has its own sent) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-059",
+      "reason": "carried into the consolidated report as R1-059",
+      "finding": "R1-059"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-004",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-004 (Criterion: WCAG 1.4.3 Contrast (Minimum). The visibility chip ('Private', 'Shared with the project')) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-060",
+      "reason": "carried into the consolidated report as R1-060",
+      "finding": "R1-060"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-005",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-005 (Criterion: Nielsen #4 (consistency), polish. The same two states carry several names in the texts th) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-061",
+      "reason": "carried into the consolidated report as R1-061",
+      "finding": "R1-061"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-006",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-006 (Criterion: Nielsen #4 (consistency), polish. The stored transcript marks the person 'U' and the assi) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "report.md keryx:findings block, finding R1-062",
+      "reason": "carried into the consolidated report as R1-062",
+      "finding": "R1-062"
+    }
+  ],
+  "dispatch": {
+    "version": 1,
+    "mode": "all",
+    "superseded": [
+      {
+        "reviewer": "review-frontend-conventions",
+        "reason": "overlap group frontend: review-frontend reads the same lines"
+      }
+    ],
+    "depth": "full",
+    "selected": [
+      "review-architecture",
+      "review-degradation",
+      "review-frontend",
+      "review-highload",
+      "review-layout",
+      "review-logic",
+      "review-performance",
+      "review-pr-contract",
+      "review-regression",
+      "review-security-code",
+      "review-testing-practices",
+      "review-ui-ux"
+    ],
+    "roles": [
+      "review-pr-contract"
+    ],
+    "unresolvedRules": [],
+    "runs": [
+      {
+        "reviewer": "review-architecture",
+        "executionId": "review-architecture:26c908e39fa2",
+        "rawEvidence": "raw/review-architecture-w3.txt#sha256:26c908e39fa2",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-architecture/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03",
+          "slice-04"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-degradation",
+        "executionId": "review-degradation:6669e7eee535",
+        "rawEvidence": "raw/review-degradation-w2.txt#sha256:6669e7eee535",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-degradation/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-frontend",
+        "executionId": "review-frontend:42f07f5a1c81",
+        "rawEvidence": "raw/review-frontend-w2.txt#sha256:42f07f5a1c81",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-frontend/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05"
+        ],
+        "status": "incomplete",
+        "scopeComplete": false,
+        "executionReason": "not claimed: the reviewer did not finish its scope"
+      },
+      {
+        "reviewer": "review-highload",
+        "executionId": "review-highload:cd4dc8f9fb18",
+        "rawEvidence": "raw/review-highload-w2.txt#sha256:cd4dc8f9fb18",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-highload/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-layout",
+        "executionId": "review-layout:bd63885ca7cd",
+        "rawEvidence": "raw/review-layout-w1.txt#sha256:bd63885ca7cd",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-layout/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-logic",
+        "executionId": "review-logic:9f8ba22df48e",
+        "rawEvidence": "raw/review-logic-w3.txt#sha256:9f8ba22df48e",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-performance",
+        "executionId": "review-performance:1a2c56c7d3ca",
+        "rawEvidence": "raw/review-performance-w2.txt#sha256:1a2c56c7d3ca",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-performance/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-pr-contract",
+        "executionId": "review-pr-contract:cc9d50c9c56e",
+        "rawEvidence": "raw/review-pr-contract-w1.txt#sha256:cc9d50c9c56e",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-pr-contract/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-regression",
+        "executionId": "review-regression:e75552a642c7",
+        "rawEvidence": "raw/review-regression-w2.txt#sha256:e75552a642c7",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-regression/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-security-code",
+        "executionId": "review-security-code:5cdb81b9ad86",
+        "rawEvidence": "raw/review-security-code-w2.txt#sha256:5cdb81b9ad86",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-security-code/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-testing-practices",
+        "executionId": "review-testing-practices:9684d057f6c4",
+        "rawEvidence": "raw/review-testing-practices-w3.txt#sha256:9684d057f6c4",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-testing-practices/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-04",
+          "slice-05"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-ui-ux",
+        "executionId": "review-ui-ux:012f6517213e",
+        "rawEvidence": "raw/review-ui-ux-w1.txt#sha256:012f6517213e",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-ui-ux/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      }
+    ]
+  },
+  "usage": {
+    "dispatches": 32,
+    "known": 0,
+    "unknown": 32,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "complete": false
+  }
+}

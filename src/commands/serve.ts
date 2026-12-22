@@ -32,6 +32,9 @@
 // damaged file quotes a field name that came off disk.
 
 import { randomUUID } from "node:crypto";
+import { bootstrapDesktopServe } from "../lib/desktop-serve-bootstrap";
+import { desktopServeStatus } from "../remote/desktop-serve-status";
+import { desktopTelegramChannel, readDesktopChannelRequest } from "../remote/desktop-telegram-channel";
 import { loadRemoteConfig } from "../remote/config";
 import { formatPolicyDuration, loadPosture } from "./remote-policy-command";
 import { sanitizeForDisplay } from "../lib/project-registry";
@@ -63,6 +66,7 @@ import { localMachineName } from "../remote/naming";
 import { openRemoteService } from "../remote/service";
 import { createServeDigestTicker } from "./serve-digest";
 import { createServeResearchSync } from "./serve-research-sync";
+import { createServeReviewCheckouts } from "./serve-review-checkouts";
 import { createServeIntake } from "./serve-intake";
 import { helpOptions, helpTitle, helpUsage, note, style, symbols } from "../lib/ui";
 
@@ -160,6 +164,32 @@ export async function serveCommand(args: string[] = []): Promise<void> {
   }
 
   const sub = args[0];
+  if (sub === "desktop-channel") {
+    if (args.length !== 1) { console.error("Invalid desktop channel request."); process.exitCode = 1; return; }
+    try {
+      const result = await desktopTelegramChannel(await readDesktopChannelRequest(process.stdin));
+      console.log(JSON.stringify(result));
+    } catch {
+      console.error("Invalid desktop channel request.");
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (sub === "desktop-control") {
+    const action = args[1];
+    if ((action !== "status" && action !== "bootstrap") || args.slice(2).some((arg) => arg !== "--complete-setup") || (action === "status" && args.length !== 2) || args.length > 3) {
+      console.error("Invalid desktop-control request");
+      process.exitCode = 1;
+      return;
+    }
+    const preview = process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1";
+    const previewRequired = { state: "blocked", reason: "Desktop Telegram is an opt-in preview. Relaunch Keryx Desktop from a terminal with KERYX_DESKTOP_TELEGRAM_PREVIEW=1 before starting the local service." };
+    const result = action === "status" ? await desktopServeStatus()
+      : preview ? await bootstrapDesktopServe({ completeSetup: args[2] === "--complete-setup" }) : previewRequired;
+    const status = !preview && (result.state === "stopped" || result.state === "not_configured") ? previewRequired : result;
+    console.log(JSON.stringify({ schemaVersion: 1, ...status }));
+    return;
+  }
   if (sub === undefined || sub.startsWith("-")) {
     await runServe(args);
     return;
@@ -217,6 +247,8 @@ async function runServe(args: string[]): Promise<void> {
   const remoteService = openRemoteService({
     machine: localMachineName(),
     nameTopicsByMachine: true,
+    ...(config && isLoopbackAddress(config.bind.address) && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1"
+      ? { experimentalChannelControl: true } : {}),
     onNotice: (message) => console.log(`  ${style.yellow(symbols.bullet)} ${sanitizeForDisplay(message)}`),
   });
 
@@ -358,6 +390,14 @@ async function runServe(args: string[]): Promise<void> {
       });
       researchSync.start();
       stoppers.push({ failure: "research sync: stop failed", stop: () => researchSync.stop() });
+
+      // Leftover review checkouts are removed once a day from here, for a project that opted in with
+      // `keryx review checkouts --schedule daily`. A failed pass is a notice line, never a stop of serve.
+      const reviewCheckouts = createServeReviewCheckouts({
+        onNotice: (message) => console.log(`  ${style.yellow(symbols.bullet)} ${sanitizeForDisplay(message)}`),
+      });
+      reviewCheckouts.start();
+      stoppers.push({ failure: "review checkouts: stop failed", stop: () => reviewCheckouts.stop() });
 
       machineBridges = import("../lib/hub-machine/startup")
         .then(async ({ startConfiguredMachineBridges }) => {

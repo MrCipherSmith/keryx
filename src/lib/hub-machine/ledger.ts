@@ -1,7 +1,8 @@
+import { settledUnknownReceiptId } from '../../remote-control/settled-receipt';
 import { canonicalDigest, validateControl, LIMITS, type Control } from '../../remote-control/protocol';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { MachineError } from './errors';
 import { ensurePrivateDirectory, validateProtectedFile, protectedWrite } from './secure-state';
@@ -36,6 +37,8 @@ export const LEDGER_LOG_BYTE_LIMIT = 48 * MiB;
 export const LOG_RETENTION_MS = 7 * 86400000;
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 const OWNED_PROCESS_CAPACITY = 10000;
+/** How many undecided commands one look returns; a full page may hide more. */
+export const UNDECIDED_PAGE = 50;
 const LEGACY_LEDGER_VERSIONS = ['1', '2', '3', '4', '5', '6'];
 const RETENTION_LEDGER_VERSION = '7';
 // Old executors do not enforce the local-only result policy. Fence them only once a session needs it.
@@ -57,6 +60,8 @@ type CommandRow = {
     sequence: number;
     envelope: string | null;
 };
+/** The run a stored session command is for, if it is for one. Its row names none; the envelope it came in does. */
+export const targetRun = (envelope: string | null): string | null => { const target = envelope === null ? undefined : (JSON.parse(envelope) as { payload?: { target?: { scope?: string; runId?: string } } }).payload?.target; return target?.scope === 'run' ? target.runId ?? null : null; };
 /** One per-Hub ledger. Commands, receipts, launch identities and event tombstones have no automatic pruning; only acknowledged log content of runs terminal for seven days is retired, behind exact durable ranges. */
 export class MachineLedger {
     private readonly db: Database;
@@ -162,8 +167,8 @@ export class MachineLedger {
     nativeLease(token:string):{daemonId:string;sessionId:string}|null{return this.db.query<{daemonId:string;sessionId:string},[string]>('SELECT daemonId,sessionId FROM machine_native_leases WHERE token=?').get(token);}
     /** A daemon that stopped with every owned stop proven leaves no identity to recover. */
     forgetDaemon(daemonId:string):void{this.db.transaction(()=>{this.db.query('DELETE FROM machine_owned_processes WHERE daemonId=?').run(daemonId);this.db.query('DELETE FROM machine_native_leases WHERE daemonId=?').run(daemonId);this.db.query('DELETE FROM machine_daemons WHERE daemonId=?').run(daemonId);}).immediate();}
-    /** The launch command of a run, matched by the Hub run's immutable command digest. */
-    launchCommand(hub:string,runId:string,digest:string):{id:string;phase:Phase;daemon:string|null;checkout:string}|null{const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND run=? AND digest=?').get(hub,runId,digest);return row?{id:row.id,phase:row.phase==='starting'?'unknown':row.phase,daemon:row.daemon,checkout:row.checkout}:null;}
+    /** The launch command of a run, matched by the Hub run's immutable command digest. A workspace command's row names no run of its own; its digest covers the run it is for. */
+    launchCommand(hub:string,runId:string,digest:string):{id:string;phase:Phase;daemon:string|null;checkout:string}|null{const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND (run=? OR run IS NULL) AND digest=?').get(hub,runId,digest);return row?{id:row.id,phase:row.phase==='starting'?'unknown':row.phase,daemon:row.daemon,checkout:row.checkout}:null;}
     /**
      * Crash recovery claims. Each step only observes or applies exact idempotent changes, so an interrupted claim resumes rather than
      * staying unknown. `runId` names the run, or for `settle-crashed-command` the crashed command.
@@ -179,9 +184,13 @@ export class MachineLedger {
     finishRunRecovery(id:string,digest:string,result:unknown):void{const body=JSON.stringify(result);if(Buffer.byteLength(body)>65536)throw new MachineError('quota-exceeded');if(this.db.query("UPDATE machine_run_recovery SET phase='complete',result=? WHERE id=? AND digest=? AND (result IS NULL OR result=?)").run(body,id,digest,body).changes!==1)throw new MachineError('payload-conflict');}
     runRecoveryClaims():Array<{requestId:string;runId:string;step:string;state:'starting'|'complete'}>{return this.db.query<{id:string;runId:string;step:string;phase:string},[]>('SELECT id,runId,step,phase FROM machine_run_recovery ORDER BY id LIMIT 1000').all().map(row=>({requestId:row.id,runId:row.runId,step:row.step,state:row.phase==='complete'?'complete':'starting'}));}
     reconciliation(reconciliationId:string):{report:Control['ReconciliationReport'];receipt:Control['ReconciliationReceipt']}|null{const row=this.db.query<{report:string;receipt:string},[string]>("SELECT report,receipt FROM machine_reconciliations WHERE json_extract(receipt,'$.reconciliationId')=?").get(reconciliationId);return row?{report:JSON.parse(row.report),receipt:JSON.parse(row.receipt)}:null;}
-    /** After an exact human `lost` resolution only: the launch tombstone is kept, marked lost, and the run's logs enter retention. */
-    resolveLostRun(hub:string,commandId:string,runId:string,reconciliationId:string,now=Date.now()):void{this.db.transaction(()=>{const row=this.stored(hub,commandId);if(!row||row.run!==runId)throw new MachineError('stale-reference');const key=`lost:${commandId}`,prior=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(key);if(prior&&prior.value!==reconciliationId)throw new MachineError('payload-conflict');
+    /**
+     * After an exact human `lost` resolution only: the launch tombstone is kept, marked lost, and the run's logs enter retention. What the same
+     * gone daemon still had open on the run, a cancel or an approval answer, is over with it.
+     */
+    resolveLostRun(hub:string,commandId:string,runId:string,reconciliationId:string,now=Date.now()):void{this.db.transaction(()=>{const row=this.stored(hub,commandId);if(!row||(row.run!==null&&row.run!==runId))throw new MachineError('stale-reference');const key=`lost:${commandId}`,prior=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(key);if(prior&&prior.value!==reconciliationId)throw new MachineError('payload-conflict');
         if(['received','starting','unknown'].includes(row.phase))this.db.query("UPDATE machine_commands SET phase='lost' WHERE hub=? AND id=?").run(hub,commandId);
+        this.db.query("UPDATE machine_commands SET phase='lost' WHERE hub=? AND run=? AND daemon=? AND phase IN ('received','starting','unknown')").run(hub,runId,row.daemon);
         this.db.query('INSERT OR IGNORE INTO machine_meta(key,value) VALUES(?,?)').run(key,reconciliationId);this.db.query('INSERT OR IGNORE INTO machine_run_terminal(stream,terminalAt) VALUES(?,?)').run(`run:${runId}`,now);}).immediate();}
     /**
      * A launch released after the exact human `lost` resolution of this ledger's own confirmed-stopped receipt (resolveLostRun):
@@ -189,7 +198,7 @@ export class MachineLedger {
      * ledger) is null.
      */
     lostResolution(hub:string,runId:string,digest:string):{commandId:string;daemon:string;reconciliationId:string;expectedRunVersion:number}|null{
-        const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND run=? AND digest=?').get(hub,runId,digest);
+        const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND (run=? OR run IS NULL) AND digest=?').get(hub,runId,digest);
         // An admitted launch keeps its applied receipt; an unadmitted one became lost. Either way only resolveLostRun's marker releases it.
         if(!row||(row.phase!=='lost'&&row.phase!=='applied')||row.daemon===null)return null;
         const marker=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(`lost:${row.id}`),local=marker?this.reconciliation(marker.value):null;
@@ -481,6 +490,8 @@ export class MachineLedger {
     operationEvents(sessionId:string,key:string):Array<{seq:number;payload:Control['SessionEvent']}>{
         return this.db.query<{seq:number;payload:string},[string,string,string,string,string]>("SELECT seq,payload FROM machine_events WHERE stream=? AND (json_extract(payload,'$.item.operationId')=? OR json_extract(payload,'$.receipt.operationId')=? OR json_extract(payload,'$.outcome.operationId')=? OR (json_extract(payload,'$.kind')='controller-changed' AND json_extract(payload,'$.receipt.receiptId')=?)) ORDER BY seq LIMIT 100").all(`session:${sessionId}`,key,key,key,key).map(row=>({seq:row.seq,payload:JSON.parse(row.payload)}));
     }
+    /** Whether the host admitted this run: recorded before the run can start, and before it reports anything of its own. */
+    turnAdmitted(sessionId:string,runId:string):boolean{return this.db.query<{seq:number},[string,string]>("SELECT seq FROM machine_events WHERE stream=? AND json_extract(payload,'$.kind')='turn-admitted' AND json_extract(payload,'$.runId')=? LIMIT 1").get(`session:${sessionId}`,runId)!==null;}
     /** The session version this ledger last recorded for a session: its latest state snapshot or controller change. */
     lastSessionVersion(sessionId:string):number|null{
         const row=this.db.query<{payload:string},[string]>("SELECT payload FROM machine_events WHERE stream=? AND json_extract(payload,'$.kind') IN ('session-state','controller-changed') ORDER BY seq DESC LIMIT 1").get(`session:${sessionId}`);
@@ -496,11 +507,22 @@ export class MachineLedger {
         this.db.transaction(()=>{
             const row=this.stored(hub,id);if(!row)throw new MachineError('stale-reference');
             const key=`settled:${id}`,prior=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(key);
-            if(prior){if(prior.value!==requestId)throw new MachineError('payload-conflict');return;}
+            // A command settled as lost before Hub could be told that it is over may be settled once more, only as lost again.
+            if(prior?.value===requestId)return;if(prior&&(row.phase!=='lost'||phase!=='lost'))throw new MachineError('payload-conflict');
             if(row.phase!==expected.phase||row.daemon!==expected.daemon)throw new MachineError('session-busy');
             this.db.query('UPDATE machine_commands SET phase=?,receipt=? WHERE hub=? AND id=?').run(phase,JSON.stringify(receipt),hub,id);
-            this.db.query('INSERT INTO machine_meta(key,value) VALUES(?,?)').run(key,requestId);
+            this.db.query('INSERT INTO machine_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,requestId);
         }).immediate();
+    }
+    /**
+     * The latest session commands whose recorded answer leaves their effect open: the host answered without knowing it, or an earlier
+     * settlement recorded them lost. Only those Hub still holds a session for need the operator, and only kinds settle-crashed-command takes.
+     */
+    undecidedCommands(hub:string,sessionId?:string):Array<{id:string;checkout:string;sessionId:string}>{
+        return this.db.query<{id:string;checkout:string;sessionId:string},(string|null)[]>(`SELECT id,checkout,json_extract(envelope,'$.payload.target.sessionId') AS sessionId FROM machine_commands
+            WHERE hub=?1 AND phase IN ('rejected','lost') AND json_extract(receipt,'$.status')='not-applied' AND json_extract(receipt,'$.errorCode')='recovery-required'
+            AND json_extract(receipt,'$.receiptId')<>?2||id AND json_extract(envelope,'$.payload.target.scope')='session' AND json_extract(envelope,'$.payload.kind')<>'create-session'
+            AND (?3 IS NULL OR json_extract(envelope,'$.payload.target.sessionId')=?3) ORDER BY sequence DESC LIMIT ${UNDECIDED_PAGE}`).all(hub,settledUnknownReceiptId(''),sessionId??null);
     }
     /** `detail`: the fixed reason token of the guard that refused (MachineError.detail), when the code alone does not name it. */
     recordDiagnostic(commandId: string, code: string, detail?: string): void { this.db.query('INSERT INTO machine_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`fault:${commandId}`, JSON.stringify({ commandId, code, ...(detail === undefined ? {} : { detail }), observedAt: new Date().toISOString() })); }
@@ -535,6 +557,11 @@ export class MachineLedger {
         string,
         string
     ]>('SELECT body FROM machine_operations WHERE id=? AND sessionId=?').get(id, sessionId); return row ? JSON.parse(row.body) : null; }
+    /** The one operation of a session remembered with exactly this request, or null when there is none or more than one. */
+    soleOperation(sessionId: string, kind: string, requestDigest: string): string | null {
+        const rows = this.db.query<{ id: string }, [string, string, string]>("SELECT id FROM machine_operations WHERE sessionId=? AND json_extract(body,'$.kind')=? AND json_extract(body,'$.digest')=? LIMIT 2").all(sessionId, kind, requestDigest);
+        return rows.length === 1 ? rows[0]!.id : null;
+    }
     stageResultDraft(runId: string, draft: unknown): void {
         if (!draft || typeof draft !== 'object' || Array.isArray(draft))
             throw new MachineError('invalid-result');
@@ -592,5 +619,31 @@ export class MachineLedger {
             throw new MachineError('payload-conflict');
         return;
     } this.db.query('INSERT INTO machine_reconciliations VALUES(?,?,?)').run(digest, JSON.stringify(report), JSON.stringify(receipt)); }
+    /** Whether any command, event or result was ever recorded: history that belongs to the enrollment that wrote it. */
+    hasHistory(): boolean { return this.db.query('SELECT 1 FROM machine_commands UNION ALL SELECT 1 FROM machine_events UNION ALL SELECT 1 FROM machine_discarded_logs UNION ALL SELECT 1 FROM machine_retired_logs UNION ALL SELECT 1 FROM machine_results LIMIT 1').get() !== null; }
     close(): void { this.db.close(); }
+}
+/**
+ * A new enrollment is a new machine to the Hub, so it must not inherit an earlier one's ledger: its cursors name sessions and runs
+ * the new machine does not own (the Hub refuses the hello), and its command sequences collide with the new machine's. A used ledger
+ * is renamed beside the new one, never deleted. One with an unresolved launch is refused instead: that is still evidence to act on.
+ * The caller holds the daemon lock. Returns the archive's file name, or null when there was nothing to set aside.
+ */
+export function setAsideLedger(file: string): string | null {
+    if (!existsSync(file))
+        return null;
+    const ledger = new MachineLedger(file);
+    let archive: string;
+    try {
+        if (ledger.unresolved().length)
+            throw new MachineError('recovery-required');
+        if (!ledger.hasHistory())
+            return null;
+        archive = `control.${ledger.ledgerId}.sqlite`;
+    }
+    finally {
+        ledger.close();
+    }
+    renameSync(file, path.join(path.dirname(file), archive));
+    return archive;
 }

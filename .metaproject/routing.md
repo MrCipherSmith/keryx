@@ -57,6 +57,7 @@ Human dashboard: [keryx-dashboard.html](keryx-dashboard.html)
 
 | User intent | Capability | Primary entry | Agent action |
 |-------------|------------|---------------|--------------|
+| Browse OpenSpec requirements, changes, archive | `openspec` | `skills/gdskills/quality/openspec-read/SKILL.md`; `keryx openspec list/show/search` | Read the selected checkout without modifying it. |
 | Any repository task / unclear request | `metaproject-router` | `skills/gdskills/core/metaproject-router/SKILL.md` | Classify the intent first, then route to the narrowest capability. |
 | Find related files, dependencies, blast radius, cycles, or orphans | `gdgraph` | `skills/gdgraph/SKILL.md`; MCP `gdgraph.*` if available | Start with graph/affected context before broad search. |
 | Files were added, renamed, deleted or moved; graph answers look stale | `gdgraph` | `modules/gdgraph.md` (Freshness & Refresh) | Run `keryx gdgraph build`, then answer from the rebuilt graph. |
@@ -90,7 +91,7 @@ Human dashboard: [keryx-dashboard.html](keryx-dashboard.html)
 15. For Metaproject requirements packages under `docs/requirements` (README, PRD, specification, policies, schemas), use `skills/gdskills/planning/docpack-orchestrator/SKILL.md`; for current-codebase reverse-engineering documentation, use `autodoc-orchestrator` from `skills/catalog.md`.
 16. For known modules/components/stores/services/domain entities, check generated project skills under `project-skills/<module>/<entity>/` before generic guidance.
 17. The orchestrators (`review-orchestrator`, `flow-orchestrator`, `job-orchestrator`, `autodoc-orchestrator`) run in the main session: the main agent reads the SKILL.md and runs it inline, and never hands a whole orchestrator to a subagent, because a subagent cannot spawn the reviewers and workers the orchestrator dispatches.
-18. When orchestrating multi-agent work, dispatch gdskills workers through the schema contracts in `core/gdskills/contracts/` (subagent-dispatch -> subagent-result) and read `rules/core/subagent-status-protocol.md`; validate a concrete message with `keryx skills contracts validate <file> --schema <name>`.
+18. When orchestrating multi-agent work, dispatch gdskills workers through the schema contracts in `core/gdskills/contracts/` (subagent-dispatch -> subagent-result) and read `rules/process/subagent-status-protocol.md`; validate a concrete message with `keryx skills contracts validate <file> --schema <name>`.
 19. For code quality status (lint, type, test, coverage, complexity, gate, regressions), read `data/health/artifacts/latest.md` or run `keryx health run`; do not claim quality status from raw logs.
 20. For creating, changing, debugging, reviewing, or running tests, read `data/testing/context.md` and use `skills/testing/SKILL.md`; read `data/testing/artifacts/latest.md` before raw test logs.
 21. For lessons learned, known decisions, constraints, repeated mistakes, historical context, or skill verification signals, use `skills/memory/SKILL.md` and `keryx memory search` before broad documentation reads.
@@ -111,7 +112,7 @@ Human dashboard: [keryx-dashboard.html](keryx-dashboard.html)
 - `skills/catalog.md`
 - `skills/gdskills/`
 - `project-skills/`
-- `core/gdskills/contracts/` (skill/worker communication schemas: agent-event, flow-orchestrator-input, review-pr-feedback-input, review-pr-feedback-output, job-orchestrator-state, orchestrator-state, review-finding, subagent-dispatch, subagent-result, task-implementer-input, task-implementer-output, tests-creator-output)
+- `core/gdskills/contracts/` (skill/worker communication schemas: agent-event, child-envelope, child-message, child-report, child-task, flow-orchestrator-input, review-pr-feedback-input, review-pr-feedback-output, job-orchestrator-state, orchestrator-state, review-finding, subagent-dispatch, subagent-result, task-implementer-input, task-implementer-output, tests-creator-output)
 - `rules/core/` (shared engineering rules library)
 - `data/gdskills/artifacts/latest.md`
 - `data/health/artifacts/latest.md`

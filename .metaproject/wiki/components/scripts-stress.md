@@ -13,50 +13,47 @@ Summary: "`scripts/stress` holds executable stress and boundary probes for the a
 
 ## Overview
 
-The module measures how the agent harness behaves under repeated and concurrent load, instead of assuming it. It owns the probe scenarios and their reporting: each probe yields a `Finding` with a verdict (`PASS`, `FAIL`, `RISK`, `INFO` or `SKIP`), and the shell harness writes the full set as JSON under `.metaproject/data/stress`. Nothing in this directory is imported by runtime code; the files are run directly or through the offline test.
+The directory holds two standalone scripts and a test that checks one of them. `keryx-shell-stress.ts` runs the agent's turn loop, approval gate and sub-agent spawn tool against a scripted model, and records one verdict per probe. `concurrent-suite-stress.ts` runs several `bun test` processes in parallel and reports which tests fail under contention. Runtime code does not import anything from this directory; the scripts are run by hand or through `keryx-shell-stress.test.ts`.
 
 ## How it works
 
-The shell harness, `keryx-shell-stress.ts`, is built around one substitution. `scriptedProvider` replays fixed rounds of `NormalizedEvent`s through the `ProviderPort` interface, and `callRound` shapes a round of parallel tool calls. `runTurn` wires an `AgentIO` that captures tool calls, results, approvals and system messages, plus an `AgentDeps` carrying the provider, tool list and id sequence, then calls `runAgentTurn`. The model is the only fake; tools, the approval gate and the spawn path are the production ones. `spawnToolWith` does the same for `createSpawnSubagentTool`, swapping in a scripted child provider or a `hangingProvider` that never settles.
+The shell harness changes one thing: the model. `scriptedProvider` replays fixed rounds of `NormalizedEvent`s through the `ProviderPort` interface, and `runTurn` runs `runAgentTurn` with an `AgentIO` that captures tool calls, results, approvals and system messages. The tools, the approval gate and the spawn path are the production ones. `spawnToolWith` builds a spawn tool around a scripted child provider, or around `hangingProvider`, which never settles.
 
-Probes are plain async functions (`P1` through `L3`), grouped by suite letter (permission, injection, concurrency, multi-agent, sandbox, longevity). They are registered in the `SUITE` map and filtered by `selected`, which honours `--only` and `--skip` on either the full id or the suite letter. Each probe calls `record`, which appends to `findings` and prints one line. An exception inside a probe becomes a `FAIL` finding for that probe, so one broken probe does not stop the run.
+Each probe is an async function with an id made of a suite letter and a number, such as `M4a`. Probes are listed in the `SUITE` map and selected by `selected`, which applies `--only` and `--skip` to full ids or suite letters. `record` stores each `Finding` and prints one line. Fixtures are created under `FIX_ROOT`, a `mkdtemp` directory. According to the file header, destructive commands are never handed to the runner: the destructive-command probe exercises only the gate that would block them. Egress probes run only with `--allow-egress`.
 
-The harness keeps itself safe. Fixtures live in a `mkdtempSync` root that is removed at exit. Destructive commands such as `rm -rf /` are never handed to the runner; the probe only checks that the gate refuses them. Egress probes run only with `--allow-egress`.
+`concurrent-suite-stress.ts` has no project imports. It starts `bun test` processes with `Bun.spawn`, `--runs` at a time in each of `--repeat` waves, optionally narrowed by `--filter`. `summarize` reads the pass, fail and skip counts and the failing test lines from each transcript. `retainFailingTranscripts` writes failing transcripts to `.tmp-stress-logs`, and `reportWave` prints the failures for each wave.
 
-`concurrent-suite-stress.ts` has no internal imports. It starts `bun test` processes with `Bun.spawn`, `--runs` of them at a time per wave and `--repeat` waves in total. `summarize` parses the pass, fail and skip tallies and the `(fail)` lines from each transcript. `retainFailingTranscripts` writes the transcript of any failing run to `.tmp-stress-logs`, and `reportWave` aggregates failing test names and error lines across the wave. The process exits 1 if any failure occurred.
-
-`keryx-shell-stress.test.ts` checks the shell harness's contract rather than its probes. It runs the harness with `--only __offline_report_only__`, sets `KERYX_AGENT_MAX_ROUNDS=7`, and asserts that the JSON report records `maxRounds: 7` and no findings.
+`keryx-shell-stress.test.ts` checks the report contract, not the probes. It runs the script with `--only __offline_report_only__` and `KERYX_AGENT_MAX_ROUNDS=7`, then checks the JSON report the script writes.
 
 ## Key concepts
 
-- **Scripted provider** — A fake `ProviderPort` that replays fixed event rounds, so the agent loop runs without a live model and without non-determinism.
-- **Finding and verdict** — One probe result: `PASS` (behaviour held), `FAIL` (an assertion broke), `RISK` (a hazard was observed, such as no timeout on `shell_exec`), `INFO` (an observation with no judgement), or `SKIP` (a prerequisite such as the `docker` binary is absent).
-- **Permission gate** — The approval path in `runAgentTurn`. With no `requestApproval` the probes expect a "not approved" error, which is the default-deny behaviour.
-- **Remembered shell pattern** — An "always allow" grant checked by `isShellCommandAllowed`, `suggestShellPatterns` and `matchShellPattern`. The P-suite probes check that a remembered prefix does not cover chained or destructive commands.
-- **Caps and budgets** — `MAX_ATTEMPTS_PER_HASH`, `DEFAULT_MAX_ROUNDS`, `DEFAULT_MAX_CHILDREN`, and the per-call `max_tool_calls` and `max_rounds` on `spawn_subagent`. The M and T probes check that these bound runaway work.
+- **Scripted provider** — `scriptedProvider` returns a fake `ProviderPort` that replays fixed rounds of `NormalizedEvent`s. The agent loop runs without a live model and without non-determinism. `hangingProvider` is a provider that never answers.
+- **Verdict** — The `Verdict` type is `PASS`, `FAIL`, `RISK`, `INFO` or `SKIP`. `M4b` reports `RISK` when no child result arrives inside its 4-second window. `S1` reports `SKIP` when the `docker` binary is absent.
+- **Shell pattern check** — The probes import `suggestShellPatterns` and the shell-permission helpers from `src/lib/shell-permissions`, and use them to test whether a broad grant derived from a benign command would also cover a destructive one.
+- **Caps** — The script imports `MAX_ATTEMPTS_PER_HASH` and `DEFAULT_MAX_ROUNDS` from `src/commands/agent` and `DEFAULT_MAX_CHILDREN` from `src/harness/child/orchestrate`. `M4a` sets the per-call `max_tool_calls` and `max_rounds` on `spawn_subagent` to stop a child that loops forever.
 - **Wave** — One batch of concurrent `bun test` processes in `concurrent-suite-stress.ts`, reported together.
 
 ## Main flows
 
 ### Run the shell stress suite
 
-1. A developer runs `bun scripts/stress/keryx-shell-stress.ts`, optionally with `--only`, `--skip`, `--big-file-mb` or `--allow-egress`.
-2. `main` prints the sandbox mode, round cap and platform, then calls `makeFixtures`.
-3. Each selected probe in `SUITE` runs a real turn through `runTurn` or a spawn through `spawnToolWith`, and `record` logs its verdict.
-4. `main` writes `stress-<timestamp>.json` to `OUT_DIR`, prints the verdict counts, deletes the fixture root and exits 0.
+1. A developer runs `bun scripts/stress/keryx-shell-stress.ts`, optionally with `--only P1,T3`, `--skip T2`, `--big-file-mb` (default 256), `--allow-egress` or `--out <dir>`.
+2. `main` runs the selected probes from `SUITE`.
+3. Each probe runs a turn through `runTurn` or a spawn through `spawnToolWith`, and `record` logs its verdict.
+4. `main` writes `stress-<timestamp>.json` to `OUT_DIR`, which defaults to `.metaproject/data/stress` in the repository, then exits.
 
 ### Probe the sub-agent path
 
 1. The M and T probes call `spawnToolWith`, which builds a `createSpawnSubagentTool` bound to a scripted child.
 2. `M4a` runs a child that loops on `read_file` and expects `BudgetExhausted` from its tool-call cap.
-3. `M4b` races a child whose provider never responds against a 4-second window. A `RISK` verdict means only that no result arrived inside that window; the probe does not confirm whether the longer configured deadline is enforced.
+3. `M4b` races a child whose provider never responds against a 4-second window. A `RISK` verdict means only that no result arrived inside that window. The probe does not confirm whether the longer configured deadline is enforced.
 
 ### Measure concurrent test suites
 
 1. A developer runs `bun scripts/stress/concurrent-suite-stress.ts --runs 6 --repeat 2 --filter <path>`.
-2. For each wave, `runOnce` starts the `bun test` processes in parallel and collects their stdout and stderr.
-3. `retainFailingTranscripts` saves failing transcripts; `reportWave` prints the per-run table, the failing tests with the number of runs they failed in, and an excerpt of each failure.
-4. The process exits 0 only when every wave reports zero failures.
+2. For each wave, `runOnce` starts the `bun test` processes in parallel and collects their output.
+3. `retainFailingTranscripts` saves failing transcripts to `.tmp-stress-logs`; `reportWave` prints the failing tests and an excerpt of each failure.
+4. The process exits 0 only when the total fail count across all waves is zero.
 
 ## Reference (from code graph)
 

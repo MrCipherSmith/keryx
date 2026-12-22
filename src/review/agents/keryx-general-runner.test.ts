@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ReviewAgentAdapterRequest } from "./types";
 import type { ExternalBridgeSocketServer } from "./external-transport";
+import { createRequestBudget, REVIEW_REQUEST_BUDGET } from "../request-budget";
 import {
   createKeryxExternalGeneralRunner,
+  createKeryxExternalProcessPort,
   type KeryxExternalChild,
   type KeryxExternalProcessPort,
 } from "../../commands/review-agents-runtime/keryx-general-runner";
@@ -52,6 +54,7 @@ function input(signal = new AbortController().signal) {
 
 test("verified runner launches Keryx under OS containment with bridge-only secret env", async () => {
   const { runDir, configDir } = await dirs();
+  const budget = createRequestBudget(path.dirname(runDir), 25)!;
   let spawned: Parameters<KeryxExternalProcessPort["spawn"]>[0] | undefined;
   const processPort: KeryxExternalProcessPort = {
     spawn(value) {
@@ -62,16 +65,20 @@ test("verified runner launches Keryx under OS containment with bridge-only secre
   const runner = await createKeryxExternalGeneralRunner({
     runDir, configDir, bridgeServer: server, workerCommand: ["/opt/bun", "/repo/src/review-agents-worker.ts"], provider: "openai-codex", model: "gpt-test", compileInstructions: () => "Trusted coordinator instructions", processPort,
     launcher: { available: true, platform: "darwin", path: "/usr/bin/sandbox-exec" },
-    env: { PATH: "/bin", HOME: "/home/operator", OPENAI_API_KEY: "must-not-cross", ANTHROPIC_API_KEY: "must-not-cross" },
+    env: { PATH: "/bin", HOME: "/home/operator", OPENAI_API_KEY: "must-not-cross", ANTHROPIC_API_KEY: "must-not-cross",
+      [REVIEW_REQUEST_BUDGET]: budget.file },
   });
   expect(await runner.execute(input())).toMatchObject({ content: "consolidated review", metadata: { externalHarness: "keryx-dedicated-review-agents-worker", containment: "darwin" } });
   expect(spawned?.argv[0]).toBe("/usr/bin/sandbox-exec");
   expect(spawned?.argv).toContain("/repo/src/review-agents-worker.ts");
   expect(spawned?.argv).not.toContain("shell");
   expect(spawned?.argv[2]).not.toContain(`(allow file-write* (subpath "${configDir}"))`);
+  expect(spawned?.argv[2]).toContain(`(allow file-write* (subpath "${path.dirname(budget.file)}"))`);
+  expect(spawned?.argv[2]).not.toContain(`(allow file-write* (subpath "${runDir}"))`);
   expect(spawned?.env.OPENAI_API_KEY).toBeUndefined();
   expect(spawned?.env.ANTHROPIC_API_KEY).toBeUndefined();
   expect(spawned?.env.KERYX_REVIEW_AGENTS_BRIDGE_TOKEN).toStartWith("bridge-");
+  expect(spawned?.env[REVIEW_REQUEST_BUDGET]).toBe(budget.file);
   expect(spawned?.env.HOME).not.toBe("/home/operator");
 });
 
@@ -96,6 +103,36 @@ test("runner cancellation waits for process-group absence and returns stop evide
   });
   await expect(running).rejects.toThrow("cancelled");
   expect(await runner.reconcile?.({ runId: "run-1", dispatchId: "general-1" })).toBe("cancelled");
+});
+
+test("forwards measured usage while the external process lives, retaining it after cancellation", async () => {
+  const { runDir, configDir } = await dirs();
+  const secondStarted = Promise.withResolvers<void>();
+  const observations: unknown[] = [];
+  const realProcess = createKeryxExternalProcessPort();
+  const fixture = [
+    `console.log('KERYX_REQUEST {"number":1}')`,
+    `console.log('KERYX_REQUEST {"number":1,"usage":{"inputTokens":5,"outputTokens":1,"cost":{"amount":0.01,"currency":"USD"}}}')`,
+    `console.log('KERYX_REQUEST {"number":2}')`,
+    "setTimeout(() => process.exit(42), 2000)",
+  ].join("\n");
+  const runner = await createKeryxExternalGeneralRunner({
+    runDir, configDir, bridgeServer: server, provider: "fixture", model: "test", compileInstructions: () => "trusted fixture",
+    launcher: { available: true, platform: "darwin", path: "/usr/bin/sandbox-exec" },
+    processPort: { spawn: options => realProcess.spawn({ ...options, argv: [process.execPath, "-e", fixture] }) },
+  });
+  const running = runner.execute({ ...input(), observeRequest(number, usage) {
+    observations.push([number, usage]);
+    if (number === 2) secondStarted.resolve();
+  } });
+  try {
+    await Promise.race([secondStarted.promise, running.then(() => { throw new Error("worker exited early"); })]);
+  } finally {
+    await runner.cancel?.({ runId: "run-1", dispatchId: "general-1", reason: "fixture stop" });
+  }
+  await expect(running).rejects.toThrow("cancelled");
+  expect(observations).toEqual([[1, undefined], [1, { inputTokens: 5, outputTokens: 1, totalTokens: 6,
+    cost: { amount: 0.01, currency: "USD" } }], [2, undefined]]);
 });
 
 test("runner refuses a read-only capability when no OS launcher is available", async () => {

@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { coverageErrors, coverageWarnings, decideRoundDepth, derivedFromFiles, globToRegExp, packageHasBlastRadius, packageRoundDepth, packageScopeFiles, projectRootOfPackage, requiredReviewers, widestDiff } from "./coverage";
+import { BUNDLED_PATH_GATES, coverageErrors, coverageWarnings, decideRoundDepth, derivedFromFiles, globToRegExp, packageHasBlastRadius, packageRoundDepth, packageScopeFiles, projectRootOfPackage, requiredReviewers, widestDiff } from "./coverage";
 import { commitFiles, git, initRepo } from "./git-fixture.test-helpers";
 
 let root: string;
@@ -37,6 +37,15 @@ afterEach(async () => {
 });
 
 const frontendFiles = ["src/app/page.tsx", "src/app/page.store.ts"];
+
+test("integration test markup does not request a visual review of production UI", () => {
+  const testFile = "src/workspace/workspace-routing.integration.test.tsx";
+  for (const role of ["review-layout", "review-ui-ux"]) {
+    expect(BUNDLED_PATH_GATES[role]!(testFile)).toBe(false);
+    expect(BUNDLED_PATH_GATES[role]!("src/workspace/Workspace.tsx")).toBe(true);
+  }
+  expect(BUNDLED_PATH_GATES["review-testing-practices"]!(testFile)).toBe(true);
+});
 
 describe("derivedFromFiles", () => {
   test("frontend files pick logic, frontend and style, plus the convention, layout and ui-ux gates", () => {
@@ -714,6 +723,35 @@ describe("a pull-request package's diff is read at the repository top level agai
     await mkdir(nested, { recursive: true });
     await cp(path.join(root, ".metaproject"), path.join(nested, ".metaproject"), { recursive: true });
     expect(await lightErrors(await pkgAt(nested, { base: bulk, prBase: "trunk", head }))).toContain("depth light, but the full set applies");
+  });
+
+  /** A repository that merges into `develop`, with a `master` left 30 files behind it, and a one-file change on top of `develop`. */
+  function staleMaster(): { fork: string; head: string } {
+    repo();
+    git(root, "branch", "master");
+    git(root, "branch", "-m", "main", "develop");
+    const fork = commitFiles(root, Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`src/m${i}.ts`, `export const m${i} = ${i};\n`])), "develop moves on");
+    git(root, "checkout", "-q", "-b", "feature");
+    const head = commitFiles(root, { "src/a.ts": "export const a = 3;\n" }, "a small change");
+    git(root, "checkout", "-q", "develop");
+    return { fork, head };
+  }
+
+  test("a pull request into develop is measured against its own base, not against a master the repository left behind", async () => {
+    const { fork, head } = staleMaster();
+    // With no pull request base recorded, master is the only default that resolves: the guess still widens the check.
+    expect(await lightErrors(await pkgAt(root, { base: fork, head }))).toContain("depth light, but the full set applies");
+    const nested = path.join(root, "again");
+    await mkdir(nested, { recursive: true });
+    await cp(path.join(root, ".metaproject"), path.join(nested, ".metaproject"), { recursive: true });
+    expect(await lightErrors(await pkgAt(nested, { base: fork, prBase: "develop", head }))).toBe("");
+  });
+
+  test("without a recorded pull request base, the remote's default branch comes before the main/master guess", async () => {
+    const { fork, head } = staleMaster();
+    git(root, "update-ref", "refs/remotes/origin/develop", "develop");
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+    expect(await lightErrors(await pkgAt(root, { base: fork, head }))).toBe("");
   });
 
   test("a project reached through a symlink still excludes its committed review packages from the measured diff", async () => {

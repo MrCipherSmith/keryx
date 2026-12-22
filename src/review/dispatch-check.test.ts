@@ -1,3 +1,4 @@
+import { AGENT_CONDUCT_DISPATCH_CONSTRAINT } from "../lib/agent-conduct";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -23,6 +24,7 @@ function payload(model: Record<string, unknown>): Record<string, unknown> {
       token_policy: { context_mode: "light", omissions: [] },
     },
     reviewer: "review-logic",
+    conduct: AGENT_CONDUCT_DISPATCH_CONSTRAINT,
     scope_mode: "path",
     model,
     budget: { max_findings: 10 },
@@ -182,6 +184,7 @@ describe("an over-threshold plan is refused until the operator confirms it", () 
         await writeFile(path.join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: Use when testing ${name}.\n---\n`);
       }
       await writeFile(path.join(root, ".metaproject", "metaproject.json"), JSON.stringify({ modules: { gdskills: {} } }));
+      await writeFile(path.join(root, "routing.config.json"), JSON.stringify({ reviewPlan: { maxDispatches: 40 } }));
       const pkg = path.join(root, ".metaproject", "reviews", "r1");
       await mkdir(path.join(pkg, "slices"), { recursive: true });
       await mkdir(path.join(pkg, "raw"), { recursive: true });

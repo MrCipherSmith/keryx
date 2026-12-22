@@ -29,6 +29,7 @@ import {
   Panel,
 } from "../../components/ui";
 import { ActionFeedback, Feedback, useOperator } from "./shared";
+import { groupMachineSessions, shortActorId } from "./machine-sessions";
 import "./machine-cards.css";
 
 type SessionPageRequest = { projectId: string; cursor: number };
@@ -292,6 +293,15 @@ function MachineCard({
   const recovery = sessions.filter(
     (s) => s.state === "recovery-required",
   ).length;
+  const { current, closed } = groupMachineSessions(sessions);
+  const row = (session: Control["SessionRecord"]) => (
+    <MachineSessionRow
+      key={session.projectId + ":" + session.sessionId}
+      session={session}
+      machine={machine}
+      projectName={projectName(session.projectId)}
+    />
+  );
   return (
     <article
       className={
@@ -369,19 +379,35 @@ function MachineCard({
         className="machine-session-list"
         aria-label={t("sessions") + " " + machine.displayName}
       >
-        {sessions.map((session) => (
-          <MachineSessionRow
-            key={session.projectId + ":" + session.sessionId}
-            session={session}
-            machine={machine}
-            projectName={projectName(session.projectId)}
-          />
-        ))}
+        {current.map(row)}
       </ul>
-      {!sessions.length && (
+      {!current.length && (
         <p className="machine-empty">
-          {t(sessionsComplete ? "noMachineSessions" : "sessionsIncomplete")}
+          {t(
+            !sessionsComplete
+              ? "sessionsIncomplete"
+              : closed.length
+                ? "noOpenSessions"
+                : "noMachineSessions",
+          )}
         </p>
+      )}
+      {closed.length > 0 && (
+        // Opened for the session the address points at, so a link to it is never hidden.
+        <details
+          className="machine-closed-sessions"
+          open={closed.some((s) => s.sessionId === hub.location.sessionId)}
+        >
+          <summary>
+            {t("closedSessions")} · {closed.length}
+          </summary>
+          <ul
+            className="machine-session-list"
+            aria-label={t("closedSessions") + " " + machine.displayName}
+          >
+            {closed.map(row)}
+          </ul>
+        </details>
       )}
       {checkouts.length > 0 && (
         <details className="machine-checkouts">
@@ -560,11 +586,17 @@ function MachineSessionRow({
       <div className="machine-session-meta">
         <GitBranch size={12} />
         <span>{checkout?.label ?? session.checkoutId}</span>
-        <span>
-          {session.controller?.state === "held"
-            ? t("controller") + ": " + session.controller.actorId
-            : t("noController")}
-        </span>
+        {session.controller?.state === "held" ? (
+          <span title={session.controller.actorId}>
+            {t("controller") +
+              ": " +
+              (session.controller.actorId === hub.principal.id
+                ? t("controllerYou")
+                : shortActorId(session.controller.actorId))}
+          </span>
+        ) : (
+          <span>{t("noController")}</span>
+        )}
       </div>
       {!machine.connected && (
         <p className="machine-stale">{t("lastObservedSession")}</p>

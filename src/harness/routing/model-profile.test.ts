@@ -31,6 +31,7 @@ import {
   type AuthStripRacePoint,
   type ModelProfile,
 } from "./model-profile";
+import { addProviderAccount } from "../../lib/provider-accounts";
 import { saveShellConfig, shellConfigPath } from "../../lib/shell-config";
 
 const roots: string[] = [];
@@ -44,6 +45,21 @@ async function tempDir(prefix: string): Promise<string> {
   return dir;
 }
 
+test("editing metadata does not verify availability until a live listing", async () => {
+  const dir = await tempDir("keryx-model-profile-unverified-");
+  const models = ["claude-sonnet-5", "custom-model"];
+  for (const model of models) {
+    await setModelProfileField("anthropic", model, { field: "priority", value: 42 }, dir);
+    expect(loadStoredModelProfiles(dir)[profileKey("anthropic", model)]?.availabilityUnverified).toBe(true);
+  }
+  await refreshModelProfiles("anthropic", models, {}, { dir });
+  for (const model of models) {
+    const stored = loadStoredModelProfiles(dir)[profileKey("anthropic", model)];
+    expect(stored?.available).toBe(true);
+    expect(stored?.availabilityUnverified).toBeUndefined();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // AC4 — curated seed: exactly anthropic/openai/gemini.
 // ---------------------------------------------------------------------------
@@ -55,7 +71,7 @@ test("curatedSeedProfiles: exactly the three curated providers, each field sourc
   const sonnet = seed[profileKey("anthropic", "claude-sonnet-5")];
   expect(sonnet).toBeDefined();
   expect(sonnet!.strengthTier).toEqual({ value: "standard", source: "curated" });
-  expect(sonnet!.priceInputPerMillion).toEqual({ value: 3, source: "curated" });
+  expect(sonnet!.priceInputPerMillion).toEqual({ value: 2, source: "curated" });
   expect(sonnet!.available).toBe(true);
 });
 
@@ -72,6 +88,26 @@ test("loadModelProfiles: a stored entry (however it got there) always wins over 
   await setModelProfileField("anthropic", "claude-sonnet-5", { field: "priority", value: 999 }, dir);
   const profiles = loadModelProfiles(dir);
   expect(profiles[profileKey("anthropic", "claude-sonnet-5")]!.priority).toEqual({ value: 999, source: "operator" });
+});
+
+test("a live listing that reports no price or context keeps what the curated seed knows about that model", async () => {
+  const dir = await tempDir("keryx-model-profile-seed-refresh-");
+  const key = profileKey("openai", "gpt-5.6");
+  const curated = curatedSeedProfiles("2026-09-25T00:00:00.000Z")[key]!;
+  // First sighting: the model is not stored yet. A gateway's `/models` names the id and nothing else.
+  await refreshModelProfiles("openai", ["gpt-5.6"], { "gpt-5.6": {} }, { dir, now: () => 1000 });
+  const first = loadModelProfiles(dir)[key]!;
+  expect(first.contextLength).toEqual(curated.contextLength);
+  expect(first.priceInputPerMillion).toEqual(curated.priceInputPerMillion);
+  expect(first.priceOutputPerMillion).toEqual(curated.priceOutputPerMillion);
+  expect(first.strengthTier).toEqual(curated.strengthTier);
+  expect(first.availabilityUnverified).toBeUndefined();
+  // Later sightings do not erase it either.
+  await refreshModelProfiles("openai", ["gpt-5.6"], {}, { dir, now: () => 2000 });
+  expect(loadModelProfiles(dir)[key]!.contextLength).toEqual(curated.contextLength);
+  // What the gateway does report still wins over the seed.
+  await refreshModelProfiles("openai", ["gpt-5.6"], { "gpt-5.6": { contextLength: 123_000 } }, { dir, now: () => 3000 });
+  expect(loadModelProfiles(dir)[key]!.contextLength).toEqual({ value: 123_000, source: "reported" });
 });
 
 // ---------------------------------------------------------------------------
@@ -626,4 +662,146 @@ test("concurrency: a routing profile set racing a refresh — both writes land",
   const stored = loadStoredModelProfiles(dir);
   expect(stored[profileKey("prov", "m2")]).toBeDefined();
   expect(stored[profileKey("prov", "m1")]!.priority).toEqual({ value: 777, source: "operator" });
+});
+
+// ---------------------------------------------------------------------------
+// Flow 542 (review-logic w4 F-013): an operator correction on a further account
+// starts from that account's aliased profile and keeps the rest of its aliases.
+// ---------------------------------------------------------------------------
+
+test("a tier set on one model of a further anthropic account keeps its curated price and every sibling alias", async () => {
+  const dir = await tempDir("keryx-model-profile-account-set-");
+  const account = addProviderAccount("anthropic", { apiKey: "test-only-second" }, dir);
+  const before = Object.values(loadModelProfiles(dir)).filter((p) => p.providerId === account);
+  const priced = before.filter((p) => p.priceInputPerMillion.value !== "unknown");
+  expect(priced.length).toBeGreaterThan(1);
+  const target = priced[0]!;
+  const sibling = priced[1]!;
+  const newTier = target.strengthTier.value === "deep" ? "light" : "deep";
+
+  const corrected = await setModelProfileField(account, target.modelId, { field: "tier", value: newTier }, dir);
+  expect(corrected.strengthTier).toEqual({ value: newTier, source: "operator" });
+  expect(corrected.priceInputPerMillion).toEqual(target.priceInputPerMillion);
+  expect(corrected.contextLength).toEqual(target.contextLength);
+
+  const after = loadModelProfiles(dir);
+  expect(Object.values(after).filter((p) => p.providerId === account).map((p) => p.modelId).sort()).toEqual(
+    before.map((p) => p.modelId).sort(),
+  );
+  expect(after[profileKey(account, target.modelId)]!.priceInputPerMillion).toEqual(target.priceInputPerMillion);
+  expect(after[profileKey(account, sibling.modelId)]!.priceInputPerMillion).toEqual(sibling.priceInputPerMillion);
+  expect(after[profileKey(account, sibling.modelId)]!.strengthTier).toEqual(sibling.strengthTier);
+  // The first account is untouched: its curated seed is not materialized into the store.
+  expect(Object.values(loadStoredModelProfiles(dir)).some((p) => p.providerId === "anthropic")).toBe(false);
+  expect(after[profileKey("anthropic", target.modelId)]!.strengthTier).toEqual(target.strengthTier);
+});
+
+test("a correction on a model the further account's type does not list still keeps the account's aliases", async () => {
+  const dir = await tempDir("keryx-model-profile-account-new-model-");
+  const account = addProviderAccount("anthropic", { apiKey: "test-only-second" }, dir);
+  const aliased = Object.values(loadModelProfiles(dir)).filter((p) => p.providerId === account).length;
+  await setModelProfileField(account, "claude-not-curated", { field: "priority", value: 5 }, dir);
+  const after = Object.values(loadModelProfiles(dir)).filter((p) => p.providerId === account);
+  expect(after).toHaveLength(aliased + 1);
+  expect(after.find((p) => p.modelId === "claude-not-curated")?.priority).toEqual({ value: 5, source: "operator" });
+});
+
+// Round 2 (TST-R2-W2-F-006): `aliasesToMaterialize` is empty for the first account of a type, so a
+// correction on `anthropic/<model>` stores exactly that one profile, never the whole curated list.
+test("a correction on the first account of a type stores only the corrected profile", async () => {
+  const dir = await tempDir("keryx-model-profile-first-set-");
+  const model = Object.values(curatedSeedProfiles(new Date(0).toISOString())).find((p) => p.providerId === "anthropic")!.modelId;
+  await setModelProfileField("anthropic", model, { field: "priority", value: 5 }, dir);
+  const stored = loadStoredModelProfiles(dir);
+  expect(Object.keys(stored).filter((key) => stored[key]!.providerId === "anthropic")).toEqual([profileKey("anthropic", model)]);
+});
+
+// Round 2 (LOG-R2-W2-F-002): a live refresh of a further account fills the fields the gateway omits
+// from its TYPE's curated seed, like the first account does.
+test("a live refresh of a further openai account keeps the type's curated price, context and tier", async () => {
+  const dir = await tempDir("keryx-model-profile-account-refresh-");
+  const curated = Object.values(curatedSeedProfiles(new Date(0).toISOString())).find(
+    (p) => p.providerId === "openai" && p.priceInputPerMillion.value !== "unknown",
+  )!;
+  const account = addProviderAccount("openai", { apiKey: "test-only-second" }, dir);
+  await refreshModelProfiles("openai", [curated.modelId], {}, { dir });
+  await refreshModelProfiles(account, [curated.modelId], {}, { dir });
+  const stored = loadStoredModelProfiles(dir);
+  const first = stored[profileKey("openai", curated.modelId)]!;
+  const second = stored[profileKey(account, curated.modelId)]!;
+  expect(second.priceInputPerMillion.value).toBe(curated.priceInputPerMillion.value);
+  expect(second.priceInputPerMillion).toEqual(first.priceInputPerMillion);
+  expect(second.contextLength).toEqual(first.contextLength);
+  expect(second.strengthTier).toEqual(first.strengthTier);
+  // A second refresh (the update path) keeps it too.
+  await refreshModelProfiles(account, [curated.modelId], {}, { dir });
+  expect(loadStoredModelProfiles(dir)[profileKey(account, curated.modelId)]!.priceInputPerMillion).toEqual(first.priceInputPerMillion);
+});
+
+// ---------------------------------------------------------------------------
+// ADR-0001: curated values live in code. A row written by an earlier build holds
+// copies of the old seed figures; they read as the seed's current ones.
+// ---------------------------------------------------------------------------
+
+/** A stored `claude-opus-5-5` row as written over the former seed figures, plus `over`. */
+async function writeStaleRow(dir: string, providerId: string, over: Partial<ModelProfile> = {}): Promise<string> {
+  const seed = curatedSeedProfiles("2026-09-25T00:00:00.000Z")[profileKey("anthropic", "claude-opus-5-5")]!;
+  const key = profileKey(providerId, "claude-opus-5-5");
+  const row: ModelProfile = {
+    ...seed,
+    providerId,
+    priceInputPerMillion: { value: 15, source: "curated" },
+    priceOutputPerMillion: { value: 75, source: "curated" },
+    contextLength: { value: 200_000, source: "curated" },
+    priority: { value: -15, source: "auto" },
+    ...over,
+  };
+  await writeFile(modelProfilesFilePath(dir), JSON.stringify({ [key]: row }));
+  return key;
+}
+
+const currentFigures = {
+  priceInputPerMillion: { value: 4, source: "curated" },
+  priceOutputPerMillion: { value: 20, source: "curated" },
+  contextLength: { value: 1_000_000, source: "curated" },
+} as const;
+
+test("a stored curated column reads as the seed's current figure, and auto priority follows it", async () => {
+  const dir = await tempDir("keryx-model-profile-stale-seed-");
+  const key = await writeStaleRow(dir, "anthropic");
+
+  expect(loadModelProfiles(dir)[key]).toMatchObject({ ...currentFigures, priority: { value: -4, source: "auto" } });
+  // A read never writes.
+  expect(loadStoredModelProfiles(dir)[key]!.contextLength.value).toBe(200_000);
+  // The next write starts from the current figures.
+  await setModelProfileField("anthropic", "claude-opus-5-5", { field: "tier", value: "light" }, dir);
+  expect(loadStoredModelProfiles(dir)[key]).toMatchObject({ ...currentFigures, strengthTier: { value: "light", source: "operator" } });
+});
+
+test("operator, reported and measured columns are never replaced by the seed", async () => {
+  const dir = await tempDir("keryx-model-profile-stale-kept-");
+  const kept = {
+    priceInputPerMillion: { value: 15, source: "operator" },
+    priceOutputPerMillion: { value: 75, source: "reported" },
+    contextLength: { value: 200_000, source: "measured" },
+    priority: { value: 999, source: "operator" },
+  } as const;
+  const key = await writeStaleRow(dir, "anthropic", kept);
+  expect(loadModelProfiles(dir)[key]).toMatchObject(kept);
+});
+
+test("an operator priority survives, and auto priority uses an operator price beside a stale curated column", async () => {
+  const dir = await tempDir("keryx-model-profile-stale-priority-");
+  let key = await writeStaleRow(dir, "anthropic", { priority: { value: 999, source: "operator" } });
+  expect(loadModelProfiles(dir)[key]).toMatchObject({ ...currentFigures, priority: { value: 999, source: "operator" } });
+
+  key = await writeStaleRow(dir, "anthropic", { priceInputPerMillion: { value: 7, source: "operator" } });
+  expect(loadModelProfiles(dir)[key]!.priority).toEqual({ value: -7, source: "auto" });
+});
+
+test("a further account's stored curated columns follow its type's seed", async () => {
+  const dir = await tempDir("keryx-model-profile-stale-account-");
+  const account = addProviderAccount("anthropic", { apiKey: "test-only-second" }, dir);
+  const key = await writeStaleRow(dir, account);
+  expect(loadModelProfiles(dir)[key]).toMatchObject(currentFigures);
 });

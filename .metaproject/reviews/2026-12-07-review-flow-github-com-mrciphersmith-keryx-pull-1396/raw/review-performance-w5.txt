@@ -1,0 +1,17 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-performance","status":"DONE","findings":[],"slices":["slice-10"]}
+
+## Performance Review (wave 5, slice-10)
+
+Summary: blocker 0 | major 0 | minor 0 | info 0
+
+Read in full: slice-10 (src/tui/tui-shell.ts hunks, output/hub-remote-sessions/native-command-coverage.json digest refresh). I also read subscribeSessionSyncNotices in src/session/sync/status.ts for the cost of the new call.
+
+- tui-shell.ts: the change adds one `subscribeSessionSyncNotices` subscription, made once per shell run, and a `try/finally` unsubscribe around `await done`. The listener runs only on a sync status change. Its work is a string compare, a Set lookup and at most one line build. It does no I/O, no polling and no per-keystroke or per-frame work. The unsubscribe in `finally` leaves no listener leak.
+- native-command-coverage.json: only sha256 and receiptDigest values changed. Nothing here has a performance cost.
+
+Clean areas: CLI/TUI hot paths, startup cost (static import of a small module), memory leaks (subscription is released), sync blocking, N+1, bundle imports.
+Not run: tests (brief allows none).

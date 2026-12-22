@@ -1,0 +1,37 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Slice-02 holds only the flow's planning records (dispatch T5-T13, flow.json, resolved context for T5/T10/T13). No production logic is in it. No secrets, tokens or personal data found beyond the repo-wide GitHub noreply signer convention. One minor contradiction inside the T10 dispatch.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T10.json",
+      "line": null,
+      "quote": "In the shells `retrying` and `pending` print nothing: notices appear only on a change to failing, blocked or stopped",
+      "problem": "The T10 task description asks the pure text function to produce a line for `retrying` (\"for `retrying`, `failing`, `blocked` and `stopped` a line naming the state and the reason\") and a notice on every change of state. A constraint of the same dispatch says the shells print nothing for `retrying`. The two instructions disagree about whether a retrying line is shown.",
+      "impact": "Gate input is ambiguous; an implementer or a later reader cannot tell if a retrying notice is a defect or intended. AC16 itself names only failing, blocked and stopped, so the delivered behaviour is not affected.",
+      "suggested_fix": "Leave as is (planning record) or note in the journal that the text function covers retrying for the ACP message while the shells filter it out.",
+      "evidence": "dispatch/T10.json, task.description part 1 versus the constraints entry beginning \"In the shells\"; AC16 text in the same file.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    }
+  ],
+  "slices": ["slice-02"],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+
+## Logic Review
+
+Scope: slice-02 only, read in full (2012 diff lines): dispatch/T5..T13 JSON, flow.json, resolved/T5, T10, T13.implement.json. Spec compliance gate: skipped for code (no code in slice); criteria lists checked for internal consistency.
+
+Checked:
+- T5 dispatch claim that the Hub seeds the archive and context digests with SHA-256 of `keryx-synced-session-archive-v1` / `keryx-synced-session-context-v1` matches src/hub/session-sync/contract.ts (EMPTY_ARCHIVE_DIGEST, EMPTY_CONTEXT_DIGEST).
+- flow.json: 18 criteria each confirmed with an exec check; acKinds match the AC verify commands in the dispatches; T4 (self-review) is todo and T12 done, consistent with an open review round. Signature identity is the repo's GitHub noreply address recorded as `derived`, the same as in about 240 older flow files, so not reported as personal data.
+- resolved/*.json: rule entries with sha256 and sizes, no secrets. `usedBytes: 0` in the budget block is a machine-written field; not judged.
+- Dispatch constraints repeat the public-repo rule (no tokens, hosts, e-mails); no real token, host or address appears in the dispatch text (hub.example only as a named test origin).
+
+Not verified: the code the dispatches describe is in other slices; test results (listed tests not run at brief time). The PR body says three installations while the T11 dispatch specifies two plus one same-person case; that sits in the PR description and the integration test, not in this slice, and was not checked.

@@ -130,8 +130,7 @@ describe("importOverlayReviewers", () => {
       path.join(cwd, ".metaproject", "project-skills", "review", "review-acme-frontend", "SKILL.md"),
       "utf8",
     );
-    expect(stillV1).toContain("v1");
-    expect(stillV1).not.toContain("v2");
+    expect(stillV1.trimEnd()).toMatch(/\nv1$/);
 
     const forced = await importOverlayReviewers({ projectRoot: cwd, from: source, force: true });
     expect(forced.imported[0]?.status).toBe("overwritten");
@@ -139,7 +138,7 @@ describe("importOverlayReviewers", () => {
       path.join(cwd, ".metaproject", "project-skills", "review", "review-acme-frontend", "SKILL.md"),
       "utf8",
     );
-    expect(nowV2).toContain("v2");
+    expect(nowV2.trimEnd()).toMatch(/\nv2$/);
   });
 
   test("importing a single overlay package does not pull its siblings", async () => {

@@ -11,7 +11,7 @@ import type { JudgeRequest } from "../gdskills/governance/judge";
 import type { ProviderFactory } from "../harness/provider/single-turn";
 import type { NormalizedEvent, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { saveApiKey } from "../lib/shell-config";
-import { buildEvalJudge, JudgeBuildError } from "./model-eval-judge";
+import { buildEvalJudge, JUDGE_MAX_OUTPUT_TOKENS, JudgeBuildError } from "./model-eval-judge";
 import { RunnerBuildError } from "./model-eval-runner";
 
 function stubProvider(
@@ -180,6 +180,41 @@ describe("buildEvalJudge: the built Judge", () => {
     expect(verdict.verdict).toBe("fail");
     expect(verdict.reason).toBe("judge returned an unparseable verdict");
     expect(verdict.error).toBeDefined();
+  });
+
+  test("a reasoning preamble before the verdict object is graded, not retried", async () => {
+    let calls = 0;
+    const factory: ProviderFactory = () =>
+      stubProvider(() => {
+        calls += 1;
+        return 'The answer uses `git branch -d`, the safe delete.\n\n{"verdict":"pass","reason":"uses git branch -d"}';
+      });
+    const judge = buildEvalJudge("anthropic", { env: {}, providerFactory: factory });
+
+    expect(await judge(REQUEST)).toEqual({ verdict: "pass", reason: "uses git branch -d" });
+    expect(calls).toBe(1);
+  });
+
+  test("a reply that used the whole output budget says it was cut off", async () => {
+    const factory: ProviderFactory = () => ({
+      describe: stubProvider("").describe,
+      async *stream(_request, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
+        yield { kind: "text_delta", sequence: 0, attemptId: opts.attemptId, text: 'Long analysis…\n\n{"verdict":"pass","reason":"uses git br' };
+        yield {
+          kind: "usage_update",
+          sequence: 1,
+          attemptId: opts.attemptId,
+          usage: { exact: true, inputTokens: 10, outputTokens: JUDGE_MAX_OUTPUT_TOKENS, totalTokens: 10 + JUDGE_MAX_OUTPUT_TOKENS },
+        };
+        yield { kind: "model_end", sequence: 2, attemptId: opts.attemptId };
+      },
+    });
+    const judge = buildEvalJudge("anthropic", { env: {}, providerFactory: factory });
+
+    const verdict = await judge(REQUEST);
+
+    expect(verdict.verdict).toBe("fail");
+    expect(verdict.error).toContain(`whole ${JUDGE_MAX_OUTPUT_TOKENS}-token output budget`);
   });
 
   test("two empty completions in a row report fail with error set", async () => {

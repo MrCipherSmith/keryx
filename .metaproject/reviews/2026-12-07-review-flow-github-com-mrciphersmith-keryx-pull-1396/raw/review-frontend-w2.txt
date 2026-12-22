@@ -1,0 +1,47 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "Wave 2 (slice-04: ACP sync indicator, sessions sync command, SYNC column, shell/acp sender start and exit flush) read in full. No blocker or major. Wiring of start/flush/stop matches specification section 5.2; one minor and one info remark. Tests were not run (exec budget 0).",
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "minor",
+      "file": "src/commands/sessions.sync.test.ts",
+      "line": null,
+      "quote": "expect(run(w, ws, \"auto\", [\"--force\"])).rejects.toThrow(/--force/);",
+      "problem": "The rejection assertion is neither awaited nor returned, and the test goes on to start further runs of the same command on the same fixtures.",
+      "impact": "If the assertion does not complete before the test ends, a regression in the unknown-flag refusal can pass silently or surface as an unhandled rejection in a later test. The same shape appears in shell-session-sync.test.ts for preserve() and for the throwing shellCommand run.",
+      "suggested_fix": "Write `await expect(...).rejects.toThrow(...)` in these places, so a failed assertion belongs to the test that made it.",
+      "evidence": "slice-04, sessions.sync.test.ts 'an unknown flag is refused by name...'; shell-session-sync.test.ts 'a failing finalizer still flushes' and 'full-screen shell that throws'. Bun was not run (exec budget 0), so whether Bun blocks on an un-awaited rejects is unverified.",
+      "confidence": "low",
+      "reviewer": "review-frontend",
+      "dedupe_key": "unawaited-rejects-assertion"
+    },
+    {
+      "id": "F2",
+      "severity": "info",
+      "file": "src/commands/sessions-sync.ts",
+      "line": null,
+      "quote": "in this project. Nothing was sent. Use `keryx sessions list`.",
+      "problem": "findSession returns undefined both for no match and for an ambiguous prefix or title, so an ambiguous id is reported as an unknown session.",
+      "impact": "A user who types a short prefix shared by two sessions is told the session does not exist, and the exit code and the JSON refusal code `unknown-session` say the same. Same behaviour as `sessions export`, so not new to this change.",
+      "suggested_fix": "Optional: say 'no session, or more than one, matches' in the message, or leave as is for consistency with export and fork.",
+      "evidence": "src/session/store.ts findSession: returns the match only when matches.length === 1, else undefined.",
+      "confidence": "high",
+      "reviewer": "review-frontend",
+      "location_class": "pre-existing",
+      "dedupe_key": "sessions-sync-ambiguous-id"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 },
+  "slices": ["slice-04"]
+}
+
+## Summary
+
+Read slice-04 in full. Checked: the `_keryx/session_sync` update (advertised and sent for the shell profile only, resent after a load reply, subscription closed in the server's `finally`); sender start/flush/stop in `keryx acp`, the readline shell and the full-screen shell (flush then stop on every exit; the fall-through to readline keeps the sender for the readline session's own flush and stop; sender timers are unreferenced, and no early return sits between the sender start and the two exit points); `keryx sessions sync` (exit codes and refusals match specification section 5.2 "Command"; printed text goes through `terminalSafe`; the token variable's name is printed, never a value); the `sessions list` SYNC column and the `--json` `sync` field (`sessionDir` resolves the project root, so a subdirectory cwd reads the right records).
+
+Not verified: test results (not run, exec budget 0), the desktop client side (other wave), the sender and status internals (other slices).

@@ -6,11 +6,11 @@ export class MachineError extends Error {
 }
 export type MachineResult<T>={ok:true;value:T}|{ok:false;error:MachineError};
 export function machineFailure(cause:unknown,fallback='machine-state-unavailable'):MachineError{return cause instanceof MachineError?cause:new MachineError(fallback,{cause});}
-const aborted=(cause:unknown):boolean=>cause instanceof Error&&cause.name==='AbortError';
+const aborted=(cause:unknown):boolean=>cause instanceof Error&&(cause.name==='AbortError'||cause.name==='TimeoutError');
 /**
  * Notice code for a bridge failure. A transport abort is never a generic state failure: during
  * stop() it is the shutdown race (`machine-stopping`); otherwise an in-flight Hub request died with
- * its connection (`machine-request-aborted`). A Hub request the network refused or reset is typed where it is made
+ * its connection or got no answer in time (`machine-request-aborted`). A Hub request the network refused or reset is typed where it is made
  * (`machine-request-failed`, `MachineConnection.request`). Anything else unclassified keeps the generic fallback.
  */
 export function machineNoticeCode(cause:unknown,stopping:boolean):string{

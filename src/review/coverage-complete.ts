@@ -96,7 +96,7 @@ export function readCoverageWaiver(dispatch: unknown): CoverageWaiver | undefine
   const waiver = record(record(dispatch)?.coverageWaiver);
   if (waiver === undefined || !text(waiver.operatorQuote) || !text(waiver.time)) return undefined;
   const files = Array.isArray(waiver.files) ? waiver.files.filter(text) : [];
-  const via = waiver.confirmedVia === "tui-card" || waiver.confirmedVia === "remote-card" || waiver.confirmedVia === "host-question" ? waiver.confirmedVia : undefined;
+  const via = waiver.confirmedVia === "tui-card" || waiver.confirmedVia === "remote-card" || waiver.confirmedVia === "desktop-card" || waiver.confirmedVia === "host-question" || waiver.confirmedVia === "auto-mode" ? waiver.confirmedVia : undefined;
   const pressedBy = typeof waiver.pressedBy === "number" && Number.isSafeInteger(waiver.pressedBy) ? waiver.pressedBy : undefined;
   const pressedAt = text(waiver.pressedAt) ? waiver.pressedAt : undefined;
   return { operatorQuote: waiver.operatorQuote, time: waiver.time, files, ...(via === undefined ? {} : { confirmedVia: via }), ...cardPressFields({ pressedBy, pressedAt }), ...(via === "host-question" && isHostQuestion(waiver.hostQuestion) ? { hostQuestion: waiver.hostQuestion } : {}) };
@@ -189,9 +189,14 @@ export async function computeCoverage(packageDir: string, options: ComputeCovera
   return { schemaVersion: 1, tracked, counts, omissionReasons, files, omissions, ...(waiver === undefined ? {} : { waiver }), waived };
 }
 
-export async function writeCoverage(packageDir: string): Promise<CoverageReport> {
+export async function writeCoverage(
+  packageDir: string,
+  { write = writeFileAtomic, onlyTracked = false }: { write?: CompletionWriter; onlyTracked?: boolean } = {},
+): Promise<CoverageReport> {
   const report = await computeCoverage(packageDir);
-  await writeFileAtomic(path.join(packageDir, COVERAGE_FILE), `${JSON.stringify(report, null, 2)}\n`);
+  if (!onlyTracked || report.tracked) {
+    await write(path.join(packageDir, COVERAGE_FILE), `${JSON.stringify(report, null, 2)}\n`);
+  }
   return report;
 }
 

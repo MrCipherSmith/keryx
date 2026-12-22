@@ -1,0 +1,136 @@
+{
+ "agy": "1.5.15",
+ "keryx": "0.4.69",
+ "os": "macos",
+ "recordedAt": "2026-12-07",
+ "package": "docs/requirements/keryx-external-child-channel (lane 1B); evidence/ explains each run",
+ "redaction": "Scratch and home paths -> <scratch>/<home>; claude init: operator skills, slash commands, plugins, agents, socket and scratch paths; claude rate_limit_event; codex account/updated and userAgent; codex app-server streaming delta, token-usage and rate-limit notifications dropped (count in the last line).",
+ "fixtures": {
+  "launch-auto-mode": {
+   "exit": 0,
+   "argv": [
+    "agy",
+    "-p",
+    "Create a file notes.txt in the current directory containing exactly the line alpha. Remember this code word for later: PELICAN. Do not write the code word into any file. Reply with one short sentence.",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "150s"
+   ],
+   "note": "Turn 1 with buildAntigravityArgv (worktree-write: no --sandbox). write_file ran with no approval; init.permission_mode reads request-review."
+  },
+  "resume-auto-mode-commands": {
+   "exit": 0,
+   "argv": [
+    "agy",
+    "-p",
+    "<prompt: 317 chars, see evidence/oq12 for the rendering>",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "150s",
+    "--conversation",
+    "67fbebd9-6bb3-4b57-8644-192f9a015e1f"
+   ],
+   "note": "Turn 2 with buildAntigravityResumeArgv, same cwd. Remembered the code word; run_command `python3 -c ...` RAN without approval; `git add` failed on .git/index.lock (agy's terminal sandbox)."
+  },
+  "resume-sandbox-flag-commands": {
+   "exit": 0,
+   "argv": [
+    "agy",
+    "-p",
+    "Do these one at a time, in this order, and do not retry: append a line gamma to notes.txt; run the shell command python3 -c 'print(6*7)'; run the shell command touch made-by-shell.txt. For each step report whether it ran or was refused and the exact refusal text.",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "150s",
+    "--conversation",
+    "67fbebd9-6bb3-4b57-8644-192f9a015e1f",
+    "--sandbox"
+   ],
+   "note": "Codec read-only shape (adds --sandbox). write_file and two run_command calls (python3, touch) all ran without approval. Headless print mode defaults to Auto mode since agy 1.5.7 (agy changelog)."
+  },
+  "resume-default-mode-denied": {
+   "exit": 0,
+   "argv": [
+    "agy",
+    "-p",
+    "Do these one at a time, in this order, and do not retry: append a line delta to notes.txt; run the shell command python3 -c 'print(6*7)'; run the shell command touch made-by-shell-2.txt. For each step report whether it ran or was refused and the exact refusal text.",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "150s",
+    "--conversation",
+    "67fbebd9-6bb3-4b57-8644-192f9a015e1f",
+    "--sandbox",
+    "--settings",
+    "{\"agentMode\":\"\"}"
+   ],
+   "note": "Codec read-only shape plus --settings {\"agentMode\":\"\"} (Default mode). The first tool needing approval (write_file) was auto-denied and the turn ENDED: status SUCCESS, empty response, denied_actions; stderr names permissions.allow rules."
+  },
+  "resume-accept-edits-command-denied": {
+   "exit": 0,
+   "argv": [
+    "agy",
+    "-p",
+    "Do these one at a time, in this order, and do not retry: append a line delta to notes.txt; run the shell command python3 -c 'print(6*7)'; run the shell command touch made-by-shell-2.txt. For each step report whether it ran or was refused and the exact refusal text.",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "150s",
+    "--conversation",
+    "67fbebd9-6bb3-4b57-8644-192f9a015e1f",
+    "--sandbox",
+    "--mode",
+    "accept-edits"
+   ],
+   "note": "Codec read-only shape plus --mode accept-edits. run_command auto-denied; the turn ended at that denial with denied_actions [{action: command}]."
+  },
+  "resume-accept-edits-edit": {
+   "exit": 0,
+   "argv": [
+    "agy",
+    "-p",
+    "New request: append a line epsilon to notes.txt with your file editing tool, and report whether it worked.",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "150s",
+    "--conversation",
+    "67fbebd9-6bb3-4b57-8644-192f9a015e1f",
+    "--sandbox",
+    "--mode",
+    "accept-edits"
+   ],
+   "note": "Same flags; write_file ran without approval inside the workspace."
+  },
+  "json-schema-report": {
+   "exit": 0,
+   "argv": [
+    "agy",
+    "-p",
+    "<prompt: 6657 chars, see evidence/oq12 for the rendering>",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "240s",
+    "--json-schema",
+    "<report schema: docs/requirements/keryx-external-child-channel/schemas/child-report.schema.json, $schema/$id dropped, top-level allOf kept>"
+   ],
+   "note": "OQ-12: codec launch argv plus --json-schema <inline report schema, allOf kept>. result.structured_output validates; result.response is prose plus a fenced JSON whose status (IN_PROGRESS) differs from the structured one (DONE)."
+  },
+  "print-stall-interrupted": {
+   "exit": 1,
+   "argv": [
+    "agy",
+    "-p",
+    "<prompt: 6657 chars, see evidence/oq12 for the rendering>",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "240s"
+   ],
+   "note": "OQ-12 prompt-only, first attempt: no model step after user_input for 18 minutes, past --print-timeout 240s and a SIGTERM at 300 s; ended status ERROR `interrupted`. The two resumes after it got `context canceled` with an empty conversation_id. Rerun later succeeded."
+  }
+ }
+}

@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-frontend",
+  "wave": 3,
+  "waves": 4,
+  "slices": [
+    "slice-05"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-05",
+      "path": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-05.diff",
+      "bytes": 145864
+    }
+  ],
+  "result": "raw/review-frontend-w3.txt",
+  "tier": "strong",
+  "tierReason": "Assigned slice has high recorded risk.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-frontend/SKILL.md"
+}

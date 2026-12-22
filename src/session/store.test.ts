@@ -1,4 +1,4 @@
-import { renameSession, recordRemoteOn, recordRemoteOff } from "./store";
+import { clearRestoreNotePending, readSessionRestoredFrom, renameSession, recordRemoteOn, recordRemoteOff } from "./store";
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,12 +15,21 @@ import {
   openSession,
   persistCompacted,
   persistHistory,
+  exportSessionMarkdown,
   projectKeyFromPath,
   resolveProjectRoot,
   shortSessionId,
   titleFromPrompt,
+  requestFromPrompt,
 } from "./index";
 import { readSlate, writeSlate } from "./slate";
+import { runAgentTurn } from "../commands/agent";
+import { callRound, collectingIo, makeDeps, okReply, scriptedProvider } from "../commands/agent.test-helpers";
+import { executionPlanTools } from "../harness/tool/builtin/execution-plan-tool";
+import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
+import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
+import { setExecutionPlan } from "./execution-plan";
+import { duePlanNotes } from "./plan-notes";
 
 function tempData(): string {
   return mkdtempSync(path.join(tmpdir(), "keryx-session-"));
@@ -30,6 +39,120 @@ test("titleFromPrompt and shortSessionId", () => {
   expect(titleFromPrompt("  hello   world  ")).toBe("hello world");
   expect(titleFromPrompt("x".repeat(80)).endsWith("…")).toBe(true);
   expect(shortSessionId("019f8070-95f5-7422-9bde-8862e9f685af")).toHaveLength(8);
+});
+
+test("titleFromPrompt takes control and format characters out of a title, and leaves ordinary text as it was", () => {
+  const dirty = "x\u001b[2J\u001b]0;owned\u0007‮ tail next​";
+  expect(titleFromPrompt(dirty)).toBe("x [2J ]0;owned tail next");
+  expect(titleFromPrompt(`${"\u001b[31m".repeat(40)}end`)).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  expect(titleFromPrompt("\u001b\u009b\u0008‮")).toBe("Untitled session");
+  // Ordinary text: the same titles as before, cut at the same place.
+  expect(titleFromPrompt("Fix the login bug — día 2 🚀")).toBe("Fix the login bug — día 2 🚀");
+  expect(titleFromPrompt("line one\n\tline two")).toBe("line one line two");
+  expect(titleFromPrompt("x".repeat(60))).toBe("x".repeat(60));
+  expect(titleFromPrompt("x".repeat(61))).toBe(`${"x".repeat(57)}…`);
+  // A character of two code units at the cut is left out whole, never halved.
+  expect(titleFromPrompt(`${"x".repeat(56)}🚀${"y".repeat(20)}`)).toBe(`${"x".repeat(56)}…`);
+});
+
+test("titleFromPrompt keeps a joiner between two visible characters: joined emoji and words written with one are unchanged", () => {
+  const family = "\u{1f468}‍\u{1f469}‍\u{1f467}";
+  const rainbowFlag = "\u{1f3f3}️‍\u{1f308}";
+  // Persian "mikhaham", written with a zero-width non-joiner, and a Devanagari conjunct held apart by a zero-width joiner.
+  const persian = "می‌خواهم";
+  const devanagari = "क्‍ष";
+  for (const text of [family, rainbowFlag, persian, devanagari, `family plan ${family} for the trip`, `pride ${rainbowFlag} banner`]) {
+    expect(titleFromPrompt(text)).toBe(text);
+  }
+});
+
+test("titleFromPrompt takes out a joiner with nothing visible on one side of it, and every other format character", () => {
+  // Joiners alone are no title.
+  expect(titleFromPrompt("‍")).toBe("Untitled session");
+  expect(titleFromPrompt("‌‍‍ ‌")).toBe("Untitled session");
+  // At either end, doubled, or beside a character that is itself taken out.
+  expect(titleFromPrompt("‍ab‌")).toBe("ab");
+  expect(titleFromPrompt("a‍‍b")).toBe("a b");
+  expect(titleFromPrompt("a ‍ b")).toBe("a b");
+  expect(titleFromPrompt("a\u001b‍b")).toBe("a b");
+  expect(titleFromPrompt("a‍‮b")).toBe("a b");
+  // ESC, BEL, a direction override, an isolate, a byte order mark, a soft hyphen, a zero-width space, a tag character.
+  const hostile = "a\u001bb\u0007c‮d⁦e﻿f­g​h\u{e0041}i j k";
+  expect(titleFromPrompt(hostile)).toBe("a b c d e f g h i j k");
+  // A joiner that stays does not shield what stands beside it.
+  const mixed = titleFromPrompt("x‍y‮‍⁦z‌w");
+  expect(mixed).toBe("x‍y z‌w");
+  expect(mixed.replace(/[‌‍]/g, "")).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  // A cut never leaves a joiner hanging in front of the ellipsis.
+  expect(titleFromPrompt(`${"x".repeat(56)}‍${"y".repeat(20)}`)).toBe(`${"x".repeat(56)}…`);
+});
+
+test("a title the store derives from the first line holds no control or format characters, when stored and when repaired", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-title-"));
+  try {
+    const first = { role: "user" as const, content: "deploy\u001b[2J\u0007 the‮ fix", provenance: "project" as const };
+    const fresh = persistHistory(createSession({ cwd: proj, dataDir }), [first]);
+    expect(fresh.summary.title).toBe("deploy [2J the fix");
+    // A title taken from an injected note is derived again, from the same line.
+    const delegated = persistHistory(createSession({ cwd: proj, dataDir, title: "[delegate x" }), [first]);
+    expect(delegated.summary.title).toBe("deploy [2J the fix");
+    for (const listed of listSessions(proj, dataDir)) expect(listed.title).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+const REVIEW_URL = "https://github.com/acme/widgets/pull/1434";
+const reviewTurnText = (request?: string): string => [
+  `Review pull request ${REVIEW_URL} with the review-orchestrator skill (.metaproject/skills/gdskills/review/review-orchestrator/SKILL.md).`,
+  "This is a Desktop review: keep its state with `keryx review state`.",
+  `Review this revision: base ${"b".repeat(40)}, head ${"a".repeat(40)}.`,
+  `First run: keryx review state open --pr ${REVIEW_URL}`,
+  "Launch settings: defaults.",
+  ...(request ? [`Request: ${request}`] : []),
+].join("\n");
+
+test("a Desktop review is titled by its pull request, then the request or the repository", () => {
+  expect(titleFromPrompt(reviewTurnText())).toBe("Review #1434 · widgets");
+  expect(titleFromPrompt(reviewTurnText("check the auth flow\nand the migrations"))).toBe("Review #1434 · check the auth flow and the migrations");
+  expect(titleFromPrompt(`Continue the Desktop review of ${REVIEW_URL} in this session (review r1).`)).toBe("Review #1434 · widgets");
+  const long = titleFromPrompt(reviewTurnText("x".repeat(200)));
+  expect(long.startsWith("Review #1434 · xxx")).toBe(true);
+  expect(long.length).toBeLessThanOrEqual(60);
+  // Only the generated turn texts: a sentence that merely mentions a review keeps its own words.
+  expect(titleFromPrompt("Review pull request 12 for me")).toBe("Review pull request 12 for me");
+});
+
+test("requestFromPrompt keeps the whole request; a review turn keeps the pull request and the operator's words", () => {
+  const long = `first line\n${"word ".repeat(40)}`.trim();
+  expect(requestFromPrompt(long)).toBe(long);
+  expect(requestFromPrompt("   ")).toBeUndefined();
+  expect(requestFromPrompt("y".repeat(5000))!.length).toBe(2000);
+  expect(requestFromPrompt(reviewTurnText())).toBe(`Review pull request ${REVIEW_URL}`);
+  expect(requestFromPrompt(reviewTurnText("check the auth flow"))).toBe(`Review pull request ${REVIEW_URL}\ncheck the auth flow`);
+});
+
+test("persistHistory stores the full request beside the short title and renames a review titled by its turn text", () => {
+  const dataDir = tempData();
+  const projectDir = tempData();
+  try {
+    const long = `Explain ${"very ".repeat(30)}long request`;
+    const plain = persistHistory(createSession({ cwd: projectDir, dataDir }), [{ role: "user", content: long }]);
+    expect(plain.summary.title.length).toBe(58);
+    expect(plain.summary.request).toBe(long);
+    const listed = listSessions(projectDir, dataDir).find((s) => s.id === plain.summary.id);
+    expect(listed?.request).toBe(long);
+
+    const legacy = renameSession(createSession({ cwd: projectDir, dataDir }), "Review pull request https://github.com/acme/widgets/pu…");
+    const fixed = persistHistory(legacy, [{ role: "user", content: reviewTurnText() }]);
+    expect(fixed.summary.title).toBe("Review #1434 · widgets");
+    expect(fixed.summary.request).toBe(`Review pull request ${REVIEW_URL}`);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(projectDir, { recursive: true, force: true });
+  }
 });
 
 test("projectKeyFromPath is stable and isolates different roots", () => {
@@ -575,6 +698,7 @@ test("flow 268 T11: a save/resume round-trip preserves reasoning (text, redacted
               kind: "thinking_signature",
               data: { signature: "sig-xyz", nested: { depth: 2, list: [1, 2, 3] } },
             },
+            { providerId: "openai-compat", kind: "reasoning", data: "step 1", producer: { provider: "cerebras", model: "kimi-k3" }, boundTo: { prefix: "p1", previous: "t0" } },
           ],
           durationMs: 42,
           tokens: 17,
@@ -592,6 +716,7 @@ test("flow 268 T11: a save/resume round-trip preserves reasoning (text, redacted
         kind: "thinking_signature",
         data: { signature: "sig-xyz", nested: { depth: 2, list: [1, 2, 3] } },
       },
+      { providerId: "openai-compat", kind: "reasoning", data: "step 1", producer: { provider: "cerebras", model: "kimi-k3" }, boundTo: { prefix: "p1", previous: "t0" } },
     ]);
     expect(assistant?.reasoning?.durationMs).toBe(42);
     expect(assistant?.reasoning?.tokens).toBe(17);
@@ -639,6 +764,7 @@ test("flow 268 T11: a transcript line with malformed reasoning is ignored while 
             { providerId: "p", kind: "k" }, // missing data
             "nonsense",
             { providerId: "p", kind: "k", data: null },
+            { providerId: "p", kind: "k2", data: 1, producer: { provider: "p" }, boundTo: { previous: "t0" } }, // malformed producer and binding
           ],
         },
       }),
@@ -653,8 +779,8 @@ test("flow 268 T11: a transcript line with malformed reasoning is ignored while 
     expect(resumed.history.map((m) => m.content)).toEqual(["hi", "a", "b", "c"]);
     expect(resumed.history[1]?.reasoning).toBeUndefined();
     expect(resumed.history[2]?.reasoning).toBeUndefined();
-    // The one well-formed replay entry (data: null is still a present key) survives.
-    expect(resumed.history[3]?.reasoning?.replay).toEqual([{ providerId: "p", kind: "k", data: null }]);
+    // The well-formed replay entries (data: null is still a present key) survive, without a malformed producer or binding.
+    expect(resumed.history[3]?.reasoning?.replay).toEqual([{ providerId: "p", kind: "k", data: null }, { providerId: "p", kind: "k2", data: 1 }]);
   } finally {
     rmSync(proj, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });
@@ -788,5 +914,349 @@ test("WI-5: context and archive retain timestamp paths but redact neighboring ph
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+// ── Flow 534: where a restored session came from, and the two line flags ─────
+
+const RESTORED_FROM = {
+  hubUrl: "https://hub.example.test",
+  hubSessionId: "hub-session-1",
+  generation: 2,
+  seq: 7,
+  originMachineLabel: "origin-machine",
+  originProjectPath: "/work/origin",
+  git: { remote: "git.example.test/team/repo", branch: "trunk", head: "a".repeat(40), dirty: true },
+  restoredAt: "2026-12-08T10:00:00.000Z",
+  withheldOutputs: 1,
+  repositoryMismatch: { recorded: "git.example.test/team/repo", current: "git.example.test/team/other", confirmedAt: "2026-12-08T10:00:01.000Z" },
+  notePending: true as const,
+};
+
+test("flow 534: restoredFrom given to createSession survives persistHistory, renameSession, a remote record and a compaction", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-from-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir, title: "restored", restoredFrom: RESTORED_FROM });
+    expect(created.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(findSession(proj, created.summary.id, dataDir)?.restoredFrom).toEqual(RESTORED_FROM);
+
+    // A stale handle without the field: the store reads the summary on disk, so the field stays.
+    const { restoredFrom: _dropped, ...withoutField } = created.summary;
+    const stale = { dir: created.dir, summary: withoutField };
+    const persisted = persistHistory(stale, [{ role: "user", content: "hello" }]);
+    expect(persisted.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(renameSession(stale, "renamed").summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(recordRemoteOn(stale, "topic").summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(persistCompacted(persisted, [{ role: "user", content: "hello" }], [{ role: "user", content: "hello" }]).handle.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(findSession(proj, created.summary.id, dataDir)?.restoredFrom).toEqual(RESTORED_FROM);
+    expect(readSessionRestoredFrom(created.dir)).toEqual(RESTORED_FROM);
+    // A session that was never restored has no such record.
+    const plain = createSession({ cwd: proj, dataDir });
+    expect("restoredFrom" in plain.summary).toBe(false);
+    expect(readSessionRestoredFrom(plain.dir)).toBeUndefined();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("flow 534: clearRestoreNotePending removes only the pending flag and leaves the history files as they were", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-note-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir, title: "restored", restoredFrom: RESTORED_FROM });
+    const persisted = persistHistory(created, [{ role: "user", content: "kept" }], { archive: [{ role: "user", content: "older" }, { role: "user", content: "kept" }] });
+    const historyBytes = (): string[] => ["context.jsonl", "archive.jsonl", "transcript.jsonl"].map((name) => readFileSync(path.join(created.dir, name), "utf8"));
+    const before = historyBytes();
+
+    expect(clearRestoreNotePending(created.dir)).toBe(true);
+
+    const { notePending: _pending, ...withoutPending } = RESTORED_FROM;
+    const after = findSession(proj, created.summary.id, dataDir);
+    expect(after?.restoredFrom).toEqual(withoutPending);
+    expect(after?.updatedAt).toBe(persisted.summary.updatedAt);
+    expect(after?.title).toBe("restored");
+    expect(historyBytes()).toEqual(before);
+    expect(loadContext(proj, created.summary.id, dataDir).map((m) => m.content)).toEqual(["kept"]);
+    expect(loadArchive(proj, created.summary.id, dataDir).map((m) => m.content)).toEqual(["older", "kept"]);
+    // Nothing pending any more: a second call changes nothing and says so.
+    expect(clearRestoreNotePending(created.dir)).toBe(false);
+    // A session that was never restored has nothing to clear.
+    expect(clearRestoreNotePending(createSession({ cwd: proj, dataDir }).dir)).toBe(false);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("flow 534: a malformed restoredFrom reads as absent and never makes the summary unreadable", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-bad-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir, title: "bad origin" });
+    const summaryPath = path.join(created.dir, "summary.json");
+    const raw = JSON.parse(readFileSync(summaryPath, "utf8")) as Record<string, unknown>;
+    const withOrigin = (restoredFrom: unknown): void => writeFileSync(summaryPath, JSON.stringify({ ...raw, restoredFrom }));
+    const read = () => findSession(proj, created.summary.id, dataDir);
+
+    const malformed: unknown[] = [
+      "hub-session-1",
+      42,
+      null,
+      [],
+      { ...RESTORED_FROM, hubUrl: 7 },
+      { ...RESTORED_FROM, hubSessionId: "" },
+      { ...RESTORED_FROM, generation: "2" },
+      { ...RESTORED_FROM, generation: -1 },
+      { ...RESTORED_FROM, seq: 1.5 },
+      { ...RESTORED_FROM, originMachineLabel: 9 },
+      { ...RESTORED_FROM, originProjectPath: {} },
+      { ...RESTORED_FROM, git: "trunk" },
+      { ...RESTORED_FROM, git: { ...RESTORED_FROM.git, dirty: "yes" } },
+      { ...RESTORED_FROM, git: { ...RESTORED_FROM.git, branch: 3 } },
+      { ...RESTORED_FROM, restoredAt: 12 },
+      { ...RESTORED_FROM, withheldOutputs: "1" },
+    ];
+    for (const [index, value] of malformed.entries()) {
+      withOrigin(value);
+      const found = read();
+      expect({ index, title: found?.title, restoredFrom: found?.restoredFrom }).toEqual({ index, title: "bad origin", restoredFrom: undefined });
+    }
+
+    // A malformed part that is optional is dropped alone, and so is a key nobody defined; the record itself stays.
+    const { repositoryMismatch: _mismatch, notePending: _pending, ...required } = RESTORED_FROM;
+    withOrigin({ ...RESTORED_FROM, repositoryMismatch: { recorded: "a", current: 5, confirmedAt: "now" }, notePending: "yes", futureField: "x" });
+    expect(read()?.restoredFrom).toEqual(required);
+    withOrigin(RESTORED_FROM);
+    expect(read()?.restoredFrom).toEqual(RESTORED_FROM);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("flow 534: the restored and outputWithheld line flags survive a load-then-persist round trip; any value but true is dropped", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-flags-"));
+  try {
+    const created = createSession({ cwd: proj, dataDir });
+    const history = [
+      { role: "user" as const, content: "first", restored: true as const },
+      { role: "assistant" as const, content: "", toolCalls: [{ id: "c1", name: "shell_exec", arguments: "{}" }], restored: true as const },
+      { role: "tool" as const, content: "preview", toolCallId: "c1", restored: true as const, outputWithheld: true as const },
+      { role: "user" as const, content: "typed after the restore" },
+    ];
+    const flags = (messages: readonly { restored?: true; outputWithheld?: true }[]): unknown[] =>
+      messages.map((m) => ({ restored: m.restored, outputWithheld: m.outputWithheld }));
+    const expected = [
+      { restored: true, outputWithheld: undefined },
+      { restored: true, outputWithheld: undefined },
+      { restored: true, outputWithheld: true },
+      { restored: undefined, outputWithheld: undefined },
+    ];
+
+    let handle = persistHistory(created, history, { archive: history });
+    const loaded = loadContext(proj, created.summary.id, dataDir);
+    expect(flags(loaded)).toEqual(expected);
+    expect(flags(loadArchive(proj, created.summary.id, dataDir))).toEqual(expected);
+    expect(Object.keys(loaded[3] ?? {})).not.toContain("restored");
+    expect(Object.keys(loaded[0] ?? {})).not.toContain("outputWithheld");
+
+    handle = persistHistory(handle, loaded, { archive: loaded });
+    expect(flags(loadContext(proj, created.summary.id, dataDir))).toEqual(expected);
+    expect(readFileSync(path.join(handle.dir, "transcript.jsonl"), "utf8").split("\n")[2]).toContain('"outputWithheld":true');
+
+    // A file edited by hand: only the literal `true` is a flag.
+    const stored = readFileSync(path.join(handle.dir, "context.jsonl"), "utf8").replaceAll('"restored":true', '"restored":"yes"').replaceAll('"outputWithheld":true', '"outputWithheld":1');
+    expect(stored).toContain('"restored":"yes"');
+    const edited = createSession({ cwd: proj, dataDir });
+    writeFileSync(path.join(edited.dir, "context.jsonl"), stored);
+    const reread = loadContext(proj, edited.summary.id, dataDir);
+    expect(reread).toHaveLength(4);
+    expect(flags(reread)).toEqual(expected.map(() => ({ restored: undefined, outputWithheld: undefined })));
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("a fork of a restored session keeps the origin record, and a note that was not handed over yet stays pending for the fork", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-restored-fork-"));
+  try {
+    const restored = createSession({ cwd: proj, dataDir, title: "restored", restoredFrom: RESTORED_FROM });
+    persistHistory(restored, [{ role: "user", content: "from the other machine", restored: true }]);
+
+    // Forked before the first turn: the note was never given, so the fork still owes it.
+    const early = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir });
+    expect(early.handle.summary.restoredFrom).toEqual(RESTORED_FROM);
+    expect(readSessionRestoredFrom(early.handle.dir)).toEqual(RESTORED_FROM);
+    expect(findSession(proj, early.handle.summary.id, dataDir)?.parentSessionId).toBe(restored.summary.id);
+
+    // The first turn hands the note over: two lines of this machine after the restored one, then the turn itself.
+    expect(clearRestoreNotePending(restored.dir)).toBe(true);
+    persistHistory(restored, [
+      { role: "user", content: "from the other machine", restored: true },
+      { role: "user", content: "the record", provenance: "harness", injected: true },
+      { role: "user", content: "the notice", provenance: "harness", injected: true },
+      { role: "user", content: "the first prompt here" },
+    ]);
+    const { notePending: _pending, ...withoutPending } = RESTORED_FROM;
+    // Forked after the note was handed over: the record travels, the note is not owed twice.
+    const late = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir });
+    expect(readSessionRestoredFrom(late.handle.dir)).toEqual(withoutPending);
+    expect(readSessionRestoredFrom(forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir, throughArchiveCount: 3 }).handle.dir)).toEqual(withoutPending);
+    // Forked at a point before the note lines: the fork has restored lines and no note, so it owes one of its own.
+    const before = forkSession({ cwd: proj, sourceIdOrPrefix: restored.summary.id, dataDir, throughArchiveCount: 1 });
+    expect(loadArchive(proj, before.handle.summary.id, dataDir).map((line) => line.content)).toEqual(["from the other machine"]);
+    expect(readSessionRestoredFrom(before.handle.dir)).toEqual(RESTORED_FROM);
+    expect(clearRestoreNotePending(before.handle.dir)).toBe(true);
+    // Handing the note over in the fork leaves the source's record as it was.
+    expect(clearRestoreNotePending(early.handle.dir)).toBe(true);
+    expect(readSessionRestoredFrom(restored.dir)).toEqual(withoutPending);
+
+    // A session that was never restored forks without a record.
+    const plain = createSession({ cwd: proj, dataDir, title: "plain" });
+    expect("restoredFrom" in forkSession({ cwd: proj, sourceIdOrPrefix: plain.summary.id, dataDir }).handle.summary).toBe(false);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("titleFromPrompt reads only the start of a long line, and the title is the one the whole line gives", () => {
+  // Control characters fill the first scan window, so the title text lies past it.
+  expect(titleFromPrompt(`${"\u0007".repeat(5_000)}the title text`)).toBe("the title text");
+  // A long line of visible text: decided by its first characters, whatever follows.
+  expect(titleFromPrompt("word ".repeat(40_000))).toBe(`${"word ".repeat(12).slice(0, 57)}…`);
+  expect(titleFromPrompt(`${"x".repeat(1_024)}\u001b`)).toBe(`${"x".repeat(57)}…`);
+  // A character of two code units across the scan boundary is not halved into the title.
+  expect(titleFromPrompt(`${" ".repeat(1_023)}\u{1f680} launch`)).toBe("\u{1f680} launch");
+});
+
+// Flow 542 (review r1 F-024): a text the operator's assistant sent keeps its `assistant` mark across the store, as a
+// Telegram line keeps `telegram`; any other value, or a non-user role, is dropped on both the write and the read path.
+test("a user message's source mark (assistant, telegram) is written to the transcript and read back; other values are dropped", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-source-mark-"));
+  try {
+    const handle = createSession({ cwd: proj, dataDir });
+    persistHistory(handle, [
+      { role: "user", content: "from the assistant", provenance: "project", source: "assistant" },
+      { role: "user", content: "from the phone", provenance: "project", source: "telegram" },
+      { role: "user", content: "from the operator", provenance: "project" },
+    ]);
+    const written = readFileSync(path.join(handle.dir, "context.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { content: string; source?: string });
+    expect(written.map((row) => [row.content, row.source])).toEqual([
+      ["from the assistant", "assistant"],
+      ["from the phone", "telegram"],
+      ["from the operator", undefined],
+    ]);
+    expect(loadContext(proj, handle.summary.id, dataDir).map((m) => [m.content, m.source])).toEqual([
+      ["from the assistant", "assistant"],
+      ["from the phone", "telegram"],
+      ["from the operator", undefined],
+    ]);
+
+    // The read path alone: a transcript line written by hand keeps `assistant` on a user message and drops it from any
+    // other role and any unknown value.
+    const lines = [
+      { role: "user", content: "hand assistant", ts: "t", kind: "message", source: "assistant" },
+      { role: "user", content: "hand unknown", ts: "t", kind: "message", source: "hub" },
+      { role: "assistant", content: "hand model", ts: "t", kind: "message", source: "assistant" },
+    ];
+    rmSync(path.join(handle.dir, "preservation"), { recursive: true, force: true });
+    writeFileSync(path.join(handle.dir, "context.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    expect(loadContext(proj, handle.summary.id, dataDir).map((m) => [m.content, m.source])).toEqual([
+      ["hand assistant", "assistant"],
+      ["hand unknown", undefined],
+      ["hand model", undefined],
+    ]);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+// --- Plan notes: the execution plan as the model was shown it lives in the history ---
+
+/** A request's messages without the append times, which no provider is sent. */
+const asSent = (messages: NormalizedRequest["messages"]) => messages.map(({ ts: _ts, ...message }) => message);
+
+test("plan notes survive save and resume, and the resumed turn's request extends the previous turn's last one", async () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-plan-resume-"));
+  try {
+    writeFileSync(path.join(proj, "a.txt"), "alpha\n");
+    const created = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
+    const dir = created.handle.dir;
+    await setExecutionPlan(dir, { expectedRevision: 0, items: [{ id: "implement", title: "Implement it", status: "in_progress" }] });
+    const tools = [...builtinReadOnlyTools(proj), ...executionPlanTools(() => dir)];
+    const slateSession = { dir, cwd: proj, opened: true };
+    const controlNonce = "resume-nonce";
+    // One note after the operator's line (merged into it), one after a tool result (a message of its own).
+    const first = scriptedProvider(
+      [
+        callRound("r", "read_file", JSON.stringify({ path: "a.txt" })),
+        callRound("u", "plan_update", JSON.stringify({ expectedRevision: 1, updates: [{ itemId: "implement", status: "completed" }] })),
+        okReply,
+      ],
+      { exhausted: "empty" },
+    );
+    const history = created.history;
+    await runAgentTurn(collectingIo().io, makeDeps(first.provider, { tools, controlNonce, maxRounds: 10 }), history, "work", { slateSession });
+    const saved = history.filter((message) => message.planNote !== undefined);
+    expect(saved).toHaveLength(2);
+    persistHistory(created.handle, history, { provider: "p", model: "m" });
+
+    const resumed = openSession({ cwd: proj, dataDir, resumeId: created.handle.summary.id });
+    for (const loaded of [resumed.history, resumed.archive]) {
+      expect(loaded.filter((message) => message.planNote !== undefined).map((m) => [m.planNote, m.content, m.provenance, m.injected])).toEqual(
+        saved.map((m) => [m.planNote, m.content, m.provenance, m.injected]),
+      );
+    }
+
+    const second = scriptedProvider([okReply], { exhausted: "empty" });
+    await runAgentTurn(collectingIo().io, makeDeps(second.provider, { tools, controlNonce, maxRounds: 10 }), resumed.history, "again", { slateSession });
+
+    const last = first.requests.at(-1)!;
+    const next = second.requests[0]!;
+    expect(next.systemInstruction).toBe(last.systemInstruction);
+    expect(asSent(next.messages).slice(0, last.messages.length)).toEqual(asSent(last.messages));
+    // The unchanged plan is not appended a second time.
+    expect(resumed.history.filter((message) => message.planNote !== undefined)).toHaveLength(2);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("a plan note never names the session: not its title, not its stored request", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-plan-title-"));
+  try {
+    const notes: NormalizedMessage[] = duePlanNotes([], "Current execution plan (revision 1):\n- a [pending]: A", "catch up", "t");
+    const only = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
+    const untitled = persistHistory(only.handle, notes);
+    expect(untitled.summary.title).toBe("New session");
+    expect(untitled.summary.request).toBeUndefined();
+
+    // A rewind or a compaction can leave a note ahead of the first line the operator typed.
+    const mixed = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
+    const titled = persistHistory(mixed.handle, [...notes, { role: "user", content: "fix the parser" }]);
+    expect(titled.summary.title).toBe("fix the parser");
+    expect(titled.summary.request).toBe("fix the parser");
+
+    const exported = exportSessionMarkdown(proj, mixed.handle.summary.id, dataDir);
+    expect(exported).toContain("fix the parser");
+    expect(exported).not.toContain("Current execution plan");
+    expect(exported).not.toContain("catch up");
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });

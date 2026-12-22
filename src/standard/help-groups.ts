@@ -157,6 +157,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     group: "Connect a model provider",
     summary: "Category -> model routing table (list, set, unset, trust), the model-profile catalogue (profile list, profile set), and real measured task cost (stats).",
   },
+  {
+    kind: "cli",
+    name: "model",
+    group: "Connect a model provider",
+    summary: "One model's capability profile with sources (show), and an explicit on-the-wire probe of an OpenAI-compatible model (probe).",
+  },
   { kind: "slash", name: "/connect", group: "Connect a model provider", summary: "Providers dialog: switch, test or disconnect a connected provider, or add one (Connected / Add provider tabs)." },
   {
     kind: "slash",
@@ -265,6 +271,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
   },
   {
     kind: "slash",
+    name: "/assistant",
+    group: "Working in keryx shell",
+    summary: "The operator assistant: whether it runs, the sessions it sees, and the requests waiting for you — /assistant [pending].",
+  },
+  {
+    kind: "slash",
     name: "/rewind",
     group: "Working in keryx shell",
     summary: "Roll back files and/or conversation to the start of an earlier turn — /rewind [N [files|history|both]]; snapshots cover the work tree only.",
@@ -310,8 +322,10 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
 
   // ---- Project knowledge ----------------------------------------------------
   { kind: "cli", name: "hub", group: "Project knowledge", summary: "Connect, sync and exchange revisions with the Team Hub prototype." },
+  { kind: "cli", name: "metaproject-explorer", group: "Project knowledge", summary: "Read the project graph and wiki for Desktop." },
   { kind: "cli", name: "gdgraph", group: "Project knowledge", summary: "Build and query the code dependency graph." },
   { kind: "cli", name: "ctx", group: "Project knowledge", summary: "Run compact context commands and save raw output." },
+  { kind: "cli", name: "openspec", group: "Project knowledge", summary: "Browse OpenSpec requirements, changes and archive." },
   { kind: "cli", name: "wiki", group: "Project knowledge", summary: "Manage the local project knowledge base." },
   { kind: "cli", name: "memory", group: "Project knowledge", summary: "Store and search long-term project memory." },
   {
@@ -335,6 +349,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
   },
 
   // ---- Managed work -----------------------------------------------------
+  { kind: "cli", name: "issues", group: "Managed work", summary: "Browse GitHub issues and projects, open linked sessions and prepare issue flows." },
   { kind: "cli", name: "flow", group: "Managed work", summary: "Agent-first flow lifecycle (Task Manager)." },
   {
     kind: "cli",
@@ -453,6 +468,30 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
   },
   {
     kind: "slash",
+    name: "/ref",
+    group: "Managed work",
+    summary: "Linked projects: list, add and remove the folders this project organises — /ref [list|add <folder>|remove <name>].",
+  },
+  {
+    kind: "slash",
+    name: "/ref-list",
+    group: "Managed work",
+    summary: "List the linked projects with a summary of each.",
+  },
+  {
+    kind: "slash",
+    name: "/add-ref",
+    group: "Managed work",
+    summary: "Link a folder (usually a sibling repository) to this project.",
+  },
+  {
+    kind: "slash",
+    name: "/ref-remove",
+    group: "Managed work",
+    summary: "Unlink a linked project; the folder itself is not touched.",
+  },
+  {
+    kind: "slash",
     name: "/jevprofile",
     group: "Managed work",
     summary: "Every review.jev.* setting next to its measured verdict; toggle one or apply the recommended profile.",
@@ -495,6 +534,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     name: "governance",
     group: "Automation",
     summary: "Read-only report over already-recorded spend, confirmations, signatures and gate outcomes.",
+  },
+  {
+    kind: "cli",
+    name: "assistant",
+    group: "Automation",
+    summary: "The operator assistant, a per-machine background process: start, stop, status, the requests waiting for you, revoke an answer, set its Telegram bot, its config (the assistant chat's model included) and its rights file.",
   },
   {
     kind: "cli",
@@ -643,6 +688,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     name: "acp",
     group: "External agents, ACP and MCP",
     summary: "Speak ACP v1 (newline-delimited JSON-RPC) over stdio, for an ACP client (e.g. an editor).",
+  },
+  {
+    kind: "cli",
+    name: "app",
+    group: "External agents, ACP and MCP",
+    summary: "Install, update, build or check the Keryx desktop app (macOS), the ACP client over keryx acp --profile shell.",
   },
   {
     kind: "cli",
@@ -816,6 +867,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
   },
   {
     kind: "cli",
+    name: "ref",
+    group: "Maintenance and diagnostics",
+    summary: "Linked projects: list, add and remove the folders this project organises.",
+  },
+  {
+    kind: "cli",
     name: "serve",
     group: "Maintenance and diagnostics",
     summary: "Loopback-bound authenticated HTTP entry (off by default; read-only routes).",
@@ -855,6 +912,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     name: "forgetting",
     group: "Maintenance and diagnostics",
     summary: "Read the deletion trail — was this removed, or did it never exist?",
+  },
+  {
+    kind: "cli",
+    name: "worktree",
+    group: "Managed work",
+    summary: "Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal.",
   },
   {
     kind: "cli",

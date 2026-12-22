@@ -106,14 +106,22 @@ test('result draft and sealed version survive restart and cannot change on repla
  const f=file();let l=new MachineLedger(f);const draft:Omit<Control['ResultUpload'],'expectedRunVersion'>={sessionId:'s',turnId:'t',association:{mode:'ad-hoc',profileConsentVersion:1},gitBaseSha:'a'.repeat(40),workspaceBaseline:'b'.repeat(64),outcome:'succeeded',partial:false,changes:[],checks:[]};l.stageResultDraft('r',draft);const sealed=l.sealResultVersion('r',5);expect(sealed.expectedRunVersion).toBe(5);l.close();l=new MachineLedger(f);expect(l.sealResultVersion('r',8)).toEqual(sealed);expect(()=>l.stageResultDraft('r',{...draft,partial:true})).toThrow('payload-conflict');expect(l.pendingResults()).toEqual([{runId:'r',draft,upload:sealed}]);l.close();
 });
 test('queued original operation identity keeps its scoped original digest across new delivery commands',()=>{const f=file();let l=new MachineLedger(f);l.rememberOperation('op',{sessionId:'s',digest:'a'.repeat(64),kind:'submit-message',body:{text:'literal'}});l.close();l=new MachineLedger(f);expect(l.operation('op','s')).toEqual({sessionId:'s',digest:'a'.repeat(64),kind:'submit-message',body:{text:'literal'}});expect(l.operation('op','foreign')).toBeNull();expect(()=>l.rememberOperation('op',{sessionId:'s',digest:'b'.repeat(64),kind:'submit-message',body:{text:'changed'}})).toThrow('payload-conflict');l.close();});
+test('a remembered operation is found by its request only while no other one carried the same request (review r7)',()=>{const l=new MachineLedger(file());const digest='a'.repeat(64);const remember=(id:string,over:object={})=>l.rememberOperation(id,{sessionId:'s',digest,kind:'submit-message',body:{text:'literal'},...over});
+ expect(l.soleOperation('s','submit-message',digest)).toBeNull();remember('op');remember('elsewhere',{sessionId:'t'});remember('edit',{kind:'edit-queue'});expect(l.soleOperation('s','submit-message',digest)).toBe('op');expect(l.soleOperation('s','submit-message','b'.repeat(64))).toBeNull();
+ remember('twin');expect(l.soleOperation('s','submit-message',digest)).toBeNull();l.close();
+});
 test('restored Hub cursors reopen retained events for replay but cannot acknowledge unsent or fabricated ranges',()=>{const f=file();const l=new MachineLedger(f);l.persistEvent('session:s',1,{kind:'state'});l.persistEvent('session:s',2,{kind:'state'});l.markSent('session:s',1);l.markSent('session:s',2);l.ackEvents('session:s',2);l.reconcileCursor('session:s',0);expect(l.pendingEvents('session:s')).toHaveLength(2);expect(()=>l.reconcileCursor('session:s',3)).toThrow('replay-gap');expect(()=>l.reconcileCursor('session:s',1)).toThrow('unsent');l.close();});
 test('discarded log-only records form a durable exact gap while critical events remain replayable',()=>{
  const f=file();let ledger=new MachineLedger(f);ledger.persistEvent('run:r',1,{kind:'state'});ledger.appendDiscardedLog('run:r',{kind:'log',text:'discard one'});ledger.appendDiscardedLog('run:r',{kind:'log',text:'discard two'});expect(()=>ledger.appendDiscardedLog('run:r',{kind:'state'})).toThrow('invalid-log-discard');
  const seq=ledger.flushDiscardedLogs('run:r',(localSeq,fromSeq,toSeq)=>({kind:'log-gap',localSeq,fromSeq,toSeq,reason:'local-quota'}));expect(seq).toBe(4);ledger.persistEvent('run:r',5,{kind:'state',state:'succeeded'});ledger.close();ledger=new MachineLedger(f);expect(ledger.pendingEvents('run:r').map(e=>e.seq)).toEqual([1,4,5]);expect(ledger.discardedLogs('run:r')).toMatchObject([{seq:2,gapSeq:4},{seq:3,gapSeq:4}]);expect(()=>ledger.ackEvents('run:r',5)).toThrow('unsent-event-ack');for(const item of ledger.pendingEvents('run:r'))ledger.markSent('run:r',item.seq);ledger.ackEvents('run:r',5);expect(ledger.cursors()).toEqual([{stream:'run:r',ack:5}]);expect(()=>ledger.reconcileCursor('run:r',2)).toThrow('replay-gap');ledger.close();
 });
+// Filling the default quota takes 1280 appends: a log chunk is capped at 8 KiB, and each append is its own
+// transaction synced to disk (synchronous=FULL). That is the durability under test, and its cost is the runner's
+// disk: 5.5 s was seen on CI against the 5 s default.
+const QUOTA_FILL_TIMEOUT_MS = 30_000;
 test('default durable run log quota retains exactly ten MiB then stores only discard metadata',()=>{
  const f=file(),ledger=new MachineLedger(f),chunk='x'.repeat(8192);try{for(let n=0;n<1280;n++)expect(ledger.appendRunLog('run:default',{kind:'log',text:chunk}).retained).toBe(true);const overflow=ledger.appendRunLog('run:default',{kind:'log',text:'overflow must not persist'});expect(overflow.retained).toBe(false);expect(ledger.retainedLogBytes('run:default')).toBe(10*1024*1024);expect(ledger.discardedLogs('run:default')).toHaveLength(1);expect(()=>ledger.appendRunLog('run:default',{kind:'log',text:chunk},10*1024*1024+1)).toThrow('invalid-log-quota');}finally{ledger.close();}
-});
+}, QUOTA_FILL_TIMEOUT_MS);
 test('local owner recovery claims are durable before stop and uncertain claims cannot replay or be renamed',()=>{
  const f=file();let ledger=new MachineLedger(f);expect(ledger.claimLocalRecovery('owner-1','a'.repeat(64),'session-1')).toEqual({status:'claimed'});ledger.close();ledger=new MachineLedger(f);try{expect(ledger.claimLocalRecovery('owner-1','a'.repeat(64),'session-1')).toEqual({status:'unknown'});expect(()=>ledger.claimLocalRecovery('owner-1','b'.repeat(64),'session-1')).toThrow('payload-conflict');expect(()=>ledger.claimLocalRecovery('owner-2','a'.repeat(64),'session-1')).toThrow('recovery-required');}finally{ledger.close();}
 });
@@ -280,5 +288,20 @@ test('an operator settlement of a crashed session command is compare-and-set on 
   // A redelivery of the settled command replays its recorded receipt; it never runs the command again.
   expect(ledger.claim({hubId:'hub-a',commandId:'command-s',digest:'d'.repeat(64),runId:null,checkoutId:'checkout-a'})).toEqual({status:'replay',phase:'applied'});expect(ledger.commandReceipt('hub-a','command-s')).toEqual(settled);
   expect(ledger.claimRunRecovery('settle-1','e'.repeat(64),'command-s','settle-crashed-command')).toEqual({status:'claimed'});expect(()=>ledger.claimRunRecovery('settle-1','e'.repeat(64),'command-other','settle-crashed-command')).toThrow('payload-conflict');
+ }finally{ledger.close();}
+});
+
+test('an answer that leaves the effect open is listed until it is settled as lost, which may be recorded once more but never as anything else',()=>{
+ const f=file(),ledger=new MachineLedger(f);
+ try{
+  const answered=(id:string,sessionId:string,scope='session',kind='set-config')=>{ledger.claim({hubId:'hub-a',commandId:id,digest:'d'.repeat(64),runId:null,checkoutId:'checkout-a',daemonId:'daemon-a',hubSequence:0,envelope:{v:2,type:'session-command',payload:{kind,target:{scope,sessionId}}}});ledger.markStarting('hub-a',id,'daemon-a');ledger.finish('hub-a',id,'rejected',{commandId:id,status:'not-applied',receiptId:'r',errorCode:'recovery-required'});};
+  const settle=(id:string,phase:'rejected'|'lost',next:'lost'|'applied',request:string,receiptId=`settled-unknown:${id}`)=>ledger.settleCommand('hub-a',id,{phase,daemon:'daemon-a'},next,{commandId:id,status:'not-applied',receiptId,errorCode:'recovery-required'},request);
+  answered('oldest','session-old');for(let n=0;n<60;n++){answered(`later-${n}`,'session-new');settle(`later-${n}`,'rejected','lost',`settle-${n}`);}
+  expect(ledger.undecidedCommands('hub-a')).toEqual([{id:'oldest',checkout:'checkout-a',sessionId:'session-old'}]);expect(ledger.undecidedCommands('hub-a','session-new')).toEqual([]);
+  // The settlement of an older release, which Hub could not act on.
+  settle('oldest','rejected','lost','first','random-id');expect(ledger.undecidedCommands('hub-a','session-old')).toHaveLength(1);expect(()=>settle('oldest','lost','applied','second')).toThrow('payload-conflict');
+  settle('oldest','lost','lost','third');expect(ledger.undecidedCommands('hub-a')).toEqual([]);
+  // settle-crashed-command takes neither of these, so the list does not send anybody there.
+  answered('of-a-run','session-old','run','invoke-command');answered('creation','session-old','session','create-session');expect(ledger.undecidedCommands('hub-a')).toEqual([]);
  }finally{ledger.close();}
 });

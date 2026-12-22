@@ -1,0 +1,65 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "slices": ["slice-02"],
+  "summary": "slice-02 holds only flow-532 records (dispatches, flow.json, resolved contexts, results T6/T9/T10/T12/T13). The PR body carries no checklist boxes, so each stated claim was worked as a row against the diff and the documents (checklist form below). Claims that held: no Hub production change (only the generated bundle and one test file are under src/hub), no allowlist change (scripts/package-team-hub.ts:32 includes the whole src/hub/session-sync directory), 9 tests in web-library.http.test.ts, 565 web tests in 65 files (research-evidence/verify-tests-to-run-1.txt), sign-out drops the cache (App.tsx queryClient.clear()), the guide, README, CONTRACTS.md and specification 7.2 agree with the code on page behaviour (50/200 paging, confirmation for Project but not for Only me, 410 tombstone cause, nothing in browser storage, no pending-envelope use). Two disagreements are filed; the flow-record defects already reported this round are not repeated.",
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "docs/requirements/hub-session-sync/implementation-plan.md",
+      "line": null,
+      "quote": "visibility control (AC-31, AC-32, the rest of AC-26), after P2b.",
+      "problem": "The PR body says \"Covers AC-31, AC-32 and the rest of AC-26\" and the unchanged phase-split text of implementation-plan.md (line 41) gives P4b \"the rest of AC-26\". The same file, in the paragraph this PR adds (lines 15-16), says P4b does not deliver \"the `keryx hub status` sentence of AC-26\". AC-26 (specification.md:747) reads \"The product states who can read synced history, including the Hub operator.\" The PR body's own Open section repeats that the hub status sentence is \"not delivered here; it lives in `src/commands`, outside this phase's paths\". So after this PR the plan still assigns all of the rest of AC-26 to P4b, while the new paragraph and specification 7.2 say part of it is not delivered, and no document names the phase that will deliver it.",
+      "impact": "A reader of the plan table (row P4 lists AC-26) or of the PR title area concludes that AC-26 is closed by P4b; the undelivered `keryx hub status` sentence has no owner phase and can be dropped when P4b is merged and P5/P6 are planned.",
+      "suggested_fix": "In implementation-plan.md line 40-41 split AC-26 (\"the web part of AC-26\") and add the `keryx hub status` sentence to a named phase or to an explicit open item; word the PR body \"the web part of AC-26\".",
+      "evidence": "PR body: \"Covers AC-31, AC-32 and the rest of AC-26.\" and \"The `keryx hub status` sentence of AC-26 is not delivered here\". implementation-plan.md:41 (unchanged by this diff) \"visibility control (AC-31, AC-32, the rest of AC-26), after P2b.\" against implementation-plan.md:15-16 (added) \"the `keryx hub status` sentence of AC-26 and a link from a live shell to its stored copy are not delivered\". specification.md:452 \"The `keryx hub status` sentence of section 6 and AC-26. The statement is in the Hub web application only\". Read with the Read tool at head f8ed34b3c.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:ac26-rest-vs-undelivered",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "PC-002",
+      "severity": "info",
+      "file": null,
+      "line": null,
+      "quote": null,
+      "problem": "Unverified claim: the PR body states \"Hub tests — `src/hub/session-sync`, the statement pins, the service worker and the packaging scripts: 645 tests, 0 fail, 1 skip.\" The test output supplied for this round (research-evidence/verify-tests-to-run-1.txt) ran a different set: the web suite (565 tests), then `bun test` on upload-serializer, web-library.http and data-access-statement (57 pass, 4 todo, 0 fail, 61 tests in 3 files), then two desktop files (76 pass). It contains no run of `src/hub/session-sync` as a directory, `src/hub/web-pwa.test.ts` or the packaging scripts, and it shows 4 todo where the body says 1 skip.",
+      "impact": "The 645 figure and the 1 skip cannot be reproduced from what a reviewer holds; the 4 todo in the supplied run are not accounted for in the body.",
+      "suggested_fix": "Run `bun test src/hub/session-sync src/hub/data-access-statement.test.ts src/hub/web-pwa.test.ts` plus the packaging scripts at the head and paste the totals, or drop the figure from the body.",
+      "evidence": "Paths that would settle it: `bun test src/hub/session-sync src/hub/web-pwa.test.ts scripts/package-team-hub.test.ts` output at f8ed34b3c. Not run here (exec budget 0).",
+      "confidence": "medium",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:hub-test-count-unverified",
+      "location_class": "pr-process"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+Checklist form (the PR body has no checkbox; each stated claim is one row)
+
+| Claim (quoted) | State | What the diff / documents show | Expectation |
+|---|---|---|---|
+| "Hub — no production change." | holds | `src/hub/web-assets.generated.ts` and `src/hub/session-sync/web-library.http.test.ts` are the only `src/hub` files besides `data-access-statement.test.ts` | no production Hub source in the diff: true |
+| "No allowlist change was needed: the packaging script takes the whole `src/hub/session-sync` directory." | holds | `scripts/package-team-hub.ts:32` `await include("src/hub/session-sync", productionSource);` | true |
+| "`web-library.http.test.ts` (9 tests)" | holds | 9 `test(` entries in the file | true |
+| "whole suite 65 files, 565 tests pass" | holds | verify-tests-to-run-1.txt: "Test Files 65 passed (65) / Tests 565 passed (565)" | true |
+| "Hub tests ... 645 tests, 0 fail, 1 skip" | unverified | see PC-002 | info |
+| "Covers AC-31, AC-32 and the rest of AC-26" | disagrees | see PC-001 | minor |
+| "Documentation — `apps/hub-web/README.md`, `CONTRACTS.md`, the session sync guide, and the requirements package (specification section 7.2, delivery state of P4b)" | holds | all four are in the diff; spec 7.2 added, versions bumped (spec 0.3.3, README 0.3.2, plan 0.2.2) | true |
+| "Data access panel — four sentences" | holds | `common.en.ts` adds `syncedPrivate` and the other synced sentences and rewrites `agents` | true |
+| "Nothing kept in the browser" | holds | no `pending.ts` use in `session-library`; CONTRACTS.md:19 says visibility and delete are not recorded there; `client.ts` keeps its operations map in memory | true |
+| "Sign-out drops what the tab holds" (guide line 152) | holds | `App.tsx:691-692` `queryClient.cancelQueries(); queryClient.clear();` and keys start with `scopeKey` | true |
+| "Offline — ... the library does not read again by itself" | not documented outside the body | README/guide do not mention offline behaviour; nothing contradicts it either | not filed (no contradicting line) |
+| "Browser run ... Steps 1-17 pass in all four cells" | holds for the head | T13 result (post-fix) states exit 0, steps 1-17; T9 result still says step 17 fails (already reported as a pre-fix record) | not repeated |
+
+Documents outside the diff that were searched for the old behaviour (`keryx ctx rg` over docs, README.md, src/commands, apps/hub-web/*.md): no document still states that a Hub copy cannot be shared or deleted from a client or that the web application does not state who can read synced history, other than the P2b-dated sentences in specification section 7, which the diff re-words as of P2b. No other docs page lists the web application's tabs. Not read: the wiki pages under `.metaproject/wiki` (no match found for the library or the tab list by `ctx rg --hidden`).
+
+Not verified: the T10 result's own checks (`check:doc-links` 2432 links, `check:retired-spellings`), the 645-test figure, anything about the Hub routes' behaviour beyond the files in this slice.

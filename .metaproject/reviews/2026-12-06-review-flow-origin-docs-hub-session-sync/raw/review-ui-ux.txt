@@ -1,0 +1,35 @@
+STATUS: DONE
+```json
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-ui-ux",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "UX-001",
+      "severity": "info",
+      "title": "Seven-button filter row at 375px: wraps by markup, not measured",
+      "criterion": "WCAG 1.4.10 reflow / 2.5.8 target size (unverified)",
+      "file": "apps/hub-web/src/features/context.tsx",
+      "quote": "<div className=\"document-filters\" role=\"group\" aria-label={t('kind')}>",
+      "evidence": "styles.css:703 `.document-filters { display: flex; flex-wrap: wrap; gap: 4px; }` and `.hub-button` min-height 32px (>= 24px floor), padding 6px 11px, 12px text. Seven buttons (All, Specifications, Wiki, Memory, Rules, Skills, Decisions) wrap onto extra rows instead of overflowing. Not measured: no browser measurement was taken this round; the wrapped row count at 375px and the widest Russian label need a render to confirm.",
+      "impact": "None expected; the row should wrap to about 3 lines at 375px.",
+      "fix": "Confirm with a 375px render in en and ru; only the wrapped row height needs checking."
+    },
+    {
+      "id": "UX-002",
+      "severity": "info",
+      "title": "Filter buttons appear and disappear with the loaded documents",
+      "criterion": "Nielsen #4 consistency (minor, unverified)",
+      "file": "apps/hub-web/src/features/context.tsx",
+      "quote": "const kinds = KIND_ORDER.filter(value => value === kind || documents.some(doc => doc.kind === value));",
+      "evidence": "The row is derived from the loaded documents: it is 'All' alone while loading, grows to up to seven buttons, and a project with one kind shows 'All' plus one button that filter the same list. Deliberate (the comment says so); the pressed button is kept when its last document goes. Layout shift on load is not measured.",
+      "impact": "Small shift of the list below the row once documents load; a redundant 'All' next to a single kind.",
+      "fix": "Optional: hide the row when fewer than two kinds exist, or reserve the row height while pending."
+    }
+  ],
+  "checks_not_run": ["Rendered measurement at 375px (no browser measurement was taken this round)", "Contrast of the primary/ghost button pair (theme tokens outside the slice)", "Live focus-ring and reduced-motion checks"],
+  "notes": "Works: the group is labelled (aria-label 'Document type'), each button carries aria-pressed so the selected state is not colour-only, and the filter label and the detail-page kind label share one KIND_LABELS record, so they cannot drift. English and Russian both carry the new keys (memory, rule(s), skill(s), decision(s)). The import form Select still offers only specification and wiki; that matches the plan (other kinds arrive by CLI import), not a defect. Slop score: no tells."
+}
+```

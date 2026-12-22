@@ -1,8 +1,18 @@
+import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
+import { acceptShellIssuePreparation, issueShellSource, startIssueSessionActivity } from "../session/issues/runtime";
 import { executePlanCommand } from "../session/commands/plan-command";
 import { startShellStateExports } from "../session/shell-state-exports";
 import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress } from "../session/shell-finalizer";
+import { emitSessionSyncSignal, isInteractiveReplRun } from "../session/sync/signal";
+import { hubPickerCheckout } from "../session/sync/hub-picker";
+import { quoteRestoredSystemLines } from "../session/restored-history";
+import { addRestoreOriginNote } from "../session/sync/restore-note";
+import { runReadlineSessions } from "./shell-hub-sessions";
+import { hubRestoreModelCheck } from "./hub-restore-model";
+import { sessionSyncExitFlush, startSessionSyncSender, type SessionSyncSender } from "../session/sync/sender";
+import { sessionSyncNoticesSlot, sessionSyncOutcomeObserver, subscribeSessionSyncNotices } from "../session/sync/status";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 // Interactive `keryx` shell REPL (flow 021, T6 / AC1-AC4).
 //
@@ -28,6 +38,8 @@ import { describeAutomaticReviewMode } from "./automatic-review";
 import { randomUUID } from "node:crypto";
 import { join as joinPath } from "node:path";
 import * as readline from "node:readline";
+import { menuDecisionHost, menuToolInput } from "../lib/menu-decisions";
+import { readMenuApproval } from "./readline-menu-approval";
 import { createRewindReadlineCommand } from "../rewind/readline-command";
 import { createRewindRecorder, rewindDisabledByEnv } from "../rewind/recorder";
 import { buildBusTools } from "../bus/agent-tools";
@@ -45,9 +57,12 @@ import { createBusInbox, type BusInbox } from "../bus/inbox";
 import { busInboxFullNotice, createBusDropNotifier } from "../tui/bus-wake";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { mergeLiveCodexModels, startLiveCodexModels } from "./live-codex-models";
+import { loadRoutingProviders, routingMaySwitchModel } from "./routing-providers";
+import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
 import { loadRankHints } from "../harness/routing/model-profile";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
 import { makeProvider } from "../harness/provider/make-provider";
+import { accountCredentialEnv, isFurtherAccount, providerTypeOf } from "../lib/provider-accounts";
 import type {
   NormalizedMessage,
   NormalizedRequest,
@@ -59,7 +74,8 @@ import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { buildApprovalContext } from "./agent-approval-context";
 import { buildInteractiveAgentTools, interactiveAgentToolNames } from "./interactive-agent-tools";
-import { createFileEventSink, type ShellEvent, type ShellEventSink } from "./shell-events";
+import { createFileEventSink, observeExternalReview, observeReviewProvider, type ShellEvent, type ShellEventSink } from "./shell-events";
+import { guardReviewRequests, requestBudgetFile } from "../review/request-budget";
 import { approvalCauseLine, causeOfMeta } from "./approval-cause";
 import { evaluateShellApproval, formatShellApprovalHints, rememberExactShellGrant } from "./shell-approval";
 import {
@@ -77,7 +93,7 @@ import {
 import { connectedMessage, createDefaultSearchProviderController, describeConnectionFailure } from "../harness/search";
 import type { SearchProviderDescriptor, SearchProviderId } from "../harness/search";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
-import { createTierRankHost } from "../harness/routing/tier-rank-agent";
+import { buildSessionSpawnDeps, childProviderBaseUrl, routingCatalogueSpawnDeps, withSessionProvider } from "./spawn-deps";
 import { createLazyRunExternal } from "../harness/run-external-factory";
 import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { JobRegistry } from "../harness/tool/builtin/background-job-registry";
@@ -112,6 +128,7 @@ function reportReviewAgentShutdown(result: Awaited<ReturnType<ReturnType<typeof 
 import { emitBackgroundJob } from "../tui/job-bridge";
 import { emitSubagentFleet } from "../tui/subagent-bridge";
 import { approveExternalSpawn, externalRunBridgeObserver } from "../tui/external-bridge";
+import { callerCatalogueEnv, removeCallerCatalogue, type CatalogueRow } from "../lib/caller-catalogue";
 import { exportCallerSession } from "../lib/caller-session";
 import { collapseHome } from "../lib/statusbar";
 import { metaprojectIncompleteNotice } from "../lib/metaproject-state";
@@ -135,7 +152,7 @@ import { computeBotMetrics } from "../review/bot/metrics";
 import { parseReviewSystem, resetOperatorDenials, setReviewSystem, type ReviewSystem } from "../review/review-system";
 import { createReviewAgentHost } from "./review-agents-runtime/host";
 import { keryxConfigDir } from "../lib/config-dir";
-import { selfAnsweredLine } from "../lib/terminal-safe";
+import { selfAnsweredLine, terminalSafe } from "../lib/terminal-safe";
 import { loadReviewDepth } from "../tui/review-panel";
 import { isReviewLayersCommand, isReviewParityCommand, isReviewReadinessCommand, isReviewsCommand, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText, renderReviewsText } from "../tui/reviews-inspector";
 import { isRemoteControlCommand, readlineRemoteControlText } from "../tui/remote-control-surface";
@@ -150,7 +167,15 @@ import {
   isSessionInfoCommand,
 } from "../tui/session-info";
 import { loadSessionLimits, startSessionLimits } from "./model-limits";
-import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfig } from "../lib/shell-config";
+import { withContextWindow, withSessionContextWindow } from "../harness/routing/session-capability";
+import { reasoningCommandModelOf, reasoningCommandReport } from "./reasoning-report";
+import { loadModelProfileStatusRows } from "./model-probe-hint";
+import { ENV_REVIEW_SYSTEM } from "../review/review-system";
+import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
+import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
+import { reviewSourceTool } from "../harness/tool/builtin/read-review-source";
+import { makeDeskReviewProvider } from "./review-desk-provider";
+import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { formatReasoningOneLiner, resolveThinkDisplayMode } from "../tui/reasoning-display";
 import { parseShellExecCommand, shellPermissionsFingerprint } from "../lib/shell-permissions";
 import { extractPatchText } from "../lib/patch-risk";
@@ -179,6 +204,10 @@ import {
 } from "../lib/version-check";
 import packageJson from "../../package.json" with { type: "json" };
 import { commandsForMode, describeUnavailableCommand, isHistoryCommand, parseDemoteCommand, removedCommandHint } from "./agent-commands";
+import { matchSharedSubcommand, runSharedSubcommand, SHARED_SUBCOMMAND_HELP } from "./shell-subcommand-route";
+import { armsText, decisionsFollowup, parseDecisionsCommand } from "../tui/decisions-surface";
+import { reportText } from "../decisions/service";
+import { runScheduleSlashCommand } from "../tui/schedule-command";
 // Flow 303 (AC7): grouped `/help` text for the readline surfaces — reached
 // ONLY through this core facade (see the zone note in
 // `src/standard/help-groups.ts`), never `../standard/help-groups` directly.
@@ -205,9 +234,14 @@ import {
   REASONING_EFFORT_LEVELS,
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
-  resolveReasoningEffort,
+  resolveReasoningEffortFields,
+  agentCompactAt,
+  agentContextWindow,
   runAgentTurn,
+  scrubControlNonceFromHistory,
 } from "./agent";
+import { beginRewindableTurn } from "./rewindable-turn";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { buildShellHookRuntime, type ShellHookContext } from "./agent-hooks";
 import type { HookRuntime } from "../harness/hooks";
 import { type DetectedProvider, detectProviders, pickAgentMode, pickProviderModel } from "./select";
@@ -218,6 +252,7 @@ import {
   exportSessionMarkdown,
   persistCompacted,
   persistHistory,
+  resolveProjectRoot as resolveSessionProjectRoot,
   shortSessionId,
   type SessionHandle,
 } from "../session";
@@ -245,6 +280,7 @@ import { runGoalCommand } from "./goal-command";
 import { journaledAskUser } from "../tui/ask-user-bridge";
 import { callDiagnostics } from "../lib/call-diagnostics";
 import { composerDockDiagnostics } from "../tui/composer-choice";
+import { isAssistantCommand, runAssistantCommand } from "../tui/assistant-command";
 import { isDiagCommand, maybeDumpOnInterrupt, runDiagCommand } from "../tui/diag-command";
 
 
@@ -302,6 +338,7 @@ const READLINE_AGENT_COMMANDS: readonly string[] = [
   "/search-provider",
   "/search-connect",
   "/new",
+  "/sessions",
   "/goal",
   "/clear",
   "/compact",
@@ -314,6 +351,8 @@ const READLINE_AGENT_COMMANDS: readonly string[] = [
   "/doctor",
   "/setup",
   "/reviews",
+  "/schedule",
+  "/decisions",
   "/remote-control",
   "/history",
   "/channels",
@@ -323,6 +362,7 @@ const READLINE_AGENT_COMMANDS: readonly string[] = [
   "/trail",
   "/notes",
   "/diag",
+  "/assistant",
   "/theme",
   "/settings",
   "/mode",
@@ -342,6 +382,7 @@ export function readlineAgentHelpText(): string {
     "Agent mode — describe a task; tools: get_cwd, list_dir, read_file, search_code, " +
     "graph_affected, memory_search, web_fetch, web_search, shell_exec (approval).\n" +
     renderGroupedNamedHelp(commandsForMode("agent").filter((c) => READLINE_AGENT_COMMANDS.includes(c.name))) +
+    SHARED_SUBCOMMAND_HELP +
     "Sessions are per-project: keryx shell -c | -r [id] | keryx sessions list\n"
   );
 }
@@ -890,7 +931,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       if (opened.resumed) {
         resumed = true;
         system(
-          `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context msgs)\n`,
+          `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context msgs)\n`,
         );
       }
     } catch (cause) {
@@ -978,6 +1019,24 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     }
   };
   let saveFailureShown = false;
+  // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+  const turnMark = sessionTurnMarker();
+  /**
+   * Session sync: a chat turn settled, or this loop lets the session go. Chat stores a session the same way the
+   * agent shell does, so it states the same two moments; only while this process still owns the session.
+   */
+  const emitSessionSync = (type: "turn-completed" | "session-finalized", handle: SessionHandle): void => {
+    emitSessionSyncSignal({
+      type,
+      handle,
+      surface: deps.session?.busSurface === "tui" ? "shell-tui" : "shell-readline",
+      interactive: deps.session?.interactive === true,
+    });
+  };
+  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+    if (live === undefined || !leaseWatch.canPersist()) return;
+    emitSessionSync(type, live);
+  };
 
   let closing = false;
   let activeTurn: { user: string; text: string; abort: AbortController } | undefined;
@@ -1002,7 +1061,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     // Chat has no Slate; do not fabricate Seeds or accepted memory.
     preserve: async () => {},
     cleanup: async () => {},
-    release: () => { leaveBus(); releaseLease(); },
+    release: () => { turnMark.close(); signalSessionSync("session-finalized"); leaveBus(); releaseLease(); },
     progress: (stage) => { if (stage === "failed") process.exitCode = 1; if (sessionsOn) system(`${preservationProgress(stage)}\n`); },
   });
   const finalize = async (): Promise<void> => { await finalizeChat(); };
@@ -1086,6 +1145,14 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
           cwd === undefined
             ? [[], []]
             : await Promise.all([loadInspectorWorkspaces(cwd), loadInspectorFlows(cwd)]);
+        const shownLimits = withSessionContextWindow(
+          await loadSessionLimits({
+            provider: providerName,
+            model: modelName,
+            ...(baseUrl !== undefined ? { baseUrl } : {}),
+          }),
+          { providerId: providerName, modelId: modelName },
+        );
         system(
           formatSessionInfoText(
             buildSessionInfoSnapshot({
@@ -1093,10 +1160,11 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
               selection: { provider: providerName, model: modelName },
               version: packageJson.version,
               estimateTokens: estimateContextTokens(history),
-              limits: await loadSessionLimits({
-                provider: providerName,
-                model: modelName,
-                ...(baseUrl !== undefined ? { baseUrl } : {}),
+              limits: shownLimits,
+              modelProfileRows: loadModelProfileStatusRows({
+                providerId: providerName,
+                modelId: modelName,
+                contextWindow: shownLimits.contextWindow,
               }),
               sessionText: history.map((message) => message.content).join("\n"),
               workspaces,
@@ -1139,9 +1207,13 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
           // §6.2: lease the new session first, release the current one after.
           // A refusal keeps the current session and its lease.
           try {
+            const outgoing = leaseWatch.canPersist() ? live : undefined;
             const next = switchLeasedSession(lease, () =>
               openLeased({ cwd: sessionCwd, provider: providerName, model: modelName }),
             );
+            // The switch is taken, so the outgoing session gets no later turn. A refused switch throws above and
+            // finalizes nothing: the session it keeps goes on.
+            if (outgoing !== undefined) emitSessionSync("session-finalized", outgoing);
             holdLease(next.lease);
             live = next.handle;
           } catch (cause) {
@@ -1234,6 +1306,20 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       continue;
     }
 
+    // Flow 534 (hub-session-sync specification 5.4.4): a restored session continued in chat mode is told once where
+    // it came from, before the person's line: the Hub's record as a line of data, then the shell's own sentences.
+    // Chat mode has no control nonce, so neither line has a marker; chat mode sends the history as it is stored,
+    // so the note does not say the earlier tool rounds are given as text.
+    const noteLines = await addRestoreOriginNote({
+      history,
+      sessionDir: leaseWatch.canPersist() ? live?.dir : undefined,
+      cwd: sessionCwd,
+      requiresToolReplay: false,
+      envelope: (notice) => notice,
+      now: deps.clock,
+    });
+    if (noteLines > 0) archive.push(...history.slice(-noteLines));
+
     // A normal line is one turn: push the user message, then stream a reply.
     history.push({ role: "user", content: line, provenance: "project" });
 
@@ -1247,7 +1333,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       providerId: providerName,
       modelId: modelName,
       systemInstruction: SYSTEM_INSTRUCTION,
-      messages: [...history],
+      // Review HUB-D3-002: chat mode sends the history as it is stored, except a restored line recorded
+      // with the system role, which goes as quoted text in the user role. Always a copy.
+      messages: [...quoteRestoredSystemLines(history)],
       budget: { maxOutputTokens: resolvedMaxOutputTokens, runReservation: resolvedMaxOutputTokens },
       ...(modelParams.temperature !== undefined ? { options: { temperature: modelParams.temperature } } : {}),
       stream: true,
@@ -1262,6 +1350,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     // A turn is now running: the bus heartbeat reports `working` until this
     // one settles, cleared right before the loop's trailing blank line below.
     busWorking = true;
+    turnMark.open(live?.dir);
     // Signal the start of a streamed reply so a rich wrapper can show a role
     // label + spinner; a no-op (no output) when no wrapper is attached.
     io.onTurnStart?.(() => turn.abort.abort());
@@ -1314,6 +1403,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      // The mark goes only after the files hold the settled turn: its reader is another process.
+      turnMark.close();
+      signalSessionSync("turn-completed");
     } else if (accumulated.length > 0) {
       // A partial reply streamed before the error: keep it so the history stays
       // strictly alternating (user → assistant).
@@ -1321,11 +1413,15 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       archive.push({ role: "user", content: line, provenance: "project" });
       archive.push({ role: "assistant", content: accumulated, provenance: "model" });
       save();
+      // The mark goes only after the files hold the settled turn: its reader is another process.
+      turnMark.close();
+      signalSessionSync("turn-completed");
     } else {
       // No reply at all: drop the just-pushed user message so a failed turn leaves
       // no dangling user message (two consecutive user-role messages are rejected
       // by strict providers like the Anthropic Messages API).
       history.pop();
+      turnMark.close();
     }
 
     busWorking = false;
@@ -1350,19 +1446,22 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
 // same factory — the saved OAuth grant hand-off included — rather than a copy.
 export function realMakeProvider(write: (s: string) => void): ShellDeps["makeProvider"] {
   return (name: string, model: string, baseUrl?: string): ProviderPort => {
-    if (name === "anthropic") {
-      const apiKey = process.env.ANTHROPIC_API_KEY;
+    // By type, with the credential the account would actually be built from: a
+    // second anthropic account has its own key, not ANTHROPIC_API_KEY.
+    const type = providerTypeOf(name);
+    if (type === "anthropic") {
+      const apiKey = accountCredentialEnv(name, process.env).ANTHROPIC_API_KEY;
       if (apiKey === undefined || apiKey.length === 0) {
         write(
-          "ANTHROPIC_API_KEY is not set: the anthropic provider needs a credential; using an offline no-op provider for this session.\n",
+          `ANTHROPIC_API_KEY is not set: the ${name} provider needs a credential; using an offline no-op provider for this session.\n`,
         );
       }
     }
-    if (name === "openrouter") {
-      const apiKey = process.env.OPENROUTER_API_KEY;
+    if (type === "openrouter") {
+      const apiKey = accountCredentialEnv(name, process.env).OPENROUTER_API_KEY;
       if (apiKey === undefined || apiKey.length === 0) {
         write(
-          "OPENROUTER_API_KEY is not set: the openrouter provider needs a credential; using an offline no-op provider for this session.\n",
+          `OPENROUTER_API_KEY is not set: the ${name} provider needs a credential; using an offline no-op provider for this session.\n`,
         );
       }
     }
@@ -1389,8 +1488,15 @@ export function realMakeProvider(write: (s: string) => void): ShellDeps["makePro
  * `process.env`, so it reaches the one construction that needs it and does not leak
  * into every child process the session later spawns. An explicit environment key
  * still wins: an operator who exported one is making a choice.
+ *
+ * Flow 542: this hand-off is the first account's only. A further account's
+ * credential (its own key, else its grant for the OAuth-access types) is
+ * resolved by the account layer (`accountCredentialEnv`) inside `makeProvider`,
+ * which never lets the first account's env key stand in for it — the shell keeps
+ * no copy of that rule.
  */
 function oauthCredentialsFor(name: string): { credentials?: Record<string, string | undefined> } {
+  if (isFurtherAccount(name)) return {};
   // Platform keys and ChatGPT OAuth are distinct authorities. The subscription
   // factory resolves its grant per turn; neither belongs in API-key env slots.
   if (name === "openai" || name === "openai-codex") return {};
@@ -1740,6 +1846,8 @@ export async function runAgentRepl(
   lines: AsyncIterable<string>,
   rich: {
     printPrompt: () => void;
+    /** The real interactive macOS terminal for one-call approval prompts. */
+    decisionTerminal?: readline.Interface;
     safeBoundary: (() => void) | undefined;
     /**
      * Where this REPL's rendered output goes. Omitted in production, which is
@@ -1767,6 +1875,11 @@ export async function runAgentRepl(
     initialPrompt?: string;
     /** Deterministic interactive recovery test seams. */
     recovery?: import("./agent").InteractiveRecovery;
+    /**
+     * True only when a person drives this REPL (a terminal, no `--print` one-shot prompt). Omitted
+     * means not interactive: the session-sync signal then reports the run as unattended.
+     */
+    interactive?: boolean;
   },
   deps: AgentDeps,
   metaprojectPort: MetaprojectPort,
@@ -1965,6 +2078,7 @@ export async function runAgentRepl(
   let activeTurnAbort: AbortController | undefined;
   const agentIo: AgentIO = {
     onAttemptInterrupted: () => endBlock(),
+    onRecovering: ({ attempt, delayMs }) => events?.emit({ type: "recovering", attempt, delayMs, at: new Date().toISOString() }),
     // Live path: append the token to the differential block (a coalescing timer
     // repaints it). Non-live path: no-op — `onAssistantText` renders once. Either
     // way the first token drops the spinner.
@@ -2029,6 +2143,26 @@ export async function runAgentRepl(
     },
     requestApproval: async (tool, input, meta) => {
       stopSpinner();
+      const toolApprovalLine = (): Promise<string | undefined> => {
+        const session = live;
+        if (!rich.decisionTerminal || !session || !leaseWatch.canPersist()) return readLine();
+        const action = menuToolInput(input);
+        const detail = [
+          `Approve ${tool}?`, approvalCauseLine(causeOfMeta(tool, meta), meta?.hcLaunch),
+          ...(meta?.card ?? []), ...(meta?.foreignRoot ? [`Linked project: ${meta.foreignRoot}`] : []),
+          ...(meta?.destructive ? ["Destructive action"] : []),
+          ...(meta?.credentials ? ["Touches Keryx permissions or credentials"] : []),
+          action,
+        ].filter(Boolean).join("\n");
+        return readMenuApproval(rich.decisionTerminal, {
+          source: "shell", sessionId: session.summary.id, title: session.summary.title, project: sessionCwd,
+          kind: "permission", detail, host: menuDecisionHost(),
+          options: [{ id: "allow", label: "Allow once" }, { id: "deny", label: "Deny" }],
+        }, {
+          privateDetails: action === undefined, current: () => live?.summary.id === session.summary.id && leaseWatch.canPersist(),
+          ...(configDir ? { dir: configDir } : {}), ...(rich.signal ? { signal: rich.signal } : {}),
+        });
+      };
       // `agent.ts`'s untrusted-content gate asks the human instead of refusing
       // the call outright, and this line is what makes that prompt answerable:
       // without it the operator is asked about a command the model chose right
@@ -2044,7 +2178,7 @@ export async function runAgentRepl(
         out(`${indentBlock(meta.card.join("\n"), GUTTER)}\n`);
         out(`${GUTTER}${style.dim(approvalCauseLine(causeOfMeta(tool, meta), meta?.hcLaunch))}\n`);
         out(`\n${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green("confirmed\n") : style.red("declined — nothing changed\n"));
         if (!approved) {
@@ -2069,7 +2203,7 @@ export async function runAgentRepl(
           out(`${GUTTER}${style.yellow("touches the agent's own permission/credential files")}\n`);
         }
         out(`\n${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green(`${keyboardApprovalLine("approved", process.env)}\n`) : style.red("denied\n"));
         if (!approved) {
@@ -2097,7 +2231,7 @@ export async function runAgentRepl(
           out(`${GUTTER}${style.yellow("touches the agent's own permission/credential files")}\n`);
         }
         out(`\n${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green(`${keyboardApprovalLine("approved", process.env)}\n`) : style.red("denied\n"));
         if (!approved) {
@@ -2119,7 +2253,7 @@ export async function runAgentRepl(
         // enough, because the part that decides whether a third party
         // acts was the part still out of reach.
         return await promptUseToolApproval(
-          { out, readLine: async () => await readLine() },
+          { out, readLine: async () => await toolApprovalLine() },
           input,
           meta,
           catalogResolver(deps.mcpRuntime?.()?.catalog()),
@@ -2132,7 +2266,7 @@ export async function runAgentRepl(
         const preview = input.length > 120 ? `${input.slice(0, 117)}…` : input;
         out(`\n${GUTTER}${style.yellow(`Approve ${tool}?`)} ${style.dim(preview)}\n`);
         out(`${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await readLine()) ?? "").trim();
+        const answer = ((await toolApprovalLine()) ?? "").trim();
         const approved = /^y(es)?$/i.test(answer);
         out(approved ? style.green(`${keyboardApprovalLine("approved", process.env)}\n`) : style.red("denied\n"));
         if (!approved) {
@@ -2187,10 +2321,11 @@ export async function runAgentRepl(
       // pattern from before the lease existed must not silently answer for it
       // either (see `rememberExactShellGrant`'s own `publishLease` guard below).
       const rememberable =
-        !evaled.destructive && !evaled.credentials && !evaled.sacReviewConfirmation && !evaled.publishLease && !evaled.hookAsk && !evaled.untrustedOrigin && evaled.hcLaunch === undefined;
+        !evaled.destructive && !evaled.credentials && !evaled.sacReviewConfirmation && !evaled.publishLease && !evaled.hookAsk && !evaled.untrustedOrigin && evaled.hcLaunch === undefined &&
+        evaled.foreignRoot === undefined;
       const prompt = rememberable ? "[y/N/A=always] " : "[y/N] ";
       out(`\n${GUTTER}${style.yellow(`Run: ${evaled.command}`)} ${style.dim(prompt)}`);
-      const answer = ((await readLine()) ?? "").trim();
+      const answer = ((await toolApprovalLine()) ?? "").trim();
       const always = rememberable && /^a(lways)?$/i.test(answer);
       const approved = always || /^y(es)?$/i.test(answer);
       if (always && approved) {
@@ -2366,7 +2501,7 @@ export async function runAgentRepl(
         model: deps.modelId,
       });
       live = persisted.handle;
-      agentIo.onSystem?.(`context 85% of window — compacted ${r.removed} messages\n`);
+      agentIo.onSystem?.(`context ${Math.round(agentCompactAt(deps) * 100)}% of window — compacted ${r.removed} messages\n`);
     },
   };
   // The session lease this REPL holds (specification §6), mirrored into the
@@ -2400,12 +2535,17 @@ export async function runAgentRepl(
    * current one is touched, and release the current lease only after. On a
    * refusal, say so and return false: the current session and lease stay.
    */
-  let activeSessionSwitch: Promise<SessionHandle | false> | undefined;
-  const performSessionSwitch = async (): Promise<SessionHandle | false> => {
+  type SwitchedSession = ReturnType<typeof openLeased>;
+  let activeSessionSwitch: Promise<SwitchedSession | false> | undefined;
+  /**
+   * With `resumeId` (`/sessions`) the target is that session of the checkout; without it, a new session (`/new`).
+   * Answers what was opened, or false when the switch was refused.
+   */
+  const performSessionSwitch = async (resumeId?: string): Promise<SwitchedSession | false> => {
     try {
       if (finalizing) return false;
       const next = await switchPreservedSession(lease, () =>
-        openLeased({ cwd: sessionCwd, provider: deps.providerId, model: deps.modelId }),
+        openLeased({ cwd: sessionCwd, provider: deps.providerId, model: deps.modelId, ...(resumeId !== undefined ? { resumeId } : {}) }),
         async () => {
           if (finalizing) throw new Error("shell is shutting down");
           // A taken-over generation belongs to the successor; never close or write it.
@@ -2416,23 +2556,53 @@ export async function runAgentRepl(
           if (live !== undefined) live = persistHistory(live, history, { archive, provider: deps.providerId, model: deps.modelId });
           await (sessionOpts?.closeSlateForSwitch ?? closeSlateSession)(slateSession, mintTimestampAttemptId);
           if (finalizing || !leaseWatch.canPersist()) throw new Error("session ownership unavailable");
+          // Last: nothing above can refuse the switch any more, and the outgoing session gets no later turn.
+          signalSessionSync("session-finalized");
         },
       );
       holdLease(next.lease);
       agentIo.trustedMcpTools?.clear();
       agentIo.hcLaunchGrants?.clear();
       resetOperatorDenials();
-      return next.handle;
+      return next;
     } catch (cause) {
       agentIo.onSystem?.(`${cause instanceof Error ? cause.message : String(cause)}\nKept the current session.\n`);
       return false;
     }
   };
-  const switchNewSession = async (): Promise<SessionHandle | false> => {
-    const flight = Promise.resolve().then(performSessionSwitch);
+  const switchSession = async (resumeId?: string): Promise<SwitchedSession | false> => {
+    const flight = Promise.resolve().then(() => performSessionSwitch(resumeId));
     activeSessionSwitch = flight;
     try { return await flight; }
     finally { if (activeSessionSwitch === flight) activeSessionSwitch = undefined; }
+  };
+  /**
+   * Makes the session a switch opened the one this loop works in, and says so with `notice`. `/new` and `/sessions`
+   * share it; a new session's history is empty, a resumed one's is what the store holds.
+   */
+  const adoptSwitchedSession = async (opened: SwitchedSession, notice: (opened: SessionHandle) => string): Promise<void> => {
+    lastToolOutput = undefined;
+    lastToolName = undefined;
+    live = opened.handle;
+    // The session may be another person's, restored a moment ago, and this shell's control nonce is older than
+    // it: a line that carries the nonce must not reach the model as the shell's own. A scrubbed line differs
+    // from the stored one, so the next save rewrites it, and a synced session is then sent whole again.
+    history = scrubControlNonceFromHistory(opened.history, deps.controlNonce);
+    archive = scrubControlNonceFromHistory(opened.archive.length > 0 ? opened.archive : opened.history, deps.controlNonce);
+    nextArchiveIndex = history.length;
+    slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
+    slateSessionBox.current = slateSession;
+    // AC8: presence.sessionId follows every in-process session switch.
+    // review r1 F5: defensive second layer — see the matching comment
+    // in `runShell`.
+    try {
+      await bus?.setSession(live.summary.id);
+    } catch (cause) {
+      agentIo.onSystem?.(busErrorLine(cause));
+    }
+    agentIo.onSystem?.(notice(live));
+    // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
+    sessionSyncNotices.sessionChanged();
   };
   const releaseLease = (): void => {
     releaseSessionLease(lease);
@@ -2451,7 +2621,7 @@ export async function runAgentRepl(
       nextArchiveIndex = history.length;
       if (opened.resumed) {
         agentIo.onSystem?.(
-          `Resumed session ${shortSessionId(live.summary.id)} · ${live.summary.title} (${history.length} context · archive ${archive.length})\n`,
+          `Resumed session ${shortSessionId(live.summary.id)} · ${terminalSafe(live.summary.title).text} (${history.length} context · archive ${archive.length})\n`,
         );
       } else {
         agentIo.onSystem?.(
@@ -2562,6 +2732,7 @@ export async function runAgentRepl(
             modelId: deps.modelId,
             toolNames: interactiveAgentToolNames(rebuiltTools),
             herdrCore: herdrCoreSectionFromEnv(process.env, { keryxPath: startupKeryxPath(), busName: joined.name }),
+            linkedProjects: await loadLinkedProjectsPromptBlock(sessionCwd),
             busJoined: true,
           }),
         };
@@ -2625,8 +2796,15 @@ export async function runAgentRepl(
     syncArchive();
     save();
   };
+  /** Session sync: a turn settled, or this REPL lets the session go. Only while this process still owns it. */
+  const signalSessionSync = (type: "turn-completed" | "session-finalized"): void => {
+    if (live !== undefined && leaseWatch.canPersist()) emitSessionSyncSignal({ type, handle: live, surface: "shell-readline", interactive: rich.interactive === true });
+  };
   const preservationAbort = new AbortController();
   let finalizing = false;
+  const sessionSyncNotices = sessionSyncNoticesSlot();
+  // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+  const turnMark = sessionTurnMarker();
   let activeAgentAbort: AbortController | undefined;
   let activeAgentFlight: Promise<unknown> | undefined;
 
@@ -2659,6 +2837,9 @@ export async function runAgentRepl(
       await deps.sweepBackgroundJobs?.();
     },
     release: () => {
+      sessionSyncNotices.detach();
+      turnMark.close();
+      signalSessionSync("session-finalized");
       detachSlateSession(slateSession);
       if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
       leaveBus(); releaseLease();
@@ -2670,6 +2851,10 @@ export async function runAgentRepl(
   });
   const finalizeForSignal = async (): Promise<void> => { await finalizeShell(); };
   if (sessionOpts?.finalizerBox !== undefined) sessionOpts.finalizerBox.current = finalizeForSignal;
+  // Session sync notices for the session this REPL has open: failing, blocked, stopped, and the recovery after one.
+  // Subscribing prints the problem that session already has, so one recorded before this line is not lost.
+  // Only where a person reads the output; `--print` and piped runs keep their output to the answer.
+  if (rich.interactive === true) sessionSyncNotices.attach(subscribeSessionSyncNotices(() => live?.dir, (line) => agentIo.onSystem?.(`${line}\n`)));
   if (live !== undefined && leaseWatch.canPersist()) {
     try {
       const replay = await replayProjectPreservationOutboxes({ cwd: sessionCwd, dir: live.dir, signal: preservationAbort.signal });
@@ -2729,23 +2914,34 @@ export async function runAgentRepl(
     turnToolCalls = 0;
     turnText = "";
     turnError = undefined;
-    syncArchive();
-    rewindRecorder.beginTurn({ archiveIndex: archive.length, prompt: typedLine });
+    // The rewind point goes behind the origin note a restored session still owes, so `/rewind` to its first turn
+    // keeps the note. The note is asked for with the origin and the session the turn below is given.
+    await beginRewindableTurn({
+      io: agentIo, deps, history, syncArchive, archive: () => archive, recorder: rewindRecorder, prompt: typedLine,
+      turn: {
+        ...(looksLikeHcMessage(typedLine) ? { origin: "agent-message" as const } : {}),
+        ...(slateSession !== undefined ? { slateSession } : {}),
+      },
+    });
     events?.emit({ type: "turn_start", prompt: typedLine, provider: deps.providerId, model: deps.modelId });
     deps.resetSubagentBudget?.();
     startSpinner();
     busWorking = true;
+    turnMark.open(live?.dir);
     activeTurnAbort = new AbortController();
     try {
       if (finalizing) return;
       const abort = new AbortController();
       activeAgentAbort = abort;
+      const externalContext = issueShellSource(slateSession?.dir, operatorLine, history.some(row => row.role === "user" && !row.injected));
+      const finishIssueActivity = startIssueSessionActivity(slateSession?.dir);
       const flight = runAgentTurn(agentIo, deps, history, operatorLine, {
+        ...(externalContext ? { externalContext } : {}),
         ...(looksLikeHcMessage(typedLine) ? { origin: "agent-message" as const } : {}),
         recovery: rich.recovery ?? {},
         signal: AbortSignal.any([abort.signal, activeTurnAbort.signal, ...(rich.signal === undefined ? [] : [rich.signal])]),
         ...(slateSession !== undefined ? { slateSession, pruneArchive: true } : {}),
-      });
+      }).finally(finishIssueActivity);
       activeAgentFlight = flight;
       await flight;
     } catch (error) {
@@ -2753,6 +2949,8 @@ export async function runAgentRepl(
       // answered nothing produce the same empty text in the transcript, and a
       // reader that cannot tell them apart will score a crash as an answer.
       turnError = error instanceof Error ? error.message : String(error);
+      // A turn that threw settles nothing more: its mark goes now. The settled paths below clear it after the save.
+      turnMark.close();
       throw error;
     } finally {
       activeAgentFlight = undefined;
@@ -2772,6 +2970,8 @@ export async function runAgentRepl(
     }
     if (finalizing) return;
     flushSessionCheckpoint();
+    turnMark.close();
+    signalSessionSync("turn-completed");
     const usageLine = formatUsage(turnUsage);
     if (usageLine.length > 0) {
       out(`\n${GUTTER}${usageLine}\n`);
@@ -2843,6 +3043,7 @@ export async function runAgentRepl(
       out(`\n${GUTTER}${style.cyan("●")} ${style.bold("keryx")}\n`);
       startSpinner();
       busWorking = true;
+      turnMark.open(live?.dir);
       activeTurnAbort = new AbortController();
       try {
         if (finalizing) return;
@@ -2866,6 +3067,8 @@ export async function runAgentRepl(
       }
       if (finalizing) return;
       flushSessionCheckpoint();
+      turnMark.close();
+      signalSessionSync("turn-completed");
       out(`\n${GUTTER}${turnSeparator()}\n\n`);
       printPromptWithBusNotice();
       continue;
@@ -2889,6 +3092,7 @@ export async function runAgentRepl(
       const parts = line.trim().split(/\s+/);
       const command = parts[0] ?? "";
       const rest = parts.slice(1).join(" ").trim();
+      const sharedSubcommand = matchSharedSubcommand(line, { cwd: sessionCwd, configDir });
       if (command === "/exit" || command === "/quit") {
         // SLATE-5 close trigger: shell exit (explicit command).
         await finalizeShell();
@@ -2908,6 +3112,39 @@ export async function runAgentRepl(
         agentIo.onSystem?.(`${formatDoctorReport(report)}\n`);
       } else if (command === "/setup") {
         agentIo.onSystem?.(renderSetupSlash(rest));
+      } else if (sharedSubcommand !== undefined) {
+        // The text forms of what the full-screen shell's modals do (`/schedules pause <name>`, `/routing set ...`,
+        // `/review accept ...`): one vocabulary with the desktop. An action that deletes, spends or decides asks
+        // [y/N] on this REPL's own line reader first and never runs unasked.
+        await runSharedSubcommand(sharedSubcommand, {
+          confirm: async (question) => {
+            out(`\n${GUTTER}${style.yellow(question)}\n`);
+            out(`${GUTTER}${style.dim("[y/N] ")}`);
+            return /^y(es)?$/i.test(((await readLine()) ?? "").trim());
+          },
+          print: (text) => agentIo.onSystem?.(text),
+        });
+      } else if (command === "/schedule") {
+        await runScheduleSlashCommand(rest, {
+          cwd: sessionCwd,
+          defaults: () => ({ provider: deps.providerId, model: deps.modelId }),
+          print: (text, tone) => agentIo.onSystem?.(`${tone === "error" ? style.red(text) : tone === "dim" ? style.dim(text) : text}\n`),
+          confirm: async (card) => {
+            out(`\n${indentBlock(card.join("\n"), GUTTER)}\n`);
+            out(`${GUTTER}${style.dim("Create this schedule and install its background timer? [y/N] ")}`);
+            return /^y(es)?$/i.test(((await readLine()) ?? "").trim());
+          },
+        });
+      } else if (command === "/decisions") {
+        const decisions = parseDecisionsCommand(line);
+        if (decisions.kind === "show") {
+          agentIo.onSystem?.(`${await reportText(sessionCwd).catch(() => "The recommendation journal could not be read.")}`.replace(/\n?$/, "\n"));
+        } else if (decisions.kind === "arms") {
+          agentIo.onSystem?.(`${await armsText(sessionCwd)}`.replace(/\n?$/, "\n"));
+        } else {
+          const followed = await decisionsFollowup(decisions, { cwd: sessionCwd, ...(live !== undefined ? { session: live.summary.id } : {}) });
+          agentIo.onSystem?.(`${followed.text}\n`);
+        }
       } else if (isReviewLayersCommand(line)) {
         try {
           agentIo.onSystem?.(renderReviewLayersText(await loadReviewDepth(sessionCwd)));
@@ -2946,15 +3183,18 @@ export async function runAgentRepl(
         agentIo.onSystem?.(await readlineIntakeText(line, { root: sessionCwd }));
       } else if (isRenderingCommand(command)) {
         // Flow 395: same text as the full-screen shell and the /settings row, no modal needed.
-        agentIo.onSystem?.(runRenderingCommand(rest));
+        agentIo.onSystem?.(await runRenderingCommand(rest, configDir));
       } else if (command === "/remote-policy") {
         // Flow 396: the saved Telegram defaults. This shell has no bridge, so it edits the file only.
-        agentIo.onSystem?.(remotePolicyText(rest, { ...(configDir !== undefined ? { dir: configDir } : {}) }));
+        agentIo.onSystem?.(await remotePolicyText(rest, { ...(configDir !== undefined ? { dir: configDir } : {}) }));
       } else if (isTrailCommand(command)) {
         // Flow 393: the Trail of the live session, the same list the model reads with slate_trail.
         agentIo.onSystem?.(await runTrailCommand(rest, slateSession?.dir));
       } else if (isNotesCommand(command)) {
         agentIo.onSystem?.(await runNotesCommand(rest, slateSession?.dir));
+      } else if (isAssistantCommand(command)) {
+        // Flow 540: the operator assistant's status and pending requests, the same text as `keryx assistant`.
+        agentIo.onSystem?.(await runAssistantCommand(rest, configDir));
       } else if (isDiagCommand(command)) {
         agentIo.onSystem?.(runDiagCommand());
       } else if (isSessionInfoCommand(command)) {
@@ -2963,6 +3203,14 @@ export async function runAgentRepl(
           loadInspectorWorkspaces(cwd),
           loadInspectorFlows(cwd),
         ]);
+        // The probe is for the rate limit and balance; the window is the loop's own.
+        const shownLimits = withContextWindow(
+          await loadSessionLimits({
+            provider: deps.providerId,
+            model: deps.modelId,
+          }),
+          agentContextWindow(deps),
+        );
         agentIo.onSystem?.(
           formatSessionInfoText(
             buildSessionInfoSnapshot({
@@ -2971,9 +3219,12 @@ export async function runAgentRepl(
               version: packageJson.version,
               usage: lastUsage,
               estimateTokens: estimateContextTokens(history),
-              limits: await loadSessionLimits({
-                provider: deps.providerId,
-                model: deps.modelId,
+              limits: shownLimits,
+              modelProfileRows: loadModelProfileStatusRows({
+                providerId: deps.providerId,
+                modelId: deps.modelId,
+                contextWindow: shownLimits.contextWindow,
+                ...(configDir !== undefined ? { dir: configDir } : {}),
               }),
               sessionText: history.map((message) => message.content).join("\n"),
               workspaces,
@@ -3018,8 +3269,8 @@ export async function runAgentRepl(
         // close). Archive whatever slate the ABOUT-TO-BE-ABANDONED session
         // was building before switching away from it. Flow 271 (§6.2): lease
         // the new session first; a refusal keeps session, slate and lease.
-        const nextLive = sessionsOn ? await switchNewSession() : undefined;
-        if (nextLive === false) {
+        const opened = sessionsOn ? await switchSession() : undefined;
+        if (opened === false) {
           printPromptWithBusNotice();
           continue;
         }
@@ -3031,30 +3282,36 @@ export async function runAgentRepl(
         lastToolOutput = undefined;
         lastToolName = undefined;
         resetOperatorDenials();
-        if (nextLive !== undefined) {
-          live = nextLive;
-          history = [];
-          archive = [];
-          nextArchiveIndex = 0;
-          slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };
-          slateSessionBox.current = slateSession;
-          // AC8: presence.sessionId follows every in-process session switch.
-          // review r1 F5: defensive second layer — see the matching comment
-          // in `runShell`.
-          try {
-            await bus?.setSession(live.summary.id);
-          } catch (cause) {
-            agentIo.onSystem?.(busErrorLine(cause));
-          }
-          agentIo.onSystem?.(
-            `New session ${shortSessionId(live.summary.id)} (previous kept on disk)\n`,
-          );
+        if (opened !== undefined) {
+          await adoptSwitchedSession(opened, (handle) => `New session ${shortSessionId(handle.summary.id)} (previous kept on disk)\n`);
         } else {
           history = [];
           archive = [];
           agentIo.trustedMcpTools?.clear();
           agentIo.hcLaunchGrants?.clear();
           agentIo.onSystem?.("Conversation cleared.\n");
+        }
+      } else if (command === "/sessions") {
+        // Flow 534 (hub-session-sync specification 5.4.2): the sessions of the checkout and the "From Hub" group as one
+        // numbered list. A Hub row is restored first; the switch itself is the one `/new` goes through.
+        if (!sessionsOn) {
+          agentIo.onSystem?.("No persistent session.\n");
+        } else {
+          const choice = await runReadlineSessions({
+            ...hubPickerCheckout(sessionCwd),
+            ...(live !== undefined ? { currentSessionId: live.summary.id } : {}),
+            isModelConfigured: hubRestoreModelCheck(),
+            print: (text) => agentIo.onSystem?.(text),
+            prompt: async (question) => {
+              out(`${GUTTER}${style.dim(question)}`);
+              return readLine();
+            },
+          });
+          const opened = choice.kind === "switch" ? await switchSession(choice.sessionId) : false;
+          if (opened !== false) {
+            await adoptSwitchedSession(opened, (handle) =>
+              `Resumed session ${shortSessionId(handle.summary.id)} · ${terminalSafe(handle.summary.title).text} (${history.length} context · archive ${archive.length})\n`);
+          }
         }
       } else if (command === "/rewind") {
         agentIo.onSystem?.(await rewindCommand.run(rest));
@@ -3161,13 +3418,18 @@ export async function runAgentRepl(
         // "session + persisted" shape as `/mode ... save`, minus the opt-in
         // flag, since there is no per-project default to distinguish here.
         const wanted = rest.trim();
+        // Flow 550: what the model gets comes from the provider the turns go through.
+        const report = reasoningCommandReport(reasoningCommandModelOf(deps));
         if (wanted.length === 0) {
           const described = describeReasoningEffortSource({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(configDir).reasoningEffort,
+            modelDefault: report.ownDefault(),
           });
+          const support = report.supportLine(described.effort);
           agentIo.onSystem?.(
             `Reasoning effort: ${described.effort} (${described.source})\n` +
+              (support !== undefined ? `${support}\n` : "") +
               `Usage: /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>\n`,
           );
         } else if (!isReasoningEffortLevel(wanted)) {
@@ -3182,16 +3444,11 @@ export async function runAgentRepl(
           // rebuilds it (no `/model`-style deps swap), so mutating this one
           // field takes effect starting with the very next turn.
           deps.reasoningEffort = effort;
+          deps.reasoningEffortSource = "session";
           saveShellConfig({ reasoningEffort: effort }, configDir);
           } });
           agentIo.onSystem?.(`Reasoning effort: ${wanted}\n`);
-          const compatProvider = providerByName(deps.providerId);
-          if (compatProvider !== undefined && compatProvider.reasoning === undefined) {
-            agentIo.onSystem?.(
-              `Note: ${deps.providerId} is OpenAI-compatible with no "reasoning" entry — its reasoning is ` +
-                "configured per-provider in llm-providers.json (reasoning.requestParams); this setting has no effect for it.\n",
-            );
-          }
+          for (const line of report.setLines(wanted, { saved: true })) agentIo.onSystem?.(`${line}\n`);
         }
       } else if (command === "/plan") {
         const planArgs = rest.split(/\s+/).filter((p) => p.length > 0);
@@ -3336,7 +3593,12 @@ export async function runAgentRepl(
         // Flow 374: the same rows the TUI modal shows, as a table. The ones whose
         // command this REPL does not have are marked "(TUI only)".
         const rows = buildSettingsRows(
-          await loadSettingsSnapshot(sessionCwd, { permissionMode, plan: readOnly, reasoningOverride: reasoningSessionOverride }, configDir),
+          await loadSettingsSnapshot(
+            sessionCwd,
+            // Flow 550: the row shows what the next turn sends, the model's own default included.
+            { permissionMode, plan: readOnly, reasoningOverride: reasoningSessionOverride, reasoningModel: reasoningCommandModelOf(deps) },
+            configDir,
+          ),
         );
         agentIo.onSystem?.(formatSettingsTable(rows, { available: new Set(READLINE_AGENT_COMMANDS) }));
       } else {
@@ -3438,23 +3700,6 @@ export async function resolveTuiStartup(opts: {
     detected: withSavedBaseUrls(detected, savedCfg),
     appliedKeys,
   };
-}
-
-/**
- * Overlay the per-provider endpoints `keryx shell` saved (`baseUrls` in
- * `auth.json` — written by the TUI endpoint picker and by logins that carry a
- * plan-specific endpoint, e.g. github-copilot's `apiBaseUrl`) onto detected
- * providers. Exported so `keryx acp`'s model list builds each provider against
- * the endpoint the shell would use (flow 288), rather than a copy of this rule.
- */
-export function withSavedBaseUrls<T extends { name: string; baseUrl?: string }>(
-  detected: readonly T[],
-  savedCfg: { readonly baseUrls?: Readonly<Record<string, string>> | undefined },
-): T[] {
-  return detected.map((provider) => {
-    const savedBaseUrl = savedCfg.baseUrls?.[provider.name];
-    return typeof savedBaseUrl === "string" && savedBaseUrl.length > 0 ? { ...provider, baseUrl: savedBaseUrl } : provider;
-  });
 }
 
 /** Parsed flags for the interactive shell entrypoint. */
@@ -3843,12 +4088,18 @@ export function chooseShellSurface(
  * that provider's first detected model.
  */
 export interface ShellCommandRuntime {
+  issuePreparation?: { sessionId: string; launchId: string };
   checkVersion?: () => Promise<VersionCheckResult>;
   cacheDir?: string;
   isTty?: boolean;
   launchAgent?: typeof launchTuiAgentShell;
   launchChat?: typeof launchTuiChatShell;
+  /** Session sync sender of this process; a test passes its own so no outbox outside the test is drained. */
+  startSessionSync?: typeof startSessionSyncSender;
 }
+
+/** Stands in for the sender in a run no person drives: nothing is recorded, nothing is sent, no exit waits on it. */
+const NO_SESSION_SYNC: SessionSyncSender = { flush: async () => {}, stop: () => {} };
 
 
 /** What {@link makeSignalShutdown} tears down; each part injectable for tests. */
@@ -3864,6 +4115,11 @@ export interface SignalShutdownParts {
   readonly releaseLease: (lease: SessionLeaseHandle | undefined) => void;
   readonly exit: (code: number) => void;
   readonly preserve?: () => Promise<void>;
+  /**
+   * The bounded flush of session sync. It runs after `preserve` (the finalizer emits `session-finalized`) and after
+   * the bus presence and the lease are released, beside the job sweep and the MCP close, so a slow Hub delays none of them.
+   */
+  readonly flushSessionSync?: () => Promise<void>;
   readonly cleanupTimeoutMs?: number;
   /** Shared by every handler of one process so SIGINT/SIGTERM/SIGHUP do not each start a shutdown. */
   readonly guard?: { startedAt: number | undefined };
@@ -3913,6 +4169,7 @@ export function makeSignalShutdown(parts: SignalShutdownParts, code: number): ()
           Promise.allSettled([
             Promise.resolve().then(() => parts.jobRegistryBox.current?.sweepAll()),
             Promise.resolve().then(() => parts.closeMcp()),
+            Promise.resolve().then(() => parts.flushSessionSync?.()),
           ]),
           new Promise<void>((resolve) => { timer = setTimeout(resolve, parts.cleanupTimeoutMs ?? 10_000); }),
         ]);
@@ -3941,6 +4198,8 @@ export async function shellCommand(args: string[], runtime: ShellCommandRuntime 
     pendingInitialPrompt = undefined;
     return prompt;
   };
+  const admitInitialPrompt = (prompt: string): boolean => !runtime.issuePreparation
+    || acceptShellIssuePreparation(process.cwd(), runtime.issuePreparation, prompt);
   if (flags.reviewSystemFlag !== undefined) setReviewSystem(flags.reviewSystemFlag);
   if (flags.help) {
     console.log(`Usage: keryx shell [options] [prompt]
@@ -4091,6 +4350,23 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     for (const warning of warnings) process.stderr.write(`keryx: ${warning}\n`);
   }
   const surface = chooseShellSurface(flags, runtime.isTty ?? process.stdout.isTTY === true);
+  // Session sync (hub-session-sync 5.2): one sender per process, and only in a run a person drives. The full-screen
+  // shell is one; the readline shell is one when its input is a terminal and it was given no one-shot prompt. A
+  // `--print` or piped run records nothing, so it starts no sender: it uploads nothing and its exit never waits on
+  // the network. The sender is told the checkout it works in, and reports every upload outcome and every change of
+  // a session's outbox record to the status feed the shells and their notices read.
+  const readlineIsInteractive = isInteractiveReplRun({ stdinIsTty: process.stdin.isTTY, oneShotPrompt: flags.printPrompt });
+  const noteSessionSync = sessionSyncOutcomeObserver();
+  let sessionSync: SessionSyncSender = surface !== "readline" || readlineIsInteractive
+    ? (runtime.startSessionSync ?? startSessionSyncSender)({
+        // The root a session records (the nearest `.git`), which is the one the outbox entries name.
+        projectPaths: [resolveSessionProjectRoot(process.cwd())],
+        onOutcome: noteSessionSync,
+        onRecorded: noteSessionSync,
+      })
+    : NO_SESSION_SYNC;
+  // Every exit of this run, a signal included, flushes the sender it holds at that moment.
+  const flushSessionSyncAtExit = sessionSyncExitFlush(() => sessionSync);
   // R700-01 fix (flow 319): shared across the TUI attempt AND the readline
   // fallback below — built at most once per process (`getShellHooks` caches
   // it) and its notices consumed at most once (`takeNotices()`, from
@@ -4147,7 +4423,21 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     // `onEvent: emitBackgroundJob` feeds the TUI's Background Jobs sidebar/
     // inspector live (flow 173, AC8) via `job-bridge.ts`'s module-level
     // listener; a safe no-op whenever no TUI is mounted to register one.
-    const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob });
+    // The catalogue this session's dispatcher routes from, handed to each command the session starts so a plan made
+    // there (`keryx review tier`) reads the same list. Set by `makeAgentDeps`, which rebuilds on a model switch.
+    const dispatchCatalogue: { read?: () => readonly CatalogueRow[] } = {};
+    process.once("exit", () => removeCallerCatalogue());
+    // Routing moves a child to another model only on rows observed within the availability window. The rows startup
+    // detected age out of it, and a launch on a saved selection detects nothing, so the dispatcher reads the shared
+    // provider catalogue and reloads it before a dispatch, as `keryx acp` does (`session-catalogue.ts`).
+    const routingCatalogue = createSessionRoutingCatalogue((force) => loadRoutingProviders(force, { baseUrl }));
+    const sessionCatalogueEnv = (): Record<string, string> => {
+      // A command plans from the rows handed to it and cannot wait for a load, so one is started for the commands
+      // after it. Only where routing can name another model: a session that routes nowhere makes no provider calls.
+      if (routingMaySwitchModel(cwd)) void routingCatalogue.refresh();
+      return callerCatalogueEnv(() => dispatchCatalogue.read?.());
+    };
+    const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob, childEnv: sessionCatalogueEnv });
     // Flow 347 T17: ONE control-nudge nonce per session, outside
     // `makeAgentDeps` for the same reason as the registry above — a `/model`
     // rebuild must not change the marker nudges already in history carry.
@@ -4235,97 +4525,67 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         } catch {
           orient = "";
         }
+        const linkedProjects = await loadLinkedProjectsPromptBlock(cwd);
         trace.mark("orientation");
         const metaprojectPort = createMetaprojectAdapter(cwd);
         trace.mark("metaproject-adapter");
         // MAE multi-agent: parent can spawn bounded subagents (ledger + fleet events).
         let resetSubagentBudget: (() => void) | undefined;
-        const spawnTool = createSpawnSubagentTool({
-          cwd,
-          onFleetEvent: emitSubagentFleet,
-          // Flow 306 (W6 T13): wire the TUI session's own hook runtime through
-          // so `SubagentStart`/`SubagentStop` actually fire for a real `keryx
-          // shell` TUI session, and — for the native/internal child path — so
-          // the child's own tool calls run under `hooks.forChild(...)` too.
-          // `getShellHooks()` is the same lazily-built-once runtime `deps.hooks`
-          // below is populated from; called here (not just later) is safe: it
-          // is idempotent (returns the cached `shellHooks` once built).
-          ...((): { hooks: HookRuntime } | Record<string, never> => {
-            const h = getShellHooks();
-            return h !== undefined ? { hooks: h.runtime } : {};
-          })(),
-          onLedgerReady: (controls) => {
-            resetSubagentBudget = controls.resetBudget;
-          },
-          getParentModel: () => ({
-            providerId: sel.provider,
-            modelId: sel.model,
-            ...(sel.baseUrl !== undefined ? { baseUrl: sel.baseUrl } : {}),
-          }),
-          makeProvider: (providerId, modelId, childBaseUrl) =>
-            tuiProviderFactory(providerId, modelId, childBaseUrl ?? (providerId === sel.provider ? sel.baseUrl : undefined)),
-          describeProvider: (providerId, modelId, childBaseUrl) =>
-            tuiProviderFactory(providerId, modelId, childBaseUrl ?? (providerId === sel.provider ? sel.baseUrl : undefined)).describe(),
-          // The allowlist AND the candidate set for tier resolution. `models` is
-          // carried through rather than mapped away: `buildTierMap`
-          // (src/gdskills/model-tier.ts) ranks exactly these ids to place a
-          // child's `model_tier` relative to this session's own model, so
-          // flattening a `DetectedProvider` to `{ name }` here starved discovery
-          // at the source and made every tier resolve to the session model.
-          // Keyed by name so the session's provider is always present (it is the
-          // one a child inherits) and a detected entry replaces the placeholder
-          // in place, keeping detection order.
-          getDetectedProviders: () => {
-            const byName = new Map<string, { name: string; models: readonly string[] }>();
-            byName.set(sel.provider, { name: sel.provider, models: [] });
-            for (const d of tuiDetected) {
-              byName.set(d.name, { name: d.name, models: d.models ?? [] });
-            }
-            return mergeLiveCodexModels([...byName.values()], startLiveCodexModels().models(), startLiveCodexModels().observedAt?.());
-          },
-          getRankHints: (providerId) => loadRankHints(providerId),
-          // Flow 358: when the size words and version cannot settle a `model_tier`
-          // (ranking refused, or only an older-generation larger class above the
-          // session), a one-shot call on this provider's light tier orders the
-          // discovered models. Its answer is cached on disk by catalogue hash and
-          // recorded as `agent-ranked`; any failure keeps the session model.
-          tierRank: createTierRankHost(),
-          // Finding 1 fix: thread the LIVE getter through so a dispatched
-          // subagent's Seeds/Anchors actually fold into this TUI session's
-          // slate once it opens — `createSpawnSubagentTool` calls this at fold
-          // time, not once at construction, so it correctly observes a slate
-          // that opens AFTER this tool instance is built (see that file's own
-          // `SpawnSubagentToolDeps.getSlateSession` doc comment).
-          getSlateSession,
-          // External agent runtime (flow 176). Lazy: the gate reads config and the
-          // project manifest, and this tool is built synchronously. Off by
-          // default, so the common path resolves to a `Denied` with a named
-          // reason and nothing is ever spawned.
-          // The three seams flow 176 T18 added, all of them routed through the
-          // module-level bridge in `tui/external-bridge.ts` for the same reason
-          // `emitBackgroundJob` above is: this factory is built before any
-          // renderer exists and must work identically in a readline session that
-          // never mounts one.
-          //
-          // `approve` is NOT optional-in-practice. `externalAgents.spawnDecision`
-          // defaults to "ask" and `createRunExternal` fails closed with no
-          // approver, so before this line every model-initiated external spawn was
-          // denied on a correctly-configured machine and the feature could not run
-          // at all. `approveExternalSpawn` still refuses — with a named reason —
-          // whenever no interactive host has registered itself, so a headless or
-          // non-interactive session cannot self-approve.
-          runExternal: createLazyRunExternal({
+        // The wiring itself (parent model, provider factory, routing hints, hooks, slate) is
+        // `buildSessionSpawnDeps`, shared with `keryx acp --profile shell`; what follows is what is
+        // the TUI's own: the module-global fleet bridge, the detected providers, the external runtime.
+        // The allowlist AND the candidate set for routing: the shared catalogue, reloaded before a dispatch that may
+        // switch models; until its first load, `tuiDetected` with its models carried through (see
+        // `withSessionProvider`). The live Codex list is merged into either.
+        const dispatchRouting = routingCatalogueSpawnDeps(
+          routingCatalogue,
+          () => sel.provider,
+          () => withSessionProvider(sel.provider, tuiDetected),
+          (rows) => mergeLiveCodexModels(rows, startLiveCodexModels().models(), startLiveCodexModels().observedAt?.()),
+        );
+        dispatchCatalogue.read = () => dispatchRouting.getDetectedProviders();
+        const spawnTool = createSpawnSubagentTool(
+          buildSessionSpawnDeps({
             cwd,
-            observer: externalRunBridgeObserver,
-            approve: approveExternalSpawn,
-            // The shell renders the live transcript and offers a per-addressee
-            // message queue, so a steerable run pays for its open stdin pipe.
-            // Without this every run launches one-shot and the operator's
-            // messages can only ever reach the child by resume — which is what
-            // §7.5's stdin route existed for.
-            steerable: true,
+            onFleetEvent: emitSubagentFleet,
+            // Flow 306 (W6 T13): the TUI session's own hook runtime, so `SubagentStart`/`SubagentStop`
+            // fire and a native child's tool calls run under `hooks.forChild(...)`. `getShellHooks()` is
+            // the same lazily-built-once runtime `deps.hooks` below is populated from.
+            ...((): { hooks: HookRuntime } | Record<string, never> => {
+              const h = getShellHooks();
+              return h !== undefined ? { hooks: h.runtime } : {};
+            })(),
+            onLedgerReady: (controls) => {
+              resetSubagentBudget = controls.resetBudget;
+            },
+            getParentModel: () => ({
+              providerId: sel.provider,
+              modelId: sel.model,
+              ...(sel.baseUrl !== undefined ? { baseUrl: sel.baseUrl } : {}),
+            }),
+            providerFactory: tuiProviderFactory,
+            ...dispatchRouting,
+            // Finding 1 fix: the LIVE getter, read at fold time, so a dispatched subagent's Seeds and
+            // Anchors fold into this TUI session's slate once it opens.
+            getSlateSession,
+            // External agent runtime (flow 176). Lazy: the gate reads config and the project manifest,
+            // and this tool is built synchronously. Off by default, so the common path resolves to a
+            // `Denied` with a named reason and nothing is ever spawned. The seams flow 176 T18 added go
+            // through `tui/external-bridge.ts` for the same reason `emitBackgroundJob` does: this factory
+            // is built before any renderer exists. `approve` is NOT optional-in-practice:
+            // `externalAgents.spawnDecision` defaults to "ask" and `createRunExternal` fails closed with
+            // no approver; `approveExternalSpawn` still refuses, with a named reason, whenever no
+            // interactive host has registered itself.
+            runExternal: createLazyRunExternal({
+              cwd,
+              observer: externalRunBridgeObserver,
+              approve: approveExternalSpawn,
+              // The shell renders the live transcript and offers a per-addressee message queue, so a
+              // steerable run pays for its open stdin pipe.
+              steerable: true,
+            }),
           }),
-        });
+        );
         // A rebuild owns its probe, so late responses cannot change another model.
         // Do not wait for a network request behind the TUI startup indicator.
         trace.mark("spawn-tool-and-hooks");
@@ -4400,7 +4660,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           // `setReasoningOverride`) > KERYX_REASONING_EFFORT env > the
           // operator's persisted global setting > "off". See
           // `resolveReasoningEffort`'s doc comment.
-          reasoningEffort: resolveReasoningEffort({
+          ...resolveReasoningEffortFields({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
           }),
@@ -4410,6 +4670,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           jobRegistry,
           ...(resetSubagentBudget !== undefined ? { resetSubagentBudget } : {}),
           getContextWindow: limits.getContextWindow,
+          ...(runtime.cacheDir !== undefined ? { modelProfileDir: runtime.cacheDir } : {}),
           ...(Object.keys(resolvedModelParams).length > 0 ? { modelParams: resolvedModelParams } : {}),
           ...((): { hooks: ShellHookContext } | Record<string, never> => {
             const h = getShellHooks();
@@ -4426,6 +4687,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             modelId: sel.model,
             toolNames: interactiveAgentToolNames(deps.tools),
             herdrCore: herdrCoreSectionFromEnv(process.env, { keryxPath: startupKeryxPath(), busName: bus?.client()?.name }),
+            linkedProjects,
             // Flow 274 (T6/T7 contract): true only once `bus.client()` actually
             // resolves. `tui-shell.ts` rebuilds via this same function right
             // after its own join settles, so a session that starts before the
@@ -4478,6 +4740,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       ...(flags.name !== undefined ? { busName: flags.name } : {}),
     };
 
+    // False while the full-screen shell is the whole run: it returned, or it threw. True only on the way to the readline shell.
+    let fallsThroughToReadline = false;
     try {
     if (surface === "tui-chat") {
       // Chat: the SAME `runShell` the readline fallback below runs, rendered
@@ -4527,6 +4791,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
                 ...leaseFlagOpts,
                 ...(flags.name !== undefined ? { busName: flags.name } : {}),
                 busSurface: "tui",
+                interactive: true,
                 leaseBox: chatLeaseBox,
                 busBox: chatBusBox,
               },
@@ -4568,36 +4833,56 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // persisted `ShellConfig.turnGuard.enabled` default (off).
         ...(flags.guard === true ? { initialGuardEnabled: true } : {}),
         ...(flags.initialPrompt !== undefined ? { takeInitialPrompt } : {}),
+        ...(runtime.issuePreparation ? { admitInitialPrompt } : {}),
         versionCheck,
+        // The same assistant directory the readline `/assistant` reads.
+        configDir: keryxConfigDir(runtime.cacheDir),
       })
     ) {
       return;
     }
     // else: optional dep absent / init failed → fall through to the readline shell.
+    fallsThroughToReadline = true;
     } finally {
-      reviewAgentsSessionOpen = false;
-      const reviewAgentsStop = await reviewAgentsHost?.close();
-      if (reviewAgentsStop !== undefined) reportReviewAgentShutdown(reviewAgentsStop, "tui");
-      // The chat TUI's bus client and lease (flow 273 T6, flow 271, AC7).
-      // Idempotent: `runShell` usually released both already on its own
-      // return. Bus first, so a peer never sees presence outlive the lease.
-      chatBusBox.current?.leave();
-      chatBusBox.current = undefined;
-      releaseSessionLease(chatLeaseBox.current);
-      chatLeaseBox.current = undefined;
-      // Runs on every exit from the TUI branch — the two `return`s above and
-      // the fall-through to readline alike. Each connected server is a child
-      // process holding a pipe; on fall-through the readline path builds its
-      // own runtime, so not closing here would leave two sets alive.
-      // `mcpRuntime` is undefined when nothing ever asked for it, which is
-      // the `--chat` case.
-      if (mcpRuntime !== undefined) {
-        await mcpRuntime.close();
-        // AFTER the alternate screen is gone. Printed at start-up it lands
-        // ~170 lines before the renderer mounts and is wiped by it, so the
-        // operator never sees "your mcp-servers.json has a trailing comma"
-        // — the exact bargain `reportMcpProblems` exists to honour.
-        reportMcpProblems(mcpRuntime);
+      try {
+        reviewAgentsSessionOpen = false;
+        const reviewAgentsStop = await reviewAgentsHost?.close();
+        if (reviewAgentsStop !== undefined) reportReviewAgentShutdown(reviewAgentsStop, "tui");
+        // The chat TUI's bus client and lease (flow 273 T6, flow 271, AC7).
+        // Idempotent: `runShell` usually released both already on its own
+        // return. Bus first, so a peer never sees presence outlive the lease.
+        chatBusBox.current?.leave();
+        chatBusBox.current = undefined;
+        releaseSessionLease(chatLeaseBox.current);
+        chatLeaseBox.current = undefined;
+        // Runs on every exit from the TUI branch — the two `return`s above and
+        // the fall-through to readline alike. Each connected server is a child
+        // process holding a pipe; on fall-through the readline path builds its
+        // own runtime, so not closing here would leave two sets alive.
+        // `mcpRuntime` is undefined when nothing ever asked for it, which is
+        // the `--chat` case.
+        if (mcpRuntime !== undefined) {
+          await mcpRuntime.close();
+          // AFTER the alternate screen is gone. Printed at start-up it lands
+          // ~170 lines before the renderer mounts and is wiped by it, so the
+          // operator never sees "your mcp-servers.json has a trailing comma"
+          // — the exact bargain `reportMcpProblems` exists to honour.
+          reportMcpProblems(mcpRuntime);
+        }
+      } finally {
+        if (!fallsThroughToReadline) {
+          // The full-screen shell finalized its session before it returned. The flush is the last thing the exit
+          // does, after the review agents, the lease and the MCP servers are gone: nothing is held for a slow Hub.
+          // Bounded, and it never rejects.
+          await flushSessionSyncAtExit();
+          // An upload still in flight past the flush deadline must not hold the process until its request times out.
+          sessionSync.stop();
+        } else if (!readlineIsInteractive) {
+          // No session ended, and the readline shell that follows is not driven by a person: it needs no sender.
+          sessionSync.stop();
+          sessionSync = NO_SESSION_SYNC;
+        }
+        // Otherwise the readline shell that follows keeps the sender, and flushes and stops it at its own exit.
       }
     }
   }
@@ -4645,6 +4930,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         leaseBox,
         jobRegistryBox,
         preserve: async () => { await finalizerBox.current?.(); },
+        flushSessionSync: flushSessionSyncAtExit,
         closeMcp: () => readlineMcp?.close(),
         closeReadline: () => rl.close(),
         beforeAbort: () => {
@@ -4684,8 +4970,6 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
   // `io.lines` (= `sharedLines`) and the held-session choice reads `lineIterator`, so neither can
   // take the task as a menu answer. `takeInitialPrompt()` is empty if the TUI already submitted it.
   const readlineInitialPrompt = oneShotPrompt === undefined ? takeInitialPrompt() : undefined;
-  const replLines: AsyncIterable<string> =
-    oneShotPrompt === undefined ? withInitialLine(readlineInitialPrompt, lineIterator) : sharedLines;
 
   const { io, emitSystem, printHeader, printPrompt, destroy } = createRichIo(sharedLines, versionCheck);
 
@@ -4758,7 +5042,9 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       }
     }
 
-    const baseFactory = realMakeProvider(emitSystem);
+    const baseFactory: ShellDeps["makeProvider"] = process.env[DESK_REVIEW_SHELL] === "1"
+      ? (provider, model) => makeDeskReviewProvider(provider, model, runtime.cacheDir)
+      : realMakeProvider(emitSystem);
     // flow 268: resolved once at readline startup, same as the TUI branches
     // above; re-resolved on every `/model`/`/connect` re-selection
     // by `realSelectProviderModel`'s own wrapping (see its definition).
@@ -4792,13 +5078,30 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     if (agentMode) {
       // Agent mode: give the model read-only hands + metaproject orientation.
       exportCallerSession(provider, model);
-      const agentProvider = baseFactory(provider, model, baseUrl);
+      const events =
+        flags.eventsFile === undefined
+          ? undefined
+          : createFileEventSink(
+              flags.eventsFile,
+              (message) => {
+                emitSystem(`${message}\n`);
+              },
+              flags.eventsMaxField,
+            );
+      const meter = process.env[ENV_REVIEW_SYSTEM] === AUTONOMOUS_PROFILE.reviewSystem ? events : undefined;
+      const budgetFile = meter ? requestBudgetFile(process.env) : undefined;
+      const port = baseFactory(provider, model, baseUrl);
+      const configDir = keryxConfigDir(runtime.cacheDir);
+      const measuredReviewProvider = (providerPort: ProviderPort, owner: Parameters<typeof observeReviewProvider>[2], providerName: string, modelName: string) =>
+        meter ? guardReviewRequests(observeReviewProvider(providerPort, meter, owner, providerName, modelName, configDir), budgetFile) : providerPort;
+      const agentProvider = measuredReviewProvider(port, { participant: "coordinator" }, provider, model);
       let orient: string;
       try {
         orient = await buildOrientation(process.cwd());
       } catch {
         orient = ""; // orientation is best-effort; the builder falls back
       }
+      const linkedProjects = await loadLinkedProjectsPromptBlock(process.cwd());
       // In-process metaproject access (flow 037): the adapter serves graph +
       // memory in-process; search_code still falls back to the subprocess runner.
       const metaprojectPort = createMetaprojectAdapter(process.cwd());
@@ -4807,7 +5110,11 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       if (metaprojectNotice !== undefined) {
         console.log(metaprojectNotice);
       }
-      const jobRegistry = createJobRegistry({ cwd: agentCwd });
+      // As in the TUI: each command this session starts is handed the catalogue its dispatcher routes from.
+      const readlineCatalogue: { read?: () => readonly CatalogueRow[] } = {};
+      process.once("exit", () => removeCallerCatalogue());
+      const sessionCatalogueEnv = (): Record<string, string> => callerCatalogueEnv(() => readlineCatalogue.read?.());
+      const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: sessionCatalogueEnv });
       // AC7 (flow 352 audit): reachable from the SIGINT/SIGTERM handler
       // above, same reasoning as `readlineMcp = mcpRuntime;` just below.
       jobRegistryBox.current = jobRegistry;
@@ -4855,8 +5162,34 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       catch { /* Plain/incomplete projects do not advertise Review agents tools. */ }
       // Same reset-per-turn wiring as the TUI's makeAgentDeps (own spawn_subagent instance).
       let resetSubagentBudget: (() => void) | undefined;
+      const reviewerRoutingRoot = deskReviewRoutingRoot();
+      const reviewOptions = deskReviewOptions();
+      const soloReview = reviewOptions?.orchestrator === false;
+      const reviewHead = reviewerRoutingRoot ? process.env[DESK_REVIEW_HEAD] : undefined;
+      // Only an operator-specified pool can need non-session candidates. Discover them
+      // with the normal credentialed adapter; the names in a pool do not prove availability.
+      const liveReviewModels = startLiveCodexModels();
+      const reviewCatalog = reviewOptions && Object.values(reviewOptions.modelPools).some(pool => pool.length)
+        ? await Promise.all([
+            detectProviders({ fetch: globalThis.fetch, env: envWithSavedApiKeys(process.env, configDir) }),
+            liveReviewModels.start(),
+          ]).then(([catalog]) => catalog)
+        : [{ name: provider }];
+      const reviewerProviders = reviewCatalog.some(candidate => candidate.name === provider)
+        ? reviewCatalog : [...reviewCatalog, { name: provider }];
+      const askReviewerContext = reviewerRoutingRoot ? desktopReviewerQuestion(agentCwd, process.env, {
+        port: agentProvider, provider, model,
+        onReuse: ({ reviewer }) => { if (reviewer) meter?.emit({ type: "desktop_context_reused", reviewer }); },
+      }) : undefined;
+      readlineCatalogue.read = () => mergeLiveCodexModels(reviewerProviders, liveReviewModels.models(), liveReviewModels.observedAt?.());
       const spawnTool = createSpawnSubagentTool({
         cwd: agentCwd,
+        ...(askReviewerContext ? { askReviewerContext } : {}),
+        ...(reviewOptions ? { deskOptions: reviewOptions } : {}),
+        ...(reviewerRoutingRoot ? { routingProjectRoot: reviewerRoutingRoot, preparedReviewOnly: true } : {}),
+        ...(meter ? { onReviewerActivity: meter.emit, observeExternal: (reviewer: string, runtime: string) => observeExternalReview(meter, reviewer, runtime),
+          observeProvider: (port: ProviderPort, reviewer: string, provider: string, model: string, sessionId?: string) =>
+          measuredReviewProvider(port, { participant: "reviewer", reviewer, ...(sessionId && { sessionId }) }, provider, model) } : {}),
         // Flow 306 (W6 T13): same `shellHooks` as `agentDepsBase.hooks` below.
         ...(shellHooks !== undefined ? { hooks: shellHooks.runtime } : {}),
         getParentModel: () => ({
@@ -4865,10 +5198,10 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           ...(baseUrl !== undefined ? { baseUrl } : {}),
         }),
         makeProvider: (providerId, modelId, childBaseUrl) =>
-          baseFactory(providerId, modelId, childBaseUrl ?? (providerId === provider ? baseUrl : undefined)),
+          baseFactory(providerId, modelId, childProviderBaseUrl({ providerId: provider, baseUrl }, providerId, childBaseUrl, runtime.cacheDir)),
         describeProvider: (providerId, modelId, childBaseUrl) =>
-          baseFactory(providerId, modelId, childBaseUrl ?? (providerId === provider ? baseUrl : undefined)).describe(),
-        getDetectedProviders: () => mergeLiveCodexModels([{ name: provider }], startLiveCodexModels().models(), startLiveCodexModels().observedAt?.()),
+          baseFactory(providerId, modelId, childProviderBaseUrl({ providerId: provider, baseUrl }, providerId, childBaseUrl, runtime.cacheDir)).describe(),
+        getDetectedProviders: () => readlineCatalogue.read!(),
         getRankHints: (providerId) => loadRankHints(providerId),
         // Finding 1 fix (fix round, code review of PR #306): read
         // `slateSessionBox.current` BY REFERENCE, at fold time — same
@@ -4892,14 +5225,19 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           metaprojectPort,
           searchController: searchProviderController,
           spawnTool,
+          ...(reviewHead ? { reviewSource: reviewSourceTool(agentCwd, reviewHead) } : {}),
           getSessionDir: () => slateSessionBox.current?.dir,
           jobRegistry,
           mcp: mcpRuntime,
-          ...(readlineReviewAgentHost === undefined ? {} : { reviewAgents: { tools: readlineReviewAgentHost.tools({
+          ...(soloReview || readlineReviewAgentHost === undefined ? {} : { reviewAgents: { tools: readlineReviewAgentHost.tools({
             provider: agentProvider, providerId: provider, modelId: model, io: () => readlineReviewIo,
+            ...(meter ? {
+              providerForReviewer: (reviewer: string) => measuredReviewProvider(port, { participant: "reviewer", reviewer }, provider, model),
+              observeExternal: (reviewer: string) => observeExternalReview(meter, reviewer, provider, model),
+            } : {}),
             authorizeReviewAgentAction: ({ signal }) => readlineReviewAgentOpen && signal?.aborted !== true && busBox.current?.leaseView().held() !== true,
           }) } }),
-          ...(flags.denyTools !== undefined ? { denyTools: flags.denyTools } : {}),
+          denyTools: [...flags.denyTools ?? [], ...(soloReview ? ["spawn_subagent"] : [])],
           // review r1 F2 (AC9): NO `bus` option here. `busBox` (declared
           // above) is always still empty at THIS point — the join itself
           // happens later, inside `runAgentRepl` — and `buildInteractiveAgentTools`
@@ -4925,7 +5263,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // `/model`-style deps-rebuild path), and also updates
         // `reasoningSessionOverride` so a value stays consistent if anything
         // else in this scope ever reads it, plus persists to `ShellConfig`.
-        reasoningEffort: resolveReasoningEffort({
+        ...resolveReasoningEffortFields({
           sessionOverride: reasoningSessionOverride,
           globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
         }),
@@ -4938,12 +5276,14 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // provider/model this whole readline session was started with — no
         // rebuild-on-switch path exists in this branch, unlike the TUI).
         ...(Object.keys(initialModelParams).length > 0 ? { modelParams: initialModelParams } : {}),
+        ...(runtime.cacheDir !== undefined ? { modelProfileDir: runtime.cacheDir } : {}),
         ...(shellHooks !== undefined ? { hooks: shellHooks } : {}),
       };
       // The instruction is built from the roster it describes, so it never
       // names a tool this session was not given.
       const agentDeps: AgentDeps = {
         ...agentDepsBase,
+        ...(reviewOptions?.maxParallel ? { maxSubagentConcurrency: reviewOptions.maxParallel } : {}),
         // Flow 347 T17: one control-nudge nonce for this readline session.
         controlNonce: generateControlNonce(),
         systemInstruction: buildAgentSystemInstruction(orient, {
@@ -4951,6 +5291,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           modelId: model,
           toolNames: interactiveAgentToolNames(agentDepsBase.tools),
           herdrCore: herdrCoreSectionFromEnv(process.env, { keryxPath: startupKeryxPath(), busName: busBox.current?.name }),
+          linkedProjects,
           // Flow 274 (T6/T7 contract): always `false` here — the bus join
           // happens later, inside `runAgentRepl` (`busBox.current` is still
           // empty at this point, and `agentDepsBase.tools` above was built
@@ -4969,16 +5310,6 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       if (flags.resumePick === true && resumeId === undefined) {
         resumeId = bareResumeId();
       }
-      const events =
-        flags.eventsFile === undefined
-          ? undefined
-          : createFileEventSink(
-              flags.eventsFile,
-              (message) => {
-                emitSystem(`${message}\n`);
-              },
-              flags.eventsMaxField,
-            );
       // One REPL run per session opts: `runWithLeaseChoice` re-runs it with
       // `fork`/`takeOver`, or as a new session, after a leased refusal.
       //
@@ -4988,7 +5319,10 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       // thrown error, or any other error) via the `finally` below. Absent
       // `shellHooks` (e.g. `KERYX_HOOKS=off`) both are no-ops, byte-identical
       // to before this task.
-      const runRepl = async (session: ShellSessionOpts): Promise<void> => {
+      const runRepl = async (session: ShellSessionOpts, readlineInitialPrompt: string | undefined): Promise<void> => {
+        const decisionTerminal = process.platform === "darwin" && process.stdin.isTTY && process.stdout.isTTY && oneShotPrompt === undefined ? rl : undefined;
+        const replLines: AsyncIterable<string> =
+          oneShotPrompt === undefined ? withInitialLine(readlineInitialPrompt, lineIterator) : sharedLines;
         if (shellHooks !== undefined) {
           await shellHooks.runtime
             .fire("SessionStart", {
@@ -5003,9 +5337,11 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
               // Best-effort; a SessionStart hook failure must never block the shell.
             });
         }
+        // A `--print` one-shot run and piped stdin are not a person at the keyboard.
+        const replInteractive = isInteractiveReplRun({ stdinIsTty: process.stdin.isTTY, oneShotPrompt });
         let endReason = "normal";
         try {
-          await runAgentRepl(replLines, { printPrompt, safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
+          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
         } catch (cause) {
           endReason = "error";
           throw cause;
@@ -5035,7 +5371,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
               busBox,
               finalizerBox,
             },
-            runRepl,
+            // Admission belongs to the selected session after it has acquired its write lease.
+            (session) => runRepl(session, readlineInitialPrompt !== undefined && admitInitialPrompt(readlineInitialPrompt) ? readlineInitialPrompt : undefined),
             leaseChoiceRuntime,
           ),
         );
@@ -5059,6 +5396,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             ...(resumeId !== undefined ? { resumeId } : {}),
             ...leaseFlagOpts,
             ...(flags.name !== undefined ? { busName: flags.name } : {}),
+            interactive: readlineIsInteractive,
             leaseBox,
             busBox,
             finalizerBox,
@@ -5081,6 +5419,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     } catch {
       // Exiting; a failed close must not become the last thing printed.
     }
+    await flushSessionSyncAtExit();
+    sessionSync.stop();
     destroy();
     rl.close();
   }

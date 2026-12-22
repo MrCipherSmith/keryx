@@ -1,0 +1,73 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "summary": "Slice-05 (session-library.case.tsx, the guide, the requirements package, the two Hub test files) read in full against pr-context.md. The PR body has no checklist boxes, so each claim was worked as a row. Docs outside the diff were searched for the replaced sentences (no command or screen to share, later phase, private to you) and none still describes the old behaviour. The stop reason `session-deleted` named in the guide matches the code. Two disagreements remain: the body claims the rest of AC-26 while its own Open section and the spec say part is not delivered, and a header comment in data-access-statement.test.ts now contradicts the tests the diff adds to it.",
+  "findings": [
+    {
+      "id": "PC-1",
+      "severity": "minor",
+      "file": "docs/requirements/hub-session-sync/implementation-plan.md",
+      "line": null,
+      "quote": "visibility control (AC-31, AC-32, the rest of AC-26), after P2b.",
+      "problem": "The PR body says \"Covers AC-31, AC-32 and the rest of AC-26.\" and the unchanged delivery-split line of implementation-plan.md says P4b is \"(AC-31, AC-32, the rest of AC-26)\". The same PR body, under Open, says \"The `keryx hub status` sentence of AC-26 is not delivered here\", and the diff adds to specification.md section 7.2 \"The `keryx hub status` sentence of section 6 and AC-26. The statement is in the Hub web application only; `keryx hub status` does not state it yet.\" AC-26 reads \"The product states who can read synced history, including the Hub operator.\" So the body's coverage claim and the delivery-split line contradict the body's own Open section and the new spec text; AC-26 is only partly covered.",
+      "impact": "A reader who trusts the opening claim or the delivery-split line takes AC-26 as closed by P4b and does not look for the hub-status sentence; nothing in the plan assigns the rest of AC-26 to a later phase, so it can be dropped. The diff updates the phase paragraph of the plan (\"the `keryx hub status` sentence of AC-26 ... are not delivered\") but leaves line 41 saying P4b owns \"the rest of AC-26\".",
+      "suggested_fix": "Say in the PR body that P4b covers AC-31, AC-32 and the web part of AC-26, and in the plan's delivery-split line name the phase that will deliver the `keryx hub status` sentence, or say it is open.",
+      "evidence": "pr-context.md line 11 (\"Covers AC-31, AC-32 and the rest of AC-26\") against pr-context.md line 61 (Open: hub status sentence not delivered); implementation-plan.md line 41 (quoted); the slice's added specification.md 7.2 \"What P4b did not deliver\" and the added plan paragraph \"the `keryx hub status` sentence of AC-26 and a link from a live shell to its stored copy are not delivered\".",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:ac26-coverage-claim",
+      "location_class": "pr-process"
+    },
+    {
+      "id": "PC-2",
+      "severity": "minor",
+      "file": "src/hub/data-access-statement.test.ts",
+      "line": null,
+      "quote": "checked by reading the code and are not pinned.",
+      "problem": "The file header, left unchanged by the diff, says: \"What is stored, what a machine credential reads and where a shared shell is held were checked by reading the code and are not pinned.\" The diff adds to this file a test titled \"synced history is stored as plain text in the Hub database, private sessions included\" that pins what is stored (`expect(bytes).toContain(`private ${hub.marker}`)`), and two tests that pin what a shared token and an agent credential read of a synced session. The header now says the opposite of what the file does for synced history.",
+      "impact": "The header is the map a maintainer reads to learn which facts of the data access statement are guarded. It tells them the storage fact is unguarded, so they may skip the tripwire or re-add a pin that exists. The PR body's Not verified line (\"The Hub-side statement pins ... were not mutation-checked\") relies on the same file being described correctly.",
+      "suggested_fix": "Update the header: name the synced-session facts that are now pinned (private and project reads by person, shared token and agent; plain-text storage of synced rows) and keep \"not pinned\" only for the machine credential and the shared shell.",
+      "evidence": "src/hub/data-access-statement.test.ts header comment (quoted) against the added `describe(\"facts behind the sentences about the synced session library\"` block, test \"synced history is stored as plain text in the Hub database, private sessions included\".",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:stale-pin-header",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "PC-3",
+      "severity": "info",
+      "file": "docs/requirements/hub-session-sync/specification.md",
+      "line": null,
+      "quote": "A refusal the Hub still returns (`not-owner`, `not-found`, `session-deleted`)",
+      "problem": "Specification 7.2 lists three refusals the page shows as their own message. The tests in session-library.case.tsx cover a visibility refusal for a fourth, `project-scope-denied`, and a delete refusal for `agent-read-only` and `hub-busy`, and the catalog test lists ten codes. Whether 7.2 means a closed list or examples is not stated. Unverified: whether the Hub can answer `project-scope-denied` to a visibility change at all (a related finding on unreachable fixtures is already reported).",
+      "impact": "A reader of 7.2 takes the list as the set of refusals the page distinguishes; the tests and the catalog distinguish more.",
+      "suggested_fix": "Say in 7.2 that the page has a message for each refusal code of these routes and name the catalog (`errors.*` in `library.en.ts`), or list the codes the tests pin.",
+      "evidence": "specification.md 7.2 \"Owner controls\" (quoted) against session-library.case.tsx visibility refusals table (`not-owner`, `not-found`, `session-deleted`, `project-scope-denied`) and the test \"every refusal these routes can answer has its own message in the library namespace\". Not verified: Hub source for which codes the visibility route can return.",
+      "confidence": "low",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:refusal-list-7-2",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 },
+  "slices": ["slice-05"]
+}
+```
+
+Claim rows worked (the PR body has no checklist boxes; claims set against slice-05):
+
+| Claim (quoted) | Diff or document | Result |
+|---|---|---|
+| "One new test file, `src/hub/session-sync/web-library.http.test.ts`" | the file adds 9 tests (6 + 2 + 1); data-access-statement.test.ts also gains 3 tests, and the body names the "statement pins" under Verified | consistent |
+| "Documentation — ... the session sync guide" | the guide replaces "There is no command or screen to share one yet" and the "later phases" sentence; a search of docs, README and hub-web README found no remaining old sentence | consistent |
+| "Covers AC-31, AC-32 and the rest of AC-26" | spec 7.2 says the hub status sentence is not delivered | PC-1 |
+| "`410` shows a 'deleted' state"; guide "(`stopped`, reason `session-deleted`)" | code in src/session-sync tests uses `session-deleted` | consistent |
+| "Hub — no production change" | src diff outside the bundle is two test files | consistent |
+| Test counts, Chrome run, mutation-check status | not checkable from the slice | not verified |
+
+Not read or not verified: documents outside slice-05 (hub-web README, CONTRACTS.md, the session-library sources, the e2e), and which refusal codes the Hub visibility route can return.

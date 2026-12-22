@@ -1,0 +1,92 @@
+{
+  "task_id": "task-11",
+  "task_name": "Shell pickers: a From Hub group in the full-screen and the readline shell",
+  "task_type": "mixed",
+  "status": "partial",
+  "description": "src/session/sync/hub-picker.ts holds what both shells share: loadHubPickerGroup (connection check through connectHubLibrary, the Hub's list through listHubSessions under a bounded wait, own sessions that are still local left out, rows cleaned and cut), restoreFromPicker (restoreHubSession with the caller's confirmation; never throws), and the shared wording (heading, reason line, repository question). src/tui/hub-session-picker.ts turns the local Session Switcher rows plus the group into the flat list the modal takes and maps a chosen value back; it also words the repository question for the shell's choice menu and the line after a restore. src/commands/shell-hub-sessions.ts is `/sessions` for the readline shell: one numbered list, one line read through an injected prompt, a Hub row restored (y/N on another repository), and the session to switch to as the answer. src/tui/tui-shell.ts and src/commands/shell.ts got calls: the group load, the merge and the Hub choice in the full-screen shell; the `/sessions` registration and branch in the readline agent loop, with performSessionSwitch taking an optional session to resume. Late addition: the readline chat mode adds the origin note of a restored session through addRestoreOriginNote, once, before the person's line.",
+  "files_modified": [
+    "src/session/sync/index.ts",
+    "src/tui/tui-shell.ts",
+    "src/commands/shell.ts",
+    "src/commands/shell-slash-registry.test.ts"
+  ],
+  "files_created": [
+    "src/session/sync/hub-picker.ts",
+    "src/session/sync/hub-picker.test.ts",
+    "src/tui/hub-session-picker.ts",
+    "src/tui/hub-session-picker.test.ts",
+    "src/commands/shell-hub-sessions.ts",
+    "src/commands/shell-hub-sessions.test.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bunx eslint on the 10 changed files, exit 0)",
+  "type_check_result": "pass (bun run typecheck, exit 0)",
+  "test_result": "pass: the dispatch's targeted set `bun test src/session/sync/hub-picker.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-hub-sessions.test.ts src/commands/sessions-hub.test.ts src/shell-source-audits.test.ts src/lib/import-policy.live.test.ts src/cli-reference-coverage.test.ts` -> 107 passed, 0 failed across 7 files (hub-picker 18, hub-session-picker 15, shell-hub-sessions 16). Neighbours run once and green: shell-slash-registry, shell-agent-repl, shell-subcommands-repl, agent-commands, help-grouped, shell-lease, shell.test, model-session-picker-modal, session-picker-acp, tui-session-lease, tui-bus, tui-shell.test, busy-dispatch, emit-points, restore-note, agent.restore-note, src/session/commands (coverage.test.ts included). `src/commands/shell-commands.test.ts`, named in the dispatch, does not exist. Whole suite not run.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: AC9 is proven for the readline shell at the handler against the real in-process Hub and, for the local-row and unavailable cases, through the real agent loop; for the full-screen shell it is proven in pieces (the real modal shows the group and returns a Hub row; restoreFromPicker restores it) and the glue between them in src/tui/tui-shell.ts pickRecentSession is not reached by a behaviour test. See notes.",
+  "skill_drift": "none",
+  "assumptions": [
+    "Reasons of an unavailable group: binding-unreadable, not-connected, token-missing (from connectHubLibrary, no request made), the reasons of describeHubFailure (token-rejected, hub-unreachable, ...), `no-answer` when the bounded wait ends, and `failed` for an error that is not the Hub's. `no-answer` is a reason of its own, apart from `hub-unreachable`, so the line can state the wait.",
+    "The bounded wait is HUB_PICKER_WAIT_MS = 4000 ms and is an AbortSignal (`waitSignal`, default AbortSignal.timeout), not a setTimeout race: the same signal is joined to every request's own timeout signal, so the request is cancelled when the wait ends; the listing promise is also raced against the signal so a transport that ignores the signal cannot hold the picker, and its late answer or failure is swallowed.",
+    "A session is left out of the rows when the Hub says it came from this installation (readInstallationId of the data directory) AND a local session of this checkout has the recorded local session id (listSessions). A session of this installation written in another checkout is a Hub row here. When every Hub session is left out, the group is `empty` with `shownAsLocal` > 0 and the line says so; the dispatch's `{ kind: 'empty' }` gained that one field.",
+    "A session restored earlier from the same Hub session is not recognised: its Hub row stays, and choosing it again creates another local copy. The specification excludes only sessions of this installation.",
+    "Row text: control, format, line-separator and paragraph-separator characters become a space, white space runs become one space; title cut at 56 characters, owner and machine label at 32, a reason or refusal line at 240, a repository at 120. A visibility other than `project` is shown as private. The Hub session id is never shown.",
+    "restoreFromPicker maps `repository-mismatch-declined` to `declined`, any other refusal to `refused`, and a thrown defect to `refused` with reason `failed` and a fixed line (the error's text may hold a path).",
+    "Full-screen shell: the heading and the reason, empty and truncated rows are ordinary rows with reserved values (`@hub/...`, which cannot be a session directory name); choosing one closes the modal and opens nothing. Their empty search text keeps them out of a filtered list. A filter matches a Hub row by its text and by `from hub`.",
+    "Full-screen shell with no local session and no Hub row prints `No saved sessions in this project.` plus the From Hub line and opens no modal; with no local session but Hub rows the modal opens (the restore-on-a-new-machine case).",
+    "The repository question in the full-screen shell is the shell's existing composer choice with no answer highlighted; Esc and an abort are a no.",
+    "Readline shell: `/sessions` is added to the agent loop only (READLINE_AGENT_COMMANDS). Chat mode still answers that it is agent-mode only; `/resume` stays full-screen only (plan decision 8 names `/sessions`). At most 20 local sessions are listed, the rest are counted with a pointer to `keryx sessions list`. A line that is not a number of the list cancels with one line; the open session is marked `(open)` and choosing it switches nowhere. With sessions off the command says `No persistent session.` and reads no line.",
+    "performSessionSwitch and switchNewSession take an optional session id to resume; `/new` calls them as before. The opened history of the last switch is kept in a local (`switchedTo`) for the `/sessions` branch.",
+    "Chat-mode origin note: envelope is the identity (chat mode has no control nonce and no marker instruction), requiresToolReplay is false (chat mode sends the stored history as it is, so the note must not say earlier tool rounds are given as text), the session directory is passed only while the lease can persist, and the added line is also pushed to the archive, which chat mode keeps by hand."
+  ],
+  "behavior_changes": [
+    {
+      "description": "`/resume` and `/sessions` in the full-screen shell wait up to 4 seconds for the Hub's list before the Session Switcher opens when the checkout is connected and has a token; nothing is shown during the wait. The switcher then shows a `From Hub` heading and the stored sessions, or one line with the reason.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": ["open the modal at once and fill the group when it arrives (the modal's list is synchronous today)", "print a `loading` line before the wait"]
+    },
+    {
+      "description": "`/sessions` now works in the readline agent shell: a numbered list of the checkout's sessions and the From Hub group; a number switches to that session, restoring a Hub row first.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": ["a new command name for the readline shell (rejected in plan.md)"]
+    },
+    {
+      "description": "The readline chat mode puts the origin note before the first line a person types in a restored session, and keeps it in the session history.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": ["leave chat mode without the note"]
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "Chat mode still sends restored tool rounds as structured tool calls to a provider whose description has requiresToolReplay; only agent turns convert them (simplifyRestoredToolRounds is called in src/commands/agent.ts).",
+      "where": "src/commands/shell.ts, the chat-mode request built from `messages: [...history]`"
+    },
+    {
+      "what": "The native command coverage inventory was not regenerated although src/tui/tui-shell.ts, src/commands/shell.ts and the READLINE_AGENT_COMMANDS table changed; src/session/commands/coverage.test.ts passes locally.",
+      "where": "native command coverage inventory (a later task regenerates it)"
+    },
+    {
+      "what": "Guides that say the readline shell has no session list were not searched for or changed; src/cli-reference-coverage.test.ts passes without a change.",
+      "where": "docs/"
+    }
+  ],
+  "not_touched": [],
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "read", "anchor": "Rules 3 and 4", "summary": "External input is validated at the boundary and a token is never logged: every text of a Hub row is cleaned and cut before a shell shows it, and no line of this change holds a token value (the token variable's name only)." },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read", "anchor": "Rule 2", "summary": "Every external call has a timeout set through the runtime's cancellation mechanism: the picker's wait is an AbortSignal joined to each request's own timeout signal, not a setTimeout race." },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "read", "anchor": "Decisions", "summary": "Governs keryx commands, flags, exit codes and --json shapes; this task adds an in-shell slash command only and changes none of those." }
+  ],
+  "notes": "Red run before the implementation, with shape-only stubs of the three modules in place and no edit in shell.ts or tui-shell.ts, so the red is an assertion and not a missing module: `bun test src/session/sync/hub-picker.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-hub-sessions.test.ts`. Examples: hub-session-picker.test.ts `expect(merged).toHaveLength(5)` received length 2; hub-picker.test.ts `expect(idsIn(seenByOwner)).toEqual(expect.arrayContaining([...]))` received []; shell-hub-sessions.test.ts `expect(readlineAgentHelpText()).toContain(\"/sessions\")` (the help did not hold it), `Expected to contain: \"No persistent session\" Received: \"  Unknown command: /sessions. Type /help.\"`, and the chat-mode note test `expect(...).toHaveLength(1)` received length 0. Not seen red before their code: the two wording helpers (repositoryMismatchChoice, restoreOutcomeNotice) and the two tests over the real Session Switcher modal were written after the code they cover; they were then shown to fail by mutation (the modal given no group, the cancel answer set to the restore answer, the refusal line printed without escaping -> 4 of 15 fail) and the mutations were reverted. Call sites no behaviour test reaches. src/tui/tui-shell.ts: everything this task added to pickRecentSession (the hubPickerCheckout and loadHubPickerGroup calls before the modal, emptySessionPickerNotice, pickedSession on the modal's answer, restoreFromPicker with the composer choice as the confirmation, restoreOutcomeNotice, and the hand-over of the restored session id to findSession and so to resumeSessionInteractive). Reached there: the merge inside pickSessionInTui, through the real modal. src/commands/shell.ts: in the agent loop the Hub-row path (the loop has no seam for the Hub transport or the binding, so its checkout is not connected in the test and only the reason line, a local-row switch, cancel and sessions-off are driven through the loop), the y/N question through the loop's own line reader, the refusal of a switch to a session another shell holds, and bus.setSession after the switch; in chat mode the branch where the lease can no longer persist. The Hub-row path, the question and the refusals are driven at the handler (runReadlineSessions) against the real in-process Hub. One test outside the listed files was changed: src/commands/shell-slash-registry.test.ts pinned that the readline help does NOT advertise `/sessions`; that line was replaced by a test that it does, with the registry's wording. Command tables and inventories touched: READLINE_AGENT_COMMANDS in src/commands/shell.ts (one entry, `/sessions`); no help group, command catalog, coverage variant or agent-commands entry was added or needed (`/sessions` already exists in agent-commands.ts and help-groups.ts). The native command coverage inventory was not regenerated. A literal right-to-left-override character that the first write put into hub-picker.test.ts was replaced by its escape; the six new files hold no raw control character. No real Hub, provider or network was called; the bounded wait in tests is a signal the test aborts. Routing audit: graph_used no (not-relevant: the files were named by the dispatch), wiki_used no (not-relevant: the design is fixed in plan.md), ctx_used yes (keryx ctx rg for every search, keryx ctx run for long output), raw_rg_used no (grep only over my own test logs in the scratchpad, marked keryx:raw)."
+}

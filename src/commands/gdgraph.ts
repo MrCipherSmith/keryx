@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { isCompiledBinaryEntry } from "../lib/self-invocation";
 import { optionValue } from "../lib/args";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { runAssetsSubcommand } from "../assets/command";
@@ -1156,7 +1157,8 @@ async function delegateToLocalRunner(
     "cli.ts",
   );
 
-  if (!existsSync(localRunner)) {
+  // A compiled CLI is not a Bun interpreter; use its built-in graph commands.
+  if (isCompiledBinaryEntry(process.argv[1] ?? "") || !existsSync(localRunner)) {
     return { delegated: false };
   }
 

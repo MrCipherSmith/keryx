@@ -26,7 +26,7 @@ function read(...parts: string[]): string {
 const SKILL = read(ENGINE, "SKILL.md");
 const DETAIL = read(ENGINE, "SKILL.detail.md");
 const FLOW = read(BUNDLED, "skills", "orchestration", "flow-orchestrator", "SKILL.md");
-const MODELS = read(BUNDLED, "rules", "core", "model-selection.mdc");
+const MODELS = read(BUNDLED, "rules", "process", "model-selection.mdc");
 const CONTEXT = JSON.parse(read(ENGINE, "review-context.schema.json")) as Schema;
 
 /** From `heading` up to the next heading of the same or a higher level. */
@@ -91,7 +91,8 @@ describe("AC2: the counterpart is re-read every round, and asked for when it can
   });
 
   test("an unlocated counterpart is a question, not `state: unavailable`", () => {
-    expect(SKILL).toContain("If you cannot locate the producer, ask the operator where it is (Start question 2)");
+    // The cross-repo procedure lives in SKILL.detail.md; SKILL.md keeps the rule and the pointer.
+    expect(DETAIL).toContain("If you cannot locate the producer, ask the operator where it is (Start question 2)");
     expect(START_DETAIL).toContain("it asks the operator where it is; it never records\n   `state: unavailable` on its own");
   });
 });

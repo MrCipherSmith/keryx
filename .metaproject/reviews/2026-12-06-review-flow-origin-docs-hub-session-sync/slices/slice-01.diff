@@ -1,0 +1,1197 @@
+--- .metaproject/data/gdgraph/.provenance.json
+@@ 1,5 @@
+ {
+-  "commit": "a8c725da0dfb0ab6caec9e5abfd09099d54e5fcf",
+-  "branch": "feature-/festive-hawking-hdutk9",
+-  "builtAt": "2026-10-19T10:17:42.194Z"
++  "commit": "87b1f021a12b4d032c74763a5b969a9b56c918b0",
++  "branch": "feat-/hss-p7-metaproject-kinds-0fe1cf",
++  "builtAt": "2026-12-06T22:28:35.568Z"
+ }
+
+--- .metaproject/data/gdgraph/artifacts/summary.md
+@@ 1,95 @@
+ # gdgraph Summary
+ 
+ ## Stats
+ 
+-- Source files indexed: 3253
+-- Imported asset files indexed: 14
+-- Total nodes: 3267
+-- Edges: 11703
+-- Import edges: 11550
+-- Asset edges: 31
+-- Unresolved imports: 122
+-- Import resolution: 99%
+-- Skipped generated/static directories: 18
++- Source files indexed: 4789
++- Imported asset files indexed: 62
++- Total nodes: 4851
++- Edges: 18704
++- Import edges: 18395
++- Asset edges: 94
++- Unresolved imports: 215
++- Import resolution: 98.8%
++- Skipped generated/static directories: 21
+ 
+ ## Top Modules
+ 
+ | Module | Source Files |
+ |---|---:|
+-| commands | 404 |
+-| harness | 400 |
+-| tui | 310 |
+-| review | 280 |
+-| lib | 212 |
+-| gdskills | 137 |
+-| remote | 132 |
+-| flow | 92 |
+-| security | 88 |
+-| wiki | 70 |
+-| scripts | 67 |
+-| sac | 65 |
++| apps | 535 |
++| commands | 503 |
++| harness | 467 |
++| review | 454 |
++| tui | 362 |
++| lib | 295 |
++| hub | 197 |
++| session | 155 |
++| remote | 154 |
++| gdskills | 147 |
++| acp | 102 |
++| flow | 95 |
++| security | 94 |
++| scripts | 91 |
++| wiki | 72 |
++| sac | 66 |
++| learning | 65 |
+ | health | 57 |
+-| learning | 57 |
+ | mcp-servers | 56 |
+ | gdgraph | 55 |
+-| memory | 49 |
+-| session | 46 |
+-| acp | 42 |
+-| metrics | 39 |
+ 
+ ## Unresolved By Type
+ 
+ | Type | Count |
+ |---|---:|
+-| relative-code | 94 |
+-| package | 17 |
+-| .js | 3 |
++| relative-code | 97 |
++| package | 95 |
++| .js | 4 |
++| .util | 3 |
++| .mock | 3 |
++| .parse | 2 |
+ | . | 2 |
++| .json | 2 |
++| .svg | 1 |
+ | .css | 1 |
+ | .slice(4, -3)} | 1 |
+ | .scanner | 1 |
+ | .scan-helper | 1 |
+ | .ts | 1 |
+ | .key | 1 |
+ 
+ ## Skipped Directories
+ 
+ - `.claude`
+-- `.git`
+ - `.metaproject`
++- `apps/desktop/public`
++- `apps/desktop/src-tauri/tests/fixtures/flows/project/.metaproject`
++- `apps/hub-web/dist`
++- `apps/hub-web/node_modules`
++- `apps/hub-web/public`
+ - `bench/jev-review/fixtures/conform-project/.metaproject`
+-- `dist`
+ - `docs/requirements/keryx-mcp-client/.metaproject`
+ - `fixtures/memory-reliability-p0/.metaproject`
+ - `fixtures/paraphrase/.metaproject`
+ - `fixtures/temporal/.metaproject`
+-- `node_modules`
+ - `src/bundle/fixtures/roundtrip/project/.metaproject`
++- `src/remote-control/generated`
+ - `src/security/audit-harness/fixtures/agents/.metaproject`
+ - `src/security/audit-harness/fixtures/baseline-indefinite/.metaproject`
+ - `src/security/audit-harness/fixtures/baseline-tampered/.metaproject`
+ - `src/security/audit-harness/fixtures/hook-exfil/.claude`
+ - `src/security/audit-harness/fixtures/hook-injection/.claude`
+ - `src/security/audit-harness/fixtures/hook-suppression/.claude`
+ - `src/security/audit-harness/fixtures/permissive-settings/.claude`
+ 
+ ## Generated Files
+ 
+ - `.metaproject/data/gdgraph/storage/nodes.jsonl`
+ - `.metaproject/data/gdgraph/storage/edges.jsonl`
+ - `.metaproject/data/gdgraph/artifacts/module-map.json`
+ 
+ ## Next Commands
+ 
+ ```bash
+ keryx gdgraph query cycles
+ keryx gdgraph query orphans
+ keryx gdgraph affected <file>
+
+--- apps/hub-web/src/features/context.tsx
+@@ 33,136 @@
+ }
+ 
+ function useResource<T>(resource: string) {
+   const { projectId, scopeKey } = useHub();
+   return useQuery({ queryKey: [scopeKey, projectId, resource.split('?')[0]], queryFn: ({ signal }) => getJson<T>(`${projectPath(projectId)}${resource === 'project' ? '' : `/${resource}`}`, signal), enabled: Boolean(projectId) });
+ }
+ 
+ function useWrite<T, D = undefined>(resources: string[], onSaved?: (result: T, submittedDraft: D | undefined) => void) {
+   const { projectId, scopeKey } = useHub();
+   const client = useQueryClient();
+   return useMutation({
+     mutationFn: ({ path, body }: { path: string; body: unknown; submittedDraft?: D }) => postJson<T>(`${projectPath(projectId)}${path}`, body),
+     retry: false,
+     onSuccess: (result, variables) => {
+       onSaved?.(result, variables.submittedDraft);
+       for (const resource of resources) void client.invalidateQueries({ queryKey: [scopeKey, projectId, resource] });
+     },
+   });
+ }
+ 
++type DocumentKind = HubDocument['kind'];
++/** Filter order; a `Record` over the kind, so a kind the Hub adds fails the build here until it has both labels. */
++const KIND_LABELS: Record<DocumentKind, { one: string; filter: string }> = {
++  spec: { one: 'specification', filter: 'specifications' },
++  wiki: { one: 'wiki', filter: 'wiki' },
++  memory: { one: 'memory', filter: 'memory' },
++  rule: { one: 'rule', filter: 'rules' },
++  skill: { one: 'skill', filter: 'skills' },
++  decision: { one: 'decision', filter: 'decisions' },
++};
++const KIND_ORDER = Object.keys(KIND_LABELS) as DocumentKind[];
++
+ function wikiScalar(value: string | undefined) {
+   const scalar = value?.trim();
+   if (scalar?.startsWith('"') && scalar.endsWith('"')) return scalar.slice(1, -1).replace(/\\(["\\])/g, '$1');
+   if (scalar?.startsWith("'") && scalar.endsWith("'")) return scalar.slice(1, -1).replaceAll("''", "'");
+   return scalar;
+ }
+ 
+ /** Read the scalar metadata emitted by the wiki generator. Keep the source untouched. */
+ function documentPresentation(doc: HubDocument) {
+   const front = /^---\r?\n((?:[^\r\n]*\r?\n)*?)---(?:\r?\n|$)/.exec(doc.content);
+   const fields = front?.[1] ?? '';
+   const title = wikiScalar(/^Title:[ \t]+(.+)$/mi.exec(fields)?.[1]);
+   const summary = wikiScalar(/^Summary:[ \t]+(.+)$/mi.exec(fields)?.[1]);
+   const body = front && (title || summary) ? doc.content.slice(front[0].length) : doc.content;
+   const heading = /^(?:[ \t]*\r?\n)* {0,3}#[ \t]+(.+)(?:\r?\n|$)/.exec(body);
+   const headingText = heading?.[1]?.replace(/[ \t]+#+[ \t]*$/, '').trim();
+   // Preserve headings with inline Markdown; a plain navigation title can't carry their links or formatting.
+   const plainHeading = headingText && !/[\\`*_~[\]<>&]/.test(headingText);
+   return {
+     title: title || (plainHeading ? headingText : '') || doc.path.split('/').at(-1) || doc.path,
+     summary,
+     body: heading && plainHeading && (!title || headingText === title) ? body.slice(heading[0].length) : body,
+   };
+ }
+ 
+ export function DocumentsView() {
+   const { t } = useTranslation('context');
+   const { projectId, location, navigate, scopeKey } = useHub();
+   const docs = useResource<{ documents: HubDocument[] }>('documents');
+   const project = useResource<Project>('project');
+   const [search, setSearch] = useState('');
+-  const [kind, setKind] = useState<'all' | HubDocument['kind']>('all');
++  const [kind, setKind] = useState<'all' | DocumentKind>('all');
+   const catalogue = useMemo(() => (docs.data?.documents ?? []).map(doc => ({ doc, title: documentPresentation(doc).title })), [docs.data]);
+   const documents = docs.data?.documents ?? [];
+   const selected = documents.find(item => item.id === location.documentId);
++  // Only the kinds the loaded documents hold, plus a selected kind whose last document has gone, so its pressed button stays visible.
++  const kinds = KIND_ORDER.filter(value => value === kind || documents.some(doc => doc.kind === value));
+   const filtered = catalogue.filter(({ doc, title }) => (kind === 'all' || doc.kind === kind) &&
+-    `${title} ${doc.path} ${doc.kind} ${doc.approval} ${t(doc.kind === 'spec' ? 'specification' : 'wiki')} ${t(`common:status.${doc.approval}`)}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
++    `${title} ${doc.path} ${doc.kind} ${doc.approval} ${t(KIND_LABELS[doc.kind].one)} ${t(`common:status.${doc.approval}`)}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+   return <>
+     {!location.documentId && <PageHeading title={t('documents')} action={project.data ? <ImportForm key={`${scopeKey}:${projectId}`} project={project.data} /> : undefined} />}
+     {!location.documentId && <ErrorNotice error={project.error} />}
+     <RecordBrowser
+       selectedId={location.documentId}
+       listOnly
+       onBack={() => navigate({ documentId: undefined })}
+       list={<div className="document-catalogue">
+         <Field label={t('searchDocuments')}><Input value={search} onChange={event => setSearch(event.target.value)} type="search" /></Field>
+         <div className="document-filters" role="group" aria-label={t('kind')}>
+-          {(['all', 'spec', 'wiki'] as const).map(value => (
++          {(['all', ...kinds] as const).map(value => (
+             <Button key={value} variant={kind === value ? 'primary' : 'ghost'} aria-pressed={kind === value} onClick={() => setKind(value)}>
+-              {t(value === 'spec' ? 'specifications' : value)}
++              {t(value === 'all' ? 'all' : KIND_LABELS[value].filter)}
+             </Button>
+           ))}
+         </div>
+         <ReadState pending={docs.isPending} error={docs.error} retry={docs.refetch}>
+           {filtered.length ? <div className="document-rows">{filtered.map(({ doc, title }) => (
+             <button key={doc.id} type="button" data-record-open aria-current={doc.id === selected?.id ? 'page' : undefined} onClick={() => navigate({ documentId: doc.id })}>
+               <span><strong>{title}</strong><small>{doc.path}</small></span>
+               <StatusBadge status={doc.approval} />
+             </button>
+           ))}</div> : <EmptyState>
+             {search.trim() || kind !== 'all' ? <><p>{t('documentNoMatches')}</p><Button variant="secondary" onClick={() => { setSearch(''); setKind('all'); }}>{t('resetDocumentSearch')}</Button></> : t('noDocuments')}
+           </EmptyState>}
+         </ReadState>
+       </div>}
+       detail={location.documentId ? (
+         <ReadState pending={docs.isPending} error={docs.error} retry={docs.refetch}>
+           {selected ? <DocumentDetail key={`${scopeKey}:${projectId}:${selected.id}`} document={selected} /> : !docs.error && <EmptyState>{t('missingDocument')}</EmptyState>}
+         </ReadState>
+       ) : <EmptyState>{t('selectDocument')}</EmptyState>}
+     />
+
+--- apps/hub-web/src/features/context.tsx
+@@ 151,191 @@
+     mutation.mutate({ submittedDraft: draft, path: '/import', body: { expectedVersion: draft.expectedVersion, sourceRevision: draft.sourceRevision.trim(), documents: [{ path: draft.path.trim(), kind: draft.kind, content: draft.content }] } });
+   }
+   return <details className="document-import"><summary className="hub-button hub-button-secondary">{t('importDocument')}</summary><form noValidate onSubmit={submit} className="space-y-4 border-t border-slate-100 p-5">
+     <div className="grid gap-4 md:grid-cols-2"><Field label={t('path')}><Input required value={draft.path} onChange={event => setDraft({ ...draft, path: event.target.value })} /></Field><Field label={t('kind')}><Select value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value === 'wiki' ? 'wiki' : 'spec' })}><option value="spec">{t('specification')}</option><option value="wiki">{t('wiki')}</option></Select></Field></div>
+     <Field label={t('sourceRevision')} hint={t('sourceRevisionHint')}><Input required value={draft.sourceRevision} onChange={event => setDraft({ ...draft, sourceRevision: event.target.value })} /></Field>
+     <Field label={t('markdownSource')}><Textarea required rows={8} value={draft.content} onChange={event => setDraft({ ...draft, content: event.target.value })} /></Field>
+     <p className="text-xs text-slate-500">{t('baseVersion')}: {draft.expectedVersion} · {t('currentVersion')}: {project.version}</p>
+     {draft.expectedVersion !== project.version ? <div className="space-y-2"><Notice>{t('reconcileHint')}</Notice><Button variant="secondary" disabled={mutation.isPending} onClick={() => setDraft({ ...draft, expectedVersion: project.version })}>{t('useCurrentVersion')}</Button></div> : null}
+     {draftKept ? <Notice tone="success">{t('common:draftPreserved')}</Notice> : null}{validation ? <Notice tone="error">{t('requiredFields')}</Notice> : null}<ErrorNotice error={mutation.error} />{saved ? <Notice tone="success">{t('importSaved', saved)}</Notice> : null}
+     <Button type="submit" disabled={mutation.isPending}>{t('import')}</Button><p className="text-xs leading-relaxed text-slate-500">{t('importHint')}</p>
+   </form></details>;
+ }
+ 
+ function DocumentDetail({ document: doc }: { document: HubDocument }) {
+   const { t, i18n } = useTranslation('context');
+   const [raw, setRaw] = useState(false);
+   const presentation = documentPresentation(doc);
+   return <div className="space-y-5"><article className="document-reader">
+     <h1>{presentation.title}</h1>
+     <p className="document-path">{doc.path}</p>
+-    <div className="flex flex-wrap items-center gap-2"><StatusBadge status={doc.approval} /><span className="text-xs text-slate-500">{t(doc.kind === 'spec' ? 'specification' : 'wiki')} · {t('version')} {doc.version}</span></div>
++    <div className="flex flex-wrap items-center gap-2"><StatusBadge status={doc.approval} /><span className="text-xs text-slate-500">{t(KIND_LABELS[doc.kind].one)} · {t('version')} {doc.version}</span></div>
+     <div className="document-reader-toolbar"><Button variant={raw ? 'secondary' : 'primary'} aria-pressed={!raw} onClick={() => setRaw(false)}>{t('preview')}</Button><Button variant={raw ? 'primary' : 'secondary'} aria-pressed={raw} onClick={() => setRaw(true)}>{t('rawSource')}</Button></div>
+     {raw ? <pre className={`${codeClass} whitespace-pre-wrap break-words`}>{doc.content}</pre> : <>
+       {presentation.summary && <p className="document-abstract">{presentation.summary}</p>}
+       <Markdown content={presentation.body} />
+     </>}
+     <details><summary>{t('fileTechnicalDetails')}</summary><dl className="grid gap-4 sm:grid-cols-2"><Value label={t('sourceRevision')}>{doc.sourceRevision}</Value><Value label={t('digest')}><code>{doc.contentDigest}</code></Value>{doc.acceptedBy ? <Value label={t('acceptedBy')}>{doc.acceptedBy}{doc.acceptedAt ? ` · ${formatDate(doc.acceptedAt, i18n.language)}` : ''}</Value> : null}</dl></details>
+   </article><ProposalForm document={doc} /></div>;
+ }
+ 
+ function ProposalForm({ document: doc }: { document: HubDocument }) {
+   const { t } = useTranslation('context');
+   const { projectId } = useHub();
+   const [draft, setDraft, clear] = useDraft(`proposal:${projectId}:${doc.id}`, { content: doc.content, reason: '', baseVersion: doc.version });
+   const [validation, setValidation] = useState(false);
+   const [draftKept, setDraftKept] = useState(false);
+   const mutation = useWrite<Proposal, typeof draft>(['proposals'], (_result, submitted) => { if (submitted) setDraftKept(!clear(submitted)); });
+   function submit(event: FormEvent) {
+     event.preventDefault();
+     if (!draft.content.trim() || !draft.reason.trim()) { setValidation(true); return; }
+     setValidation(false);
+
+--- apps/hub-web/src/i18n/context.en.ts
+@@ 1,39 @@
+ export default {
+   historyRepeated: "Repeated events · {{count}}", fileType: "File type", documentNoMatches: "No documents found", resetDocumentSearch: "Clear search and filters", searchRevisionFiles: "Search file paths", noRevisionFiles: "No files found",
+   historyEventType: "Event type",
+   historyYou: "You",
+   historyIdentifiers: "Identifiers",
+   historyNoMatchingEvents: "No events of this type in the loaded history.",
+ 
+   noMatchingProposals: "No proposals match the selected status.", chooseDeliveryRevision: "Browse revisions",
+   specifications: 'Specifications',
+   backToList: 'Back to list',
+   copyCode: 'Copy source',
+   wrapLines: 'Wrap lines',
+   codeCopied: 'Source copied.',
+   codeCopyFailed: 'Could not copy source.',
+   fileTechnicalDetails: 'File technical details',
+   codeLineLimit: 'Showing the first {{count}} lines. Copy source to get the full file.',
+   missingRevision: 'This revision is unavailable in the selected project.',
+   loadMoreRevisions: 'Load more revisions',
+-  documents: 'Documents', documentsDescription: 'Shared specifications and wiki, with exact versions and review history.',
++  documents: 'Documents', documentsDescription: 'Shared specifications, wiki, memory, rules, skills and decisions, with exact versions and review history.',
+   searchDocuments: 'Search paths, types or review status', noDocuments: 'No documents match this view.', selectDocument: 'Select a document to read its source and propose a change.', missingDocument: 'This document is unavailable in the selected project.',
+-  importDocument: 'Import document', path: 'Project-relative path', kind: 'Document type', specification: 'Specification', wiki: 'Wiki', sourceRevision: 'Source revision', sourceRevisionHint: 'Required provenance, for example a Git SHA or manual:spec-v1.', markdownSource: 'Markdown source', import: 'Import', importHint: 'Changed existing content creates a proposal. Canonical content is never overwritten.',
++  importDocument: 'Import document', path: 'Project-relative path', kind: 'Document type', specification: 'Specification', wiki: 'Wiki', memory: 'Memory', rule: 'Rule', rules: 'Rules', skill: 'Skill', skills: 'Skills', decision: 'Decision', decisions: 'Decisions', sourceRevision: 'Source revision', sourceRevisionHint: 'Required provenance, for example a Git SHA or manual:spec-v1.', markdownSource: 'Markdown source', import: 'Import', importHint: 'Changed existing content creates a proposal. Canonical content is never overwritten.',
+   requiredFields: 'Complete all required fields.', saved: 'Saved. The server accepted this operation.', importSaved: 'Import saved: {{documents}} canonical documents, {{proposals}} proposals.', version: 'Version', digest: 'Content digest', source: 'Source', acceptedBy: 'Accepted by', createdBy: 'Created by', reviewedBy: 'Reviewed by', preview: 'Preview', rawSource: 'Raw source', proposeEdit: 'Propose an edit', reason: 'Reason', proposedContent: 'Proposed content', submitProposal: 'Submit proposal', baseVersion: 'Draft base version', currentVersion: 'Current version', useCurrentVersion: 'Use current version explicitly', reconcileHint: 'Refresh does not rebase this draft. Review the current content before choosing a newer base.', draftPinned: 'This draft keeps the version originally presented.',
+   proposals: 'Proposals', proposalsDescription: 'Review an exact change before updating shared project knowledge.', noProposals: 'No proposals in this view.', all: 'All', pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', canonicalSource: 'Current canonical source', proposedSource: 'Exact proposed source', reviewProposal: 'Review exact proposal', acceptProposal: 'Accept exact digest', rejectProposal: 'Reject proposal', proposalAcknowledgment: 'I reviewed this exact proposal digest and its current canonical base.', humanRequired: 'This decision requires a human operator or reviewer.', proposalBaseChanged: 'The canonical version differs from the proposal base. Acceptance will be rejected; create a new proposal against the current version.',
+   revisionId: 'Revision ID', revisions: 'Code revisions', revisionsDescription: 'Immutable code subjects and explicit integration decisions.', noRevisions: 'No code revisions yet.', createRevision: 'Create text snapshot', revisionMessage: 'Revision message', gitBaseSha: 'Git base SHA', baseRevision: 'Base snapshot', noBase: 'No base — complete new snapshot', changes: 'Text changes (JSON)', changesHint: 'Use [{"path":"README.md","content":"Text","mode":"100644"}] or {"path":"old.txt","deleted":true}. Use the CLI for complete tracked trees and binary files.', invalidChanges: 'Enter a JSON array of unique, safe text changes with supported file modes.', invalidSha: 'Enter a Git SHA of 40 or 64 hexadecimal characters.', createSnapshot: 'Create snapshot', snapshot: 'Complete snapshot', reviewBundle: 'Review only · not publishable', reviewBundleHint: 'This is a review package, not a complete checkout. Selection, delivery and connector application are blocked.', treeDigest: 'Tree digest', files: 'Files', selectFile: 'Choose a file to inspect its immutable contents.', binaryFile: 'Binary or non-UTF-8 file · {{size}} bytes. Use the CLI to inspect it.', truncated: 'Preview truncated to 128,000 characters.', selectRevision: 'Inspect revision', selectedLine: 'Selected integration line', noLine: 'No integration line selected', selectForIntegration: 'Select exact snapshot for integration', selectionAcknowledgment: 'I reviewed this snapshot and want to change the shared integration line.', lineVersion: 'Integration line version', selectionSaved: 'Integration line selected. No Git publication has been performed.',
+   delivery: 'Git delivery', deliveryDescription: 'Publish a selected snapshot to a managed branch. Delivery is separate from merge or deployment.', noDeliveries: 'No delivery attempts yet.', remoteUrl: 'Remote URL', baseBranch: 'Base branch', publish: 'Publish selected snapshot', publishAcknowledgment: 'I authorize publishing this exact selected snapshot to the specified remote branch workflow.', deliveryUnavailable: 'Select a complete snapshot as the integration line before creating a delivery.', branch: 'Published branch', commit: 'Commit', tree: 'Tree', receipt: 'Receipt', viewPullRequest: 'Open pull request', deliveryResult: 'Delivery attempt recorded. Inspect its status and receipt below.', conflict: 'Conflict', failed: 'Failed', published: 'Published',
+   history: 'History', historyDescription: 'Durable project events, loaded in cursor pages.', noHistory: 'No events recorded yet.', loadMore: 'Load more events', loadOlderRevisions: 'Load older revisions', endOfHistory: 'All currently available event pages have been loaded.', actor: 'Actor', role: 'Role', unknownRole: 'Not recorded', entity: 'Entity', eventType: 'Event', eventSequence: 'Sequence',
+   'event.project-created': 'Project created', 'event.document-imported': 'Document imported', 'event.proposal-created': 'Proposal created', 'event.proposal-reviewed': 'Proposal reviewed', 'event.flow-created': 'Flow created', 'event.flow-frozen': 'Criteria frozen', 'event.flow-started': 'Work started', 'event.flow-submitted': 'Submitted for review', 'event.flow-accepted': 'Flow accepted', 'event.evidence-created': 'Evidence attached', 'event.revision-created': 'Revision created', 'event.line-selected': 'Integration line selected', 'event.delivery-created': 'Delivery recorded',
+   'event.documents-imported': 'Documents imported',
+   'event.proposal-accepted': 'Proposal accepted',
+   'event.proposal-rejected': 'Proposal rejected',
+   'event.flow-freeze': 'Criteria frozen',
+   'event.flow-start': 'Work started',
+   'event.flow-submit-for-review': 'Submitted for review',
+   'event.flow-accept': 'Flow accepted',
+   'event.evidence-submitted': 'Evidence attached',
+   'event.delivery-published': 'Delivery published',
+   'event.delivery-conflict': 'Delivery conflict',
+   'event.delivery-failed': 'Delivery failed',
+ };
+
+--- apps/hub-web/src/i18n/context.ru.ts
+@@ 1,39 @@
+ export default {
+   historyRepeated: "Повторные события · {{count}}", fileType: "Тип файла", documentNoMatches: "Ничего не найдено", resetDocumentSearch: "Очистить поиск и фильтры", searchRevisionFiles: "Поиск по пути файла", noRevisionFiles: "Файлы не найдены",
+   historyEventType: "Тип события",
+   historyYou: "Вы",
+   historyIdentifiers: "Идентификаторы",
+   historyNoMatchingEvents: "В загруженной истории нет событий этого типа.",
+ 
+   noMatchingProposals: "Нет предложений с выбранным статусом.", chooseDeliveryRevision: "Перейти к ревизиям",
+   specifications: 'Спецификации',
+   backToList: 'К списку',
+   copyCode: 'Копировать код',
+   wrapLines: 'Перенос строк',
+   codeCopied: 'Код скопирован.',
+   codeCopyFailed: 'Не удалось скопировать код.',
+   fileTechnicalDetails: 'Технические данные файла',
+   codeLineLimit: 'Показаны первые {{count}} строк. Кнопка копирования сохраняет весь файл.',
+   missingRevision: 'Эта ревизия недоступна в выбранном проекте.',
+   loadMoreRevisions: 'Загрузить ещё ревизии',
+-  documents: 'Документы', documentsDescription: 'Общие спецификации и вики с точными версиями и историей проверки.',
++  documents: 'Документы', documentsDescription: 'Общие спецификации, вики, память, правила, навыки и решения с точными версиями и историей проверки.',
+   searchDocuments: 'Поиск по пути, типу или статусу проверки', noDocuments: 'В этом представлении документов нет.', selectDocument: 'Выберите документ, чтобы прочитать исходник и предложить изменение.', missingDocument: 'Документ недоступен в выбранном проекте.',
+-  importDocument: 'Импорт документа', path: 'Путь относительно проекта', kind: 'Тип документа', specification: 'Спецификация', wiki: 'Вики', sourceRevision: 'Версия источника', sourceRevisionHint: 'Обязательное происхождение: например SHA коммита или manual:spec-v1.', markdownSource: 'Исходный Markdown', import: 'Импортировать', importHint: 'Изменение существующего документа создаёт предложение. Канонический текст не перезаписывается.',
++  importDocument: 'Импорт документа', path: 'Путь относительно проекта', kind: 'Тип документа', specification: 'Спецификация', wiki: 'Вики', memory: 'Память', rule: 'Правило', rules: 'Правила', skill: 'Навык', skills: 'Навыки', decision: 'Решение', decisions: 'Решения', sourceRevision: 'Версия источника', sourceRevisionHint: 'Обязательное происхождение: например SHA коммита или manual:spec-v1.', markdownSource: 'Исходный Markdown', import: 'Импортировать', importHint: 'Изменение существующего документа создаёт предложение. Канонический текст не перезаписывается.',
+   requiredFields: 'Заполните все обязательные поля.', saved: 'Сохранено. Сервер принял операцию.', importSaved: 'Импорт сохранён: канонических документов — {{documents}}, предложений — {{proposals}}.', version: 'Версия', digest: 'Хеш содержимого', source: 'Источник', acceptedBy: 'Принял', createdBy: 'Создал', reviewedBy: 'Проверил', preview: 'Просмотр', rawSource: 'Исходник', proposeEdit: 'Предложить правку', reason: 'Причина', proposedContent: 'Предлагаемое содержимое', submitProposal: 'Отправить предложение', baseVersion: 'Базовая версия черновика', currentVersion: 'Текущая версия', useCurrentVersion: 'Явно использовать текущую версию', reconcileHint: 'Обновление данных не меняет базу черновика. Проверьте актуальный текст перед выбором новой базы.', draftPinned: 'Черновик сохраняет версию, показанную при его создании.',
+   proposals: 'Предложения', proposalsDescription: 'Проверяйте точное изменение перед обновлением общих знаний проекта.', noProposals: 'В этом представлении предложений нет.', all: 'Все', pending: 'Ожидает проверки', accepted: 'Принято', rejected: 'Отклонено', canonicalSource: 'Текущий канонический исходник', proposedSource: 'Точный предлагаемый исходник', reviewProposal: 'Проверить точное предложение', acceptProposal: 'Принять точный хеш', rejectProposal: 'Отклонить предложение', proposalAcknowledgment: 'Я проверил предложение с этим хешем и его текущую каноническую базу.', humanRequired: 'Это решение принимает оператор или рецензент-человек.', proposalBaseChanged: 'Каноническая версия отличается от базы предложения. Принятие будет отклонено; создайте новое предложение на актуальной версии.',
+   revisionId: 'Идентификатор ревизии', revisions: 'Ревизии кода', revisionsDescription: 'Неизменяемые результаты работы и явные решения об интеграции.', noRevisions: 'Ревизий кода пока нет.', createRevision: 'Создать текстовый снимок', revisionMessage: 'Описание ревизии', gitBaseSha: 'Базовый SHA Git', baseRevision: 'Базовый снимок', noBase: 'Без базы — новый полный снимок', changes: 'Текстовые изменения (JSON)', changesHint: 'Формат: [{"path":"README.md","content":"Текст","mode":"100644"}] или {"path":"old.txt","deleted":true}. Для полных деревьев и бинарных файлов используйте CLI.', invalidChanges: 'Укажите JSON-массив уникальных безопасных текстовых изменений с поддерживаемыми режимами файлов.', invalidSha: 'Укажите SHA Git из 40 или 64 шестнадцатеричных символов.', createSnapshot: 'Создать снимок', snapshot: 'Полный снимок', reviewBundle: 'Только ревью · публикация запрещена', reviewBundleHint: 'Это пакет для проверки, а не полная рабочая копия. Выбор для интеграции, публикация и применение коннектором заблокированы.', treeDigest: 'Хеш дерева', files: 'Файлы', selectFile: 'Выберите файл для просмотра его неизменяемого содержимого.', binaryFile: 'Бинарный файл или не UTF-8 · {{size}} байт. Для просмотра используйте CLI.', truncated: 'Просмотр ограничен 128 000 символов.', selectRevision: 'Посмотреть ревизию', selectedLine: 'Выбранная линия интеграции', noLine: 'Линия интеграции не выбрана', selectForIntegration: 'Выбрать точный снимок для интеграции', selectionAcknowledgment: 'Я проверил этот снимок и хочу изменить общую линию интеграции.', lineVersion: 'Версия линии интеграции', selectionSaved: 'Линия интеграции выбрана. Публикация в Git не выполнялась.',
+   delivery: 'Публикация в Git', deliveryDescription: 'Публикация выбранного снимка в управляемую ветку. Это отдельное действие от слияния и развёртывания.', noDeliveries: 'Попыток публикации пока нет.', remoteUrl: 'Адрес удалённого репозитория', baseBranch: 'Базовая ветка', publish: 'Опубликовать выбранный снимок', publishAcknowledgment: 'Я разрешаю публикацию этого точного снимка в указанном удалённом репозитории через управляемую ветку.', deliveryUnavailable: 'Перед публикацией выберите полный снимок как линию интеграции.', branch: 'Опубликованная ветка', commit: 'Коммит', tree: 'Дерево', receipt: 'Квитанция', viewPullRequest: 'Открыть pull request', deliveryResult: 'Попытка публикации записана. Проверьте её статус и квитанцию ниже.', conflict: 'Конфликт', failed: 'Ошибка', published: 'Опубликовано',
+   history: 'История', historyDescription: 'Долговечные события проекта с постраничной загрузкой по курсору.', noHistory: 'Событий пока нет.', loadMore: 'Загрузить ещё события', loadOlderRevisions: 'Загрузить более ранние ревизии', endOfHistory: 'Все доступные сейчас страницы событий загружены.', actor: 'Участник', role: 'Роль', unknownRole: 'Не записана', entity: 'Объект', eventType: 'Событие', eventSequence: 'Номер',
+   'event.project-created': 'Проект создан', 'event.document-imported': 'Документ импортирован', 'event.proposal-created': 'Предложение создано', 'event.proposal-reviewed': 'Предложение проверено', 'event.flow-created': 'Flow создан', 'event.flow-frozen': 'Критерии заморожены', 'event.flow-started': 'Работа начата', 'event.flow-submitted': 'Передано на приёмку', 'event.flow-accepted': 'Flow принят', 'event.evidence-created': 'Доказательство прикреплено', 'event.revision-created': 'Ревизия создана', 'event.line-selected': 'Линия интеграции выбрана', 'event.delivery-created': 'Попытка публикации записана',
+   'event.documents-imported': 'Документы импортированы',
+   'event.proposal-accepted': 'Предложение принято',
+   'event.proposal-rejected': 'Предложение отклонено',
+   'event.flow-freeze': 'Критерии заморожены',
+   'event.flow-start': 'Работа начата',
+   'event.flow-submit-for-review': 'Передано на приёмку',
+   'event.flow-accept': 'Flow принят',
+   'event.evidence-submitted': 'Доказательство прикреплено',
+   'event.delivery-published': 'Изменения опубликованы',
+   'event.delivery-conflict': 'Конфликт публикации',
+   'event.delivery-failed': 'Ошибка публикации',
+ };
+
+--- apps/hub-web/tests/context.case.tsx
+@@ 113,200 @@
+   }
+   try {
+     await mount(<TestRoute />);
+     fireEvent.click(await screen.findByRole('button', { name: en.specifications }));
+     const search = screen.getByLabelText(en.searchDocuments);
+     fireEvent.change(search, { target: { value: 'example' } });
+     expect(screen.queryByRole('button', { name: /wiki\/example/ })).not.toBeInTheDocument();
+     const card = await screen.findByRole('button', { name: /specs\/example/ });
+     fireEvent.click(card);
+     expect(await screen.findByRole('heading', { name: 'Exact source' })).toBeVisible();
+     fireEvent.click(screen.getByRole('button', { name: /Back to list/ }));
+     expect(card).toHaveFocus();
+     expect(scrollTo).toHaveBeenCalled();
+     expect(search).toHaveValue('example');
+     expect(screen.getByRole('button', { name: en.specifications })).toHaveAttribute('aria-pressed', 'true');
+   } finally {
+     vi.unstubAllGlobals();
+   }
+ });
+ 
++const kindDocuments = (kinds: string[]) => kinds.map(kind => ({ ...document, id: kind, path: `shared/${kind}-page.md`, kind }));
++const kindFilters = async () => within(await screen.findByRole('group', { name: en.kind })).getAllByRole('button').map(button => button.textContent);
++
++it('offers one filter per kind the loaded documents hold and narrows the list to the chosen kind', async () => {
++  mocks.location.documentId = undefined;
++  mocks.get.mockImplementation((path: string) => Promise.resolve(
++    path.endsWith('/documents') ? { documents: kindDocuments(['decision', 'skill', 'rule', 'memory', 'wiki', 'spec']) } : project,
++  ));
++  await mount(<DocumentsView />);
++  await screen.findByRole('button', { name: /shared\/rule-page/ });
++  expect(await kindFilters()).toEqual([en.all, en.specifications, en.wiki, en.memory, en.rules, en.skills, en.decisions]);
++  fireEvent.click(screen.getByRole('button', { name: en.rules }));
++  expect(screen.getByRole('button', { name: en.rules })).toHaveAttribute('aria-pressed', 'true');
++  expect(screen.getAllByRole('button', { name: /shared\/.+-page/ }).map(row => within(row).getByText(/^shared\//).textContent)).toEqual(['shared/rule-page.md']);
++});
++
++it('shows only the earlier filters for a Hub that holds specifications and wiki alone', async () => {
++  mocks.location.documentId = undefined;
++  mocks.get.mockImplementation((path: string) => Promise.resolve(
++    path.endsWith('/documents') ? { documents: kindDocuments(['wiki', 'spec']) } : project,
++  ));
++  await mount(<DocumentsView />);
++  await screen.findByRole('button', { name: /shared\/wiki-page/ });
++  expect(await kindFilters()).toEqual([en.all, en.specifications, en.wiki]);
++});
++
++it.each([
++  ['spec', en.specification], ['wiki', en.wiki], ['memory', en.memory], ['rule', en.rule], ['skill', en.skill], ['decision', en.decision],
++])('labels an open %s document with its own kind', async (kind, label) => {
++  mocks.location.documentId = kind;
++  mocks.get.mockImplementation((path: string) => Promise.resolve(
++    path.endsWith('/documents') ? { documents: kindDocuments(['spec', 'wiki', 'memory', 'rule', 'skill', 'decision']) } : project,
++  ));
++  await mount(<DocumentsView />);
++  expect(await within(await screen.findByRole('article')).findByText(`${label} · ${en.version} 4`)).toBeVisible();
++});
++
++it('finds a document by the translated name of its kind', async () => {
++  mocks.location.documentId = undefined;
++  mocks.get.mockImplementation((path: string) => Promise.resolve(
++    path.endsWith('/documents') ? { documents: kindDocuments(['wiki', 'memory', 'skill']) } : project,
++  ));
++  const { i18n } = await mount(<DocumentsView />);
++  await i18n.changeLanguage('ru');
++  fireEvent.change(await screen.findByLabelText(ru.searchDocuments), { target: { value: ru.skill } });
++  expect(screen.getAllByRole('button', { name: /shared\/.+-page/ }).map(row => within(row).getByText(/^shared\//).textContent)).toEqual(['shared/skill-page.md']);
++});
++
+ it('renders highlighted, numbered source safely and copies the complete revision text', async () => {
+   const source = '\uFEFFconst text = "<img src=x onerror=alert(1)>";\r\n// ' + 'x'.repeat(128_000);
+   const file = {
+     path: 'src/example.ts', mode: '100644', contentDigest: 'content-digest',
+     contentBase64: btoa(String.fromCharCode(0xef, 0xbb, 0xbf) + source.slice(1)),
+   };
+   const readme = { ...file, path: 'README.md', contentBase64: btoa('Text from the README') };
+   mocks.get.mockImplementation((path: string) => Promise.resolve(
+     path.endsWith('/revisions?summary=1') ? { revisions: [{ ...revision, fileCount: 2 }] }
+       : path.endsWith('/revisions/r') ? { ...revision, files: [file, readme] } : project,
+   ));
+   const writeText = vi.fn().mockResolvedValue(undefined);
+   const oldClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+   try {
+     await mount(<RevisionsView />);
+     const code = await screen.findByRole('region', { name: file.path });
+     expect(code.querySelector('.hljs-keyword')).toHaveTextContent('const');
+     expect(code.querySelector('img')).toBeNull();
+     expect(code).toHaveTextContent('<img src=x onerror=alert(1)>');
+
+--- docs/docs/cli-reference.md
+@@ 8288,8340 @@
+ keryx hub serve
+ keryx hub status
+ keryx hub update [version] [--check|--dry-run] [--install-dir path] [--yes]
+ keryx hub mcp --url https://hub.example.com/mcp [--token-env NAME]
+ keryx hub connect --url http://127.0.0.1:7331 --project <id> [--token-env NAME]
+ keryx hub import [--token-env NAME]
+ keryx hub sync [--token-env NAME]
+ keryx hub submit --message <text> [--token-env NAME]
+ keryx hub pull [--revision <id>] [--apply] [--token-env NAME]
+ keryx hub fetch --delivery <id> [--token-env NAME]
+ ```
+ 
+ `serve` uses the `KERYX_HUB_*` server environment. Client credentials use `KERYX_HUB_TOKEN` or the named environment variable; they are never saved in the checkout. `connect` explicitly binds each checkout with a distinct identity and records the authoritative binding in permission-restricted user configuration outside the repository. HTTPS is required for non-loopback URLs.
+ 
+ `status` reads only this checkout's authoritative local binding and prints `url`, `projectId` and `checkoutId`. It requires no token, makes no HTTP requests and does not change project/configuration files or Git state. An unconnected checkout prints a clear message; a malformed or unreadable binding fails with a sanitized error. The repository mirror is never used as a fallback.
+ 
+ `update` operates on a release-installed Hub on this computer, outside the checkout. Run it on the Hub server, for example through an existing SSH session. The default installation is `~/keryx-team-hub`; choose another with `--install-dir`. An omitted version means the latest stable published release; explicit stable versions accept an optional `v` prefix. `--check` reports release availability and `--dry-run` validates/previews without changing the installation, data or services. Normal update delegates to the installation-owned `hubctl` with its lock, artifact verification, consistent backup, copied-data trial and health checks. It inherits the terminal so the tool can request confirmation; `--yes` is the explicit noninteractive confirmation and cannot be combined with check/dry-run. CI builds the image; the server does not pull source or rebuild a checkout. A legacy source-build installation is refused until migrated. The tool and installation directories must be owned by root or the invoking Unix user and must not be writable by other users; root does not implicitly trust another account's executable. No project binding, Hub bearer or MCP privilege authorizes an update; the operator needs local installation/Docker access. The installed tool's failure status is preserved. Use `keryx hub update --help` for the complete syntax.
+ 
+ `mcp` is a local stdio bridge to the shared Hub MCP endpoint. It needs no checkout or local binding. The agent key comes from `KERYX_HUB_TOKEN` or `--token-env NAME`; optional Cloudflare Service Auth uses both `KERYX_CF_ACCESS_CLIENT_ID` and `KERYX_CF_ACCESS_CLIENT_SECRET`. Credentials are never accepted as raw flags. Remote URLs require HTTPS; loopback HTTP is allowed for local testing. Redirects are refused, stdout contains only MCP messages, and network failures do not automatically retry writes. See [Hub MCP clients](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-mcp/clients.md) for configuration and compatibility limits.
+ 
+-`import` reads bounded OpenSpec/wiki Markdown without executing OpenSpec, and batches larger imports; imported content does not grant approval. `sync` refreshes shared project context under XDG cache and preserves existing index/wiki content, adding only a managed index block and backup.
++`import` reads bounded Markdown without executing OpenSpec and batches larger imports; imported content does not grant approval. It uploads six document kinds from fixed checkout roots: `spec` (`openspec/specs`, `openspec/changes`), `decision` (`.metaproject/wiki/decisions`), `wiki` (the rest of `.metaproject/wiki`), `memory` (`.metaproject/memory`), `rule` (`.metaproject/rules` and `.metaproject/skills/project-rules`, `.md` and `.mdc`) and `skill` (the rest of `.metaproject/skills`, and `.metaproject/project-skills`). Generated and machine-local data under `.metaproject/data`, flow state, configuration JSON and non-Markdown skill files are not uploaded, so a skill arrives as its Markdown instructions only. A document's kind is fixed at its first import. Before upload every document is scanned for secrets on this computer: a document with a secret finding, or one whose scan fails, is withheld, listed under `withheld` in the JSON result (path, kind, reason, policy ids — never the matched value) and on standard error, while the other documents are imported and the exit code stays 0. The secrets policy and the rule detectors are on for this scan even if the project's security configuration disables them; the entropy detector follows the project's configuration. `sync` refreshes shared project context of every kind under XDG cache and preserves existing index/wiki content, adding only a managed index block and backup. Synced rules and skills stay in that cache; nothing installs them into the checkout's `.metaproject`.
+ 
+ `submit` sends tracked regular file bytes/modes and subsequent updates/deletions. Symlinks, submodules and unsafe/over-quota snapshots are refused. `pull` previews selected or named revision changes; `--apply` requires safe local state, refuses staged/local/untracked collisions and active Git operations, and records original bytes in a recovery checkpoint before writes. HEAD/index remain unchanged. An unchanged previously applied Hub snapshot can receive another selected revision; subsequent local edits are refused.
+ 
+ `fetch` fetches a published managed branch into a dedicated reference, verifies its receipt and selected delta, and previews the delivered tree. It preserves local edits and leaves reanchoring to normal Git. No PR/merge or dirty reset is performed. A failed command exits nonzero with a visible error.
+ 
+ An older globally installed CLI may not have `hub`; use the prototype source/release standalone client with the same arguments after the entry filename, omitting `hub`:
+ 
+ ```bash
+ bun --no-env-file --config=/dev/null /absolute/path/to/keryx/src/hub/client-main.ts --help
+ ```
+ 
+-The standalone context client has no `update` or `machine` subcommands; use the full Keryx CLI on the appropriate host. Machine commands are described next.
++The standalone context client has no `update`, `machine` or `import` subcommands; use the full Keryx CLI on the appropriate host. `import` is refused there because the secret scan it requires is part of the full installation. Machine commands are described next.
+ 
+ ### hub machine
+ 
+ The `machine` subcommands enroll this computer with a Hub, say which checkouts it may run, and recover after a crash. They belong to the full Keryx installation: the standalone Hub client stops with "Machine commands require the full Keryx executor installation". The walkthrough is in [Run Keryx sessions on your machines from Team Hub](guides/team-hub-remote-sessions.md) (beta).
+ 
+ ```bash
+ keryx hub machine readiness
+ keryx hub machine pair --url https://hub.example.com --code-env NAME
+ keryx hub machine allow --project <id> --checkout <id> --path <absolute-path> --profile <name> [--hub <hub-id>]
+ keryx hub machine configure --candidate current --ad-hoc allow|deny --max-runs 1|2 [--hub <hub-id>]
+ keryx hub machine recover [--hub <hub-id>] [--action <name>] [<action flags>]
+ keryx hub machine unpair [--hub <hub-id>]
+ ```
+ 
+ `pair`, `allow`, `configure` and `unpair` take the machine's lock, so while `keryx serve` is running they stop with `machine-busy`. Every flag takes one value, may appear once, and its value may not start with `--`; otherwise the command stops with `Invalid hub machine arguments`. A failure exits non-zero and prints a short code. `--hub` is the SHA-256 of the Hub origin, which is also the name of the machine's directory under `hub-machines/` in the Keryx user directory. It can be left out while the machine is enrolled with one Hub, and it is required (`hub-selection-required`) when there are several.
+ 
+ | Subcommand | Flags | Description |
+ |---|---|---|
+ | `readiness` | _(none)_ | Checks the native command coverage descriptor embedded in this build. Prints one JSON line (`descriptorValid`, `releaseReady`, `descriptorDigest`, `counts`, `requiredGaps`) and exits non-zero with `native-coverage-not-ready` unless the build is release-ready. Needs no pairing, network or token. |
+ | `pair` | `--url`, `--code-env` | Trades a one-use pairing code for a machine secret. The code is read from the environment variable that `--code-env` names, never from an argument. `--url` is the Hub origin: `https`, or `http` for `localhost`, `127.0.0.1` or `[::1]`, with no path, query or credentials. The enrollment is stored in owner-only files in the Keryx user directory; a Hub that is already enrolled fails with `already-paired`. When `KERYX_CF_ACCESS_CLIENT_ID` and `KERYX_CF_ACCESS_CLIENT_SECRET` are both set, they are sent as Cloudflare Access service-token headers. |
+
+--- docs/requirements/hub-context-watch/usage.md
+@@ 1,39 @@
+ # Hub context watch usage and recovery
+-Version: 0.1.2
++Version: 0.1.3
+ 
+ Status: implemented and verified in the candidate checkout and packaged client; not a published npm release. Use the verified candidate checkout or packaged client.
+ 
+ ## Start and stop
+ 
+ From an explicitly connected checkout, with its agent credential available to the process:
+ 
+ ```bash
+ keryx hub sync --watch
+ keryx hub sync --watch --interval 30 --token-env KERYX_HUB_TOKEN
+ ```
+ 
+ The source client has the same behavior without the hub prefix:
+ 
+ ```bash
+ bun --no-env-file --config=/dev/null /absolute/path/to/keryx/src/hub/client-main.ts sync --watch --interval 30
+ ```
+ 
+ Keep the process running in a terminal; Ctrl-C stops it. Closing it stops synchronization. No system service, automatic startup or Telegram serve integration is installed. One-shot sync remains available. An interval must be an integer between 5 and 3600 seconds; the default is 15. --interval requires --watch.
+ 
+ ## What changes
+ 
+-Only shared canonical context cache and the invoking checkout's managed index routing block are maintained. Existing wiki/OpenSpec source files, application code and Git state are left alone. Explicitly connected clones/worktrees for the same server/project share the cache but retain distinct checkout IDs. There is no implicit enrollment by matching a Git remote or copying a hint file.
++Only shared canonical context cache and the invoking checkout's managed index routing block are maintained. The cache holds documents of every Hub kind: `wiki`, `spec`, `memory`, `rule`, `skill` and `decision` (package `hub-session-sync`, specification section 8); watch delivers all of them through the same incremental merge. Existing wiki, OpenSpec, memory, rule and skill source files, application code and Git state are left alone: a synced rule or skill stays in the cache and is not installed into the checkout's `.metaproject`. Explicitly connected clones/worktrees for the same server/project share the cache but retain distinct checkout IDs. There is no implicit enrollment by matching a Git remote or copying a hint file.
+ 
+ Events are bounded JSON lines: updated/unchanged indicate a successful cycle; retrying means cached data may be stale; busy means another process owns the cache transaction. The revision, when present, is the last successfully committed cache cursor. No document content or credential belongs in output.
+ 
+ ## Offline and authorization failures
+ 
+ Network failure, timeout, 408, 429 and server errors keep last good context and retry with bounded backoff. Restore connectivity and leave watch running; success resumes incremental synchronization. HTTP 401/403 stop the process: restore or replace the credential in its actual launch environment, verify the intended binding, then restart. Revoking access cannot erase data already downloaded onto a machine.
+ 
+ Malformed remote data, corrupt existing cache and filesystem/index errors stop visibly. Preserve the affected files for diagnosis. A cache commit followed by an index failure is a partial outcome: the emitted revision may already be newer, while the index is unchanged. Do not treat that as a fully successful sync.
+ 
+ ## Lock recovery
+ 
+ Ordinary contention is not corruption; let the active transaction finish. A killed process may leave an owned lock. Never delete a lock based only on its age or PID reuse. Stop all sync/watch processes sharing that cache, confirm no transaction remains, retain a copy of the lock ownership metadata and inspect the actual reported cache location before removing only that abandoned lock. The lock is context.json.lock in the reported cache directory, with JSON owner (a random nonce) and pid fields. Release compares ownership metadata; no automatic lock-stealing or recovery command is provided. The executed recovery checks will be recorded in the implementation report.
+ 
+ After diagnosis, a deliberate operator repair may preserve a copy of context.json outside the active cache before removing the corrupt file and running a full one-shot sync. The watcher itself must not silently reset corrupt data. Never remove the entire cache/config tree or checkout binding as a generic recovery step.
+
+--- docs/requirements/hub-mcp/specification.md
+@@ 2,42 @@
+ 
+ Status: proposed for owner freeze. Date: 2026-10-27.
+ 
+ ## Problem and outcome
+ 
+ Codex, Claude Code, Keryx Shell, OpenCode and other compatible clients need one authenticated interface to shared project work. Today the prototype has REST API, CLI connector and browser UI, but no dedicated remote Hub MCP endpoint. The result is one Hub MCP endpoint and a local stdio bridge shipped through Keryx, with client-independent tools and server-owned authorization.
+ 
+ ## Scope
+ 
+ ### Remote endpoint
+ 
+ Expose `/mcp` on the existing Hub server using MCP Streamable HTTP with JSON responses, supported protocol negotiation and SDK interoperability. Stateless operation is acceptable: no cross-request session identity or shared mutable agent context. Validate Origin when present, authenticate every request, bound bodies, reject unsupported HTTP/protocol operations explicitly and preserve deployment default loopback binding. No unauthenticated discovery of project data. Agent Bearer credentials are required; browser cookies, human operator/reviewer credentials and Cloudflare human identity alone cannot invoke agent tools.
+ 
+ Reuse existing Hub application/domain operations with the original agent identity, serialization, quotas, optimistic concurrency and idempotency. Do not proxy mutations with an operator credential or duplicate domain mutation logic.
+ 
+ ### Tools
+ 
+ Provide a fixed tool surface, with discoverable JSON input schemas and meaningful read-only annotations:
+ 
+ - List accessible projects and get a project.
+-- List/get Flows, list/get documents (wiki/spec), list revision summaries and get an exact revision, read Flow Evidence, read paginated project history and shared context.
++- List/get Flows, list/get documents (originally `wiki`/`spec`; since the shared metaproject kinds of package `hub-session-sync`, specification section 8, also `memory`, `rule`, `skill` and `decision`; the tool descriptions name the kinds), list revision summaries and get an exact revision, read Flow Evidence, read paginated project history and shared context.
+ - Start an already frozen ready Flow, create a Code Revision, attach Evidence to its exact subject, and submit an exact candidate for human review.
+ 
+ All mutations require a caller-supplied bounded operation/idempotency key. Conflicts and invalid arguments remain explicit. Retrying an unchanged operation cannot duplicate it; changed payload with the same key is rejected. Uncertain network outcomes are not automatically retried as new writes. MCP must not expose an arbitrary URL/HTTP method tool.
+ 
+ Do not expose freeze, accept, project creation, token administration, integration selection, delivery or arbitrary status changes. Existing server guards remain authoritative even if a client calls a forbidden tool name or directly uses REST. Review bundles remain non-deliverable. Document content is returned as untrusted project data, never interpreted by the server as tool instructions.
+ 
+ ### Client identities and project permissions
+ 
+ Add optional named agent credentials through a protected configuration file. Store token digests, stable agent IDs, explicit project allowlists and a read-only flag; do not store plaintext agent keys in project data. Validate configuration at startup; reload at request time for revocation/scope changes; malformed/unavailable configured credentials fail closed with sanitized errors. Enforce scopes on REST as well as MCP, including project listing and direct entity requests. Named agents cannot create projects or escape a project through cross-project document/revision IDs. Actor IDs persist into events, Code Revisions, Evidence and idempotency isolation. Preserve legacy bootstrap agent credentials for compatibility, documenting their broader privileges; do not label them as a verified personal identity. Credentials are separate from browser human roles.
+ 
+ ### Local bridge and supply
+ 
+ Add `keryx hub mcp --url <endpoint>` as a stdio MCP bridge. It connects directly to the remote Streamable HTTP endpoint, exposing the same tools/results over stdio; it must not require a local Git checkout, local project binding or an SSH tunnel. Use the Hub agent key from an environment variable and optional paired Cloudflare Service Token headers from environment. Never accept raw keys in flags or output them. HTTPS required remotely; loopback HTTP allowed for local tests. Reject credential-bearing/query/fragment URLs, cross-origin redirects and partial Cloudflare credential pairs.
+ 
+ Only MCP messages go to stdout. Diagnostics are bounded and sanitized on stderr. Handle shutdown, timeouts, authentication failures and broken remote connections without hanging; preserve call IDs/results and supplied operation keys. Do not auto-retry unsafe calls. No agent key or Cloudflare secret is included in tool discovery, tool results, logs or errors.
+ 
+ The existing npm Keryx CLI includes bridge support. Hub container and source/standalone package include the endpoint and its necessary runtime dependencies or bundled code, without modifying the shared root dependency installation. Optional MCP dependencies load only for MCP use; unrelated commands retain existing behavior. Document supported transport/version requirements and clients honestly; real SDK remote and subprocess stdio interoperability must be demonstrated, not claimed from configuration examples alone.
+ 
+ ### Deployment and Cloudflare
+ 
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 1,52 @@
+ # Hub session sync, shared metaproject and phone client — specification
+-Version: 0.2.0
++Version: 0.3.0
+ 
+ Status: spec ready; implementation started 2026-12-07. Every surface below is
+ planned until the phase that delivers it is merged. Statements about
+ current behaviour cite the source path they were read from.
+ 
+ ## 1. Identity
+ 
+ - Package: `hub-session-sync`.
+ - Three capabilities, shippable separately: **session sync** (sections 3–7),
+   **shared metaproject kinds** (section 8), **phone client** (section 9).
+ - Terms:
+   - *local session* — a directory in the local session store
+     (`src/session/store.ts`).
+   - *synced session* — the Hub copy of one local session.
+   - *origin installation* — the Keryx installation that created a synced
+     session and is the only one allowed to append to it.
+   - *restore* — creating a new local session from a synced session.
+ 
+ ## 2. Current state the design starts from
+ 
+ | Fact | Source |
+ |---|---|
+ | History is written as whole files (`context.jsonl`, `archive.jsonl`, `transcript.jsonl`, `summary.json`) through one checkpoint function. The shell calls it on every history change, including streamed assistant text on a short timer, so a checkpoint is not a turn boundary and the last archive line can still be growing. | `src/session/store.ts` `persistHistory`, `src/commands/shell.ts` `onHistoryChange` |
+ | Lines without their own timestamp are stamped with the flush time on every write, so their bytes change between checkpoints. | `src/session/store.ts` `serializeJsonl` |
+ | The desktop path persists through the same function. External-agent and unattended runs do too. | `src/acp/server.ts`, `src/harness/external` |
+ | History is redacted before it reaches disk; `reasoning.replay` is deliberately left unredacted because the provider needs it byte-exact. | `src/session/store.ts` `redactHistory` |
+ | The project key is the URL-encoded absolute path of the git top level, so it differs per machine and per directory. | `src/session/paths.ts` `projectKeyFromPath` |
+ | A fork copies context and archive into a new session, optionally into another checkout, and never copies slate. | `src/session/store.ts` `forkSession` |
+ | A checkout is tied to a Hub project by a binding with `url`, `projectId`, `checkoutId` and the name of the environment variable holding the token. | `src/hub/connector.ts` `HubBinding` |
+-| Import uploads `openspec/specs`, `openspec/changes` and `.metaproject/wiki` Markdown as kind `wiki` or `spec`; a changed existing document becomes a proposal. | `src/hub/connector.ts` `importDocuments`, `src/hub/contracts.ts` |
++| Starting state, before phase P7: import uploads `openspec/specs`, `openspec/changes` and `.metaproject/wiki` Markdown as kind `wiki` or `spec`, without a secret scan; a changed existing document becomes a proposal. Section 8 records what P7 changes. | `src/hub/connector.ts` `importDocuments`, `src/hub/contracts.ts`, as they were before P7 |
+ | A Hub principal has an id, kind, role, optional email, issuer, subject and project list; visibility is per project. The shared operator token resolves to one fixed human principal; a per-person identity exists only for browser sign-in. | `src/hub/contracts.ts` `Principal`, `src/hub/server.ts` |
+ | The remote-session contract sends the Hub only operator-facing text, progress and tool summaries, and states "No hidden reasoning". | `docs/requirements/hub-remote-sessions/specification.md` |
+ | At least one provider mode rejects a tool-bearing request whose earlier assistant turns lack their replay data. | `src/harness/provider/compat/openai-compat-provider.ts` |
+ | The Hub web application has no web manifest, service worker or push code. | `apps/hub-web` |
+ | The desktop application contains no Hub client code. | `apps/desktop` |
+ 
+ ## 3. Session sync: storage structure
+ 
+ ### 3.1 Hub
+ 
+ New tables in the Hub database, following the generic row pattern of the
+ remote-session tables (`src/hub/remote-v2/storage.ts`). Names are normative
+ only as far as their content.
+ 
+ | Table | One row per | Content |
+ |---|---|---|
+ | `synced_session` | synced session | identity, owner, visibility, origin, title, provider, model, git state, counters, generation, timestamps, deletion marker |
+ | `synced_session_entry` | archive line | `sessionId`, `generation`, `seq`, redacted line body |
+ | `synced_session_context` | context generation | `sessionId`, `generation`, `contextVersion`, digest, the context window as ordered line bodies |
+ 
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 213,374 @@
+ 
+ ## 7. Session sync: client surface
+ 
+ | Surface | Behaviour |
+ |---|---|
+ | `keryx sessions sync [<id>]` | Send pending history now; print per-session result. |
+ | `keryx sessions list --hub` | List synced sessions visible to the caller for the bound project, with owner, visibility, origin machine label, updated time and git state. |
+ | `keryx sessions pull <hub-session-id> [--into <path>]` | Restore into the current or named checkout. |
+ | `keryx sessions share <id> --project` / `--private` | Change visibility. |
+ | `keryx sessions forget <id>` | Delete the Hub copy; the local session is untouched. |
+ | Session picker in `keryx shell` and the desktop app | A "From Hub" group listing the same sessions; choosing one restores it. |
+ | Hub web application | Session library per project: list, read-only transcript, visibility control and delete for the owner. |
+ 
+ The shell and the desktop app share the session store and therefore the same
+ upload hook; the desktop application needs no Hub client of its own for sync.
+ Its picker and commands go through the existing shell-profile command
+ extension.
+ 
+ ## 8. Shared metaproject kinds
+ 
+-- The document kind set grows from `wiki | spec` to include `memory`, `rule`,
+-  `skill` and `decision`. The checkout roots for each kind are fixed in the
+-  implementation phase from the module manifests under `.metaproject/modules`,
+-  not guessed here.
+-- Import keeps its current guarantees: no symlinks, no path escaping the
+-  checkout, size and count limits, batches, and a changed existing document
+-  becomes a proposal rather than an overwrite.
+-- Import adds a secret scan through the existing security module. A document
+-  with a finding is not uploaded and is reported by path.
+-- Context sync delivers the new kinds into the same local cache and through
+-  the same incremental, revision-monotonic merge.
+-- Machine-local or generated metaproject data — code graph artifacts, context
+-  logs, session-scoped workspaces, flow runtime state — is out of scope.
++Delivery state: phase P7 implements this section in a pull request into the
++package branch. It is not merged and not released; until it is, the rule in the
++header applies and this section describes planned behaviour. The source paths
++below are where the pull request puts it.
++
++### 8.1 Kinds and checkout roots
++
++The document kind set is closed: `wiki | spec | memory | rule | skill |
++decision` (`src/hub/document-kinds.ts`). The Hub import route, the client's
++cache validation and the Hub MCP tool descriptions all read that one list.
++
++Import reads these checkout-relative roots:
++
++| Kind | Checkout root | File types | Source of the root |
++|---|---|---|---|
++| `spec` | `openspec/specs`, `openspec/changes` | `.md` | unchanged from the starting state (section 2) |
++| `decision` | `.metaproject/wiki/decisions` | `.md` | `.metaproject/modules/gdwiki.md` (page type `decision`) |
++| `wiki` | the rest of `.metaproject/wiki` | `.md` | `.metaproject/modules/gdwiki.md` |
++| `memory` | `.metaproject/memory` | `.md` | `.metaproject/modules/memory.md` (canonical Markdown entries) |
++| `rule` | `.metaproject/rules` | `.md`, `.mdc` | `.metaproject/metaproject.json` `paths.rules` |
++| `rule` | `.metaproject/skills/project-rules` | `.md`, `.mdc` | `.metaproject/modules/gdskills.md` |
++| `skill` | the rest of `.metaproject/skills` | `.md` | `.metaproject/metaproject.json` `paths.skills`, `.metaproject/modules/gdskills.md` |
++| `skill` | `.metaproject/project-skills` | `.md` | `.metaproject/metaproject.json` `modules.gdskills.projectSkills` |
++
++- Where roots nest, the longest root a file lies below decides its kind.
++- Only Markdown is uploaded. A file below a root whose extension the kind does
++  not accept is skipped without an error.
++- The roots are fixed in code. They are not read from a checkout's
++  `metaproject.json` at import time, so a project that moved one of these
++  directories is not followed.
++
++### 8.2 What is not uploaded
++
++No import root covers the following, so none of it reaches the Hub:
++
++- everything under `.metaproject/data`: code graph artifacts, context logs,
++  the generated memory catalog and embeddings, the decision journal
++  (`data/decisions/journal.jsonl`), review and security data;
++- `.metaproject/runtime`, `.metaproject/core` (installed engine assets),
++  `.metaproject/flows` (flow runtime state and packages),
++  `.metaproject/reviews`, `.metaproject/jobs`,
++  `.metaproject/context-operations`, `.metaproject/health`,
++  `.metaproject/hooks`;
++- the module configuration JSON files, `.metaproject/metaproject.json`, the
++  module manifests under `.metaproject/modules`, the Markdown files directly
++  in `.metaproject` (including `index.md`), and `.metaproject/hub.json`;
++- non-Markdown files inside the roots: skill contract schemas, scripts and
++  other assets.
++
++A skill therefore arrives as its Markdown instructions only. A skill that
++needs its scripts or schemas to work is not usable from the Hub copy alone.
++
++### 8.3 Guarantees kept from the starting state
++
++No symlinks, no path escaping the checkout, at most 1 MiB per document and
++10,000 documents per import, batches of at most 500 documents and about 8 MiB
++of encoded JSON, and a changed existing document becomes a proposal rather
++than an overwrite (`src/hub/connector.ts` `importDocuments`).
++
++### 8.4 Compatibility
++
++- A document's kind is fixed at its first import. A later import of the same
++  path under another kind is refused with `kind-conflict`
++  (`src/hub/domain.ts`).
++- One exception: a page under `.metaproject/wiki/decisions` that a Hub already
++  stores as `wiki` keeps the kind `wiki` when it is re-imported as `decision`.
++  It is not reclassified. Only decision pages first imported after this change
++  are stored as `decision`.
++- A Hub that holds only `wiki` and `spec` documents needs no migration and
++  behaves as before.
++- A client older than this change accepts only `wiki` and `spec` in the
++  context it downloads and treats a context that holds any other kind as
++  invalid. Update every client of a project before importing the new kinds
++  into it.
++
++### 8.5 Secret scan
++
++- The scan runs on the client, before any document is uploaded, for every
++  kind including `wiki` and `spec`. All documents are scanned before the first
++  import request is sent.
++- A document with a finding of category secret is not uploaded. A document
++  whose scan throws is not uploaded either.
++- The command prints a JSON result with `imported` (documents uploaded),
++  `proposals` and `withheld`. Each `withheld` entry carries the path, the
++  kind, a reason (`secret-finding` or `scan-failed`) and the ids of the
++  policies that matched. The matched value is never printed or sent. Each
++  withheld document is also listed on standard error.
++- The rest of the import proceeds and the exit code stays 0. A script that
++  must stop on a withheld document has to read `withheld`.
++- The secrets policy and the rule detectors (`backends.rules`) are forced on
++  for this scan even when the project's security configuration disables them,
++  and a finding of category secret withholds the document whatever action the
++  policy is set to. The entropy detector follows the project's configuration
++  (`backends.entropy`): a project that turned it off keeps it off
++  (`src/commands/hub-import-scan.ts`).
++- The scan uses the detectors of the security module. Example credentials in
++  a rule or a wiki page can be flagged; such a document is withheld until the
++  text is changed. A secret in a form no detector recognises is not caught.
++- The scan needs the full Keryx installation. The standalone Team Hub client
++  package ships `src/hub` alone, without the security module: there `import`
++  is refused before any document is read, and it is absent from that client's
++  help (`src/hub/client-command.ts`, `src/hub/client-main.ts`).
++
++### 8.6 Sync and readers
++
++- Context sync and watch deliver the new kinds into the same local cache
++  through the unchanged incremental, revision-monotonic merge
++  (`src/hub/context-sync.ts`).
++- The Hub MCP document and context tools name the kinds in their descriptions
++  (`src/hub/mcp-tools.ts`).
++- The managed `keryx:hub` block that sync maintains in a checkout's
++  `.metaproject/index.md` names the kinds the cache holds
++  (`src/hub/connector.ts`). A block written before this change is replaced in
++  place on the next sync.
++
++### 8.7 Limitation: synced rules and skills are not installed
++
++Synced documents land in the local Hub cache only. Nothing writes them into a
++checkout's `.metaproject`. A rule or skill received from the Hub is readable
++from the cache and through the Hub MCP tools; it does not become an active
++rule or an installed skill in the receiving checkout. Installing them is not
++part of this package.
+ 
+ ## 9. Phone client
+ 
+ ### 9.1 Installable web application
+ 
+ - The Hub serves a web manifest and a service worker for the existing web
+   application. The service worker caches the application shell only. It does
+   not cache API responses.
+ - Required at 375 px width: project and session list with state (running,
+   waiting, idle, ended), transcript, composer, stop, approval card with the
+   action summary and allow-once / deny, question answer.
+ - A session that was shared live and has session sync on stays readable from
+   the session library after the live share ends.
+ 
+ ### 9.2 Push notifications
+ 
+ - Web Push with application server keys generated and kept by the Hub. No
+   third-party relay.
+ - A device subscribes after an explicit action by a signed-in operator.
+   Subscriptions are stored per principal and device and can be listed and
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 384,424 @@
+ 
+ ### 9.3 Desktop sessions and Telegram
+ 
+ - The shell-profile agent server gains the same opt-in live share to the Hub
+   that the terminal has, so a desktop session appears in the Hub live list.
+ - Telegram messages produced by the local `keryx serve` for a session that has
+   a Hub session identifier include a link to that session in the Hub web
+   application. Telegram behaviour is otherwise unchanged.
+ 
+ ## 10. Integration points
+ 
+ | Area | Change |
+ |---|---|
+ | Session store, shell, agent server | A turn-completed and session-finalized notification the sync client subscribes to. No change to file formats or writer. |
+ | Hub connector and binding | Session sync setting; session upload, list, download, visibility and delete requests. |
+ | Hub server | New tables, routes, ownership checks, retention job, push sender, manifest and service worker assets. |
+ | Hub web | Personal tokens, session library, visibility control, install prompt, push subscription, mobile layouts. |
+ | Shell and desktop | Session picker group, commands, sync status indicator. |
+ | Shell-profile agent server | Live share to the Hub. |
+ | Telegram transport | Link to the Hub session. |
+-| Security module | Redaction on upload; secret scan on metaproject import. |
++| Security module | Redaction on upload. Secret scan on metaproject import: the full CLI builds the scanner from the security module (`src/commands/hub-import-scan.ts`) and passes it to the connector, so `src/hub` does not import the security module and the standalone Team Hub client has no scan and no `import` (section 8.5). |
+ 
+ ## 11. Acceptance criteria
+ 
+ Session sync
+ 
+ - AC-1: With sync `off`, no session data is sent to the Hub. [verify: judged]
+ - AC-2: With sync `auto`, after a completed turn the Hub holds every archive
+   line and the current context of that session. [verify: judged]
+ - AC-3: With the Hub unreachable, turns complete normally; after it returns,
+   the missed history is delivered without duplicates. [verify: judged]
+ - AC-4: A repeated upload request does not create duplicate lines; a request
+   with stale counters is rejected and the client converges. [verify: judged]
+ - AC-5: After a local rewind or rewrite, the Hub copy equals the local history
+   under a new generation. [verify: judged]
+ - AC-6: An append from a different installation, or from a principal that is
+   not the owner, is rejected. [verify: judged]
+ - AC-7: Stored Hub rows of a fixture session contain no fixture credential, no
+   reasoning text, no reasoning replay data, no slate, no spilled-output path, no lease, no rewind
+   data, no project key and no remote-control record. [verify: judged]
+ - AC-8: Restore on a second installation with a different checkout path
+
+--- docs/requirements/hub-work-management/openapi.json
+@@ 9140,9184 @@
+             "additionalProperties": false,
+             "properties": {
+               "id": {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 200
+               },
+               "projectId": {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 200
+               },
+               "path": {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 1024
+               },
+               "kind": {
+                 "enum": [
+                   "wiki",
+-                  "spec"
++                  "spec",
++                  "memory",
++                  "rule",
++                  "skill",
++                  "decision"
+                 ]
+               },
+               "version": {
+                 "type": "integer",
+                 "minimum": 1,
+                 "maximum": 9007199254740991
+               },
+               "contentDigest": {
+                 "type": "string",
+                 "pattern": "^[a-f0-9]{64}$"
+               },
+               "content": {
+                 "type": "string",
+                 "maxLength": 1048576
+               }
+             },
+             "required": [
+               "id",
+               "projectId",
+               "path",
+
+--- docs/requirements/team-hub-prototype/connector.md
+@@ 1,59 @@
+ # Team Hub connector and Git delivery
+ 
+ Run the new source checkout/release CLI with Bun. An older installed `keryx` does not have these commands. The standalone entry shares the same handler and avoids installing the CLI globally:
+ 
+ ```bash
+ bun --no-env-file --config=/dev/null /absolute/path/to/keryx/src/hub/client-main.ts --help
+ ```
+ 
+-The examples below use `keryx hub`; substitute the standalone invocation above, without the `hub` word. Always run from the checkout you intend to bind/change.
++The examples below use `keryx hub`; substitute the standalone invocation above, without the `hub` word. The exception is `import`: it needs the secret scan of the full Keryx installation, so the standalone client refuses it and does not list it in its help. Always run from the checkout you intend to bind/change.
+ 
+ ```bash
+ export KERYX_HUB_TOKEN='<human or agent bootstrap token>'
+ keryx hub connect --url http://127.0.0.1:7331 --project '<project ID>'
+-keryx hub import
++keryx hub import            # full Keryx installation only
+ keryx hub sync
+ keryx hub submit --message 'Implement selected specification'
+ keryx hub pull
+ keryx hub pull --revision '<revision ID>' --apply
+ keryx hub fetch --delivery '<published delivery ID>'
+ ```
+ 
+ `--token-env NAME` overrides the credential environment variable on each client command. Tokens stay in the environment; they are never saved in the checkout. The authoritative explicit binding is permission 0600 under `$XDG_CONFIG_HOME/keryx/hub/bindings/` (default `~/.config`), keyed by absolute checkout path. `.metaproject/hub.json` is a credential-free checkout hint. A cloned/copied hint does not authorize sending a credential to its URL: each checkout must explicitly connect. Existing bindings cannot silently change project/URL. Separate worktrees and clones receive distinct checkout IDs. Git common-directory is recorded only as a hint; it never auto-binds a clone. Remote Hub URLs require HTTPS; HTTP is allowed for loopback and SSH-tunnel use. Redirects are refused.
+ 
+-`import` reads Markdown only below `openspec/specs`, `openspec/changes`, and `.metaproject/wiki`, without invoking/installing OpenSpec. Symlinks, paths escaping the checkout, documents over 1 MiB and more than 10,000 documents fail visibly. Requests batch at most 500 documents and approximately 8 MiB of encoded JSON. A later batch can fail after earlier ones succeeded; rerun imports reconcile stable paths and do not invent approvals. Existing canonical content changes become proposals.
++`import` reads Markdown only, below fixed checkout roots, without invoking/installing OpenSpec. The root decides the document kind; where roots nest, the longest matching root wins:
+ 
+-`sync` refreshes the shared `$XDG_CACHE_HOME/keryx/hub/<server-project-hash>/context.json` cache (default `~/.cache`). All explicitly connected clones/worktrees for that server/project share it. It preserves existing `.metaproject/index.md` content and adds/replaces only the `keryx:hub` block; first insertion makes an adjacent timestamped backup. It does not rewrite the local wiki tree. Treat the cache as canonical context, not an approval inferred from imported Markdown. Inspect/commit intended tracked index changes before code pull.
++| Root | Kind | File types |
++|---|---|---|
++| `openspec/specs`, `openspec/changes` | `spec` | `.md` |
++| `.metaproject/wiki/decisions` | `decision` | `.md` |
++| rest of `.metaproject/wiki` | `wiki` | `.md` |
++| `.metaproject/memory` | `memory` | `.md` |
++| `.metaproject/rules`, `.metaproject/skills/project-rules` | `rule` | `.md`, `.mdc` |
++| rest of `.metaproject/skills`, `.metaproject/project-skills` | `skill` | `.md` |
++
++Nothing else under `.metaproject` is read: not `data`, `runtime`, `core`, `flows`, `reviews`, `jobs`, `context-operations`, `health`, `hooks`, the configuration JSON files or `hub.json`. Non-Markdown files inside the roots (skill scripts, schemas) are skipped, so a skill arrives as its Markdown instructions only. Symlinks, paths escaping the checkout, documents over 1 MiB and more than 10,000 documents fail visibly. Requests batch at most 500 documents and approximately 8 MiB of encoded JSON. A later batch can fail after earlier ones succeeded; rerun imports reconcile stable paths and do not invent approvals. Existing canonical content changes become proposals. A document's kind is fixed at its first import: a later import under another kind is refused, except that a decision page the Hub already stores as `wiki` stays `wiki`.
++
++Every document is scanned for secrets on the client before anything is uploaded. A document with a secret finding, or one whose scan fails, is not uploaded. The JSON result lists it under `withheld` with its path, kind, reason (`secret-finding` or `scan-failed`) and matched policy ids, never the matched value, and one line per withheld document goes to standard error. The other documents are imported and the exit code stays 0. The secrets policy and the rule detectors are on for this scan even if the project's security configuration turns them off; the entropy detector follows the project's configuration. The scan lives in the full Keryx installation; the standalone client package does not contain it, which is why `import` is refused there.
++
++`sync` refreshes the shared `$XDG_CACHE_HOME/keryx/hub/<server-project-hash>/context.json` cache (default `~/.cache`) with documents of every kind. Synced rules and skills stay in that cache: nothing installs them into a checkout's `.metaproject`. All explicitly connected clones/worktrees for that server/project share it. It preserves existing `.metaproject/index.md` content and adds/replaces only the `keryx:hub` block, which names the document kinds the cache holds; first insertion makes an adjacent timestamped backup. It does not rewrite the local wiki tree. Treat the cache as canonical context, not an approval inferred from imported Markdown. Inspect/commit intended tracked index changes before code pull.
+ 
+ `submit` reads all tracked regular files from the working tree, including binary data/executable mode, and sends a full initial snapshot followed by changed/deleted entries. It rejects unresolved index entries, symlinks, submodules, unsafe paths and snapshots exceeding 5,000 files/20 MiB. Stage new paths with Git before submitting; untracked/ignored files are not source files. Missing tracked files represent deletion. Credentials and the checkout binding should stay untracked. API writes carry idempotency keys and use the server's exact revision responses; a network failure requires checking Hub history before repeating a submit because client-side pending operation recovery is not implemented.
+ 
+ `pull` previews selected line content by default, or a named immutable revision with `--revision`. `--apply` checks for staged changes, untracked/ignored collisions, symlink ancestors and active Git operations, then writes a recovery journal before changing files. Git HEAD and index stay unchanged. The journal includes original bytes/modes and intended changes under the checkout's Git `hub-checkpoints/<operation>/journal.json`, and remains after success. A later selected revision may apply over an unchanged previously applied Hub snapshot without an intervening Git commit. A user edit after that snapshot is refused. Submitted-but-unselected work is not treated as the applied baseline.
+ 
+ If interrupted, stop editing and inspect the reported journal. `files` contains each prior file's base64 bytes and mode; `changes` contains every intended write/delete. Restore prior files from `files`, and remove only paths newly created by that operation after verifying their current bytes still match `changes`. Keep the journal until recovery is verified. There is no cross-file filesystem transaction or automatic recovery command in this prototype. Do not blindly restore over subsequent work.
+ 
+ ## Server-side publication
+ 
+ A human selects an exact revision on the Hub line and explicitly publishes it to a configured remote/base branch. `keryx hub serve` starts the same Hub server entry as the direct server script, configured by `KERYX_HUB_*` environment variables; it does not change existing `keryx serve` or shell behavior.
+ 
+ The adapter reuses a managed per-project/per-remote bare cache under the Hub data directory, fetches the current base, builds the exact selected tree relative to its declared `gitBaseSha`, and applies that commit using Git's actual three-way cherry-pick. Independent remote edits survive; overlapping conflicts return a visible conflict with no branch push. It publishes only a unique `codex/hub-<project-hash>-<operation-hash>` branch using a normal, non-force push. Base/user branches are never pushed or rewritten. A durable receipt and operation marker reconcile repeated operations, including an interrupted response after a completed push. A changed/disappeared published branch is a visible error, not silent republication.
+ 
+ Git uses argument arrays, a restricted environment, disabled hooks/global configuration and 30-second subprocess limits. Credential-bearing HTTPS URLs and unsupported transport/option/control-character inputs are refused. Local absolute bare repositories are supported for explicit operator configuration and tests. Authentication is noninteractive; configure server-side SSH access externally. Default Git stderr is not exposed, avoiding credential leakage. Cache access serializes per project; simultaneous publication returns a visible failure. A process killed while holding the lock may require an operator to confirm no Git process remains and remove the managed project's `lock` directory before retrying.
+ 
+ Publication returns actual branch, commit and tree IDs. `hub fetch --delivery ID` fetches the managed branch into a separate `refs/keryx-hub/` reference, verifies the exact receipt commit/tree and selected changes/deletions against the revision Git base, and returns a delivered-tree path preview (including independent remote edits). A moved branch or ambiguous mapping is refused. Fetch is safe with local edits because it never changes working files, HEAD or index. This prototype does not create GitHub PRs, merge branches, move local Git HEAD or automatically reanchor dirty/diverged code. Choose whether to merge/rebase/reset through your normal Git workflow after inspecting the verified receipt. The tested Git remotes are temporary local bare repositories only; development never pushes to the user's external remote.
+ 
+ ## Executed checks
+ 
+ Focused Bun tests cover live HTTP against the actual SQLite app, two distinct clone bindings, canonical shared sync/import, incremental code updates/deletion, preview/checkpointed apply, successive line pulls and local edit refusal; real Git tests cover independent remote edits, managed branch receipt retry, and three-way conflict with unchanged base. The implementation was first exercised RED with absent modules, then made GREEN.
+
+--- docs/requirements/team-hub-prototype/specification.md
+@@ 12,69 @@
+ - Hub canonical project/Flow/revision/proposal records live server-side; legacy local `keryx flow` files are not a mirrored second authority and are not silently imported. Reuse existing Flow transition primitive where feasible, hashing/owner concepts and boundaries; do not mutate existing wiki/SAC lifecycle just to demo the new UI.
+ - Two separate principal classes: human operator/reviewer and agent. Distinct high-entropy environment bootstrap tokens; human browser exchanges token for HttpOnly SameSite session cookie, no token in localStorage. Bearer CLI auth; actor/role always server-derived. No OAuth/SSO in prototype.
+ - Named human-only operations: freeze normative Flow criteria, accept/reject exact wiki proposal, select integration line revision, authorize Git publication, final Flow acceptance. Agent can import/propose/submit evidence/revisions but cannot self-approve.
+ - Evidence imported by local connector is explicitly self-reported/agent-origin, never a claimed independent trusted PASS. Human final acceptance must explicitly acknowledge that provenance and exact code revision. No model execution is required to test the app; external agents can use CLI/API locally.
+ - No unrestricted server shell execution. The only server subprocess operations are argument-array Git operations in managed directories. Git creates a delivery branch; merge stays external/manual. Optional GitHub PR creation only with configured token and explicit human publication. No fabricated PR URL or merge status.
+ - MVP sources support regular tracked files (100644/100755), add/update/delete, binary-safe encoding, path containment, payload quotas. Reject unsafe paths, symlinks/submodules until implemented; do not silently omit source entries. Secrets/config not automatically imported from ignored/untracked files.
+ 
+ ## Files and ownership for parallel workers
+ 
+ 1. Foundation/tests worker first: `src/hub/contracts.ts`, contract tests, server acceptance tests in `src/hub/server.test.ts`; document the exact wire contract in `docs/requirements/team-hub-prototype/api.md`. No implementation before meaningful RED tests.
+ 2. Server worker: `src/hub/store.ts`, `domain.ts`, `server.ts`, `main.ts`, their implementation tests. API entry: `createHubApplication(config) -> { fetch(Request): Promise<Response>, close(): void }`; `startHub` adapter. Config has dataDir/operatorToken/agentToken/optional reviewerToken/host/port. No web or connector edits.
+ 3. Web worker: `src/hub/web.ts` only plus browser test fixture if needed. Export `webAssets: Record<string,{contentType:string,body:string}>` for `/`, `/app.js`, `/styles.css`. No build framework; actual reactive navigation/forms/error states and safe DOM text rendering. No inline untrusted HTML.
+ 4. Connector/Git worker: `src/hub/connector.ts`, `git-delivery.ts`, `src/commands/hub.ts`, registration in `src/cli.ts` and focused tests; scripts/deployment docs after code. Coordinate exact interfaces before implementing. Do not change unrelated CLI behavior.
+ 
+ ## Core API (paths relative to /hub/v1)
+ 
+ All JSON mutations use `Idempotency-Key` plus expectedVersion for mutable aggregates; reuse key with changed payload conflicts. Error response `{error:{code,message}}`, no stack/secret leakage. Body/path validation, project association and role checks before mutation. Reads require auth, `/healthz` is minimal unauthenticated. Cookie-authenticated mutation validates Origin; API bearer requests do not use ambient browser authority.
+ 
+ - `POST /session {token}`; `GET /session`; `DELETE /session`.
+ - `GET/POST /projects`; `GET /projects/:p`.
+-- `POST /projects/:p/import {sourceRevision,documents:[{path,kind:wiki|spec,content}]}`. Stable path identity; imported page is visibly unreviewed, never trust Markdown Status as human approval. Changed existing canonical doc becomes a proposal/conflict, not silent overwrite.
++- `POST /projects/:p/import {sourceRevision,documents:[{path,kind:wiki|spec|memory|rule|skill|decision,content}]}` (the prototype started with `wiki|spec`). A document's kind is fixed at first import; a `decision` import of a document stored as `wiki` keeps `wiki`, any other kind change is `kind-conflict`. Stable path identity; imported page is visibly unreviewed, never trust Markdown Status as human approval. Changed existing canonical doc becomes a proposal/conflict, not silent overwrite.
+ - `GET /projects/:p/documents`; `GET /projects/:p/documents/:d`; `GET /projects/:p/context?after=<revision>` returns current manifest and only changed/deleted documents, with explicit full-snapshot fallback.
+ - `POST /projects/:p/proposals {documentId,baseVersion,content,reason,sourceRevision?}`; `GET .../proposals`; `POST .../proposals/:id/review {decision:accepted|rejected,expectedVersion,contentDigest}` human only. Accept compares target base, reviewer-bound exact content digest; concurrent edit conflicts. Acceptance records actor/time/receipt; does not rewrite old proposal content.
+ - `GET/POST /projects/:p/flows {title,specDocumentId,criteria:string[]}`; flow criteria pin spec content digest. Human freeze; start; submit-for-review; human accept exact subject with acknowledgment of self-reported evidence. Use familiar statuses initializing/ready/in-progress/implemented/completing/done and separate approval role. No direct arbitrary status setter.
+ - `POST .../flows/:f/evidence {subjectRevisionId,checkId,command,exitCode,output}`; server marks actor/source trust, stores bounded/redacted report. Code revision must belong to same project. `GET` evidence and events.
+ - `POST /projects/:p/revisions {baseRevisionId:null|string,gitBaseSha,message,changes:[{path,contentBase64?,mode?:100644|100755,deleted?:true}]}`. Immutable full resulting tree manifest server-side, transfer changes only after initial upload, SHA256 digests computed server-side.
+ - `GET /projects/:p/revisions`; `GET .../revisions/:r`; `GET .../revisions/:r/changes?from=<id>`.
+ - `POST /projects/:p/line {revisionId,expectedVersion}` human only; GET project includes line revision/version.
+ - `POST /projects/:p/deliveries {revisionId,remoteUrl,baseBranch,expectedLineVersion}` human only with idempotency key. Git implementation returns real commit/branch, optional real PR; Git conflicts remain visible, no false success. GET deliveries.
+ - `GET /projects/:p/events?after=N` durable audit/change cursor (bounded polling acceptable; UI must not claim realtime SSE if not implemented).
+ 
+ Foundation worker freezes names/types and may refine detailed route action shapes in api.md. All workers use that file as source, no independent guessed API.
+ 
+ ## Connector UX and local state
+ 
+ `keryx hub serve` starts the Hub; `keryx hub connect --url --project --token-env` binds current checkout without committing credentials. Default credentials from KERYX_HUB_TOKEN env or separately permission-restricted user config, never a tracked binding field.
+ 
+-`hub import` reads existing openspec changes/specs and wiki with bounded allowed paths, no installing/running OpenSpec. `hub sync` updates shared project cache once under XDG and generates .metaproject binding/index entries for each checkout/worktree. Do not overwrite existing wiki/index configuration silently: backup/preserve existing entry and add managed routing; same projectId, distinct checkoutId. Recognize Git common-dir, but never attach unrelated clone by remote alone.
++`hub import` reads existing openspec changes/specs and wiki with bounded allowed paths, no installing/running OpenSpec. Later extension (package `hub-session-sync`, specification section 8): the kind set is `wiki|spec|memory|rule|skill|decision`, import also reads `.metaproject/memory`, `.metaproject/rules`, `.metaproject/skills` and `.metaproject/project-skills` Markdown, and every document passes a client-side secret scan before upload; a document with a secret finding is withheld and reported. The scan needs the full Keryx installation, so the standalone client cannot run `import`. See [connector.md](connector.md). `hub sync` updates shared project cache once under XDG and generates .metaproject binding/index entries for each checkout/worktree. Do not overwrite existing wiki/index configuration silently: backup/preserve existing entry and add managed routing; same projectId, distinct checkoutId. Recognize Git common-dir, but never attach unrelated clone by remote alone.
+ 
+ `hub submit` snapshots tracked regular files, compares with server base and uploads changed/deleted bytes. `hub pull` defaults to preview, `--apply` only when local state can be protected; write recovery checkpoint before mutation and refuse dirty/untracked collisions or active/unresolved Git state instead of destroying work. Partial apply has a journal and recovery path or restore; do not claim cross-file transaction.
+ 
+ Post-publication Git synchronization is conservative: fetch only by default, verify receipt/commit/tree mapping, refuse ambiguous dirty/staged/diverged automatic reanchor. Full arbitrary dirty rebase may remain a documented limit; the prototype MUST preserve work rather than fake automatic success. Normal manual Git remains usable.
+ 
+ Git adapter entry contract negotiated in contracts.ts: managed per-project mirror/cache, make candidate tree from source snapshot on gitBaseSha, apply its delta onto current remote base with actual three-way Git semantics, fail on conflict, create one clean commit, push only a unique managed branch. Repeated operation reconciles same branch/operation ID. Never force-push base/user branches. Argument arrays/timeouts, no credential logs. Test against temporary local bare remotes; actual external GitHub publication not performed during development.
+ 
+ ## UI state × event matrix
+ 
+ | State | Selection/navigation | Submit/review | Refresh/retry |
+ |---|---|---|---|
+ | Unauthenticated | Login form; no private data | Only login allowed | Show inline authentication failure |
+ | Loading project | Cancel/ignore stale response | Disabled | Retry without losing selected project |
+ | Loaded | Correct project resources, selected card | Busy action, preserve drafts | Reload current data, no duplicate mutation |
+ | Empty | Create/import guidance | Working forms, not fake populated cards | Remains explicit empty |
+ | Version conflict | Preserve entered proposal/review text | Show actual conflict, no optimistic accepted | Reload latest base; explicit new proposal |
+ | Network failure | Keep last data visibly stale | Error visible, no false success | Retry same operation key if outcome unknown |
+ | Agent identity | Read/propose views | Human actions absent and server-forbidden | No UI-only permission guarantee |
+ 
+ ## Acceptance and verification
+
+--- src/commands/hub-import-scan.test.ts
+@@ 1,63 @@
++import { afterEach, describe, expect, test } from "bun:test";
++import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { loadSecurityConfig } from "../security/config";
++import { createHubImportScanner } from "./hub-import-scan";
++
++// Assembled at run time so no credential-shaped literal sits in the source.
++const CREDENTIAL = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
++const roots: string[] = [];
++
++async function checkout(config?: unknown): Promise<string> {
++  const root = await mkdtemp(join(tmpdir(), "hub-import-scan-"));
++  roots.push(root);
++  await mkdir(join(root, ".metaproject"));
++  if (config !== undefined) await writeFile(join(root, ".metaproject", "security.config.json"), JSON.stringify(config));
++  return root;
++}
++
++afterEach(async () => {
++  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
++});
++
++describe("createHubImportScanner", () => {
++  test("flags a document holding a credential by policy id and passes clean prose", async () => {
++    const scan = await createHubImportScanner(await checkout());
++    const flagged = await scan({ path: ".metaproject/wiki/deploy.md", kind: "wiki", content: `# Deploy\n\nUse the key ${CREDENTIAL} for the bucket.\n` });
++    expect(flagged.policies.length).toBeGreaterThan(0);
++    expect(flagged.policies.every((policy) => /^[a-z][a-z0-9.-]*$/.test(policy))).toBe(true);
++    expect(new Set(flagged.policies).size).toBe(flagged.policies.length);
++    expect(await scan({ path: ".metaproject/wiki/overview.md", kind: "wiki", content: "# Overview\n\nThe service reads its settings at startup.\n" })).toEqual({ policies: [] });
++  });
++
++  test("returns no part of the credential", async () => {
++    const scan = await createHubImportScanner(await checkout());
++    const serialized = JSON.stringify(await scan({ path: ".metaproject/memory/lessons/l.md", kind: "memory", content: `token: ${CREDENTIAL}\n` }));
++    expect(serialized).not.toContain(CREDENTIAL);
++    for (let start = 0; start + 6 <= CREDENTIAL.length; start++) expect(serialized).not.toContain(CREDENTIAL.slice(start, start + 6));
++  });
++
++  test("still flags when the project's security config disables the secrets policy", async () => {
++    const root = await checkout({ policies: { secrets: { enabled: false, action: "allow" } } });
++    // The fixture must really switch the policy off, or this test proves nothing.
++    expect((await loadSecurityConfig(root)).policies.secrets.enabled).toBe(false);
++    const scan = await createHubImportScanner(root);
++    expect((await scan({ path: ".metaproject/rules/keys.mdc", kind: "rule", content: `key = ${CREDENTIAL}\n` })).policies.length).toBeGreaterThan(0);
++  });
++
++  test("still flags when the project's security config disables the rules backend", async () => {
++    const root = await checkout({ backends: { rules: { enabled: false } } });
++    // The fixture must really switch the backend off, or this test proves nothing.
++    expect((await loadSecurityConfig(root)).backends.rules.enabled).toBe(false);
++    const scan = await createHubImportScanner(root);
++    expect((await scan({ path: ".metaproject/rules/keys.mdc", kind: "rule", content: `key = ${CREDENTIAL}\n` })).policies.length).toBeGreaterThan(0);
++  });
++
++  test("writes no security state into the checkout", async () => {
++    const root = await checkout();
++    const scan = await createHubImportScanner(root);
++    await scan({ path: "openspec/specs/a/spec.md", kind: "spec", content: `key = ${CREDENTIAL}\n` });
++    expect(await readdir(join(root, ".metaproject"))).toEqual([]);
++  });
++});
+
+--- src/commands/hub-import-scan.ts
+@@ 1,27 @@
++import type { HubDocumentScanner } from "../hub/connector";
++import { loadSecurityConfig } from "../security/config";
++import { scanContent } from "../security/service";
++import type { SecurityConfig } from "../security/types";
++
++/**
++ * Secret scan `keryx hub import` runs on every document before upload. It lives outside `src/hub` because the Team Hub
++ * package ships that directory alone, without the security module.
++ */
++export async function createHubImportScanner(cwd: string): Promise<HubDocumentScanner> {
++  const loaded = await loadSecurityConfig(cwd);
++  // Forced on for this copy: the secrets policy and the rules backend, so a project that switched either off still cannot
++  // upload unscanned and the deterministic rule detectors always run for an import. `backends.entropy` stays as the project
++  // configured it: a project may have turned the entropy detector off because of false positives, and that choice is respected.
++  const config: SecurityConfig = {
++    ...loaded,
++    policies: { ...loaded.policies, secrets: { ...loaded.policies.secrets, enabled: true } },
++    backends: { ...loaded.backends, rules: { ...loaded.backends.rules, enabled: true } },
++  };
++  return async ({ path, content }) => {
++    const { decision } = await scanContent(cwd, { content, source: "trusted-project", target: "external", path }, { config });
++    // Decided on the finding's category, whatever action the policy resolved to: neither the trust source nor a policy
++    // set to `allow` or `warn` makes a credential safe to send. Only policy ids leave this function.
++    const policies = new Set(decision.findings.filter((finding) => finding.category === "secret").map((finding) => finding.policyId));
++    return { policies: [...policies].sort() };
++  };
++}
+
+--- src/commands/hub.ts
+@@ 1,17 @@
+ import { hubCommand as clientCommand, HUB_HELP as CLIENT_HELP } from "../hub/client-command";
+ import { hubUpdateCommand, HUB_UPDATE_HELP } from "./hub-update";
+ import { WORK_HELP } from "../hub/work/help";
+ export const HUB_HELP = CLIENT_HELP.replace("  serve ", '  update [version] [--check|--dry-run] [--install-dir path] [--yes]\n                                             Update the local server from a checksummed release; no checkout\n  machine pair --url <https-url> --code-env <name>\n  machine allow --project <id> --checkout <id> --path <path> --profile <id>\n  machine configure --hub <id> --candidate current --ad-hoc allow|deny --max-runs 1|2 [--models <model,model>]\n  machine readiness                          Check that this build\'s native host coverage is release-ready\n  machine recover [--hub <id>] [--action <action>]\n                                             Conservative recovery after a crash; --action defaults to inspect\n  machine unpair [--hub <id>]                Remove this machine\'s local enrollment\n' + "  serve ");
+ export function printHubHelp(rest: readonly string[] = []): void { console.log(rest[0] === "update" ? HUB_UPDATE_HELP : rest[0] === "work" ? WORK_HELP : HUB_HELP); }
+ export async function hubCommand(args: string[]): Promise<void> {
+   if (args[0] === "update") {
+     const code = await hubUpdateCommand(args.slice(1));
+     if (code !== 0) process.exitCode = code;
+     return;
+   }
+   await clientCommand(args, async machineArgs => { const { hubMachineCommand } = await import("./hub-machine"); await hubMachineCommand(machineArgs); }, HUB_HELP, async () => {
+     const {startHub,loadHubConfig}=await import('../hub/server');
+     const server=startHub(loadHubConfig(process.env));
+     console.log(`Team Hub listening at ${server.url}`);
+-  });
++  }, async cwd => { const { createHubImportScanner } = await import("./hub-import-scan"); return createHubImportScanner(cwd); });
+ }

@@ -42,6 +42,15 @@ function read(file: string): string {
   return readFileSync(file, "utf8");
 }
 
+/**
+ * `job-orchestrator`'s fix loop (2.7) lives in its `SKILL.detail.md`: `SKILL.md`
+ * keeps the phases and points at the step section. The bound, its evidence and
+ * the stuck check are therefore read from the file that carries them.
+ */
+function jobFixLoopFiles(): string[] {
+  return SKILL_ROOTS.map((root) => path.join(root, "job-orchestrator", "SKILL.detail.md"));
+}
+
 test("AC2: flow-orchestrator's review/fix bound is five, by operator decision, not six or three", () => {
   const files = skillFiles("flow-orchestrator");
   expect(files.length).toBeGreaterThan(0);
@@ -76,7 +85,7 @@ test("AC4: the review guide states the round bound as five", () => {
 // the same failing signal, where the evidence says rounds past three regress;
 // the review bound above differs because a flow's findings surface across rounds.
 test("AC8: job-orchestrator's fix bound is three", () => {
-  for (const file of skillFiles("job-orchestrator")) {
+  for (const file of jobFixLoopFiles()) {
     expect(read(file)).toContain("Default max: **3 iterations** (`max_review_iterations`)");
   }
 });
@@ -91,7 +100,7 @@ test("AC8: the three repair bounds cite the same evidence, in the file that carr
   // A number agreeing by coincidence is drift that has not diverged yet. Each
   // file states why it is three where a reader of that file will see it.
   for (const skill of ["flow-orchestrator", "job-orchestrator", "task-implementer"]) {
-    for (const file of skillFiles(skill)) {
+    for (const file of skill === "job-orchestrator" ? jobFixLoopFiles() : skillFiles(skill)) {
       const text = read(file);
       expect(text).toContain("arxiv.org/abs/2607.05197");
       expect(text).toContain("arxiv.org/abs/2607.24604");
@@ -102,7 +111,7 @@ test("AC8: the three repair bounds cite the same evidence, in the file that carr
 
 test("AC9: every repair loop stops on repetition, not only on count", () => {
   expect(read(path.join(SKILL_ROOTS[0] as string, "flow-orchestrator", "SKILL.md"))).toContain("keryx review loop");
-  for (const file of skillFiles("job-orchestrator")) {
+  for (const file of jobFixLoopFiles()) {
     expect(read(file)).toContain("STUCK CHECK");
     expect(read(file)).toContain("even with iterations left");
   }

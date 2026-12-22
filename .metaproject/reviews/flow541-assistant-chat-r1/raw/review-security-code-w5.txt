@@ -1,0 +1,95 @@
+STATUS: DONE
+
+## Security Review — review-security-code, flow 541 round 1, wave 5
+
+### Scope
+- Branch: feat/assistant-chat-agent
+- Base: 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f
+- Scope mode: supplied slice (slice-08), read in full; changed files opened at head for context
+- Files in the slice: src/assistant/{answer-provider,callbacks,classifier,config-write,display,escalation,process,rights-write,rights,store,telegram-config,types}.ts, src/assistant/{chat-relay,display,rights-write}.test.ts, src/cli-registry.ts
+- Context read at head: src/assistant/callbacks.ts (handleCallback, handleMessage, sweep), src/assistant/telegram-config.ts (isAllowedPress, loadAssistantBotToken, telegramStatus), src/assistant/config.ts (telegram schema), src/lib/config-dir.ts (writeOwnerOnlyFileAtomic, writeReadOnlyFileAtomic), src/assistant/escalation.ts (finalText); callers of the write verbs in src/commands/assistant.ts, apps/desktop/src-tauri/src/assistant.rs, apps/desktop/dev/bridge.ts, src/acp/assistant-tools.ts (by search only).
+- Test evidence: research-evidence/verify-tests-to-run-1.txt present, exit 0. No tests run by this reviewer.
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 2
+
+No path was found in this slice that lets an unlisted Telegram user answer a request. Both findings are info.
+
+### Findings
+
+### [F-001] The operator-only write verbs cannot tell the operator from the assistant chat's own shell
+- Severity: info (it needs the already-filed slice-07 precondition, which is outside this slice)
+- File: src/assistant/rights.ts:9, src/assistant/config-write.ts:8
+- Attack vector (conditional): content the assistant chat reads (a project file, a tool result) tells the agent to run `keryx assistant telegram set-chat <attacker-group> <attacker-id>`, `set-users <id>,<attacker-id>`, or `echo '{...}' | keryx assistant rights set` through its shell_exec. This works if the shell call is approved: the operator approves it once, or picks "Always allow" on the chat card (that option is offered). Once it runs, every later escalation, including the relayed approvals of the assistant chat itself, goes to a chat and an allowlist the attacker controls. isAllowedPress then accepts the attacker's presses, because the allowlist now names the attacker.
+- Problem: the write verbs added or reused here (config-write.ts, rights-write.ts, set-users/set-topic/config set/rights set) carry no check on who is calling. rights.ts says the file's no-write-bit rule "stops accidents and a model-driven write through the assistant's own tools". With `keryx assistant rights set` in place, any shell under the operator's uid can make that write in one command. The floor check still holds: no floor class can be opened, and `answer` is still clamped to suggest-only in this phase. So for rights the damage is limited to `never`/suggest-only edits. The Telegram chat and allowlist are the more serious target.
+- Why it matters: the only thing that decides who may answer is config.json's telegram block. This change gives the assistant chat a shell (slice-07) and adds CLI verbs that rewrite that block. So the agent the approvals guard now has a one-command way to re-point them.
+- Fix: include this in the slice-07 shell_exec fix rather than raising it as a separate defect. Under the assistant ACP profile, refuse `keryx assistant (telegram|config|rights) set*` and `telegram set-token`. Or classify them in src/lib/command-risk.ts as an escalated command that "Always allow" never covers. Also correct the rights.ts header so it no longer claims the write bit stops model-driven writes.
+- What would settle it: the slice-07 decision on confining the assistant profile's shell_exec. If that shell can never run without a fresh, per-command operator approval of the exact text, this stays info.
+
+### [F-002] `asker: "assistant-chat"` is set by whoever writes the row, so the operator-facing label can be spoofed
+- Severity: info
+- File: src/assistant/types.ts:58, src/assistant/store.ts:64, src/assistant/escalation.ts:346
+- Problem: the inbox writer declares the asker itself. The store checks only that the value is a known asker. Any opted-in session under the same uid can write `asker: "assistant-chat"`, and the operator is then told "Asked by the assistant's own chat; the assistant never answers its own requests, you decide." about a request that did not come from the assistant chat.
+- Why it matters: only provenance shown to the operator is affected. Spoofing moves the row into the stricter direction: it becomes self-request, gets no model call and no suggestion, and still needs an allowed press. Nothing gets answered that would not have been answered otherwise. The writer already has the operator's uid, so this is not a privilege boundary. No attacker gain is shown.
+- Fix (optional): if provenance matters on the card, have the ACP server stamp the asker from the session's profile, which assistantSeamOptionsFor already does. A broker could cross-check it against the session feed's profile. Otherwise record the limit in the escalation.ts header, as callbacks.ts already does for press verification.
+
+### Clean Areas (checked)
+- Allowed-user check on Telegram callbacks: handleCallback runs isAllowedPress(sender id AND chat id) against config.json, re-read on every press, before any row is read. The new "already closed" branch (sessionClosure notice plus edit) sits after that check. handleMessage (the Other reply) checks the same thing and also matches the topic thread. The new sweep path (closeSettledInChat) reads no update and answers nothing: it only edits the bot's own message and marks the record `closedAt`. A missing or unreadable config, an empty allowlist, or a missing chat id all fail closed.
+- Chat id: TelegramView, AssistantStatusView and PendingView carry no chat id and no user id. The final-state edit uses the chat id stored in the escalation record (the message's own chat), never an input from a press.
+- Bot token: `tokenSet` is `loadAssistantBotToken(dir).ok`, a boolean only. loadAssistantBotToken refuses a token file with any group or other bits (0o077), and its detail strings contain only the path, never the content. saveAssistantBotToken writes owner-only through writeOwnerOnlyFileAtomic (tmp file 0600, then rename). The test token in chat-relay.test.ts is a fake fixture value.
+- config.json write: one read-modify-write under `config.json.lock` (5 s timeout). The edit is validated by the same closed schema as a load: unknown keys are refused; allowedUserIds must be a non-empty list of at most 100 safe positive integers; chatId must be a non-zero safe integer. The write is atomic and owner-only, and the directory is forced to 0700 by ensureAssistantDir. Only the four settable keys can be set (allowlist), so no user-controlled section or key name reaches withNested.
+- rights.json write: the floor and default checks run in parseRights on the raw input and again on the final document inside the lock, so the check-then-write has no gap. The mode is set to 0444 on the tmp file before the rename (writeReadOnlyFileAtomic). `revision` is computed under the lock as the file's revision plus one, and any revision in the input is replaced. After writing, the file is read back through loadRights. The writer is imported only by src/commands/assistant.ts, which a test pins. The document arrives on stdin only, never argv (CLI, Rust SettingsAction, dev bridge).
+- Floor for assistant-chat rows: effectiveClass returns self-request first, and classify does the same for the asker. The escalation step skips the provider (no model call, no suggestion), and decidedBeforeModel returns floor-class even under a hand-built hostile Rights object (covered by tests).
+- Injection, HTML and paths: finalText escapes label and closing. Closing text from the resolution reason is redacted, clipped and escaped. listEscalatedIds keeps only names that pass isRequestId, so no path traversal comes through inbox file names. Callback data is matched against `^ast:(allow|deny|other):[A-Za-z0-9_-]{1,40}$`.
+- Exactly-once: a late press on a row the chat closed finds it `dropped`, gets the notice, and writes nothing. The O_EXCL resolution file remains the backstop against a race (test: resolveRequest after the chat close returns already-resolved).
+
+### Routing audit
+graph_used: no (not-relevant: diff-supplied slice, callers found by targeted search). wiki_used: no (not-relevant: the security contract is stated in the module headers that were read). ctx_used: yes (keryx ctx rg/read). raw_rg_used: no.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Slice-08 (assistant process side) reviewed in full. No path lets an unlisted Telegram user answer: every press and Other reply passes isAllowedPress (sender and chat, live config, fail closed) before anything is read or written, and the new sweep path only edits the bot's own message. The bot token never leaves loadAssistantBotToken (status carries a boolean). config.json writes are locked, schema-validated and owner-only. rights.json writes are floor-checked twice, 0444 before the rename, with revision+1 under the lock. Two info findings: the new operator write verbs (telegram set-chat/set-users, rights set, config set) cannot tell the operator from the assistant chat's own shell, which would let a prompt-injected agent re-point the approval channel if its shell_exec is approved (fold into the slice-07 shell_exec finding); and the asker label is self-declared (spoofable to a stricter outcome only).",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/assistant/rights.ts",
+      "line": null,
+      "quote": "//     stops accidents and a model-driven write through the assistant's own tools, not a deliberate chmod.",
+      "problem": "The operator write verbs this change adds or reuses (keryx assistant telegram set-chat|set-users|set-topic, config set, rights set; src/assistant/config-write.ts, src/assistant/rights-write.ts) cannot tell who is calling. With the assistant chat holding a shell_exec (slice-07), one approved shell command can rewrite telegram.chatId/allowedUserIds or rights.json. The rights.ts header still says the no-write-bit rule stops model-driven writes through the assistant's own tools, which `rights set` now bypasses by design.",
+      "impact": "Conditional on the slice-07 precondition (the shell call is approved, for example once or via the offered Always allow): prompt-injected content makes the assistant chat run `keryx assistant telegram set-chat <attacker-group> <attacker-id>` or `set-users`. From then on isAllowedPress accepts the attacker's presses on every escalation, including the relayed approvals of the assistant chat itself. For rights, the floor check limits the damage to never/suggest-only edits.",
+      "suggested_fix": "Include this in the slice-07 shell_exec fix. Under the assistant ACP profile, refuse `keryx assistant (telegram|config|rights) set*` and `telegram set-token`. Or classify them in src/lib/command-risk.ts as an escalated command that Always allow never covers. Correct the rights.ts header so it no longer claims protection the CLI verb removes.",
+      "evidence": "config-write.ts:8 says only operator commands write here, but nothing enforces it. src/commands/assistant.ts:230,247,264,378 and the rights set path call the writers with no caller check. src/lib/command-risk.ts has no rule for `keryx assistant` (keryx ctx rg found no match). src/acp/assistant-tools.ts exposes no rights or config writer, so the only route is shell_exec. The precondition (an unconfined, approvable shell_exec under the assistant profile) is the finding already filed for slice-07, so this is info under the security-specific law.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "assistant-profile-shell-exec-unconfined",
+      "location_class": "in-diff",
+      "publication": "finding"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/assistant/types.ts",
+      "line": null,
+      "quote": "export function isAssistantChatRequest(request: Pick<AssistantRequest, \"asker\">): boolean {",
+      "problem": "The session that writes the inbox row declares `asker` itself. store.ts:64 checks only that it is a known value, so any opted-in session under the operator's uid can label its row `assistant-chat`, and the Telegram card then says it was asked by the assistant's own chat (escalation.ts:346).",
+      "impact": "Only the provenance shown to the operator is affected. The spoof moves the row toward the stricter outcome (self-request floor, no model call, no suggestion, still needs an allowed press), so nothing gets answered that otherwise would not be. The writer already has the operator's uid, so no privilege boundary is crossed.",
+      "suggested_fix": "Optional: have the ACP server stamp the asker from the session profile (assistantSeamOptionsFor already does) and have the broker cross-check it against the session feed. Otherwise state the limit in the escalation.ts header, as callbacks.ts already does for press verification.",
+      "evidence": "types.ts:58 decides on `request.asker` alone. store.ts:64 checks only isAssistantAsker. effectiveClass and classify both map the asker to self-request (fail closed), and the chat-relay test 'the provider never answers or asks the model for an assistant-chat row' confirms the strict direction.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "location_class": "in-diff",
+      "publication": "finding"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 },
+  "slices": ["slice-08"],
+  "inputs_unreadable": []
+}
+```

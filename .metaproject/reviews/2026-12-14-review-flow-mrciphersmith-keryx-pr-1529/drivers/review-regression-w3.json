@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-regression",
+  "wave": 3,
+  "waves": 4,
+  "slices": [
+    "slice-05"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-05",
+      "path": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-05.diff",
+      "bytes": 145864
+    }
+  ],
+  "result": "raw/review-regression-w3.txt",
+  "tier": "strong",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "expert",
+  "declaredTier": "deep",
+  "definition": ".metaproject/skills/gdskills/review/review-regression/SKILL.md"
+}

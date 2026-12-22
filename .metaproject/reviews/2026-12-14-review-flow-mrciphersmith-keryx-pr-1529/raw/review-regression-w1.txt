@@ -1,0 +1,29 @@
+STATUS: DONE
+
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Slice-01 holds the flow 540 package files (acceptance-criteria.md, context.md, description.md, journal.md, plan.md, tasks.md, flow.json), the new desktop Assistant view and platform wrapper, the Tauri assistant.rs bridge and its lib.rs registration, the dev bridge.ts mirror, and edits to two existing desktop files: apps/desktop/src/App.tsx and apps/desktop/src/shell/AppShell.tsx. None of src/acp/server.ts, telegram-approval.ts, telegram-decision.ts, cli-registry.ts or src/commands/shell.ts is in this slice; the slice manifest puts them in slice-02 and slice-06, so the permission/ask_user race ordering and the changed return types were not reviewed here. For the existing desktop code, the View union gained \"assistant\". I walked every consumer of View in apps/desktop/src (App.tsx showView/go/openSettings/closeSettings/settingsReturn/workView, MetaprojectWork workView, the Flows/Reviews/Metaproject mount conditions, shownBoard, offerGitHub, the window title and AppShell title, AppShell showRail/project-views nav/ProjectRail) and the tests that pin the layout (ProjectNavigation.dom.test.tsx, paletteNav.test.ts, App.dom.test.tsx). No consumer switches exhaustively over View. Every existing destination keeps its behaviour: the Session view stays mounted and is hidden for \"assistant\" as for any other non-session view, Flows unmounts exactly as on any other switch, Metaproject and Reviews stay retained, Settings opened from Assistant returns to Assistant, and MOD+1-4, MOD+comma and the palette Go to items are unchanged (the Assistant palette item is added in App.tsx, outside navigationPaletteItems, so paletteNav.test.ts's fixed counts still hold). The existing ProjectNavigation test's global-rail assertions check only that project modules are absent from the rail and that Settings is found by label, so the extra Assistant rail button does not break them. The new Tauri commands need no allowlist (build.rs is plain tauri_build::build(), no app manifest) and follow the telegram_channel Result<Value, String> shape. No regression of major or blocker severity was found in this slice.",
+  "slices": [{"id": "slice-01", "coverage": "full diff read (1683 lines); App.tsx and AppShell.tsx consumers of View walked at HEAD", "status": "DONE"}],
+  "findings": [],
+  "follow_ups": [
+    "The focus areas named in the dispatch (src/acp/server.ts, telegram-approval.ts, telegram-decision.ts: permission/ask_user race ordering, DecisionSource widening, the gate condition at the request_permission call site; src/cli-registry.ts and src/commands/shell.ts) are in slice-02 and slice-06, not slice-01. A scope-B regression pass over those slices is needed to answer whether a session without KERYX_ASSISTANT=1 is untouched."
+  ],
+  "stats": {"blocker": 0, "major": 0, "minor": 0, "info": 0}
+}
+```
+
+## Summary
+
+- **Slice contents:** flow 540 package files, the new desktop Assistant view, the Tauri and dev-bridge readers, and edits to two existing files: `apps/desktop/src/App.tsx` and `apps/desktop/src/shell/AppShell.tsx`.
+- **Existing behaviour checked:** I checked every place that reads the `View` union now that it includes `"assistant"`: navigation, the settings return path, retained views, the board modal, titles, the rail, the shortcuts and the palette. No consumer switches over every `View` value. The views that existed before behave as they did, and the tests that pin the navigation layout are unaffected.
+- **Result:** no regression of major or blocker severity in this slice.
+- **Not covered here:** the focus areas named in the dispatch are not in slice-01. These are `src/acp/server.ts`, `telegram-approval.ts` and `telegram-decision.ts` (race ordering and `DecisionSource`), plus `cli-registry.ts` and `commands/shell.ts`. They are in slice-02 and slice-06 and need their own scope-B pass. This is recorded as a follow-up.
+- **Blast-radius limits:**
+  - The cap dropped 26 candidates (`droppedByCap: 26`, 40 retained). The text-hub filter dropped another 281, and the test-consumer filter dropped another 174. The set is therefore not complete.
+  - 16 changed files could not be resolved because they are not graph nodes. These include `assistant.rs`, `lib.rs`, the flow files and the docs. For those files the radius could not answer the question. The Rust edits were checked by reading the code instead.
+  - Desktop fixtures that drive App navigation were dropped from the set, including `app-navigation.fixture.tsx` and `window-title.fixture.tsx`. I did not run them.
+- **Routing audit:** graph_used: yes (blast-radius.json from the package); wiki_used: no (not-relevant: a UI type-union change checked at code level); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { authCommand } from "./auth";
 
 let originalExit: typeof process.exitCode;
@@ -68,16 +68,29 @@ test("canonical subscription login uses the device endpoint and preserves safe f
 });
 
 test("repeated Ctrl+C remains handled until login settles and then removes its listener", async () => {
+  // Invoke the production SIGINT listener directly — do not process.emit, which
+  // can kill the full release suite (see agents-external-run.test.ts).
   const originalFetch = globalThis.fetch;
   const originalError = console.error;
   const listenersBefore = process.listenerCount("SIGINT");
   const errors: string[] = [];
   const listenerCounts: number[] = [];
+  const tracked = new Set<() => void>();
+  const originalOn = process.on.bind(process);
+  const originalOff = process.off.bind(process);
+  const onSpy = spyOn(process, "on").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
+    if (event === "SIGINT") tracked.add(listener as () => void);
+    return originalOn(event, listener as never);
+  }) as typeof process.on);
+  const offSpy = spyOn(process, "off").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
+    if (event === "SIGINT") tracked.delete(listener as () => void);
+    return originalOff(event, listener as never);
+  }) as typeof process.off);
   globalThis.fetch = Object.assign(async (): Promise<Response> => {
     listenerCounts.push(process.listenerCount("SIGINT"));
-    process.emit("SIGINT");
+    for (const h of [...tracked]) h();
     listenerCounts.push(process.listenerCount("SIGINT"));
-    process.emit("SIGINT");
+    for (const h of [...tracked]) h();
     listenerCounts.push(process.listenerCount("SIGINT"));
     throw new Error("cancelled synthetic request");
   }, { preconnect: originalFetch.preconnect });
@@ -91,6 +104,8 @@ test("repeated Ctrl+C remains handled until login settles and then removes its l
   } finally {
     globalThis.fetch = originalFetch;
     console.error = originalError;
+    onSpy.mockRestore();
+    offSpy.mockRestore();
   }
 });
 

@@ -1,0 +1,25 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-regression",
+  "status": "DONE_WITH_CONCERNS",
+  "slices": ["slice-01", "slice-02"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/lib/hub-machine/context.ts:31",
+      "title": "Remote-session hub_context manifest read hits its 32 KiB cap once import uploads skills, rules and memory",
+      "problem": "MachineContextSync.read(projectId) with no documentId returns the whole cached manifest and throws MachineError('quota-exceeded') when JSON.stringify(value) exceeds 32768 bytes (`if(Buffer.byteLength(JSON.stringify(value))>32768)throw new MachineError('quota-exceeded')`). It is reached through the projectContext.readContext callback in src/lib/hub-machine/bridge.ts:1115. There is no paging, filtering or truncation. The change widens what `keryx hub import` uploads (src/hub/connector.ts importDocuments over HUB_IMPORT_ROOTS in src/hub/document-kinds.ts) from openspec and .metaproject/wiki to also .metaproject/memory, .metaproject/rules, .metaproject/skills and .metaproject/project-skills, and the changed context-sync.ts mergeContext now admits those kinds into the cache this reader serves. One manifest entry (id uuid, path, kind, version, 64-hex digest) is about 215 bytes, so the cap holds about 150 documents. Counted in this checkout: skills 105, project-skills 10, rules 46, memory 63, wiki 129 Markdown files (about 350 documents, about 75 KB of manifest). A project that imports all roots therefore gets quota-exceeded for every manifest-level context read from a remote session; the same project with wiki and spec only stayed near or under the cap.",
+      "why_it_matters": "Existing behaviour: a Hub-driven remote session lists project context through hub_context. After a normal full import under the new roots that call fails with quota-exceeded and the session cannot discover any shared document. Reading a single document by id still works, but the id is only discoverable from the manifest. The diff neither raises the cap, pages the manifest, nor filters it by kind, and no test in the diff exercises a manifest over the cap.",
+      "fix": "Page or filter the manifest read (by kind, cursor or limit) or size the cap from the cache; add a test with a few hundred mixed-kind manifest entries through MachineContextSync.read.",
+      "class_scope": {
+        "sites": ["src/lib/hub-machine/context.ts:31", "src/lib/hub-machine/bridge.ts:1115"],
+        "enumeration_method": "Searched the blast-radius dependents of src/hub/connector.ts and src/hub/context-sync.ts (src/lib/hub-machine/context.ts, src/tui/quick-start-command.ts, src/hub/work/cli.ts) and every reader of the synced cache for a size cap on manifest or documents: only MachineContextSync.read carries a 32768-byte cap, and its one caller is the bridge.ts:1115 readContext callback. src/hub/mcp.ts caps request bodies at 32 MiB, far above the manifest size. The count of about 350 documents comes from counting *.md and *.mdc files under the five import roots of this checkout."
+      }
+    }
+  ],
+  "summary": "One regression found, in a dependent of the changed connector and context cache; see F-001. Checked and found not broken: HubConnector.importDocuments has no caller outside client-command.ts (the blast-set dependents src/lib/hub-machine/context.ts, src/tui/quick-start-command.ts and src/hub/work/cli.ts use only sync/connect); hubCommand callers (src/commands/hub.ts) pass the new scanner; the standalone client-main help regex removes the import entry and its continuation line; the decision-over-wiki kind exception in domain.ts leaves other kind-conflict paths intact; other readers of document kind (workflow.tsx spec filter, domain.ts spec lookup for flows, work/http.ts get_document_version) are unaffected or updated (openapi enum and published openapi.json match). The deliberate break for clients older than this change (invalid-context on any new kind) is documented in specification section 8.4 and is not filed. A changed import now walks all of .metaproject/skills and aborts on any symlink there, including a non-Markdown file; this repo has none, so not filed. Coverage limits: the blast-radius cap dropped 40 of 160 candidate files (listed in blast-radius.json, chunks.json); 8 changed files are absent from the code graph, so their radius is unknown, not empty; I ran nothing (execution budget 0) and did not read verify-tests-to-run output; src/hub/web-assets.generated.ts and .metaproject/data were out of the slices."
+}
+```

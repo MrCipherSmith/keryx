@@ -1,0 +1,842 @@
+[
+ {
+  "id": "review-architecture-w1:F-001",
+  "status": "finding",
+  "finding": "F-067",
+  "evidence": "raw/review-architecture-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-067",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-architecture-w1:F-002",
+  "status": "finding",
+  "finding": "F-068",
+  "evidence": "raw/review-architecture-w1.txt finding F-002 is carried unchanged into the consolidated findings block as F-068",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-architecture-w2:F-001",
+  "status": "finding",
+  "finding": "F-069",
+  "evidence": "raw/review-architecture-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-069",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-architecture-w3:F-001",
+  "status": "finding",
+  "finding": "F-070",
+  "evidence": "raw/review-architecture-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-070",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-architecture-w3:F-002",
+  "status": "finding",
+  "finding": "F-071",
+  "evidence": "raw/review-architecture-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-071",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-architecture-w5:F-001",
+  "status": "finding",
+  "finding": "F-014",
+  "evidence": "raw/review-architecture-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-014",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-architecture-w5:F-002",
+  "status": "finding",
+  "finding": "F-015",
+  "evidence": "raw/review-architecture-w5.txt finding F-002 is carried unchanged into the consolidated findings block as F-015",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-architecture-w5:F-003",
+  "status": "finding",
+  "finding": "F-072",
+  "evidence": "raw/review-architecture-w5.txt finding F-003 is carried unchanged into the consolidated findings block as F-072",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w1:F-001",
+  "status": "finding",
+  "finding": "F-002",
+  "evidence": "raw/review-degradation-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-002",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w1:F-002",
+  "status": "finding",
+  "finding": "F-016",
+  "evidence": "raw/review-degradation-w1.txt finding F-002 is carried unchanged into the consolidated findings block as F-016",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w2:F-001",
+  "status": "finding",
+  "finding": "F-001",
+  "evidence": "raw/review-degradation-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-001",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w2:F-002",
+  "status": "finding",
+  "finding": "F-017",
+  "evidence": "raw/review-degradation-w2.txt finding F-002 is carried unchanged into the consolidated findings block as F-017",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w2:F-003",
+  "status": "finding",
+  "finding": "F-018",
+  "evidence": "raw/review-degradation-w2.txt finding F-003 is carried unchanged into the consolidated findings block as F-018",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w2:F-004",
+  "status": "finding",
+  "finding": "F-019",
+  "evidence": "raw/review-degradation-w2.txt finding F-004 is carried unchanged into the consolidated findings block as F-019",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w2:F-005",
+  "status": "finding",
+  "finding": "F-020",
+  "evidence": "raw/review-degradation-w2.txt finding F-005 is carried unchanged into the consolidated findings block as F-020",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w3:F-001",
+  "status": "finding",
+  "finding": "F-003",
+  "evidence": "raw/review-degradation-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-003",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w3:F-002",
+  "status": "finding",
+  "finding": "F-004",
+  "evidence": "raw/review-degradation-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-004",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w3:F-003",
+  "status": "finding",
+  "finding": "F-021",
+  "evidence": "raw/review-degradation-w3.txt finding F-003 is carried unchanged into the consolidated findings block as F-021",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w3:F-004",
+  "status": "finding",
+  "finding": "F-073",
+  "evidence": "raw/review-degradation-w3.txt finding F-004 is carried unchanged into the consolidated findings block as F-073",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w4:F-001",
+  "status": "finding",
+  "finding": "F-005",
+  "evidence": "raw/review-degradation-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-005",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w4:F-002",
+  "status": "finding",
+  "finding": "F-022",
+  "evidence": "raw/review-degradation-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-022",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w4:F-003",
+  "status": "finding",
+  "finding": "F-023",
+  "evidence": "raw/review-degradation-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-023",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w4:F-004",
+  "status": "finding",
+  "finding": "F-024",
+  "evidence": "raw/review-degradation-w4.txt finding F-004 is carried unchanged into the consolidated findings block as F-024",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w4:F-005",
+  "status": "finding",
+  "finding": "F-074",
+  "evidence": "raw/review-degradation-w4.txt finding F-005 is carried unchanged into the consolidated findings block as F-074",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w5:F-001",
+  "status": "finding",
+  "finding": "F-006",
+  "evidence": "raw/review-degradation-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-006",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-frontend-w2:F1",
+  "status": "finding",
+  "finding": "F-028",
+  "evidence": "raw/review-frontend-w2.txt finding F1 is carried unchanged into the consolidated findings block as F-028",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-frontend-w2:F2",
+  "status": "finding",
+  "finding": "F-077",
+  "evidence": "raw/review-frontend-w2.txt finding F2 is carried unchanged into the consolidated findings block as F-077",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w1:F-001",
+  "status": "finding",
+  "finding": "F-080",
+  "evidence": "raw/review-highload-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-080",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w3:F-001",
+  "status": "finding",
+  "finding": "F-030",
+  "evidence": "raw/review-highload-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-030",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w3:F-002",
+  "status": "finding",
+  "finding": "F-031",
+  "evidence": "raw/review-highload-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-031",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w3:F-003",
+  "status": "finding",
+  "finding": "F-081",
+  "evidence": "raw/review-highload-w3.txt finding F-003 is carried unchanged into the consolidated findings block as F-081",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w4:F-001",
+  "status": "finding",
+  "finding": "F-007",
+  "evidence": "raw/review-highload-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-007",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w4:F-002",
+  "status": "finding",
+  "finding": "F-032",
+  "evidence": "raw/review-highload-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-032",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w4:F-003",
+  "status": "finding",
+  "finding": "F-082",
+  "evidence": "raw/review-highload-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-082",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w5:F-001",
+  "status": "finding",
+  "finding": "F-008",
+  "evidence": "raw/review-highload-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-008",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w5:F-002",
+  "status": "finding",
+  "finding": "F-033",
+  "evidence": "raw/review-highload-w5.txt finding F-002 is carried unchanged into the consolidated findings block as F-033",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w5:F-003",
+  "status": "finding",
+  "finding": "F-034",
+  "evidence": "raw/review-highload-w5.txt finding F-003 is carried unchanged into the consolidated findings block as F-034",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w5:F-004",
+  "status": "finding",
+  "finding": "F-035",
+  "evidence": "raw/review-highload-w5.txt finding F-004 is carried unchanged into the consolidated findings block as F-035",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w5:F-005",
+  "status": "finding",
+  "finding": "F-036",
+  "evidence": "raw/review-highload-w5.txt finding F-005 is carried unchanged into the consolidated findings block as F-036",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-highload-w5:F-006",
+  "status": "finding",
+  "finding": "F-083",
+  "evidence": "raw/review-highload-w5.txt finding F-006 is carried unchanged into the consolidated findings block as F-083",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-layout-w1:LY-001",
+  "status": "finding",
+  "finding": "F-084",
+  "evidence": "raw/review-layout-w1.txt finding LY-001 is carried unchanged into the consolidated findings block as F-084",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w1:F-001",
+  "status": "finding",
+  "finding": "F-085",
+  "evidence": "raw/review-logic-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-085",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w2:F-001",
+  "status": "finding",
+  "finding": "F-037",
+  "evidence": "raw/review-logic-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-037",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w7:F-001",
+  "status": "finding",
+  "finding": "F-086",
+  "evidence": "raw/review-logic-w7.txt finding F-001 is carried unchanged into the consolidated findings block as F-086",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w8:F-001",
+  "status": "finding",
+  "finding": "F-009",
+  "evidence": "raw/review-logic-w8.txt finding F-001 is carried unchanged into the consolidated findings block as F-009",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w8:F-002",
+  "status": "finding",
+  "finding": "F-038",
+  "evidence": "raw/review-logic-w8.txt finding F-002 is carried unchanged into the consolidated findings block as F-038",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w8:F-003",
+  "status": "finding",
+  "finding": "F-039",
+  "evidence": "raw/review-logic-w8.txt finding F-003 is carried unchanged into the consolidated findings block as F-039",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w8:F-004",
+  "status": "finding",
+  "finding": "F-040",
+  "evidence": "raw/review-logic-w8.txt finding F-004 is carried unchanged into the consolidated findings block as F-040",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w8:F-005",
+  "status": "finding",
+  "finding": "F-087",
+  "evidence": "raw/review-logic-w8.txt finding F-005 is carried unchanged into the consolidated findings block as F-087",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-logic-w9:F-001",
+  "status": "finding",
+  "finding": "F-010",
+  "evidence": "raw/review-logic-w9.txt finding F-001 is carried unchanged into the consolidated findings block as F-010",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-performance-w2:F-001",
+  "status": "finding",
+  "finding": "F-088",
+  "evidence": "raw/review-performance-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-088",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-performance-w2:F-002",
+  "status": "finding",
+  "finding": "F-089",
+  "evidence": "raw/review-performance-w2.txt finding F-002 is carried unchanged into the consolidated findings block as F-089",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-performance-w2:F-003",
+  "status": "finding",
+  "finding": "F-090",
+  "evidence": "raw/review-performance-w2.txt finding F-003 is carried unchanged into the consolidated findings block as F-090",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-performance-w4:F-001",
+  "status": "finding",
+  "finding": "F-011",
+  "evidence": "raw/review-performance-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-011",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-performance-w4:F-002",
+  "status": "finding",
+  "finding": "F-041",
+  "evidence": "raw/review-performance-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-041",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-performance-w4:F-003",
+  "status": "finding",
+  "finding": "F-042",
+  "evidence": "raw/review-performance-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-042",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-performance-w4:F-004",
+  "status": "finding",
+  "finding": "F-091",
+  "evidence": "raw/review-performance-w4.txt finding F-004 is carried unchanged into the consolidated findings block as F-091",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w1:PC-001",
+  "status": "finding",
+  "finding": "F-043",
+  "evidence": "raw/review-pr-contract-w1.txt finding PC-001 is carried unchanged into the consolidated findings block as F-043",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w1:PC-002",
+  "status": "finding",
+  "finding": "F-092",
+  "evidence": "raw/review-pr-contract-w1.txt finding PC-002 is carried unchanged into the consolidated findings block as F-092",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w1:PC-003",
+  "status": "finding",
+  "finding": "F-093",
+  "evidence": "raw/review-pr-contract-w1.txt finding PC-003 is carried unchanged into the consolidated findings block as F-093",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w2:PC-001",
+  "status": "finding",
+  "finding": "F-044",
+  "evidence": "raw/review-pr-contract-w2.txt finding PC-001 is carried unchanged into the consolidated findings block as F-044",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w2:PC-002",
+  "status": "finding",
+  "finding": "F-094",
+  "evidence": "raw/review-pr-contract-w2.txt finding PC-002 is carried unchanged into the consolidated findings block as F-094",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w3:PC-001",
+  "status": "finding",
+  "finding": "F-045",
+  "evidence": "raw/review-pr-contract-w3.txt finding PC-001 is carried unchanged into the consolidated findings block as F-045",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w4:PC-001",
+  "status": "finding",
+  "finding": "F-046",
+  "evidence": "raw/review-pr-contract-w4.txt finding PC-001 is carried unchanged into the consolidated findings block as F-046",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w4:PC-002",
+  "status": "finding",
+  "finding": "F-047",
+  "evidence": "raw/review-pr-contract-w4.txt finding PC-002 is carried unchanged into the consolidated findings block as F-047",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w4:PC-003",
+  "status": "finding",
+  "finding": "F-095",
+  "evidence": "raw/review-pr-contract-w4.txt finding PC-003 is carried unchanged into the consolidated findings block as F-095",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w6:PC-001",
+  "status": "finding",
+  "finding": "F-048",
+  "evidence": "raw/review-pr-contract-w6.txt finding PC-001 is carried unchanged into the consolidated findings block as F-048",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w6:PC-002",
+  "status": "finding",
+  "finding": "F-096",
+  "evidence": "raw/review-pr-contract-w6.txt finding PC-002 is carried unchanged into the consolidated findings block as F-096",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w7:PC-001",
+  "status": "finding",
+  "finding": "F-049",
+  "evidence": "raw/review-pr-contract-w7.txt finding PC-001 is carried unchanged into the consolidated findings block as F-049",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w7:PC-002",
+  "status": "finding",
+  "finding": "F-097",
+  "evidence": "raw/review-pr-contract-w7.txt finding PC-002 is carried unchanged into the consolidated findings block as F-097",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w8:PC-001",
+  "status": "finding",
+  "finding": "F-050",
+  "evidence": "raw/review-pr-contract-w8.txt finding PC-001 is carried unchanged into the consolidated findings block as F-050",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-pr-contract-w8:PC-002",
+  "status": "finding",
+  "finding": "F-098",
+  "evidence": "raw/review-pr-contract-w8.txt finding PC-002 is carried unchanged into the consolidated findings block as F-098",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w1:SEC-W1-001",
+  "status": "finding",
+  "finding": "F-099",
+  "evidence": "raw/review-security-code-w1.txt finding SEC-W1-001 is carried unchanged into the consolidated findings block as F-099",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w2:SEC-W2-001",
+  "status": "finding",
+  "finding": "F-100",
+  "evidence": "raw/review-security-code-w2.txt finding SEC-W2-001 is carried unchanged into the consolidated findings block as F-100",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w3:SEC-W3-001",
+  "status": "finding",
+  "finding": "F-101",
+  "evidence": "raw/review-security-code-w3.txt finding SEC-W3-001 is carried unchanged into the consolidated findings block as F-101",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w3:SEC-W3-002",
+  "status": "finding",
+  "finding": "F-102",
+  "evidence": "raw/review-security-code-w3.txt finding SEC-W3-002 is carried unchanged into the consolidated findings block as F-102",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w4:SEC-W4-001",
+  "status": "finding",
+  "finding": "F-051",
+  "evidence": "raw/review-security-code-w4.txt finding SEC-W4-001 is carried unchanged into the consolidated findings block as F-051",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w4:SEC-W4-002",
+  "status": "finding",
+  "finding": "F-103",
+  "evidence": "raw/review-security-code-w4.txt finding SEC-W4-002 is carried unchanged into the consolidated findings block as F-103",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w5:SEC-W5-001",
+  "status": "finding",
+  "finding": "F-012",
+  "evidence": "raw/review-security-code-w5.txt finding SEC-W5-001 is carried unchanged into the consolidated findings block as F-012",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w5:SEC-W5-002",
+  "status": "finding",
+  "finding": "F-013",
+  "evidence": "raw/review-security-code-w5.txt finding SEC-W5-002 is carried unchanged into the consolidated findings block as F-013",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w5:SEC-W5-003",
+  "status": "finding",
+  "finding": "F-052",
+  "evidence": "raw/review-security-code-w5.txt finding SEC-W5-003 is carried unchanged into the consolidated findings block as F-052",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-security-code-w5:SEC-W5-004",
+  "status": "finding",
+  "finding": "F-053",
+  "evidence": "raw/review-security-code-w5.txt finding SEC-W5-004 is carried unchanged into the consolidated findings block as F-053",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w1:F-001",
+  "status": "finding",
+  "finding": "F-054",
+  "evidence": "raw/review-testing-practices-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-054",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w1:F-002",
+  "status": "finding",
+  "finding": "F-055",
+  "evidence": "raw/review-testing-practices-w1.txt finding F-002 is carried unchanged into the consolidated findings block as F-055",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w1:F-003",
+  "status": "finding",
+  "finding": "F-056",
+  "evidence": "raw/review-testing-practices-w1.txt finding F-003 is carried unchanged into the consolidated findings block as F-056",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w1:F-004",
+  "status": "finding",
+  "finding": "F-104",
+  "evidence": "raw/review-testing-practices-w1.txt finding F-004 is carried unchanged into the consolidated findings block as F-104",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w2:F-001",
+  "status": "finding",
+  "finding": "F-057",
+  "evidence": "raw/review-testing-practices-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-057",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w2:F-002",
+  "status": "finding",
+  "finding": "F-058",
+  "evidence": "raw/review-testing-practices-w2.txt finding F-002 is carried unchanged into the consolidated findings block as F-058",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w2:F-003",
+  "status": "finding",
+  "finding": "F-059",
+  "evidence": "raw/review-testing-practices-w2.txt finding F-003 is carried unchanged into the consolidated findings block as F-059",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w2:F-004",
+  "status": "finding",
+  "finding": "F-060",
+  "evidence": "raw/review-testing-practices-w2.txt finding F-004 is carried unchanged into the consolidated findings block as F-060",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w2:F-005",
+  "status": "finding",
+  "finding": "F-105",
+  "evidence": "raw/review-testing-practices-w2.txt finding F-005 is carried unchanged into the consolidated findings block as F-105",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w3:F-001",
+  "status": "finding",
+  "finding": "F-061",
+  "evidence": "raw/review-testing-practices-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-061",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w3:F-002",
+  "status": "finding",
+  "finding": "F-062",
+  "evidence": "raw/review-testing-practices-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-062",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w3:F-003",
+  "status": "finding",
+  "finding": "F-106",
+  "evidence": "raw/review-testing-practices-w3.txt finding F-003 is carried unchanged into the consolidated findings block as F-106",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w3:F-004",
+  "status": "finding",
+  "finding": "F-107",
+  "evidence": "raw/review-testing-practices-w3.txt finding F-004 is carried unchanged into the consolidated findings block as F-107",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w3:F-005",
+  "status": "finding",
+  "finding": "F-108",
+  "evidence": "raw/review-testing-practices-w3.txt finding F-005 is carried unchanged into the consolidated findings block as F-108",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w3:F-006",
+  "status": "finding",
+  "finding": "F-109",
+  "evidence": "raw/review-testing-practices-w3.txt finding F-006 is carried unchanged into the consolidated findings block as F-109",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w3:F-007",
+  "status": "finding",
+  "finding": "F-110",
+  "evidence": "raw/review-testing-practices-w3.txt finding F-007 is carried unchanged into the consolidated findings block as F-110",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w4:F-001",
+  "status": "finding",
+  "finding": "F-111",
+  "evidence": "raw/review-testing-practices-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-111",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w4:F-002",
+  "status": "finding",
+  "finding": "F-112",
+  "evidence": "raw/review-testing-practices-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-112",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w4:F-003",
+  "status": "finding",
+  "finding": "F-113",
+  "evidence": "raw/review-testing-practices-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-113",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w4:F-004",
+  "status": "finding",
+  "finding": "F-114",
+  "evidence": "raw/review-testing-practices-w4.txt finding F-004 is carried unchanged into the consolidated findings block as F-114",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w5:F-001",
+  "status": "finding",
+  "finding": "F-063",
+  "evidence": "raw/review-testing-practices-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-063",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-testing-practices-w5:F-002",
+  "status": "finding",
+  "finding": "F-115",
+  "evidence": "raw/review-testing-practices-w5.txt finding F-002 is carried unchanged into the consolidated findings block as F-115",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-ui-ux-w1:UX-001",
+  "status": "finding",
+  "finding": "F-064",
+  "evidence": "raw/review-ui-ux-w1.txt finding UX-001 is carried unchanged into the consolidated findings block as F-064",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-ui-ux-w1:UX-002",
+  "status": "finding",
+  "finding": "F-065",
+  "evidence": "raw/review-ui-ux-w1.txt finding UX-002 is carried unchanged into the consolidated findings block as F-065",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-ui-ux-w1:UX-003",
+  "status": "finding",
+  "finding": "F-066",
+  "evidence": "raw/review-ui-ux-w1.txt finding UX-003 is carried unchanged into the consolidated findings block as F-066",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-ui-ux-w1:UX-004",
+  "status": "finding",
+  "finding": "F-116",
+  "evidence": "raw/review-ui-ux-w1.txt finding UX-004 is carried unchanged into the consolidated findings block as F-116",
+  "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own."
+ },
+ {
+  "id": "review-degradation-w1:fu1",
+  "status": "refuted",
+  "evidence": "src/hub/session-sync-mode.test.ts pins the mode in both binding copies, its survival across a reconnect to the same Hub and project, and the unchanged status output. CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+  "reason": "The documentation claims the reviewer could not check are pinned by tests that ran green at the head."
+ },
+ {
+  "id": "review-degradation-w2:fu1",
+  "status": "finding",
+  "finding": "F-001",
+  "evidence": "`bun --no-env-file src/cli.ts sessions sync --json` at the head prints \"Unknown command: sync. Run `keryx sessions --help` for the list.\" and exits 1; the verifier ran the same and confirmed it (research-evidence/verifications.json, F-001).",
+  "reason": "The follow-up asked for the run; it reproduces the blocker."
+ },
+ {
+  "id": "review-degradation-w4:fu1",
+  "status": "finding",
+  "finding": "F-005",
+  "evidence": "src/session/sync/sender.ts recordOutcome: recordOutboxFailure and recordOutboxBlocked return undefined when the session has no entry, so `keryx sessions sync <id>` on a session with no entry records nothing while the command's text says it is tried again later.",
+  "reason": "Same exit and retry bookkeeping as the reviewer's own F-001 of that wave; it is fixed with it and named in the fix brief."
+ },
+ {
+  "id": "review-degradation-w5:fu1",
+  "status": "finding",
+  "finding": "F-006",
+  "evidence": "review-logic wave 9 filed the same defect as F-001 (consolidated F-010); both are kept as separate canonical entries and the verifier confirmed each (research-evidence/verifications.json).",
+  "reason": "Duplicate of one defect raised by two reviewers."
+ },
+ {
+  "id": "review-degradation-w5:fu2",
+  "status": "refuted",
+  "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+  "reason": "The inventory digests are settled by the native coverage check in CI, which passed at the head."
+ },
+ {
+  "id": "review-regression-w1:fu1",
+  "status": "refuted",
+  "evidence": "research-evidence/verify-tests-to-run-1.txt records the run of the round's listed tests. CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+  "reason": "The listed tests were run; no regression of existing behaviour was found."
+ },
+ {
+  "id": "review-regression-w1:fu2",
+  "status": "finding",
+  "finding": "F-031",
+  "evidence": "src/commands/shell.ts: the readline signal shutdown awaits the session sync flush inside `preserve`; review-highload wave 3 filed it as F-002.",
+  "reason": "Raised for scope A to judge; scope A filed it."
+ },
+ {
+  "id": "review-regression-w1:fu3",
+  "status": "finding",
+  "finding": "F-005",
+  "evidence": "src/commands/shell.ts starts the sender before the run mode is known, so a `--print` or piped run flushes at exit; review-degradation wave 4 F-001 describes it and the verifier confirmed the exit wait.",
+  "reason": "Raised for scope A to judge; scope A filed it."
+ },
+ {
+  "id": "review-regression-w2:fu1",
+  "status": "refuted",
+  "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up. The desktop tests of the list run in 'desktop check'.",
+  "reason": "The listed desktop tests ran green at the head."
+ },
+ {
+  "id": "review-regression-w3:fu1",
+  "status": "refuted",
+  "evidence": "research-evidence/verify-tests-to-run-1.txt records the run of the round's listed tests. CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+  "reason": "The listed tests were run; no regression of existing behaviour was found."
+ },
+ {
+  "id": "review-regression-w5:fu1",
+  "status": "refuted",
+  "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+  "reason": "Typecheck at the head passed in CI."
+ },
+ {
+  "id": "review-regression-w5:fu2",
+  "status": "refuted",
+  "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+  "reason": "The source-scanning guards (config-dir readers and writers, store callers) are tests of the core suite, which ran them at the head; none failed."
+ },
+ {
+  "id": "review-security-code-w5:fu1",
+  "status": "finding",
+  "finding": "F-013",
+  "evidence": "`rg createSession\\( src` at the head: the creators are src/commands/shell.ts, src/session/store.ts (fork, restore), src/session/host.ts, src/session/issues/issue-session.ts and src/harness/external/{acp-run,write-run}.ts; none passes a run mode, and src/commands/schedule*.ts and trigger*.ts create none directly.",
+  "reason": "No creator marks a session unattended, so the guard cannot rely on a negative mark; the fix requires positive evidence of an interactive turn instead, which covers every creator."
+ }
+]

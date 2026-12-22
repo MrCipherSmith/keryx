@@ -1,4 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runAgentTurn } from "../commands/agent";
+import { collectingIo, latestPlanNote, makeDeps, okReply, scriptedProvider } from "../commands/agent.test-helpers";
+import { setExecutionPlan, updateExecutionPlan } from "../session/execution-plan";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { applyConversationRewind, rewindConversation } from "./history";
 
@@ -101,4 +107,36 @@ test("applyConversationRewind leaves the arrays alone when persisting throws", (
   expect(outcome.ok).toBe(false);
   expect(history).toHaveLength(6);
   expect(archive).toHaveLength(6);
+});
+
+test("rewinding to an operator message removes the plan note appended after it, and the next turn appends the plan again", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-rewind-plan-"));
+  try {
+    const { provider, requests } = scriptedProvider([okReply]);
+    const deps = makeDeps(provider);
+    const slateSession = { dir, cwd: dir, opened: true };
+    const history: NormalizedMessage[] = [];
+    const turn = (line: string) => runAgentTurn(collectingIo().io, deps, history, line, { slateSession });
+    const revisions = () => history.filter((m) => m.planNote === "plan").map((m) => /revision (\d+)/.exec(m.content)?.[1]);
+
+    await setExecutionPlan(dir, { expectedRevision: 0, items: [{ id: "implement", title: "Implement it", status: "in_progress" }] });
+    await turn("first");
+    await updateExecutionPlan(dir, { expectedRevision: 1, itemId: "implement", status: "completed" });
+    await turn("second");
+    expect(revisions()).toEqual(["1", "2"]);
+
+    const archive = [...history];
+    const target = archive.findIndex((m) => m.content === "second");
+    expect(applyConversationRewind({ history, archive, archiveIndex: target, canPersist: () => true, persist: () => {} }).ok).toBe(true);
+    expect(history).toHaveLength(target);
+    expect(revisions()).toEqual(["1"]);
+
+    await turn("third");
+    expect(revisions()).toEqual(["1", "2"]);
+    const third = history.findIndex((m) => m.content === "third");
+    expect(history[third + 1]?.planNote).toBe("plan");
+    expect(latestPlanNote(requests.at(-1)!)).toContain("(revision 2)");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-performance",
+  "wave": 1,
+  "waves": 2,
+  "slices": [
+    "slice-01"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-01",
+      "path": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p7-metaproject-kinds-0fe1cf/.metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/slices/slice-01.diff",
+      "bytes": 107641
+    }
+  ],
+  "result": "raw/review-performance-w1.txt",
+  "tier": "strong",
+  "tierReason": "Broad assigned source changes require deeper analysis.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-performance/SKILL.md"
+}

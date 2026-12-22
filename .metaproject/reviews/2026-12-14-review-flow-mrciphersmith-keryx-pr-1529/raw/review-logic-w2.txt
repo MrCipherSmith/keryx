@@ -1,0 +1,126 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Slice-02 adds the ACP assistant leg (assistant-leg.ts), wires it into the permission race and the ask_user path in server.ts and telegram-approval.ts, registers /assistant in the shell, and adds docs. The race wiring holds: exactly-once resolution, abort on settle, and fall-back at the deadline behave as intended. Four problems: AC17 is not met (the package and the roadmap still say nothing is implemented while flow 540 is marked implemented). Several operator answers the session cannot use are still recorded as answered in Telegram and the journal. The session-state ref is written but never compared in production. The session's Telegram topic is told 'cancelled' when the operator answered through the assistant.",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "blocker",
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "line": null,
+      "quote": "**Status: draft.** Nothing in this package is implemented. Every capability below is `future` until code proves otherwise.",
+      "problem": "AC17 requires the package version and the roadmap row to match what shipped, with only A2-A4 still future. At HEAD every package document still says nothing is implemented. README 0.1.1 says 'Nothing in this package is implemented'. prd.md says 'All requirements are `future`'. implementation-plan.md says 'Nothing here is built'. specification.md 0.1.4 says 'No part of this specification is implemented', even though its new section 5.1 records what T7 built. The roadmap row reads 'draft (PRD, specification and plan written; nothing implemented)'. roadmap.md is bumped to 0.29.46, but the changelog's newest entry is still 0.29.45, so the bump has no entry.",
+      "impact": "An unmet acceptance criterion on a flow whose flow.json status is already 'implemented', with T9 (which owns AC17) done. The requirements package and roadmap give a false status for code that this PR ships (CLI, shell command, Desktop panel, Telegram bot).",
+      "suggested_fix": "Set the package to the A0-A1 implemented state: update the README, PRD, plan and spec status lines and bump their versions. Mark R1, R2, R4-R11, R13-R17 and R19 as implemented for A0-A1, and keep R3, R12 and phases A2-A4 future. Change the roadmap row status, and add a 0.29.46 changelog line that names what shipped and what was not run.",
+      "evidence": "slice-02.diff hunks for README.md (lines 1-4), prd.md (line 4), implementation-plan.md (line 4), specification.md (line 4) and the roadmap row ('draft ... nothing implemented'). The roadmap changelog's top entry is 0.29.45 while the version is 0.29.46. .metaproject/flows/540-2026-12-14-operator-assistant/flow.json has status 'implemented'. journal.md: 'T9: Verify: ... package and roadmap status (AC16, AC17)'. acceptance-criteria.md AC17.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "docs/requirements/keryx-operator-assistant/README.md:4",
+          "docs/requirements/keryx-operator-assistant/prd.md:4",
+          "docs/requirements/keryx-operator-assistant/implementation-plan.md:4",
+          "docs/requirements/keryx-operator-assistant/specification.md:4",
+          "docs/requirements/roadmap.md:814",
+          "docs/requirements/roadmap.md:2 (version 0.29.46 with no changelog entry)"
+        ],
+        "enumeration_method": "keryx ctx rg 'Version:|Status|nothing implemented|Nothing in this package' over docs/requirements/keryx-operator-assistant/ (4 files, 8 lines; every status line is listed), plus keryx ctx rg 'Keryx Operator Assistant' over docs/requirements/roadmap.md (1 row)"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "          const decision = result.answer.decision;\n          if (decision === \"allow\" || decision === \"deny\") claim({ decision });",
+      "problem": "Every escalation gets the same three buttons (Allow, Deny, Other answer; escalation.ts). callbacks.ts commitAnswer writes status 'answered' with decidedBy 'operator', journals an operator answer, and edits the message to 'Answered: allowed/denied/answered by you'. The session leg drops several of those answers. (1) For a permission, 'Other answer' text is ignored. (2) For a question, Deny is ignored (askLeg returns undefined). (3) Other text that matches no option id or label is ignored, even when the question has allowFreeform and AskUserAnswer has a `{ kind: \"own\", text }` arm. (4) Allow is ignored when the question has zero or several recommended options. In every case the leg yields nothing and raceWithAssistant waits on the desktop. When the desktop later settles, closeWhenSettledElsewhere's 'dropped' write fails as already-resolved, so the row stays 'answered'.",
+      "impact": "Silent wrong result on named inputs. The operator presses Deny on a question, or types an own answer, in Telegram. They see 'Answered: denied by you' or 'answered by you: ...', and the journal records an operator decision. The session never received it and keeps waiting on the desktop. The audit trail (R16, AC13) records answers that never took effect, and the outcome criterion that reads accepted suggestions from the journal counts them.",
+      "suggested_fix": "Make the two sides agree. Either map every answer the buttons can produce: question Deny becomes ASK_USER_CANCEL, unmatched Other text becomes `{ kind: \"own\", text }` when allowFreeform is set, and permission Other is refused. Or have escalation.ts offer only the verbs the request kind can use (no Other on a permission, no Allow on a question without exactly one recommended option), and have callbacks.ts refuse a verb the kind cannot use before commitAnswer writes 'answered'. Add a test that presses each verb on each kind and checks that the session result and the journal agree.",
+      "evidence": "assistant-leg.ts approvalLeg drops decision 'other'. askLeg: `if (answer.decision === \"allow\") { ... recommended.length === 1 ? ... : undefined }` and `return undefined` for deny. assistant-leg.test.ts 'allow picks the recommended option; deny and unmatched text pick nothing' and 'an own-text answer is not a permission answer' fix this behaviour, but only on the session side. escalation.ts:179-185 gives every request Allow/Deny/Other answer. callbacks.ts:129-152 commitAnswer resolves 'answered', journals, and edits the message to 'answered by you: ...' or 'denied by you'. src/lib/ask-user-contract.ts:46 has the `{ kind: \"own\"; text: string }` arm the leg never produces.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "src/acp/assistant-leg.ts approvalLeg (decision 'other' dropped)",
+          "src/acp/assistant-leg.ts askLeg (deny dropped; unmatched 'other' text dropped; 'allow' with 0 or 2+ recommended dropped)",
+          "src/assistant/escalation.ts:179-185 (the same three buttons for every request kind)",
+          "src/assistant/callbacks.ts:123-154 commitAnswer (records 'answered' for any verb)"
+        ],
+        "enumeration_method": "Every consumer of a broker resolution on the session side: the only production caller of askViaAssistant is src/acp/assistant-leg.ts, through two legs (keryx ctx rg 'askViaAssistant' over src). Every producer of an operator answer: the only resolveRequest call with decidedBy 'operator' is callbacks.ts commitAnswer, according to its own header and the 'answered' writes in callbacks.ts. Each verb (allow, deny, other) was crossed with each kind (permission, ask)."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "export function stateRefOf(sessionId: string, turn: object | undefined): string {",
+      "problem": "The leg computes and stores sessionStateRef for every request, but nothing in production compares it. dropIfStale runs only when createAssistantProvider gets a currentStateRef. No production caller passes one: process.ts builds the provider with only dir and isStopped. AC12 ('dropped and asked again when the session state changed') holds only because the race aborts its leg and closeWhenSettledElsewhere writes 'dropped'. That write swallows any failure ('The row stays pending'), so if it fails, a row from a finished turn stays answerable and is journaled as an operator answer.",
+      "impact": "The stale-state check that the AC12 test exercises (stale-answer.test.ts uses an injected currentStateRef) is dead in production. The guarantee depends on one best-effort file write that fails silently.",
+      "suggested_fix": "Make the stated mechanism real or remove the claim. Have the assistant compare row.sessionStateRef against a live source (for example the session lease or turn marker), or have commitAnswer refuse a row whose session has no live turn with that ref. If neither is wanted, document that AC12 relies on the race closing the row, and log the swallowed failure in closeWhenSettledElsewhere.",
+      "evidence": "keryx ctx rg 'currentStateRef|dropIfStale|sessionStateRef' src (excluding tests): the only reads are stale.ts and answer-provider.ts:138 behind `if (deps.currentStateRef !== undefined)`. process.ts:233 is `createAssistantProvider({ ...dir, isStopped: aborted })`. The catch in assistant-leg.ts closeWhenSettledElsewhere is empty.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/acp/telegram-approval.ts",
+      "line": null,
+      "quote": "projection.abort(outcome.kind === \"answered\" && outcome.source === \"desktop\" ? \"shell\" : \"cancelled\");",
+      "problem": "With the new 'assistant' DecisionSource, an answer the operator gives through the assistant aborts the session's Telegram projection with reason 'cancelled'. remote/client.ts:80 turns that into a 'cancelled' close in the session topic. Both legs can now run on the same ask. The routine root listing (list_dir, mode-ask) gets a telegramPrompt, and an opted-in session also gets an assistant leg for it. So the comment in server.ts and telegram-approval.ts that 'One ask goes to at most one remote surface today' / 'No tool is projected to both today' is no longer true.",
+      "impact": "When the operator allows or denies through the assistant, the session's Telegram topic reports the request as cancelled rather than answered.",
+      "suggested_fix": "Pass a distinct abort reason when outcome.source === 'assistant' (or treat it like 'shell', 'answered elsewhere'), and update the two 'one remote surface' comments to include the assistant leg.",
+      "evidence": "telegram-approval.ts onSettled is in the slice. src/remote/client.ts:80 `return signal?.reason === \"cancelled\" ? \"cancelled\" : \"shell\";`. agent-io.ts:327-331 sets telegramPrompt for routineRootListing. server.ts:1461-1470 builds assistantLeg whenever ask.approval is defined.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    }
+  ],
+  "stats": { "blocker": 1, "major": 1, "minor": 2, "info": 0 },
+  "inputs_unreadable": []
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Worktree: `/home/altsay/keryx-assistant`, PR 1529, slice-02 (whole diff read, 1742 lines)
+- Spec compliance gate: ran against flow 540 `acceptance-criteria.md` and `specification.md`
+
+### Summary
+The new assistant leg in the ACP permission and question races is mostly sound. Resolution is exactly-once, the leg aborts when the race settles, the deadline falls back to the human legs, and a session that did not opt in gets no seam. The problems are where the two halves meet and in the docs. The Telegram buttons offer answers the session cannot use, and those answers are still recorded as answered (F-002). AC17 is unmet: the package and the roadmap say nothing is implemented while the flow is marked implemented (F-001).
+
+### Stats
+- blocker: 1 | major: 1 | minor: 2 | info: 0
+
+### Spec Gaps (blocker)
+- [F-001] AC17 not met: the package status lines and the roadmap row still read "nothing implemented", and the 0.29.46 bump has no changelog entry.
+
+### Logic Bugs
+- [F-002] The operator's Deny or own text on a question, and Other text on a permission, are journaled and shown as answered, but the session leg drops them.
+- [F-004] The session's Telegram topic is told "cancelled" when the operator answered through the assistant. The "one remote surface" comments are now false.
+
+### Async & Concurrency
+None detected beyond F-003: the stale guard rests on one best-effort write that swallows its failure.
+
+### Error Handling
+- [F-003] (minor) `closeWhenSettledElsewhere` swallows failure, and the production stale check is dead.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+None beyond the above.
+
+Not checked: whether a lost session lease now denies requests for opted-in sessions. The race path checks `registry.canPersist`; this is pre-existing behaviour of the Telegram/Hub race, and the lease-loss path was not run.
+
+Routing audit: graph_used: no (not-relevant; slice and named files were given). wiki_used: no (not-relevant; intent came from the flow ACs and the spec). ctx_used: yes. raw_rg_used: no.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

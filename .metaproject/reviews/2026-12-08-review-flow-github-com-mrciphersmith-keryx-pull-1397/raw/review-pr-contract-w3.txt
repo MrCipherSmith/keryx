@@ -1,0 +1,46 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "summary": "pr-context.md has no checklist boxes, so each claim of the body was worked as a row against slice-03 and the documents outside it. 'Hub: no production change' holds (the Hub files in the PR are web-library.http.test.ts, data-access-statement.test.ts and the generated bundle). 'Four sentences' in the data access panel does not describe the whole change: the diff also rewrites two existing sentences. The README, CONTRACTS.md and guide statements checked against the code (50/200 page sizes, 'synced' read only on the library view, 410/404 handling, result-unknown rule for non-4xx, 9 Hub tests, 450-line fixture = three archive pages, step count 11 to 17) agree with it. No document outside the diff still quotes the old lead or the old agents sentence (keryx ctx rg over docs, README.md, CHANGELOG.md, src/hub *.md).",
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "apps/hub-web/src/i18n/common.en.ts",
+      "line": null,
+      "quote": "agents: \"An agent credential cannot read the sessions listed under “Sessions” or the shared running shells. It can read a stored session in the session library that is visible to the project.\",",
+      "problem": "Claim of the PR body: \"**Data access panel** — four sentences on who can read synced history, the short form of AC-26.\" The diff adds four sentences (syncedStored, syncedPrivate, syncedProject, syncedHost) and also rewrites two sentences that already existed, in both locales: the panel `lead` (\"This is about the sessions listed under “Sessions”, the running shells shared with a project, and the session library of synced sessions.\") and the `agents` sentence, which changed from \"An agent credential cannot read these sessions or shared running shells.\" to the text quoted above, and in common.ru.ts from \"…не дают читать эти сессии и доступные запущенные оболочки.\" to a version that adds \"Сохранённую сессию из библиотеки, видимую проекту, агент прочитать может.\"",
+      "impact": "The body tells a reviewer or the owner that the change adds four sentences. The `agents` sentence is a security statement about what an agent credential can read; its meaning for live sessions is re-worded and a new capability is stated inside it. A reader who checks only the four new keys misses it. The code is not wrong; the description understates the statement change.",
+      "suggested_fix": "Add to the Data access panel bullet of the PR body: the panel lead and the `agents` sentence are re-worded (EN and RU) to separate live sessions from the library, and the `agents` sentence now says an agent can read a project-visible stored session.",
+      "evidence": "pr-context.md, \"What changed\", Data access panel bullet; slice-03 hunks of apps/hub-web/src/i18n/common.en.ts and common.ru.ts (lines with `lead:` and `agents:` marked - and +). Counted: 4 added keys in apps/hub-web/src/app/data-access.tsx `dataAccessStatements`, 2 changed existing keys per locale.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "location_class": "pr-process"
+    }
+  ],
+  "slices": ["slice-03"],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+```
+
+Rows worked (the body has no checkboxes, so each stated claim is one row):
+
+| Claim (quoted) | State | What the diff shows | Result |
+|---|---|---|---|
+| "**Hub** — no production change." | claim | stat of base..head: only src/hub/data-access-statement.test.ts, src/hub/session-sync/web-library.http.test.ts and src/hub/web-assets.generated.ts under src/hub | holds |
+| "four sentences on who can read synced history" | claim | 4 keys added in data-access.tsx, plus `lead` and `agents` rewritten (common.en.ts, common.ru.ts) | PC-001 |
+| "`ApiError` keeps the error object of a refused reply" | claim | client.ts adds `detail` and passes `known` | holds |
+| "list pages of 50 and archive pages of 200" | claim | api.ts LIST_PAGE_SIZE = 50, ARCHIVE_PAGE_SIZE = 200 | holds |
+| Address `?project=<id>&view=library&synced=<id>` | claim | navigation.ts read() and navigate() | holds |
+| "a `5xx` or a network failure is shown as 'result unknown'; a `4xx` is a refusal" | claim | api.ts isDefiniteRefusal 400..499; client.ts network failure is ApiError(0) | holds |
+| "`410` shows a 'deleted' state ... `404` shows 'not found or not shared with you'" | claim | api.ts readSession, session-view.tsx isMissing | holds |
+| "9 tests" in web-library.http.test.ts | claim | 9 test( calls | holds |
+| README "Steps 11 to 17" / "three archive pages" | claim | 7 library steps listed; 450 lines / 200 = 3 pages | holds |
+| Guide "Who can read this session offers Only me and Project" | claim | owner-controls.tsx has the text only as `aria-label` (already reported by another reviewer as a UI defect: no visible label) | not refiled |
+| "Documentation" / "Tests" | no boxes in body | README, CONTRACTS.md, guide, specification and six test files are in the diff | nothing to contradict |
+
+Not verified: the counts "65 files, 565 tests" and "645 tests" of the body were not re-run (exec budget 0, no test run allowed); the sections of the guide, specification and implementation plan outside slice-03 were read only where quoted above. Documents outside the diff were searched with `keryx ctx rg` over docs, README.md, CHANGELOG.md and src/hub for the old panel sentences and tab lists; no stale quote was found.

@@ -1,0 +1,161 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Slice-05 (the library's main vitest file, the session sync guide, three requirement documents, and two Hub test files) holds no blocker and no major. The documents were checked claim by claim against the code at the head and no contradiction was found. Five minor findings, all in tests: one test names a behaviour it never exercises, one helper comment and the 'nothing changed' checks built on it do not hold for a session that is already shared, the AC6 test shares a live shell that has no relation to the stored session it then reads, the failure message of the new statement pins names two of the four catalogs that carry the sentences, and one list test pins a guard against a reply the Hub's cursor cannot produce. No test was run (exec budget 0); the green test output of the round was taken as given.",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "line": null,
+      "quote": "test(\"a deleted session is gone for the other person and is not revived by their refused delete\", async () => {",
+      "problem": "The test title says the other person's delete is refused and does not revive the session, but the body never sends a delete (or any write) as the other person: after the owner's DELETE it only lists and loops over [\"get\", \"archive\", \"context\"] with otherWeb. The owner's view of the tombstone after the other person's attempt is not read either.",
+      "impact": "The second half of the title is unpinned. `decideSessionAccess` answers a non-owner's action on a tombstone with 404 (src/hub/session-sync/authorization.ts, `if (!owner) return refuse(404, \"not-found\");`), and `remove` in http.ts calls `repository.tombstone(...)` after that decision; a change that let a non-owner's DELETE or visibility POST reach a tombstone would pass this test. The cost is to the next editor, who reads the title as coverage.",
+      "suggested_fix": "Add the missing half: `for (const name of [\"visibility\", \"delete\"] as const) expect(code(await route(otherWeb, name, id))).toBe(\"404 not-found\")`, then assert the owner still gets `410 session-deleted` on `get`. Or shorten the title to what the body proves.",
+      "evidence": "Test body in slice-05: `expect((await ownerWeb(syncedSessionPath(projectId, id), \"DELETE\")).status).toBe(200); expect(await listed(otherWeb, id)).toBe(false); for (const name of [\"get\", \"archive\", \"context\"] as const) ...` and nothing after it.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "web-library-http-test:deleted-session:refused-delete-not-exercised",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "line": null,
+      "quote": "/** One route for one session id, as the library page calls it. `visibility` always asks for the opposite of \"private\" so a wrongly allowed call would change state. */",
+      "problem": "`route(web, \"visibility\", id)` always posts `{ visibility: \"project\" }`. In two tests the session is already `project` when a non-owner calls it, so a wrongly applied call would change nothing, and the `ownerView(id)` check that follows (`toEqual({ visibility: \"project\", archiveLines: 2 })`, commented \"Neither refused call changed anything\") cannot tell an applied visibility change from a refused one.",
+      "impact": "For the visibility route in these two tests only the status line (`403 not-owner`) is evidence; the state check after it is vacuous. A refusal that still wrote the value would pass. The delete half of the same check does work (a deleted session would answer 410 to `ownerView`).",
+      "suggested_fix": "Let `route` take the value to ask for, and in the two tests with a shared session ask for `private`, so `ownerView` returning `project` proves the refused call wrote nothing. Correct the comment to match.",
+      "evidence": "Sites: test \"once the owner shares it the other person can list and read it, and still cannot change or delete it\" (session set to `project` by the owner first) and test \"project-visible: both list and read it, and neither may change or delete it\" (`seed(\"project\")`). In the tests on a private session the helper does ask for the opposite value and the check is sound.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "web-library-http-test:route-visibility:same-value-on-project-session",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "line": null,
+      "quote": "const shared = await machineCall(\"POST\", { projectId, checkoutId: \"checkout\", title: \"Shared shell\", busy: false });",
+      "problem": "The AC6 test is titled \"a synced session outlives its live share\", but the live shell it shares (a random `shellId`, title \"Shared shell\") has no relation to the synced session seeded by `seed(\"project\")`: the session was created through the sync routes with a personal token and was never live-shared. The test shows that ending some live shell of the project leaves an unrelated stored session listed and readable.",
+      "impact": "The assertions after the DELETE of the live shell would hold with or without the share, so the test cannot fail for the property in its title; it would fail only if ending a live shell removed every stored session of the project. AC-32 (\"After a live-shared session with sync on ends, its transcript is still readable in the session library\") and flow AC6 are recorded as verified by this command. The pull request and specification section 7.2 state that no link exists between a live shell and its stored copy, so this is a limit of what can be tested today, not a defect of the Hub.",
+      "suggested_fix": "Name the test for what it proves (the library routes do not depend on the live list), and say in the test comment and in the AC6 record that the live shell and the stored session are two unrelated objects of one project. When a live share carries a session identifier, replace it with a test that shares the session it then reads.",
+      "evidence": "`const { id } = await seed(\"project\");` then `const shellId = randomUUID();` and the machine POST quoted above; `id` and `shellId` never meet. Specification 7.2: \"The live-shell summary carries no session identifier\".",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "web-library-http-test:ac6:live-shell-unrelated-to-stored-session",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/hub/data-access-statement.test.ts",
+      "line": null,
+      "quote": "withSyncedHub((hub) => pinned(\"A private synced session answers not-found to everyone but its owner, whatever the credential.\", async () => {",
+      "problem": "The three new pins report a broken fact through `pinned`, whose message (`STATEMENT`) tells the editor to correct `dataAccess.statements` in `apps/hub-web/src/i18n/common.en.ts` and `common.ru.ts`. The same four facts are also stated by the `access` sentence of `apps/hub-web/src/i18n/library.en.ts` and `library.ru.ts`, shown above the library list, and specification 7.2 says both places are pinned by this file. The message does not name the library catalogs.",
+      "impact": "When one of these pins fails after an intended change of the Hub, the editor is sent to two of the four texts; the sentence on the library page stays as it was and keeps saying who can read synced history in the old way. No test would catch it: `session-library.case.tsx` asserts that sentence only against its own wording.",
+      "suggested_fix": "Give the synced-session pins their own message that names `access` in `library.en.ts` and `library.ru.ts` beside `dataAccess.statements`, or extend `STATEMENT` with those two files.",
+      "evidence": "`apps/hub-web/src/features/session-library/list.tsx`: `<p className=\"session-library-access\">{t(\"access\")}</p>`; `session-library.case.tsx` test \"states above the list who can read synced history\" matches `stored on this Hub without application-level encryption`, `private session can be read by its owner`, `agents and shared tokens included`, `whoever runs the Hub can read all of it`. Specification 7.2: \"The page repeats above the list, and the data access panel states ... The sentences are pinned against the Hub's behaviour in `src/hub/data-access-statement.test.ts`.\"",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "data-access-statement-test:pinned-message:library-catalogs-not-named",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "line": null,
+      "quote": "test(\"a session the Hub returns on two pages is shown once, where it first appeared\", async () => {",
+      "problem": "The test builds by hand a second page that repeats a session of the first page, and pins `listedSessions` in `hooks.ts`, whose comment gives the reason: \"The Hub orders by sync time, so a session synced while the person pages can come back on a later page\". The Hub's list is a keyset page, newest `syncedAt` first, and a later page holds only rows with `syncedAt` below the cursor (or equal with a greater id). A session synced again gets a newer `syncedAt` and moves before the cursor, so it cannot come back on a later page.",
+      "impact": "The guard and its test cover a reply the Hub does not produce; the code behaves correctly either way. The cost is the wrong reason left in the comment and in the test title: the next reader takes it that the Hub can repeat a row across pages and that the list handles a real case.",
+      "suggested_fix": "Keep the guard if it is wanted as protection for React keys, and say so: state in the comment and the test title that the Hub's cursor does not repeat a row and the filter only protects the list from a duplicate key. Or drop the guard and the test.",
+      "evidence": "`src/hub/session-sync/storage.ts`, `selectPage`: `AND (?=0 OR json_extract(body,'$.syncedAt')<? OR (json_extract(body,'$.syncedAt')=? AND id>?))` + `ORDER BY json_extract(body,'$.syncedAt') DESC, id LIMIT ?`; `listByProject` builds `nextCursor` from the last row of the page. Not verified: whether `syncedAt` can ever move backwards for a stored session (the writers of `syncedAt` were not enumerated).",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "session-library:list-dedupe:reply-the-hub-cursor-cannot-produce",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [],
+        "enumeration_method": "Negative enumeration of the producers of a list page: the only one is `listByProject` in src/hub/session-sync/storage.ts (called from `list` in src/hub/session-sync/http.ts), read at the head. Its keyset predicate admits to a later page only rows strictly after the cursor in (syncedAt DESC, id) order, so no row of an earlier page qualifies. The web client asks later pages only through `fetchNextPage` with that cursor, and a refetch of the infinite query re-reads the pages in order with fresh cursors."
+      }
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 5, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Parent ref: `main`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`
+- Scope mode: supplied slice (slice-05), diff mode
+- Spec compliance gate: ran, against flow AC1 to AC10 and specification AC-26, AC-31, AC-32, for the files of this slice only
+
+### Summary
+Slice-05 is tests and documents: `apps/hub-web/tests/session-library.case.tsx`, the session sync guide, the requirements README, plan and specification, `src/hub/data-access-statement.test.ts` and `src/hub/session-sync/web-library.http.test.ts`. No blocker and no major. Five minor findings, all about what a test proves compared with what it says it proves.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 5  |  info: 0
+
+### Spec Gaps (blocker)
+None detected. The slice holds the tests that AC1, AC3, AC5, AC6 and part of AC4 and AC7 name; each criterion has assertions in them. F-003 is about how much the AC6 test proves, not about a missing criterion.
+
+### Logic Bugs
+None detected.
+
+### Async & Concurrency
+None detected.
+
+### Error Handling
+None detected.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+- [F-001] `web-library.http.test.ts`: the test "not revived by their refused delete" never sends that delete.
+- [F-002] `web-library.http.test.ts`: `route(..., "visibility", ...)` asks for `project` on a session that is already `project`, so the state check after it proves nothing for that route (two tests).
+- [F-003] `web-library.http.test.ts`: the AC6 test shares a live shell unrelated to the stored session it then reads.
+- [F-004] `data-access-statement.test.ts`: the failure message of the new pins names the `common` catalogs and not the `library` catalogs that carry the same sentence.
+- [F-005] `session-library.case.tsx`: the "two pages" test pins a guard against a reply the Hub's keyset cursor does not produce; the stated reason in `hooks.ts` is wrong.
+
+### Document claims checked against the code (no finding)
+- Sign-out drops the library data: `clear` in `apps/hub-web/src/app/App.tsx` calls `queryClient.clear()`.
+- Deleted session shown to its owner with time and cause, 404 to anyone else: `decideSessionAccess` in `src/hub/session-sync/authorization.ts`, `tombstoneOf` and `readSession` in the feature's `api.ts`, texts `deleted.owner` / `deleted.retention`.
+- Pages of 50 and 200, Hub maxima 500 and 2000: `contract.ts` constants.
+- `stopped` with reason `session-deleted` on the client: `src/session/sync/uploader.ts`.
+- Private by default: `visibility: input.visibility ?? "private"` in `http.ts`.
+- The request shape of the browser path (`X-Requested-With`, `Idempotency-Key`): `apps/hub-web/src/api/client.ts`.
+- Specification 7.2 "last row of the table in section 7": the table's last row is the Hub web application.
+
+### Not verified
+- No test was run: the dispatch gives an exec budget of 0. The round's green test output was taken as given.
+- The transcript part of the guide (roles, folded tool calls, withheld output, "Show more lines", the upload notice) was checked against the text catalog only; `transcript.tsx` and `transcript-model.ts` are in other slices and were not read.
+- The Russian catalog was not read.
+- F-005: the writers of `syncedAt` were not enumerated, so "it never moves backwards" rests on reading the list query only.
+- Layers: the payload's `affected`, `wiki` and `memory` blocks were empty; no `keryx gdgraph`, `keryx wiki` or `keryx memory` command was run.
+
+### Routing audit
+- graph_used: no (not-relevant: the slice is tests and documents; the payload's graph block was empty)
+- wiki_used: no (not-relevant: the documents under review are the source for these claims)
+- ctx_used: yes (`keryx ctx rg` for every search)
+- raw_rg_used: no
+
+### Suggested Patches
+None: each fix is a small test or comment change described in its finding.

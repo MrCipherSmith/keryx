@@ -9,6 +9,7 @@ import { packWaves, waveBytesOf } from "./slice";
 
 /** The wave of a package's own round, before or beside any chunk pass. */
 export const REVIEW_WAVE_ROUND = "round";
+export { REVIEW_WAVE_MAX_CHILDREN } from "./wave-limits";
 
 export type ReviewWaveResolution =
 	| { ok: true; key: string }

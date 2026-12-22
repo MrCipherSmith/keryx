@@ -1,0 +1,234 @@
+STATUS: DONE_WITH_CONCERNS
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head `170188e4238fa16bfd3d4846eac451d056da0d2f`)
+- Scope mode: `explicit-hash-range` (supplied slice `slice-03.diff`, read in full, 2989 lines)
+- Spec compliance gate: ran against AC12 (the slice's criterion: assistant ACP process apart from projects, `send_to_project` forwarding, settings commands, `dev/bridge.ts` mirrors). Every named piece is present in the slice; no spec gap. AC10/AC11/AC16 parts in this slice (Settings tab wiring, `tooOld` banner) are present; their full behaviour lives in other slices.
+- Context read at head beyond the slice: `apps/desktop/src/assistant/useAssistantDeliveries.ts`, `sendToProject.ts`, `useAssistantChat.ts` (connect, lines 195-316), `apps/desktop/src/acp/client.ts` (handleLine/answer), `apps/desktop/src-tauri/src/projects.rs` (label_of, over_cap, add_view, activate_project, project_transition), `src/acp/assistant-tools.ts` (sendResult, SEND_TO_PROJECT_TIMEOUT_MS), `src/acp/server.ts` (sendToProjectFor).
+- Test evidence: `research-evidence/verify-tests-to-run-1.txt` is present; none of the findings below is covered by an existing test (they are interleavings and a call-site case the unit tests do not build), so it was not used as evidence either way.
+- History: not read (no git history needed for these findings).
+
+### Summary
+The slice adds the Rust host for the app-wide assistant chat (`assistant_chat.rs`), the Settings verbs (`assistant.rs`), the `start_or_attach` launcher, `show_project_for_assistant`, the dev-bridge mirrors and the chat/status UI. The ownership and argv-table logic is sound, but the `send_to_project` delivery path has three correctness gaps: a timed-out or closed delivery the project view already took is reported as "nothing was sent"; sending to the project whose view hosts the chat opens a second view of that project; and a send keryx withdraws (Stop, its own timeout) is still delivered.
+
+### Stats
+- blocker: 0  |  major: 3  |  minor: 3  |  info: 2
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+
+[F-001] major — A delivery the project view already took is dropped on timeout and answered "nothing was sent", though the text may be (or already was) submitted
+- File: apps/desktop/src-tauri/src/assistant_chat.rs (assistant_send_to_project; mirror apps/desktop/dev/bridge.ts assistantSendToProject)
+- Problem: `assistant_take_delivery` hands the view a copy of the oldest delivery without claiming it. The host waits `DELIVERY_TIMEOUT` (45 s), then `drop_delivery` removes it unconditionally and answers `timeout: ... nothing was sent`. The view's `useAssistantDeliveries` takes a delivery once its session is ready, runs `deliverToSession` (for `newSession: true` that awaits `surface.newSession()`, a full `session/new` round trip) and only then reports. When the 45 s expire between the take and the report, the text is submitted to the project but keryx is told it was not; the late `assistant_delivery_result` returns `false` and is ignored. keryx turns `opened: false` into "nothing was sent" (`src/acp/assistant-tools.ts` sendResult), so the model is told a falsehood and may resend, running the prompt twice in the project. The `view_closed` path has the same shape (a view closing between `sendPrompt` and its report answers `closed: ... nothing was sent`).
+- Trigger: `project_session_send` with `newSession: true` to a project that is closed, where the project's session becomes ready within the last seconds of the 45 s window; or any delivery whose report IPC lands after the timer.
+- Fix: make the take a claim (`taken: bool` on `Delivery`, set by `take_delivery`). On timeout, drop only an untaken delivery; for a taken one keep waiting for the report within keryx's remaining budget (keryx waits 60 s), or answer with a reason that does not claim nothing was sent (keryx's `opened:false` wording would also need an "unknown" variant). Mirror in `dev/bridge.ts`.
+
+[F-002] major — `send_to_project` to the project the chat's own view shows opens a second view (and keryx) of that project
+- File: apps/desktop/src-tauri/src/projects.rs (show_project_for_assistant → switch_project_view)
+- Problem: `show_project_for_assistant` calls `switch_project_view(app, &owner, &identity, false)`. `switch_project_view` looks for an existing view with `inner.label_of(cwd, webview.label())`, and `label_of` excludes the calling view by design (a rail switch never targets its own project). When the owner view (the project window hosting the Assistant view) already shows `project`, no other view matches, so the `None => add_view(...)` branch creates a new `project-N` view of the same folder in the owner's window, starts a second keryx for it, hides the owner view, and the delivery goes to the new view's session — not the session the operator has open. `add_view` has no duplicate-cwd guard. `open_identity` returns the owner's exact cwd, so the exclusion is always hit for this case.
+- Trigger: in project A's window open the Assistant view and ask the assistant to send a message to project A ("tell this project's session to run the tests").
+- Fix: in `show_project_for_assistant`, when the owner's registered cwd equals `identity`, return the owner's label (touch/focus) without switching; otherwise switch as now. The dev bridge already resolves the owner connection itself (`connections.find(c => c.data.root === real)`), so only the native path is affected.
+
+[F-003] major — A send keryx withdraws (`$/cancel_request` on Stop or on its 60 s timeout) is still delivered to the project
+- File: apps/desktop/src-tauri/src/assistant_chat.rs (assistant_send_to_project wait; no withdraw command); mirror apps/desktop/dev/bridge.ts
+- Problem: keryx's `sendToProjectFor` (src/acp/server.ts) withdraws the request when the turn is stopped or the tool's wait runs out, which "tells the client too". The Desktop client handles `$/cancel_request` only by `dialogs.dropRequestId(id)` (useAssistantChat.ts:217); `answerSendToProject` keeps awaiting `assistant_send_to_project`, and the host has no command to withdraw a queued delivery. The delivery stays in the target view's line and is submitted when the session becomes ready — after the operator pressed Stop on the assistant's turn.
+- Trigger: approve a `project_session_send` to a closed project, then press Stop while the project is opening (the host waits up to 45 s for its session).
+- Fix: carry the JSON-RPC request id (or the delivery id returned early) to the host; add `assistant_withdraw_delivery` that drops an untaken delivery and answers its waiter; call it from the chat client's `$/cancel_request` handler for a pending `send_to_project`. Same in the bridge (`leaveLine` + finish).
+
+### Async & Concurrency
+
+[F-004] minor — An agent request arriving while a view attaches is handled twice (event and `pendingRequests`)
+- File: apps/desktop/src-tauri/src/assistant_chat.rs (assistant_acp_start); consumer apps/desktop/src/assistant/useAssistantChat.ts:308
+- Problem: `attach` makes the new view the owner before `start_or_attach` and the `pending.snapshot()`. A request line arriving in between is emitted to the new owner (its listener is installed before `host.start()`, and `client.handleLine` answers it at once) and is also in the snapshot, which the client replays with `client.handleLine` after `initialize`/`session/load`. `AcpClient.handleLine` does not dedupe request ids, so the card is raised twice, or a `send_to_project` is forwarded twice (two deliveries; keryx ignores the second response, not the second side effect). The same window exists in the bridge.
+- Fix: dedupe in the client (skip a replayed request whose id it already answered or is answering), or have the host drop from the snapshot any request it emitted to this owner.
+
+[F-005] minor — The chat's owner view can be evicted by the switch `send_to_project` itself performs
+- File: apps/desktop/src-tauri/src/projects.rs (show_project_for_assistant → activate_project → close_over_cap)
+- Problem: the switch hides the owner view in its window and then runs `close_over_cap(MAX_BACKGROUND = 6)`. Eviction picks hidden views with `activity == "idle"` and no exit work; the owner's activity reflects its project session only (the assistant chat's turn is not reported), and a welcome-screen owner is always idle. When the older hidden views are busy, the owner is evicted mid-request: its webview (awaiting `assistant_send_to_project`) and chat UI are destroyed, keryx gets no answer until its 60 s timeout.
+- Fix: exempt the assistant chat's owner label from `over_cap`, or count a running assistant turn as work.
+
+[F-006] minor — Two racing first starts can leave no view driving the chat
+- File: apps/desktop/src-tauri/src/assistant_chat.rs (assistant_acp_start)
+- Problem: ownership moves (`attach`, with a `DETACHED_EVENT` to the previous owner) before `start_or_attach`. With no process running, two views' starts get epochs 1 and 2; if the blocking work of the older start runs `attach` last, it takes ownership (detaching the newer view), then `start_or_attach` refuses it with `START_SUPERSEDED` (`stop_older`) while the newer start launches the process. Result: the owner shows "exited", the view whose start launched the process shows "detached". Recoverable with Restart / Use here.
+- Fix: on an `Err` from `start_or_attach`, restore the previous owner when the owner is still this label, or attach only after a successful `start_or_attach` (keryx sends nothing before `initialize`, so no early line is lost).
+
+### Error Handling
+None detected beyond F-001/F-003.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+
+[F-007] info — Dev-bridge mirror of `send_to_project` skips the 256 KiB text limit the host enforces
+- File: apps/desktop/dev/bridge.ts (assistantSendToProject)
+- Problem: Rust `check_send` refuses text over `MAX_SEND_TEXT_BYTES` with `invalid:`; the bridge checks only empty text, so the mirror AC12 asks for answers differently on large input. Dev-only.
+- Fix: add the same byte-length check (`Buffer.byteLength(text) > 256 * 1024`).
+
+### Edge Cases
+
+[F-008] info — `run_cli`'s "read what is there within a second" returns nothing, not the partial output
+- File: apps/desktop/src-tauri/src/assistant.rs (run_cli / read_capped)
+- Problem: `read_capped` sends only after `read_to_end` on `take(MAX_OUTPUT)` reaches EOF or the cap, so a grandchild holding the pipes yields empty stdout/stderr, not what was printed. No current trigger: `keryx assistant start` spawns its daemon with `stdio: "ignore"` (src/assistant/process.ts:391).
+- Fix: none needed now; correct the comment, or stream chunks into a shared buffer if a verb ever inherits stdio.
+
+### Suggested Patches
+F-002 (sketch, projects.rs):
+```diff
+ pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, project: String) -> Result<String, String> {
+     let identity = open_identity(&app, &project);
++    let owner_cwd = app.state::<ProjectWindows>().inner.lock().unwrap().by_label.get(owner.label()).and_then(|e| e.cwd.clone());
++    if owner_cwd.as_deref() == Some(identity.as_str()) {
++        return Ok(owner.label().to_owned());
++    }
+```
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "slice-03 (assistant chat host, settings verbs, start_or_attach, show_project_for_assistant, bridge mirrors, chat/status UI). Ownership and argv logic sound; send_to_project has three major gaps: a taken delivery dropped on timeout is reported 'nothing was sent'; sending to the chat's own project opens a duplicate view; a send keryx withdraws is still delivered.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "app.state::<AssistantChat>().inner.lock().unwrap().drop_delivery(&target, id);",
+      "problem": "assistant_take_delivery hands the view a copy of the oldest delivery without claiming it; on the 45 s timeout (or view close) the host drops it unconditionally and answers 'timeout/closed: ... nothing was sent'. The view (useAssistantDeliveries) reports only after deliverToSession, which for newSession awaits a full session/new; a timeout between take and report means the text is submitted while keryx is told it was not, and the late assistant_delivery_result returns false and is ignored.",
+      "impact": "Silent wrong result: keryx's sendResult maps opened:false to 'nothing was sent'; the model may resend and the prompt runs twice in the project session.",
+      "suggested_fix": "Mark a delivery taken in take_delivery; on timeout drop only untaken deliveries, and for a taken one keep waiting for the report within keryx's 60 s budget or answer with a reason that does not claim nothing was sent. Mirror in dev/bridge.ts.",
+      "evidence": "assistant_chat.rs take_delivery clones front without state change; assistant_send_to_project: `if waited.is_err() { ...drop_delivery(&target, id); }` then outcome_of -> 'timeout: ... nothing was sent'. useAssistantDeliveries.ts:57-66 takes, awaits deliverToSession, then reports. sendToProject.ts:98-107 newSession path awaits surface.newSession(). src/acp/assistant-tools.ts:141-143 opened:false -> '...; nothing was sent'. bridge.ts timer calls leaveLine(target, id) and resolves the same reason.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/assistant_chat.rs:442",
+          "apps/desktop/src-tauri/src/assistant_chat.rs (ChatInner::view_closed)",
+          "apps/desktop/dev/bridge.ts:730",
+          "apps/desktop/dev/bridge.ts (websocket close handler, delivery.finish closed)"
+        ],
+        "enumeration_method": "keryx ctx rg 'drop_delivery\\(|leaveLine\\(' over src-tauri/src, dev/bridge.ts and src/assistant: every removal of a waiting delivery that is not a reported finish (2 timeout sites, 2 close sites); the finish paths (finish_delivery, bridge finish via assistantDeliveryResult) are correct."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "line": null,
+      "quote": "let (changed, label) = switch_project_view(app, &owner, &identity, false)?;",
+      "problem": "switch_project_view finds an existing view with label_of(cwd, webview.label()), which excludes the calling view. When the owner view already shows the target project, no view matches and add_view creates a second view of the same folder (second keryx) in the owner's window, hides the owner, and the delivery goes to the new view's session.",
+      "impact": "Sending to the project whose window hosts the chat opens a duplicate project view and process, hides the chat, and submits the text to a different session than the one the operator has open.",
+      "suggested_fix": "In show_project_for_assistant, return the owner's label (focus/touch) when the owner's registered cwd equals the resolved identity; switch only otherwise.",
+      "evidence": "projects.rs:262-268 label_of filters `l.as_str() != except`; switch_project_view passes webview.label() as except and falls to `None => add_view(app, &window, Some(cwd.to_owned()))?`; add_view (projects.rs:525-555) has no duplicate-cwd check; open_identity returns the exact cwd when an open view matches.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/projects.rs:1024",
+          "apps/desktop/src-tauri/src/projects.rs:1001"
+        ],
+        "enumeration_method": "keryx ctx rg 'switch_project_view\\(' over apps/desktop/src-tauri/src: two callers. :1001 (rail switch_project) is never asked for the caller's own project by the rail; :1024 (assistant) is, so only :1024 is affected. The dev bridge resolves the target among all connections including the owner and is not affected."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "major",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "let waited = tauri::async_runtime::spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))",
+      "problem": "keryx withdraws send_to_project with $/cancel_request when the turn is stopped or its 60 s wait ends (src/acp/server.ts sendToProjectFor). The Desktop chat client only drops dialogs on $/cancel_request; answerSendToProject keeps waiting and the host has no command to withdraw a queued delivery, so the text is still submitted once the project's session is ready.",
+      "impact": "A prompt the operator stopped (or keryx gave up on) runs in a project session.",
+      "suggested_fix": "Add a withdraw command keyed by delivery id (or the JSON-RPC id) that drops an untaken delivery and answers its waiter; call it from the chat client's $/cancel_request handler for a pending send_to_project; same in dev/bridge.ts.",
+      "evidence": "src/acp/server.ts:1047-1058 withdraw on signal abort; useAssistantChat.ts:215-218 `$/cancel_request` -> dialogs.dropRequestId only; useAssistantChat.ts:228-229 send_to_project -> answerSendToProject(params, host.sendToProject), not tied to dialogs; assistant_chat.rs exposes take/result only, no withdraw.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/assistant_chat.rs:assistant_send_to_project",
+          "apps/desktop/dev/bridge.ts:assistantSendToProject",
+          "apps/desktop/src/assistant/useAssistantChat.ts:217"
+        ],
+        "enumeration_method": "keryx ctx rg 'dropRequestId\\(' over apps/desktop/src/assistant (one handler) plus the two hosts that queue deliveries (Rust command list in lib.rs generate_handler and the bridge handle switch); neither host has a withdraw entry."
+      }
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "Ok(AssistantStartInfo { start: info, attached: true, pending_requests: inner.pending.snapshot() })",
+      "problem": "attach sets the new owner before start_or_attach and the snapshot; a request line arriving in between is emitted to the new owner (listener already installed, answered at once) and also returned in pendingRequests, which the client replays at useAssistantChat.ts:308. AcpClient.handleLine does not dedupe request ids.",
+      "impact": "Narrow window: an approval card raised twice, or a send_to_project forwarded twice (second delivery to the project).",
+      "suggested_fix": "Dedupe replayed requests by id in the client, or exclude from the snapshot requests already emitted to this owner.",
+      "evidence": "assistant_acp_start: attach, then start_or_attach, then snapshot; useAssistantChat.ts:236-261 listen before host.start(); client.ts:95-96 answers every method+id line.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "line": null,
+      "quote": "pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, project: String) -> Result<String, String> {",
+      "problem": "The switch hides the owner view and then activate_project runs close_over_cap(MAX_BACKGROUND=6), which evicts idle hidden views with no work; the owner's activity does not count the assistant chat's turn (and a welcome-screen owner is always idle).",
+      "impact": "When the older hidden views are busy, the owner view is closed mid-request: the pending invoke and chat UI die and keryx waits out its 60 s.",
+      "suggested_fix": "Exempt the assistant chat owner's label from over_cap, or report a running assistant turn as work.",
+      "evidence": "projects.rs:294-304 over_cap; :626-631 activate_project -> close_over_cap; :27 MAX_BACKGROUND = 6.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-006",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "let previous = chat.inner.lock().unwrap().attach(&label);",
+      "problem": "Ownership moves before start_or_attach. With no process running, an older start whose blocking work attaches last takes ownership (detaching the newer view) and is then refused START_SUPERSEDED, while the newer start launches the process.",
+      "impact": "The owner shows 'exited', the launching view shows 'detached'; recoverable via Restart / Use here.",
+      "suggested_fix": "On Err from start_or_attach restore the previous owner if the owner is still this label, or attach after a successful start_or_attach.",
+      "evidence": "bridge.rs start_or_attach -> stop_older(key, start); test an_older_start_is_refused_even_when_the_newer_one_has_not_installed_yet shows the refusal.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-007",
+      "severity": "info",
+      "file": "apps/desktop/dev/bridge.ts",
+      "line": null,
+      "quote": "if (!text.trim()) return { opened: false, reason: \"invalid: the text is empty\" };",
+      "problem": "The bridge mirror lacks the 256 KiB MAX_SEND_TEXT_BYTES check Rust check_send applies.",
+      "impact": "Dev mode answers large texts differently from the app (AC12 mirror).",
+      "suggested_fix": "Add a byte-length check with the same 'invalid:' reason.",
+      "evidence": "assistant_chat.rs check_send vs bridge.ts assistantSendToProject.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-008",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant.rs",
+      "line": null,
+      "quote": "// A grandchild that kept the pipes open must not hold the answer: read what is there within a second.",
+      "problem": "read_capped sends only after EOF or the cap, so with a pipe-holding grandchild the output is empty, not partial.",
+      "impact": "None today: assistant start spawns its daemon with stdio 'ignore' (src/assistant/process.ts:391).",
+      "suggested_fix": "Correct the comment, or stream chunks if a verb ever inherits stdio.",
+      "evidence": "assistant.rs read_capped: take(MAX_OUTPUT).read_to_end then copy to sink, then tx.send.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 3, "minor": 3, "info": 2 },
+  "inputs_unreadable": []
+}
+```
+
+Routing audit: graph_used: no (not-relevant: callers enumerated with keryx ctx rg), wiki_used: no (not-relevant: spec read from the flow's acceptance-criteria.md), ctx_used: yes (keryx ctx rg), raw_rg_used: no.

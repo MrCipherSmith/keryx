@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { MIN_SLICE_MAX_BYTES, type SliceEntry, type SliceManifest, packWaves, packWavesByKind, resliceText, waveBytesOf } from "./slice";
+import { reviewerStatus } from "./reviewer-status";
 import { escalateSlice } from "./slice-routing";
 import { type WaveSummary, requiredSlices, sliceGraph, summarizeWaves } from "./waves";
 
@@ -302,7 +303,7 @@ export function sliceReadingNotes(reading: SliceReading): string[] {
  */
 export function planRetry(input: PlanRetryInput): RetryPlan {
   const { manifest, result, reviewer } = input;
-  const status = String(result.status ?? "").toUpperCase();
+  const status = reviewerStatus(result.status);
   const fingerprint = scopeFingerprint(manifest, input.readSliceText);
   const current = fingerprint !== undefined && input.state.scopeFingerprint === fingerprint;
   const incoming = readSliceIds(result.slices);

@@ -16,7 +16,7 @@ import { createInterface } from "node:readline/promises";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { runTriggerOnce } from "./trigger";
-import { providerHasUsableCredential, providerReportsUsage as dispatchProviderReportsUsage } from "./trigger-dispatch";
+import { providerHasUsableCredential } from "./trigger-dispatch";
 import { readTriggerRuns } from "../trigger/record";
 import type { ScheduleBackend, ScheduleHost } from "../trigger/install";
 import {
@@ -46,8 +46,6 @@ export interface ScheduleCommandDeps {
   readonly confirm?: (question: string) => Promise<boolean>;
   readonly resolveProgram?: DraftContext["resolveProgram"];
   readonly accountOf?: DraftContext["accountOf"];
-  /** Default: `providerReportsUsage` (`./trigger-dispatch`) — the same the dispatcher checks at run time. */
-  readonly providerReportsUsage?: DraftContext["providerReportsUsage"];
   /** Default: `providerHasUsableCredential` (`./trigger-dispatch`) — the same construction the dispatcher uses at run time. */
   readonly checkCredential?: DraftContext["checkCredential"];
   readonly cwd?: string;
@@ -111,14 +109,15 @@ const USAGE = `keryx schedule — scheduled agent tasks that run in the backgrou
 
 Usage:
   keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \\
-      --provider <p> --model <m> --rates <in>,<out> --ceiling <usd> \\
-      [--max-seconds 600] [--mode ask|trust] [--network off|full|allowlist] \\
-      [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] [--yes]
+      --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \\
+      [--max-seconds 600] [--network off|full|allowlist] \\
+      [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \\
+      [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
   keryx schedule add --digest --name <name> --every "<cadence>" \\
-      --provider <p> --model <m> --rates <in>,<out> --ceiling <usd> \\
+      --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \\
       [--repo owner/name]... [--topic <name>] [--memory-mb 512] [--max-seconds 600] [--yes]
   keryx schedule add --review-pr <pull request URL> --name <name> --every "<cadence>" \\
-      --provider <p> --model <m> --rates <in>,<out> --ceiling <usd> \\
+      --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \\
       [--budget-minutes N] [--budget-tokens N] [--stall-minutes N] [--max-seconds N] [--yes]
   keryx schedule list
   keryx schedule show <name>
@@ -128,9 +127,17 @@ Usage:
   keryx schedule remove <name> [--yes]
 
 "add" prints a confirmation card: the cadence and next runs, the prompt, the runner and its
-budget, the network mode, every granted tool with the binary and account it acts as, and
+permission mode, the network mode, every granted tool with the binary and account it acts as, and
 exactly what will be installed. Nothing is written until you confirm: y at the prompt, or
 --yes. Without a TTY and without --yes it refuses.
+
+Permission mode (--mode, default ask): what the unattended run may do. Nobody is there to answer a
+prompt, so "ask" means every command that would need approval is DENIED (read-only calls and granted
+tools still run); "trust" runs non-destructive commands in the sandbox; "auto" runs every command in
+the sandbox except those that touch credentials or hit another hard floor.
+Cost is REPORTED, never a limit. --rates (USD per million tokens in,out) only prices each run's report; without
+it, or when the provider reports no token usage, the report says "cost unknown". --ceiling is
+informational: a run over it is reported "over the ceiling" and is never stopped or refused.
 
 Cadence: a 5-field cron expression, "every N hours", "every N minutes", "hourly",
 "daily at HH:MM", "weekdays at HH:MM", "every monday at HH:MM".
@@ -143,14 +150,29 @@ model call and every granted tool already run outside the sandbox on your networ
 The allowlist restricts host AND port: 443 (CONNECT/HTTPS) and 80 (plain HTTP) by
 default, or exactly the --port list when you give one (applies to every --domain).
 
+Gate (--gate): a command keryx runs before each model turn to find work, OUTSIDE the
+sandbox, as you, from an empty directory, with no shell (--gate-arg passes each argument
+verbatim; write --gate-arg=-x for one that starts with "-"). Its program, and every file an
+argument names (/path, --flag=/path, -f/path), are pinned and signed with the schedule:
+editing or swapping them refuses the run, and so does a file that appears later at a path
+an argument names — a gate may not create or rewrite its argument files. An argument may
+not name a directory or device (/dev/null aside), a path inside this project, or a relative
+path with "..". Empty output skips the run ("skipped-no-work", no model call); each output
+line is a work item handed to the turn, and a "handled: <item>" line removes that item.
+Limits: --gate-timeout (default 600 s), 64 KB of output and 1 MB of stderr; a process the
+gate leaves behind never extends the wait. A network or credential failure (HTTP 401/403,
+ECONNREFUSED, …) starts nothing; any other failure (exit code, timeout, output cap, a
+--gate-fail-on match) starts one full run at most once per --gate-fallback-minutes
+(default 60).
+
 "add --digest" creates a GitHub and board digest instead of a free-form task. It reads open
 issues and PRs, reviews waiting for you and failed CI for each --repo (default
 MrCipherSmith/keryx) through read-only gh tools, plus the flow board's product index, and
 sends what changed, what is stuck and what needs your decision to Telegram: into this
 project's remote session topic, or the "Digest" topic (--topic renames it) when there is
 none. It needs no --prompt. \`keryx serve\` runs it; there is no OS timer, so keep serve
-running. The first run is a baseline and reports no changes. --ceiling, --max-seconds and
---memory-mb are its per-run limits (the ceiling only covers the optional model summary).
+running. The first run is a baseline and reports no changes. --max-seconds and --memory-mb are
+its per-run limits; --ceiling is informational (it only relates to the optional model summary).
 
 "add --review-pr" schedules an autonomous review of one pull request: each fire runs
 \`keryx review run --autonomous\` (profile review-autonomous) with nobody at the keyboard. A
@@ -236,14 +258,15 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   const reviewRef = flag(args, "--review-pr");
   if (args.includes("--review-pr") && reviewRef === undefined) throw new Error("--review-pr needs a pull request URL");
   if (isDigest && reviewRef !== undefined) throw new Error("--digest and --review-pr cannot be combined");
-  const missing = ["--name", ...(isDigest || reviewRef !== undefined ? [] : ["--prompt"]), "--provider", "--model", "--rates", "--ceiling"].filter((f) => flag(args, f) === undefined);
+  const missing = ["--name", ...(isDigest || reviewRef !== undefined ? [] : ["--prompt"]), "--provider", "--model"].filter((f) => flag(args, f) === undefined);
   const cadence = flag(args, "--every") ?? flag(args, "--cron");
   if (cadence === undefined) missing.push("--every (or --cron)");
   if (missing.length > 0) throw new Error(`missing ${missing.join(", ")} — see \`keryx schedule --help\``);
-  const [inRate, outRate] = flag(args, "--rates")!.split(",").map(Number);
-  if (!(Number.isFinite(inRate) && Number.isFinite(outRate))) throw new Error('--rates must be "<in>,<out>" USD per million tokens');
+  const ratesRaw = flag(args, "--rates");
+  const [inRate, outRate] = ratesRaw === undefined ? [undefined, undefined] : ratesRaw.split(",").map(Number);
+  if (ratesRaw !== undefined && !(Number.isFinite(inRate) && Number.isFinite(outRate))) throw new Error('--rates must be "<in>,<out>" USD per million tokens');
   const mode = flag(args, "--mode");
-  if (mode !== undefined && mode !== "ask" && mode !== "trust") throw new Error('--mode must be "ask" or "trust" ("auto" is never allowed unattended)');
+  if (mode !== undefined && mode !== "ask" && mode !== "trust" && mode !== "auto") throw new Error('--mode must be "ask", "trust" or "auto"');
   const network = flag(args, "--network");
   if (network !== undefined && network !== "off" && network !== "full" && network !== "allowlist") {
     throw new Error('--network must be "off", "full" or "allowlist"');
@@ -256,6 +279,7 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   if (ports.some((p) => !Number.isInteger(p) || p < 1 || p > 65535)) {
     throw new Error("--port must be an integer 1-65535 (repeatable, or comma-separated)");
   }
+  const ceilingUsd = numberFlag(args, "--ceiling");
   const maxSeconds = numberFlag(args, "--max-seconds");
   const memoryMb = numberFlag(args, "--memory-mb");
   const topic = flag(args, "--topic");
@@ -265,6 +289,19 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   const stallMinutes = numberFlag(args, "--stall-minutes");
   if (reviewRef === undefined && (budgetMinutes !== undefined || budgetTokens !== undefined || stallMinutes !== undefined)) {
     throw new Error("--budget-minutes, --budget-tokens and --stall-minutes belong to a review: add --review-pr <url>");
+  }
+  const gateProgram = flag(args, "--gate");
+  if (args.includes("--gate") && gateProgram === undefined) throw new Error("--gate needs the program to run");
+  // An argument that starts with "-" must be written `--gate-arg=<arg>`: the space form would
+  // leave it in argv, where `--gate-arg --yes` would also read as this command's own --yes.
+  const dashed = args.findIndex((arg, i) => arg === "--gate-arg" && (args[i + 1] ?? "").startsWith("-"));
+  if (dashed >= 0) throw new Error(`write --gate-arg=${args[dashed + 1]} for a gate argument that starts with "-"`);
+  const gateArgs = flagValues(args, "--gate-arg");
+  const gateTimeout = numberFlag(args, "--gate-timeout");
+  const gateFallback = numberFlag(args, "--gate-fallback-minutes");
+  const gateFailOn = flagValues(args, "--gate-fail-on");
+  if (gateProgram === undefined && (gateArgs.length > 0 || gateTimeout !== undefined || gateFallback !== undefined || gateFailOn.length > 0)) {
+    throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes and --gate-fail-on belong to a gate: add --gate <program>");
   }
   return {
     name: flag(args, "--name")!,
@@ -283,8 +320,8 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
     ...(isDigest ? { digest: { ...(topic !== undefined ? { topic } : {}), ...(memoryMb !== undefined ? { memoryLimitMb: memoryMb } : {}) } } : {}),
     provider: flag(args, "--provider")!,
     model: flag(args, "--model")!,
-    rates: { inputUsdPerMTok: inRate!, outputUsdPerMTok: outRate! },
-    ceilingUsd: numberFlag(args, "--ceiling")!,
+    ...(inRate !== undefined && outRate !== undefined ? { rates: { inputUsdPerMTok: inRate, outputUsdPerMTok: outRate } } : {}),
+    ...(ceilingUsd !== undefined ? { ceilingUsd } : {}),
     ...(maxSeconds !== undefined ? { maxSeconds } : {}),
     ...(mode !== undefined ? { permissionMode: mode } : {}),
     ...(network !== undefined ? { network } : {}),
@@ -292,6 +329,16 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
     repos,
     ...(domains.length > 0 ? { domains } : {}),
     ...(ports.length > 0 ? { ports } : {}),
+    ...(gateProgram !== undefined
+      ? {
+          gate: {
+            command: [gateProgram, ...gateArgs],
+            ...(gateTimeout !== undefined ? { timeoutSeconds: gateTimeout } : {}),
+            ...(gateFallback !== undefined ? { fallbackIntervalMinutes: gateFallback } : {}),
+            ...(gateFailOn.length > 0 ? { failOn: gateFailOn } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -301,7 +348,6 @@ async function addSubcommand(cwd: string, args: string[], deps: ScheduleCommandD
   const drafted = await draftSchedule(request, {
     projectRoot: cwd,
     host,
-    providerReportsUsage: deps.providerReportsUsage ?? dispatchProviderReportsUsage,
     checkCredential: deps.checkCredential ?? defaultCheckCredential,
     ...(deps.now !== undefined ? { now: deps.now } : {}),
     ...(deps.resolveProgram !== undefined ? { resolveProgram: deps.resolveProgram } : {}),
@@ -366,7 +412,7 @@ async function showSubcommand(cwd: string, name: string | undefined, host: Sched
   const status = await digestStatus(cwd, row);
   if (status !== undefined) for (const line of digestStatusLines(status)) console.log(`    ${line}`);
   else console.log(`    prompt: ${a.prompt}`);
-  console.log(`    runner: ${a.dispatch.provider}/${a.dispatch.model}, mode ${a.dispatch.permissionMode}, ceiling $${a.dispatch.ceilingUsd}, max ${a.dispatch.maxSeconds}s`);
+  console.log(`    runner: ${a.dispatch.provider}/${a.dispatch.model}, permission mode ${a.dispatch.permissionMode}, ${a.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${a.dispatch.ceilingUsd} (informational)`}, max ${a.dispatch.maxSeconds}s`);
   console.log(
     `    network: ${a.grants.network}${a.grants.network === "allowlist" ? ` [${a.grants.domains.join(", ")}] port ${a.grants.ports !== undefined && a.grants.ports.length > 0 ? a.grants.ports.join("/") : "443/80 default"}` : ""}; ` +
       `granted tools: ${a.grants.tools.join(", ") || "none"}; repos: ${a.grants.repos.join(", ") || "none"}`,

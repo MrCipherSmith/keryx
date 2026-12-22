@@ -57,12 +57,14 @@ import { stackCommand } from "./commands/stack";
 import { statusCommand } from "./commands/status";
 import { harnessCommand } from "./commands/harness";
 import { shellCommand } from "./commands/shell";
-import { sessionsCommand } from "./commands/sessions";
+import { printSessionsHelp, sessionsCommand } from "./commands/sessions";
 import { acpCommand } from "./commands/acp";
+import { appCommand } from "./commands/app";
 import { busCommand } from "./commands/bus";
 import { reportCommand } from "./commands/report";
 import { modulesCommand } from "./commands/modules";
 import { projectsCommand } from "./commands/projects";
+import { refCommand } from "./commands/ref";
 import { serveCommand } from "./commands/serve";
 import { approvalsCommand } from "./commands/approvals";
 import { permissionsCommand } from "./commands/permissions-command";
@@ -74,17 +76,20 @@ import { versionCommand } from "./commands/version";
 import { workspaceCommand } from "./commands/workspace";
 import { providersCommand } from "./commands/providers";
 import { printRoutingHelp, routingCommand } from "./commands/routing";
+import { modelCommand, printModelHelp } from "./commands/model";
 import { externalCommand } from "./commands/external";
 import { authCommand } from "./commands/auth";
 import { retentionCommand } from "./commands/retention";
 import { remoteCommand } from "./commands/remote";
 import { forgettingCommand } from "./commands/forgetting";
+import { worktreeCommand } from "./commands/worktree";
 import { printTriggerHelp, triggerCommand } from "./commands/trigger";
 import { scheduleCommand } from "./commands/schedule";
 import { decisionsCommand, printDecisionsHelp } from "./commands/decisions";
 import { intakeCommand, printIntakeHelp } from "./commands/intake";
 import { researchCommand, printResearchHelp } from "./commands/research-sync";
 import { governanceCommand, printGovernanceHelp } from "./commands/governance";
+import { assistantCommand, printAssistantHelp } from "./commands/assistant";
 import { productCommand, readDigestBoard, readOpenIntents } from "./commands/product";
 import { registerBoardReader } from "./scheduler/digest-board";
 import { registerOpenIntentReader } from "./session/commands/open-intents";
@@ -104,6 +109,7 @@ registerBoardReader(readDigestBoard);
 // The native session `/product` inspection reads the open report the same way, through the product command's reader.
 registerOpenIntentReader(readOpenIntents);
 
+export { applyProjectGithubAccount } from "./review/project-github-env";
 export const VERSION = packageJson.version;
 
 /**
@@ -123,6 +129,7 @@ export const VERSION = packageJson.version;
  * the failure that actually happened twice, not every possible one.
  */
 export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void> = {
+  issues: (rest) => import("./commands/issues").then((mod) => mod.issuesCommand(rest)),
   init: initCommand,
   hub: hubCommand,
   // Flow 303 (AC10): grouped command help by task. `--help`/`-h`/bare `keryx`
@@ -140,8 +147,11 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   status: statusCommand,
   modules: modulesCommand,
   projects: projectsCommand,
+  ref: refCommand,
   providers: providersCommand,
   routing: routingCommand,
+  // ADR-0001 model profiles, flow P5: the capability profile of one model; `probe` spends real tokens and runs only when typed.
+  model: modelCommand,
   external: externalCommand,
   auth: authCommand,
   serve: serveCommand,
@@ -150,6 +160,8 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   update: updateCommand,
   dashboard: dashboardCommand,
   dash: (rest) => dashboardCommand(rest.length > 0 ? rest : ["open"]),
+  "metaproject-explorer": (rest) => import("./commands/metaproject-explorer").then((mod) => mod.metaprojectExplorerCommand(rest)),
+  openspec: (rest) => import("./commands/openspec").then((mod) => mod.openspecCommand(rest)),
   gdgraph: gdgraphCommand,
   ctx: ctxCommand,
   wiki: wikiCommand,
@@ -182,6 +194,7 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   sessions: sessionsCommand,
   session: sessionsCommand,
   acp: acpCommand,
+  app: appCommand,
   bus: busCommand,
   report: reportCommand,
   version: versionCommand,
@@ -190,8 +203,10 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   remote: remoteCommand,
   forgetting: forgettingCommand,
   trigger: triggerCommand,
+  worktree: worktreeCommand,
   schedule: scheduleCommand,
   governance: governanceCommand,
+  assistant: (args) => assistantCommand(args),
   decisions: decisionsCommand,
   intake: intakeCommand,
   research: researchCommand,
@@ -261,6 +276,7 @@ export function groupsWithKnownSubcommands(): readonly string[] {
  * actually read.
  */
 export const USAGE_BODY = `Usage:
+  keryx issues <viewer|origin|list|detail|comments|project|move|workspace|open-session|prepare-flow> --login LOGIN --request JSON --json
   keryx hub <serve|connect|import|sync|submit|pull|fetch> Team Hub prototype (--help for arguments)
   keryx                                        Show CLI usage
   keryx help [group|command]                   Grouped command help by task (--help/-h keep this flat usage)
@@ -268,10 +284,12 @@ export const USAGE_BODY = `Usage:
   keryx setup [init|refresh|repair]            Print the Metaproject preparation guide (does not run it)
   keryx shell [-c|--continue] [-r|--resume [id]] [--provider <p>] [--model <m>] [--base-url <url>] [--agent|--chat] [--tui|--no-tui]
                                                Start TUI agent shell (sessions are per-project)
-  keryx sessions list|fork <id>|export <id>|path
-                                               List / branch / export sessions for the current project
+  keryx sessions list [--hub]|fork <id>|export <id>|path|sync [<id>]|pull <id>|share <id>|forget <id>
+                                               List / branch / export sessions for the current project; sync, pull, share and forget use the Team Hub
   keryx acp [--provider <p>] [--model <m>] [--base-url <url>] [--data-dir <dir>]
                                                Agent Client Protocol agent server over stdio
+  keryx app status [--json] | install | update [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] | build
+                                               Install, update or build the Keryx desktop app (macOS) from GitHub Releases
   keryx bus list [--json] | log [--since <seq>] [--limit N] [--json] | send <@name|@all> [--kind <k>] [--reply-to <id>] <text> | prune
                                                Agent bus: peers, events and messages shared across this clone's worktrees
   keryx report --to @name [--from <name>] "<text>"
@@ -288,6 +306,8 @@ export const USAGE_BODY = `Usage:
   keryx status
   keryx modules [status | enable <name> | disable <name>]
   keryx projects [list [--json] | register <path> | forget <id>]
+  keryx ref [list | add <folder> [--name <n>] [--note <text>] | remove <name|folder>] [--json]
+                                               Linked projects: other folders this project organises
   keryx serve [--bind <addr>] [--port <n>] [--profile <name>] [--acknowledge-non-loopback]
   keryx serve status [--json]
   keryx serve token issue | rotate | revoke
@@ -315,6 +335,12 @@ export const USAGE_BODY = `Usage:
   keryx routing trust
   keryx routing profile list [--json]
   keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>
+  keryx routing profile set <provider>/<model> --api|--max-output|--compact-at|--effort-default|--effort-levels <value>
+  keryx routing profile set <provider>/<model> --cache-mode|--cache-read-ratio|--cache-write-ratio <value>
+  keryx routing profile set <provider>/<model> --quirk <name>=<value> | --capability <path>=<json>
+  keryx model show <provider>/<model> [--json] The resolved capability profile, every field with its source
+  keryx model probe <provider>/<model> [--json] [--no-save]
+                                               Measure an OpenAI-compatible model on the wire (real tokens; only when typed)
   keryx external on [--project] | off [--project]
                                                Block/allow sending private work (code, diffs, CI logs, prompts) to Jev/TypeSafe and other listed providers/models
   keryx external status [--json]              Effective on/off, source, Jev credential availability, and what is blocked right now
@@ -331,10 +357,14 @@ export const USAGE_BODY = `Usage:
   keryx orient install-hook [--runtime <id|all>] [--dry-run]
   keryx agents bootstrap status --runtime <claude|opencode|zcode|codex|antigravity|all>
   keryx agents bootstrap install --runtime <claude|opencode|zcode|codex|antigravity|all> [--dry-run]
+  keryx metaproject-explorer --request <json>
   keryx gdgraph build
   keryx gdgraph query <cycles|orphans>
   keryx gdgraph affected <file>
   keryx ctx status
+  keryx openspec list --kind <spec|change|archive> [--cursor <cursor>] [--json]
+  keryx openspec show <path> [--artifact <path>] [--section <id> --expected-digest <sha256>] [--json]
+  keryx openspec search <query> [--scope <all|spec|change|archive>] [--cursor <cursor>] [--json]
   keryx wiki status
   keryx wiki new <type> <slug> --title "<title>"
   keryx wiki collect [--force] [--limit <n>]
@@ -373,7 +403,7 @@ export const USAGE_BODY = `Usage:
   keryx job step <name> <step-id> --status pending|in-progress|completed|skipped|failed [--reason "<text>"]
   keryx job document <name> --type analysis|implementation-report|review|verification-report --file <path>
   keryx job complete <name>
-  keryx review attach|start|ingest|status|complete
+  keryx review attach|start|ingest|status|complete|release
   keryx standard validate
   keryx standard doctor
   keryx standard capabilities
@@ -427,6 +457,25 @@ export const USAGE_BODY = `Usage:
                                                Spend, confirmations, signatures and gate outcomes,
                                                unified across flows; writes latest.md/latest.json
   keryx governance show [--json]                Reprint the most recently written governance report
+  keryx assistant start|stop|status [--json]|pending [--session <id>] [--json]
+                                               The operator assistant: a per-machine background process that
+                                               hands the requests of opted-in sessions to you in its own Telegram topic
+  keryx assistant autostart on|off|status [--json]
+                                               Start the assistant at login and again after a failure (launchd, systemd)
+  keryx assistant answer <request-id> allow|deny|answer|option <id|label|n> [--json]
+                                               Answer a pending request as you (a terminal or Keryx Desktop only)
+  keryx assistant revoke <request-id> --reason "<why>"
+                                               Mark a recorded operator answer as revoked in the assistant's journal
+  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+                                               Shell commands of the assistant chat and its subagents: who, mode, result
+  keryx assistant capabilities [--json]        What each assistant action is: read, change-with-card or never
+  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>
+                                               Set the assistant's own bot token, its chat, allowed users and topic
+  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name), validated
+  keryx assistant config set-chat-model <provider> <model>
+                                               Set the assistant chat's own provider and model together, in one locked edit
+  keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)
+  keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)
   keryx decisions open|answer|reason|report [--json|--line]|import <file.jsonl> [--dry-run] [--json]
                                                Recommendation journal: record a question with options and its
                                                recommendation before showing it, the human's choice after;
@@ -467,6 +516,17 @@ export const USAGE_BODY = `Usage:
   keryx learn promote <id>                      project accepted -> user candidate; TTY + typed confirm
   keryx learn graduate [--domain <d>] | graduate apply <proposal-id>
   keryx learn prune [--dry-run] [--json]
+  keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--json]
+                                               git worktree add on a new branch, then prepare
+  keryx worktree prepare [--only env,deps,ports,indexes] [--json] [--force]
+                                               Ready this worktree: .env files, dependencies, ports, memory index
+  keryx worktree promote [--store memory,learning] [--dry-run] [--entry <id-or-path>]... [--json]
+                                               Carry uncommitted memory and accepted learning to the user area
+  keryx worktree env                            Print export lines for this worktree's ports
+  keryx worktree exec -- <command> [args...]    Run a command with this worktree's ports
+  keryx worktree status [--json]                Label, ports, dependencies, env file names, unpromoted entries
+  keryx worktree remove <name> [--keep-branch] [--force]
+                                               Free the ports and remove the worktree; refuses unpromoted or dirty without --force
   keryx --version
 
 Commands:
@@ -477,6 +537,7 @@ Commands:
             Sessions: -c continue last in this project, -r [id] resume (per-project).
   sessions  List or export per-project shell sessions
   acp       Speak ACP v1 (newline-delimited JSON-RPC) over stdio, for an ACP client (e.g. an editor)
+  app       Install, update, build or check the Keryx desktop app (macOS)
   bus       Agent bus: list peers and leases, read the log, send a message, prune
   version   Check whether a newer npm release is available
   harness   Run a single provider turn (harness run) and print structured events
@@ -494,10 +555,12 @@ Commands:
   sync      Reconcile graph/wiki/memory with the current code, and wire the git hooks
   providers Providers this operator has configured, and cross-family review eligibility
   routing   Category -> model routing table (list, set, unset, trust) and the model-profile catalogue (profile list, profile set)
+  model     One model's capability profile: show it with sources, or probe an OpenAI-compatible model on the wire
   external  Keep private work in-house: block Jev/TypeSafe and other listed providers/models (on, off, status, list)
   auth      Subscription login (SuperGrok, ChatGPT Plus/Pro, GitHub Copilot) and API-key status
   orient    Emit a bounded graph + wiki startup block, or install it as a turn-start hook
   agents    Manage optional global agent bootstrap instructions, and the agent catalog (list/show/export/verify/generate)
+  metaproject-explorer  Read the project graph and wiki for Desktop
   gdgraph   Build and query code dependency graph
   ctx       Run compact context commands and save raw output
   wiki      Manage the local project knowledge base
@@ -526,13 +589,16 @@ Commands:
   trigger   Fire one declared project trigger (git hook, cron line, CI job) — one pass, one exit code
   schedule  Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove
   governance Read-only report over already-recorded spend, confirmations, signatures and gate outcomes
+  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights
   decisions Recommendation journal: every agent question with options, what was recommended, what the human chose
+  issues    Browse GitHub issues and projects, open linked sessions and prepare issue flows
   intake    GitHub work intake: tickets, reviews, failed CI and PR comments as Telegram cards, with a usefulness report
   research  Part 1 materials: sync the -latest counts, the decisions export and the status page
   product   The product's intent as a derived index, and the intents closed in code that nobody looked back at
   hooks     Keryx shell lifecycle hooks: list/validate/test, trust project hooks, enable/disable a registration
   bundle    Portable bundle export/import of skills, rules, agents, memory and hooks across scopes and harnesses
   learn     Self-learning loop: observe, extract, review, accept/reject, apply, promote, graduate, prune
+  worktree  Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal
 `;
 
 /**
@@ -577,6 +643,7 @@ const DEEP_HELP_GROUPS: ReadonlySet<string> = new Set(["agents", "shell"]);
  * per-subcommand allowlist.
  */
 const HELP_SAFE_VERBS: ReadonlySet<string> = new Set([
+  "app",
   "skills",
   "memory",
   "security",
@@ -664,10 +731,12 @@ const RICH_GROUP_HELP: ReadonlyMap<string, (rest: readonly string[]) => void> = 
 >([
   ["hub", printHubHelp],
   ["routing", () => printRoutingHelp()],
+  ["model", () => printModelHelp()],
   ["flow", () => printFlowHelp()],
   ["trigger", () => printTriggerHelp()],
   ["serve-mcp", () => printServeMcpHelp()],
   ["governance", () => printGovernanceHelp()],
+  ["assistant", () => printAssistantHelp()],
   ["decisions", () => printDecisionsHelp()],
   ["intake", () => printIntakeHelp()],
   ["research", () => printResearchHelp()],
@@ -676,6 +745,10 @@ const RICH_GROUP_HELP: ReadonlyMap<string, (rest: readonly string[]) => void> = 
   ["learn", (rest) => rest[0] === "probe" ? console.log(PROBE_HELP) : printLearnHelp()],
   ["review", printReviewHelpFor],
   ["skills", printSkillsHelpFor],
+  // `pull`, `share` and `forget` do not read `--help`, so `sessions` cannot be a HELP_SAFE_VERBS
+  // entry (only a bare `--help` reaches the handler there, `sessions pull --help` would not).
+  ["sessions", () => printSessionsHelp()],
+  ["session", () => printSessionsHelp()],
 ]);
 
 /**

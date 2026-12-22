@@ -1,0 +1,121 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Slice-03 (hub-web session library: client, navigation, feature code, texts) read in full. The feature is logically sound on its main paths: line shapes match what the uploader writes, the 410/404 split, paging guards, the generation check and the lost-reply handling all hold against the Hub routes I read. One major: a confirmed visibility change is written into the session cache without cancelling a session read that is still in flight, so an older read can put the previous visibility back on the page. Two minors: a session that stopped being readable keeps its cached header and transcript beside the 'not found' notice, and a focus request for a row that is not on the page stays armed and fires later. Nothing was executed (exec budget 0); the query-library behaviour the major rests on was not run here.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "line": null,
+      "quote": "client.setQueryData(libraryKeys.session(scopeKey, projectId, session.id), read);",
+      "problem": "`sessionChanged` writes the Hub's confirmed session into the `synced-session` query with `setQueryData` and nothing else touches that query: no `cancelQueries`, no invalidation (it re-reads only the list). A read of the same query that is already in flight is not cancelled by `setQueryData`; when it answers, its result replaces the confirmed value. Such a read is in flight in two reachable cases. (1) After a failed attempt: `changeVisibility` calls `cache.reread(session.id)` in its `catch` and releases the buttons (`setBusy(null)`) at once, while the re-read GET is still on the wire; the error text invites a second attempt. (2) On reopening a session whose cached copy is older than `staleTime: 15000`: the controls render from the cache at once and the mount refetch runs behind them. Scenario for (1): the session is private; Share fails with a timeout (the client's 15 s `AbortSignal.timeout`, reported as `network-error`) and was not applied; the re-read GET is sent and is slow on the same bad connection; the person shares again and confirms; the POST is answered `project` and the cache is written; the earlier GET, which the Hub served before the POST, now answers `private` and overwrites the cache.",
+      "impact": "The page then shows \"Private\" and \"Only me\" pressed for a session the Hub has shared with the project (or the reverse), right after the status region announced the change. Nothing reads the session again until it is invalidated or remounted stale, so the wrong value stays. `choose` returns early on `wanted === session.visibility`, so pressing \"Only me\" to correct it sends nothing. The window is narrow (the older read must answer after the newer write), but it opens exactly when the connection is slow enough to have produced the first failure, and the value shown wrongly is who can read the history.",
+      "suggested_fix": "Make the confirmed write win over any older read of the same key. In `sessionChanged` and `sessionDeleted`, cancel the in-flight read before the write (`void client.cancelQueries({ queryKey: libraryKeys.session(scopeKey, projectId, id) })` then `setQueryData`), or follow the write with `invalidateQueries` on that key (its default `cancelRefetch` drops the older read and asks again). Add a case to `tests/session-library.case.tsx`: hold the re-read GET of a failed change behind a gate, confirm a second change, release the GET with the old value, and assert the new value stays.",
+      "evidence": "hooks.ts `sessionChanged`: `client.setQueryData(libraryKeys.session(scopeKey, projectId, session.id), read); editList(...); rereadList();` — `rereadList` invalidates only `listKey`. owner-controls.tsx `changeVisibility`: `catch (error) { cache.reread(session.id); ... } finally { if (mounted.current) setBusy(null); }` and the success path `cache.sessionChanged(await setSessionVisibility(projectId, session.id, wanted));`. App.tsx: `queries: { retry: false, refetchOnWindowFocus: false, staleTime: 15000 }`. `keryx ctx rg \"cancelQueries|setQueryData\" apps/hub-web/src/features/session-library` returns three `setQueryData` sites and no `cancelQueries`. The Hub's visibility route keeps no operation record (src/hub/session-sync/http.ts `setVisibility`: `authorizeSession(...); return respond({ session: repository.setVisibility(sessionId, visibility) })`), so each POST is applied as sent. No test in tests/session-library.case.tsx holds a session read across a confirmed change (test list read: the lost-reply cases release the re-read before the next action). That `setQueryData` does not cancel an in-flight fetch is the behaviour of @tanstack/react-query 5.105.0 as I know it from its optimistic-update guidance; it was not executed in this review.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "session-library:setQueryData-without-cancel:synced-session",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/hub-web/src/features/session-library/hooks.ts sessionChanged — setQueryData on the synced-session key, no cancel (the reported site)",
+          "apps/hub-web/src/features/session-library/hooks.ts sessionDeleted — setQueryData on the synced-session key, no cancel: an older read can put the live session and its controls back for a deleted session until the next read answers 410",
+          "apps/hub-web/src/features/session-library/hooks.ts editList — setQueryData on the list key; already safe, because both callers follow it with rereadList (invalidateQueries cancels the older read and asks again)"
+        ],
+        "enumeration_method": "keryx ctx rg -n \"cancelQueries|setQueryData\" apps/hub-web/src/features/session-library --all: three setQueryData matches (hooks.ts 84, 92, 98), zero cancelQueries; each match read with its callers in the slice."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/session-view.tsx",
+      "line": null,
+      "quote": "const live = read.data?.state === \"live\" ? read.data.session : undefined;",
+      "problem": "The page decides what to show from `read.data` alone, and a failed re-read keeps the previous data. When a session the person could read stops being readable to them (the owner makes it private or deletes it; a non-owner gets 404 for both), reopening it within the cache lifetime shows the notice \"This session was not found or is not shared with you\" with Retry and, under it, the cached title, facts and the transcript (`LibraryTranscript` likewise keeps its cached pages beside its own error). The owner's 410 does not have this shape, because `readSession` turns it into data.",
+      "impact": "The 404 state the PR describes (\"`404` shows 'not found or not shared with you'\") contradicts itself on screen: the page says the session is not there and shows it. The text was already delivered to this browser, so this is a wrong state shown, not a new disclosure.",
+      "suggested_fix": "Treat a 404 of the session read as the end of the live view: render the header facts, the owner controls and `LibraryTranscript` only when `!isMissing(error)`, and drop the cached archive for that session when the session read answers 404 (`client.removeQueries` on the archive key, as `sessionDeleted` already does).",
+      "evidence": "session-view.tsx: `const error = useStickyError(read.error, read.isSuccess);` then `{error != null ? (<Notice tone=\"error\">{isMissing(error) ? t(\"missing\") : ...` and, independently, `{live ? (<> ... <LibraryTranscript projectId={projectId} sessionId={sessionId} /> </>) : null}`. The same file has no branch that clears `live` on an error. The equivalent list case is covered and intended (test \"a failed re-read keeps the rows already shown beside the error\"); no test covers a 404 on a re-read of an open session. Not executed.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "session-library:stale-live-session-beside-404",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "line": null,
+      "quote": "if (!next || !element) return;",
+      "problem": "`useFocusAfterRender` keeps a focus request until its target element exists, with no end: when the target is not registered the effect returns and leaves `wanted.current` set, and the effect runs after every render. `SessionList` asks for `row:<id>` once at mount with no `within` area. If that row is not among the loaded rows (the session was opened from its address and sits on a later list page, or the list cache was dropped while the transcript was read and only the first page came back), the request stays armed and fires whenever the row first mounts.",
+      "impact": "Named input: open `?project=p&view=library&synced=X` where X is beyond the first 50 sessions, press \"Back to the session library\", then press \"Show more\". When the page with X arrives, focus leaves the \"Show more\" control and jumps to row X, although the person has since moved on. Keyboard and screen-reader users lose their place; nothing is lost or written.",
+      "suggested_fix": "Give the request an end: drop it once the data it waits for has settled without the target (for the list, clear `wanted` when `list.isSuccess` and the row is absent), or let `focus()` take the same `within` guard the owner controls use so a late target does not take focus from a control the person moved to.",
+      "evidence": "hooks.ts: `const element = next && elements.current.get(next.target); if (!next || !element) return; wanted.current = null;` inside a `useEffect` without a dependency list. list.tsx: `useEffect(() => { if (initialFocus) focus(initialFocus === \"announcer\" ? \"announcer\" : \"row:\" + initialFocus.row); }, []);` and rows register as `ref={register(\"row:\" + session.id)}`. view.tsx `onBack`: `setListFocus({ row: openId });` for whichever session was open, however it was opened. Not executed.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "session-library:focus-request-never-expires",
+      "location_class": "in-diff"
+    }
+  ],
+  "follow_ups": [
+    "F-001 rests on @tanstack/react-query 5.105.0 letting an in-flight fetch overwrite a later setQueryData. This reviewer could not run anything (exec_budget_s 0). A red test in apps/hub-web/tests/session-library.case.tsx (gate the re-read GET of a failed visibility change, confirm a second change, release the GET with the old value) would settle it either way."
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 2, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Parent ref: `main`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`
+- Scope mode: supplied slice (`slice-03`), head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Spec compliance gate: ran against AC1–AC10 of the payload, for the parts this slice holds (web client, navigation, feature, texts). No unimplemented criterion found in this slice. AC5/AC6 (Hub test file), AC8 (storage case) and AC9 (browser run) live in other slices and were not judged here.
+
+### Summary
+The slice adds the session library to the Hub web application: an `ApiError.detail`, a `library` tab with a `synced` address parameter, list / session / transcript / owner-control components and their texts. The main paths are correct against the Hub code I read. One race lets an older session read overwrite a confirmed visibility change on the page; two smaller state defects are listed as minor.
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 2  |  info: 0
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- [F-002] minor — `session-view.tsx`: a session that stopped being readable keeps its cached header and transcript beside the "not found or not shared" notice.
+- [F-003] minor — `hooks.ts` `useFocusAfterRender`: a focus request for a row that is not on the page never expires and takes focus later (for example from "Show more").
+
+### Async & Concurrency
+- [F-001] major — `hooks.ts` `sessionChanged` / `sessionDeleted`: the confirmed result is written with `setQueryData` while a session read may still be in flight (the re-read of a failed attempt, or the stale refetch on reopening); the older read then restores the previous visibility on the page. Fix: cancel or invalidate the session query around the write.
+
+### Error Handling
+None detected. Checked: `readSession` turns only `410 session-deleted` into data and rethrows the rest; `tombstoneOf` validates every field before use; `isDefiniteRefusal` separates 4xx from lost replies, and the client reports a timeout as `network-error` (status 0), so it reads as "result unknown"; `lost()` signs out only on 401 and `403 access-denied`, so `not-owner` and `project-scope-denied` do not end the sign-in.
+
+### Null / Undefined Safety
+None detected. Checked: `session.git`, `title`, `origin.machineLabel` are validated as strings by `src/hub/session-sync/requests.ts` before storage; `formatDate` returns the raw value for an unparseable `ts`; `nextCursor` is absent, not null, on the last page.
+
+### Type Contract Violations
+None detected. `transcript-model.ts` matches the line shape of `src/session/sync/upload-serializer.ts` (`content` string, `toolCalls[].arguments` string, `toolCallId`, `isError`, `outputWithheld`, `kind: "compaction"`); any other shape becomes `unknown` and is shown, not dropped.
+
+### Edge Cases
+None detected beyond the findings. Checked: archive paging (`readArchive` returns at least one line when any remain, so the `nextSeq > fromSeq` guard never hides lines); a page of another generation is not mixed in and offers a reload; the empty list and empty transcript states; `synced` is read and written only on the `library` view of a project; `?view=library` without a project falls to the projects view in `App.tsx`.
+
+### Refuted while reviewing
+- A retained `Idempotency-Key` after a lost visibility reply replaying an old answer on a later identical change: the Hub's visibility and delete routes keep no operation record (`http.ts` `setVisibility`, `remove`), so every request is applied as sent.
+
+### Not verified
+- Nothing was executed: no test, no build, no browser. The test output supplied for this round (all green) was read, not reproduced.
+- The query-library behaviour behind F-001 and F-002 (an in-flight fetch overwriting `setQueryData`; data kept on a failed refetch) is from knowledge of the library, not from a run.
+- Files outside slice-03 were read only where a finding needed them: `src/hub/session-sync/http.ts` (routes), `storage.ts` (`listByProject`, `readArchive`), `contract.ts`, `requests.ts` (matches only), `upload-serializer.ts` (matches only), `apps/hub-web/src/features/remote/session-transcript.tsx`, `components/Markdown.tsx`, `i18n/format.ts`, and part of `tests/session-library.case.tsx`.
+
+### Routing audit
+- graph_used: no — the payload's `layers` block (affected files, symbols, related tests) was read; no further graph query was needed for a slice read in full.
+- wiki_used: no — not-relevant; the intent is stated by the PR description and the contract file.
+- ctx_used: yes — `keryx ctx rg` for every search.
+- raw_rg_used: no

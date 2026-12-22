@@ -1,0 +1,120 @@
+{
+  "task_id": "task-22",
+  "task_name": "Fix F-011 (conditional rights set), F-018 (atomic chat-model pair write) and F-049 (keep the draft on a changed-elsewhere refusal)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "F-011: `keryx assistant rights set --expected-revision <n>` makes the write conditional. replaceRightsFile takes { expectedRevision } and compares it with the file's revision inside the existing write lock; on a mismatch it returns { ok:false, reason:'stale', currentRevision, expectedRevision } and writes nothing, and the CLI prints `Rights not saved (stale): <file> is at revision X, not revision Y as expected: it changed since it was read. Nothing was written.` with exit 1. 0 means no rights file yet. An invalid value (not a whole number of 0 or more) is refused before standard input is read. Omitting the flag keeps the old unconditional replace. Desktop's RightsEditor no longer pre-reads before writing: it passes the revision it loaded (0 for none) through api.rightsSet -> assistantRightsSet -> Tauri SettingsAction::RightsSet { expected_revision } / dev bridge `--expected-revision=<n>`, and on the stale refusal (isStaleRefusal: AssistantCliError exit 1 whose message has '(stale)') re-reads and shows 'The rights changed since this tab loaded (it had …, keryx now has …). … Nothing was overwritten.'. F-018: new `keryx assistant config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]` writes chat.provider and chat.model in one editLocked edit of config.json, validated by parseAssistantConfig; a model without a provider and any name the validator refuses are refused by name, exit 1, neither key written; with the expected pair (both flags or neither) a stored pair that differs is refused inside the lock as `Not saved (stale): the chat model is now X, not Y as expected …`. The success message says it applies immediately, from the chat's next new session. ChatModelSection, Tauri (SettingsAction::ConfigSetChatModel) and the dev bridge use it in place of the two `config set` calls, and the restore-on-refusal step and the client-side pre-read are gone. F-049: on a changed-elsewhere refusal every section (ChatModelSection, TelegramSection, ModelTimingSection, RightsEditor) keeps the operator's unsaved edits, takes the newly read values for fields the operator did not edit, makes the newly read values the baseline, and shows 'Saved elsewhere: X' beside each edited field whose saved value moved; a second Save writes the operator's value against the newly read state. Rights use the new pure rebaseDraft(draft, before, after) in rightsDraft.ts (edited default/classes/project levels stay, removed projects stay removed, untouched projects follow the new file). The section-level message placement from T21 is unchanged; the wording now says the saved values are 'shown beside your edits, which are kept: check them and save again. Nothing was overwritten.'",
+  "files_modified": [
+    "src/assistant/rights-write.ts",
+    "src/assistant/config-write.ts",
+    "src/commands/assistant.ts",
+    "src/assistant/rights-write.test.ts",
+    "src/commands/assistant.test.ts",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/assistant/settings/api.ts",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "apps/desktop/src/assistant/settings/rightsDraft.ts",
+    "apps/desktop/src/assistant/settings/rightsDraft.test.ts",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "apps/desktop/src/test/assistant-platform.fixture.tsx",
+    "apps/desktop/src-tauri/src/assistant.rs",
+    "apps/desktop/dev/bridge.ts",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/README.md",
+    "docs/requirements/keryx-operator-assistant/prd.md",
+    "docs/requirements/keryx-operator-assistant/specification.md",
+    "docs/requirements/keryx-operator-assistant/implementation-plan.md"
+  ],
+  "files_created": [
+    ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T22.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: bun run check:static (eslint . + tsc --noEmit + tsc scripts) exit 0; cargo clippy --all-targets -- -D warnings clean; apps/desktop is type-checked by tsc in bun run build; dev/bridge.ts (outside the desktop tsconfig) checked ad hoc with tsc --strict: one error in my new code fixed, the only remaining error is pre-existing in src/review/board-badges.ts, not touched",
+  "type_check_result": "pass (root tsc in check:static; apps/desktop tsc --noEmit in bun run build; Rust compiles in cargo test/clippy)",
+  "test_result": "Root: bun test src/assistant src/commands/assistant.test.ts src/cli.test.ts 462 pass, 0 fail; bun run docs:check pass (0 broken links, 67 tests). apps/desktop: bun test src 2231 pass, 0 fail (171 files); bun run build green. apps/desktop/src-tauri: cargo test assistant 35 passed, 0 failed. RED at HEAD 01b6efbfb code (tests added first, run against the unfixed sources): CLI 10 failing (5 F-011 tests 'Unknown option --expected-revision', help test, 4 set-chat-model tests 'Unknown assistant config subcommand'); Desktop settings 20 failing (19 DOM tests + rightsDraft.test.ts 'Export named rebaseDraft not found'); Rust assistant_settings_chat_model_pair_and_conditional_rights_argv failed with 'unknown variant configSetChatModel'. New regression tests - F-011: rights-write.test.ts describe 'F-011: --expected-revision makes the write conditional' (stale window refused byte- and mtime-identical; both flag spellings; 0 expects no file; invalid values refused before input; writer-level stale result); DOM 'F-011: a rights save racing another editor's write is refused where it writes, not only by a re-read before it'; Rust assistant_settings_chat_model_pair_and_conditional_rights_argv; platform fixture rightsSet expectedRevision + isStaleRefusal. F-018: assistant.test.ts 'R2 F-018: config set-chat-model writes the provider and model in one edit and keeps the other keys', 'R2 F-018: an invalid pair is refused by name and neither key is written', 'R2 F-018: with the expected pair, a pair changed since it was read is refused (stale) inside the lock and nothing is written', 'R2 F-018: config set-chat-model refuses a missing word, one expected key without the other, and unknown flags'; DOM 'R2 F-018: a new pair is stored in one write, so a New chat never reads a pair nobody chose', 'R2 F-018: a refused pair writes neither key, so no mixed pair stays and nothing has to be put back', 'R2 F-018: a chat model switched while the save runs is refused inside the write, not overwritten'. F-049: DOM 'R2 F-049: a chat model switched elsewhere keeps the operator's pick, shows the pair saved elsewhere, and Save again writes the pick over it', 'R2 F-049: a Telegram topic changed elsewhere keeps the operator's name, …', 'R2 F-049: a deadline changed elsewhere keeps the operator's value, …', 'R2 F-049: a rights level changed elsewhere keeps the operator's level and shows the one saved elsewhere beside it'; rightsDraft.test.ts describe 'rebaseDraft' (4 tests). Tests that asserted reload-replaces-draft, adjusted or removed: 'F-011: rights changed elsewhere … editor reloads' -> '… the saved levels reload beside the kept edit'; 'F-011: a chat id save … the fields reload' -> '… the edit stays and the untouched field reloads'; 'R2 F-001: a chat model switched elsewhere … the pair reloads' removed (replaced by the R2 F-049 chat test); 'R2 F-018: a model refused after a new provider was saved puts the saved provider back …' removed (replaced by 'R2 F-018: a refused pair writes neither key …'); 'F-175: a deadline changed elsewhere since the tab loaded … reloads' -> '… the saved value reloads beside the edit'; 'F-175 (W2-F1): a topic changed elsewhere since the tab loaded … reloads' -> '… the edit stays'; 'R2 F-049: a chat model conflict and a failed re-read are section alerts …' now covers a re-read failing after the conflict (the pre-read is gone); 'F-177: after the rights changed elsewhere reload, a scope … goes back to All projects' replaced by 'F-177: after a rights conflict the operator's new project stays in the draft, the list and the scope' and 'F-177: a project the operator did not touch and another editor removed leaves the list, and the scope goes back to All projects'. The three F-064 tests and 'R2 F-001: changing only the model writes the provider with it' now assert one setChatModel call instead of two configSet calls. After the RED run, the R2 F-049 deadline test dropped a Triage tier edit so its second Save asserts exactly one configSet (it still fails at HEAD on the kept-value assertion).",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "n/a" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "read" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "When the rights file is unusable (rights show outcome not ok), RightsEditor sends no --expected-revision, so that save is unconditional as before: there is no trustworthy revision to expect. A replace of an unusable file racing another editor is therefore still last-writer-wins.",
+      "where": "apps/desktop/src/assistant/settings/RightsEditor.tsx expectedRevisionOf"
+    },
+    {
+      "what": "TelegramSection and ModelTimingSection still guard with a re-read before writing (as T21 left them), not inside the CLI's lock: `config set` and `telegram set-*` take no expected value. A write racing between that re-read and the write is still last-writer-wins for those keys; only rights and the chat pair are checked in the lock.",
+      "where": "apps/desktop/src/assistant/settings/{TelegramSection,ModelTimingSection}.tsx save; src/commands/assistant.ts config set / telegram set-*"
+    },
+    {
+      "what": "`config set chat.provider|chat.model` (single key) is still accepted, so a script can still write half a pair; Desktop and the docs now use set-chat-model.",
+      "where": "src/commands/assistant.ts runConfigSet"
+    },
+    {
+      "what": "Pre-existing ad-hoc tsc error outside this task when type-checking dev/bridge.ts standalone: src/review/board-badges.ts(62,5) TS2698.",
+      "where": "src/review/board-badges.ts"
+    }
+  ],
+  "assumptions": [
+    "The flag is named --expected-revision, not --expected-version: in rights.json `version` is the schema version and `revision` is the counter the write bumps.",
+    "A provider with no model is a valid pair (the chat then starts on that provider's default); a model with no provider is refused, matching the Desktop pre-check.",
+    "--expected-provider and --expected-model go together: one without the other is refused (exit 1), so a half-expected pair cannot slip a half-check.",
+    "The requirements package has no changelog file; the version is bumped 0.3.2 -> 0.3.3 in README.md, prd.md, specification.md and implementation-plan.md, and the specification notes the additions as 'added in 0.3.3'."
+  ],
+  "behavior_changes": [
+    {
+      "description": "New CLI flag: `keryx assistant rights set --expected-revision <n>` refuses (exit 1, 'Rights not saved (stale): …', nothing written) when rights.json is not at revision n. Without the flag nothing changes.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "New CLI verb: `keryx assistant config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]` writes both chat keys in one locked edit, refusing an invalid pair or (with the expected pair) a pair changed since it was read; it prints that the pair applies immediately, from the chat's next new session.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Settings -> Assistant: a save refused because the settings changed elsewhere no longer replaces the operator's edits. The edits stay, fields not edited show the newly saved values, each edited field whose saved value moved shows 'Saved elsewhere: X', and a second Save writes the operator's values. Applies to Chat model, Telegram, Model and timing and Rights.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Reload on conflict and drop the draft (the pre-T22 behaviour)"
+      ]
+    },
+    {
+      "description": "Settings -> Assistant chat model and rights: the client-side re-read before writing is removed; the check is made by keryx inside its write lock, so a write racing another editor is refused instead of overwriting it.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src/assistant/settings/SettingsField.tsx",
+      "reason": "read; SectionError and the hint slot already carried what F-049 needed"
+    },
+    {
+      "path": "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+      "reason": "read; readConfig already returns null on failure, which the chat conflict path uses"
+    },
+    {
+      "path": "src/commands/acp.ts",
+      "reason": "read; chat.* is already read again at every New chat (readAssistantChatChoice), as the operator decided"
+    }
+  ],
+  "notes": "CLI form for F-018: a dedicated `config set-chat-model <provider> <model>` rather than a multi-pair `config set k=v k=v`, because a value may contain '=', because it mirrors the existing pair verb `telegram set-chat <chatId> <users>`, and because it leaves `config set <key> <value>` unchanged for every script that uses it. Desktop passes the expected names as `--expected-provider=<v>` so an empty (not chosen) value stays one argument. Dispatch constraints kept: no flow.json or acceptance-criteria edits, no git add/stash/commit. keryx ctx wrote raw logs under .metaproject/data/gdctx/. Only cargo test/clippy ran in apps/desktop/src-tauri (writes under its target/). The live Desktop app and the native Tauri window were not run; all UI checks are DOM tests and Rust argv unit tests."
+}

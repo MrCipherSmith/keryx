@@ -10,7 +10,7 @@
 // operator needs `requestedCwd` too.
 
 import type { NormalizedMessage } from "../harness/provider/types";
-import { listSessions, resolveProjectRoot, TranscriptUnreadableError, type SessionHandle } from "../session";
+import { listSessions, repairInjectedTitle, resolveProjectRoot, TranscriptUnreadableError, type SessionHandle } from "../session";
 import { openLeasedSession, releaseSessionLease, type SessionLeaseHandle } from "../session/lease";
 import type { AcpClientCapabilities } from "./protocol";
 
@@ -42,7 +42,10 @@ export interface AcpSessionState {
   readonly sessionId: string;
   /** The `cwd` the client sent in `session/new`, unmodified. */
   readonly requestedCwd: string;
-  /** `resolveProjectRoot(requestedCwd)` — what the keryx session is actually bound to. */
+  /**
+   * What the keryx session is actually bound to: `resolveProjectRoot(requestedCwd)`, or the
+   * registry's pinned root (the assistant profile's workspace) whatever the client asked for.
+   */
   readonly resolvedRoot: string;
   readonly handle: SessionHandle;
   /**
@@ -71,7 +74,8 @@ export interface AcpSessionState {
   /**
    * The session lease this connection holds (agent bus D-07), taken the same
    * way `keryx shell` takes it, so ACP and a live shell never both write one
-   * transcript. Released by `releaseAll()` when the connection ends.
+   * transcript. Released by `release()` when the shell profile's idle cap
+   * releases the session, and by the connection's end otherwise.
    */
   readonly lease: SessionLeaseHandle;
 }
@@ -100,6 +104,11 @@ export interface AcpSessionRegistryOptions {
   readonly providerId: string;
   readonly modelId: string;
   readonly dataDir?: string;
+  /**
+   * Flow 541, assistant profile: the root every session is bound to instead of the client's
+   * `cwd`, never walked up from. Called on each `create`/`load`, so it may create the directory.
+   */
+  readonly pinnedRoot?: () => string;
 }
 
 /**
@@ -115,9 +124,14 @@ export class AcpSessionRegistry {
 
   constructor(private readonly options: AcpSessionRegistryOptions) {}
 
-  /** Creates a new durable keryx session bound to `resolveProjectRoot(cwd)`, leases it and registers it. */
+  /** The pinned root when the registry has one, else `resolveProjectRoot(cwd)`. */
+  private rootFor(cwd: string): string {
+    return this.options.pinnedRoot !== undefined ? this.options.pinnedRoot() : resolveProjectRoot(cwd);
+  }
+
+  /** Creates a new durable keryx session bound to `rootFor(cwd)`, leases it and registers it. */
   create(cwd: string, clientCapabilities: AcpClientCapabilities | undefined): AcpSessionState {
-    const resolvedRoot = resolveProjectRoot(cwd);
+    const resolvedRoot = this.rootFor(cwd);
     // No resumeId: `openLeasedSession` creates the session (`createSession`) and leases it.
     const { handle, lease } = openLeasedSession({
       cwd: resolvedRoot,
@@ -161,8 +175,10 @@ export class AcpSessionRegistry {
    * surfaces overwrite each other's turns.
    */
   load(sessionId: string, cwd: string, clientCapabilities: AcpClientCapabilities | undefined): AcpSessionState | undefined {
-    const resolvedRoot = resolveProjectRoot(cwd);
-    const summary = listSessions(cwd, this.options.dataDir).find((entry) => entry.id === sessionId);
+    const resolvedRoot = this.rootFor(cwd);
+    // A pinned registry looks the session up, and opens it, under its pinned root.
+    const storeCwd = this.options.pinnedRoot !== undefined ? resolvedRoot : cwd;
+    const summary = listSessions(storeCwd, this.options.dataDir).find((entry) => entry.id === sessionId);
     if (summary === undefined) {
       return undefined;
     }
@@ -174,7 +190,7 @@ export class AcpSessionRegistry {
     let opened: ReturnType<typeof openLeasedSession>;
     try {
       opened = openLeasedSession({
-        cwd,
+        cwd: storeCwd,
         resumeId: sessionId,
         // An ACP client has no `--take-over` to pass, and a crashed shell's
         // lease would lock the session out of the editor for good. Only a STALE
@@ -196,11 +212,13 @@ export class AcpSessionRegistry {
       }
       throw cause;
     }
+    // A title taken from an injected note (a `/delegate` result) is recomputed from the first real message.
+    const handle = repairInjectedTitle(opened.handle, opened.archive.length > 0 ? opened.archive : opened.history);
     const state: AcpSessionState = {
-      sessionId: opened.handle.summary.id,
+      sessionId: handle.summary.id,
       requestedCwd: cwd,
       resolvedRoot,
-      handle: opened.handle,
+      handle,
       // Mutated in place by `runAgentTurn` from here on, same contract as
       // `create()` — a loaded session's later `session/prompt` calls continue
       // this exact array, not a fresh empty one.
@@ -230,11 +248,23 @@ export class AcpSessionRegistry {
     return state !== undefined && !state.lease.checkLost();
   }
 
-  /** Releases every session lease this connection holds. Idempotent. */
-  releaseAll(): void {
-    for (const state of this.sessions.values()) {
-      releaseSessionLease(state.lease);
-    }
+  /** The ids this connection currently holds. */
+  ids(): string[] {
+    return [...this.sessions.keys()];
+  }
+
+  /**
+   * Gives one session's lease back and forgets it: a later `get` is `undefined`
+   * and a later `load` leases it afresh. Idempotent. `server.ts`'s
+   * `teardownSession` calls it when the shell profile's idle cap releases a
+   * session or a shell-profile open fails and, for every session still held,
+   * when the connection ends.
+   */
+  release(sessionId: string): void {
+    const state = this.sessions.get(sessionId);
+    if (state === undefined) return;
+    this.sessions.delete(sessionId);
+    releaseSessionLease(state.lease);
   }
 
   /** Replaces the stored handle (e.g. after a `persistHistory` call returns an updated one). */

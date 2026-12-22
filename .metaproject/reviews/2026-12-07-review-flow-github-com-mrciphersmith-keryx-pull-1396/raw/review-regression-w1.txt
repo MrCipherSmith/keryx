@@ -1,0 +1,46 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, wave 1 (slice-02). No regression found at the dependents that were read. slice-02 holds only flow 531 planning records (dispatch/T5-T13.json, flow.json, resolved/T10, T13, T5): non-code files, for which the code graph has no radius, so the graph could not answer the regression question for the slice itself (the payload's layers block is empty for these files). To give the round a real answer I read the head-vs-base diff of the changed files the blast-radius edges point at (src/hub/connector.ts, src/hub/client-command.ts, src/acp/protocol.ts, src/acp/profile.ts, src/acp/server.ts, src/commands/shell.ts, src/commands/acp.ts, src/commands/sessions.ts, src/tui/tui-shell.ts, src/lib/test-preload.ts, src/cli-registry.ts, src/session/sync/canonical.ts, upload-serializer.ts, index.ts, apps/desktop reducer.ts, SessionView.tsx, styles.css) and followed each into its dependents. Every change on those edges is additive: an optional HubBinding field and two new methods; one more member of the AcpSessionUpdate union and of the shell-profile extension list; optional ConvState/SessionState fields; a new reducer case; a new sub-command and a new table column. The set was capped: 18 files were dropped and are not covered; 34 changed files are absent from the graph, so their radius is unknown, not empty. No test was run (exec_budget_s 0; the round's test output was not available when the brief was written).",
+  "findings": [],
+  "slices": ["slice-02"],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "Run the 138 listed tests at the head: this review ran none, and the brief carried no test output. The ones that pin the moved surfaces are src/acp/shell-profile.test.ts (extension list), src/cli.test.ts (flat usage), src/commands/sessions.fork.test.ts (TITLE column offset 69 -> 79), src/hub/client-command.test.ts and src/hub/connector.test.ts, apps/desktop reducer and SideTabs dom tests.",
+    "Not a regression of existing behaviour, so not filed under scope B; for scope A to judge: the readline signal shutdown now runs `preserveThenFlushSessionSync` (src/commands/shell.ts), so on SIGINT/SIGTERM the bus leave and the session lease release in `makeSignalShutdown` wait for the finalizer AND a session-sync flush of up to 3 s. It only costs time when the checkout is in `auto` mode, an outbox entry is due and the Hub is slow; a second signal after 1 s still forces the exit.",
+    "Not a regression of existing behaviour; for scope A to judge: `shellCommand` starts the sender (src/commands/shell.ts, `const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)(...)`) before the grant refresh and `resolveTuiStartup`, and the first `flush`/`stop` is in the `finally` of the full-screen branch. An exception thrown between the two leaves the sender unstopped; src/cli.ts sets `process.exitCode` and does not call `process.exit`, so a request already in flight (auto mode, a due entry left by an earlier process, more than 1.5 s into start-up) would hold the process until that request settles. I did not reproduce it."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+**Result: no regression found at the dependents I read. 0 blocker, 0 major.**
+
+What the radius could and could not answer:
+
+- slice-02 is flow 531's own records (dispatch and resolved JSON, flow.json). They are not code: the graph has no edges for them, so for this slice the radius could not answer the question. I found no secret or personal data in them beyond the derived noreply signing identity the flow CLI records, and no defect of a gate input that breaks an existing behaviour.
+- The cap dropped 18 files; they are not covered by this round. 34 changed files are absent from the code graph; their radius is unknown, not empty.
+- Several listed edges are not real imports (for example `apps/desktop/src/flows/FlowsBoard.tsx -> sessionSync.test.ts`, `useCheckoutStatus.ts -> upload-plan.test.ts`, `src/hub/session-sync/requests.ts -> upload-plan.test.ts`, `styles/flows.css -> sessionSync.test.ts`, the flow 441 review records and `governance/eval.json -> sender.test.ts`). I treated them as graph noise and did not open them.
+
+What I checked, dependent by dependent:
+
+| Changed file | Dependents in the set | What moved | Verdict |
+|---|---|---|---|
+| `src/hub/connector.ts` | `src/lib/hub-machine/context.ts`, `src/tui/quick-start-command.ts`, `src/hub/work/cli.ts` | optional `sessionSync` on `HubBinding`, `sessionSyncMode()`, `setSessionSyncMode()`, `connect()` keeps a stored `manual`/`auto` | additive; `status()` validation does not read the new key; the two other binding writers spread the binding, so they keep it |
+| `src/hub/client-command.ts` | `src/commands/hub.ts` | one more `HUB_HELP` line, `session-sync` handled before flag parsing | the help rewrites in `src/commands/hub.ts` (`replace("  serve ", …)`) and `src/hub/client-main.ts` (the `serve` and `import` line regexes) do not touch the new line |
+| `src/acp/protocol.ts`, `profile.ts` | `src/acp/agent-io.ts`, `src/harness/external/acp-client.ts` | one more `AcpSessionUpdate` member, one more shell-profile extension | `foldUpdate` in `acp-client.ts` has a `default:` branch; `agent-io.ts` only emits |
+| `src/acp/server.ts` | `shell-profile.test-helpers.ts`, `server-harness.test-helpers.ts` | a status subscription in the shell profile, `resend` after `session/load`, `close` at teardown | no new required option; `onReplied` appends to a list per request id, so the added call does not replace `hubShares.resend`; `handle` is not optional on a registry entry |
+| `src/commands/shell.ts` | `src/commands/issue-workspace.ts` | sender start, flush/stop at the exits, a new optional runtime field | additive exports; the sender's timers are unreferenced and it is inert under `KERYX_SESSION_SYNC=off` |
+| `src/tui/tui-shell.ts` | `fixtures/routing-shell-pty.ts` | `await done` wrapped in try/finally with one subscription | same return value on every path |
+| `apps/desktop/src/session/reducer.ts`, `SessionView.tsx`, `styles.css` | the 20 desktop components and fixtures in the set, `App.tsx`, `main.tsx` | optional `sessionSync` on `ConvState` and `SessionState`, one reducer case, one read-only span, two CSS rules | additive; `SessionSyncStatus` renders nothing without the extension or a state |
+
+Not verified: no test, typecheck or build was run; the desktop window and the shells were not opened. The three follow-ups above are observations about new behaviour, left for scope A or the parent.
+
+Routing audit: `graph_used`: no (the brief supplied the computed set; the payload's layers block was empty for this slice). `wiki_used`: not-relevant. `ctx_used`: yes (`keryx ctx rg`). `raw_rg_used`: no; `git diff` was run raw with the escape marker, because a compressed diff cannot be reviewed.

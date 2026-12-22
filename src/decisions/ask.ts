@@ -14,52 +14,26 @@
 // Journaling itself never gets in the way of the question: every journaling step is
 // in a try/catch that leaves a note and falls back to the plain question. Only the
 // host's own `ask` can throw, exactly as without the journal.
-//
-// The types are structural copies of the harness' `AskUserFn`, because the core
-// zone cannot import the client zone; they are assignable both ways.
 
+import { randomUUID } from "node:crypto";
 import type { Arm } from "./arms";
 import { answerDecision, openDecision, recordReason } from "./journal";
 import type { FlowContext } from "./context";
 import { DECISION_SOURCES } from "./sources";
 import type { OpenResult } from "./types";
 
-export interface AskOption {
+import { ASK_USER_CANCEL as CANCEL_ANSWER, type AskUserFn as AskFn, type AskUserOption as AskOption, type AskUserRequest as AskRequest } from "../lib/ask-user-contract";
+
+export { ASK_USER_CANCEL as CANCEL_ANSWER, type AskUserAnswer as AskAnswer, type AskUserFn as AskFn, type AskUserOption as AskOption, type AskUserRequest as AskRequest } from "../lib/ask-user-contract";
+
+/** A question and its optional reason share a dialog, but have distinct answer mailboxes. */
+export interface DecisionDialog {
   id: string;
-  label: string;
-  description: string;
-  recommended?: boolean;
-  /**
-   * Whether the host starts with this option highlighted. Set only by the journal: true for the recommended
-   * option in arm A, false on every option in arms B, C and D (no option starts highlighted). Absent when the
-   * question was not journaled; a host then falls back to preselecting the recommended option.
-   */
-  preselected?: boolean;
+  step: "question" | "reason";
+  /** Set by the host when Desktop delivers the answer, so the reason reopens there. */
+  answeredInDesktop?: boolean;
 }
-
-export interface AskRequest {
-  question: string;
-  options: AskOption[];
-  /** One sentence on why the recommended option is recommended. Recorded in the journal; never shown before the answer. */
-  recommendationReason?: string;
-  allowFreeform?: boolean;
-  /** The irreversible action this question decides (release, delete, push, publish, deploy, ...). Any tag keeps the question out of blind mode. */
-  action?: string;
-  /** True when the question decides an irreversible action. Keeps it out of blind mode. */
-  irreversible?: boolean;
-  /** The surface that asked (see `DECISION_SOURCES`); recorded as `source`. Wins over `JournalAskDeps.source`. */
-  source?: string;
-}
-
-/**
- * Flow 401: what a host answers with. A plain string is what it always was (an option id, or typed
- * freeform text that is no option's id). The two objects are the operator's own words said outright:
- * `own` is their own answer (never an option, even when the words equal an option id), `option` is a
- * picked option with a typed reason attached.
- */
-export type AskAnswer = string | { kind: "option"; choice: string; reason?: string } | { kind: "own"; text: string };
-
-export type AskFn = (request: AskRequest) => Promise<AskAnswer>;
+export type JournalAskHost = (request: AskRequest, dialog?: DecisionDialog) => ReturnType<AskFn>;
 
 export interface JournalAskDeps {
   cwd: string;
@@ -89,7 +63,6 @@ export interface JournalAskDeps {
   now?: (() => Date) | undefined;
 }
 
-export const CANCEL_ANSWER = "__cancel__";
 const SKIP_REASON = "skip";
 const LATER_REASON = "later";
 
@@ -160,7 +133,7 @@ function present(request: AskRequest, opened: OpenResult): AskRequest {
   return { ...rest, question, ...(shownReason !== undefined && shownReason.length > 0 ? { recommendationReason: shownReason } : {}), options };
 }
 
-export function journalAsk(ask: AskFn, deps: JournalAskDeps): AskFn {
+export function journalAsk(ask: JournalAskHost, deps: JournalAskDeps): AskFn {
   return async (request) => {
     let opened: OpenResult | undefined;
     try {
@@ -197,7 +170,8 @@ export function journalAsk(ask: AskFn, deps: JournalAskDeps): AskFn {
       note(deps, `decision journal: could not open a record (${cause instanceof Error ? cause.message : String(cause)})`);
     }
 
-    const given = await ask(opened === undefined ? request : present(request, opened));
+    const dialog: DecisionDialog = { id: randomUUID(), step: "question" };
+    const given = opened === undefined ? await ask(request) : await ask(present(request, opened), dialog);
     if (opened === undefined || given === CANCEL_ANSWER) return given;
     // the structured forms (flow 401) say outright what a bare string only implies
     const chosen = typeof given === "string" ? given : given.kind === "own" ? given.text : given.choice;
@@ -231,7 +205,7 @@ export function journalAsk(ask: AskFn, deps: JournalAskDeps): AskFn {
         await recordReason(deps.cwd, opened.id, reasonGiven, deps.now, { replace: true });
       } else if (result.askReason && deps.askReason !== false) {
         // the same prompt for a deviation and for the reason subsample (AC17): it is the flow-401 free-text row, not a second prompt
-        await askReasonOnce(ask, deps, opened.id, result.deviation);
+        await askReasonOnce(ask, deps, opened.id, result.deviation, dialog);
       }
     } catch (cause) {
       note(deps, `decision journal: could not record the answer (${cause instanceof Error ? cause.message : String(cause)})`);
@@ -246,7 +220,7 @@ export function journalAsk(ask: AskFn, deps: JournalAskDeps): AskFn {
  * it releases the wait and counts as the one ask. `/decisions reason <why>` can still
  * add or change a reason later. A failure to record is a note, never an error.
  */
-async function askReasonOnce(ask: AskFn, deps: JournalAskDeps, id: string, deviation: boolean): Promise<void> {
+async function askReasonOnce(ask: JournalAskHost, deps: JournalAskDeps, id: string, deviation: boolean, dialog: DecisionDialog): Promise<void> {
   let text: string | undefined;
   try {
     const answer = await ask({
@@ -256,7 +230,7 @@ async function askReasonOnce(ask: AskFn, deps: JournalAskDeps, id: string, devia
         { id: LATER_REASON, label: "Not now", description: "Skip; you will not be asked again for this question (add one later with /decisions reason <why>)" },
       ],
       allowFreeform: true,
-    });
+    }, { ...dialog, step: "reason" });
     // the prompt's own row (flow 401) answers with the operator's text; a picked row with its id
     if (typeof answer !== "string") text = answer.kind === "own" ? answer.text : undefined;
     else if (answer !== SKIP_REASON && answer !== LATER_REASON && answer !== CANCEL_ANSWER) text = answer;

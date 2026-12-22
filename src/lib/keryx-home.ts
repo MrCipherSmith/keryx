@@ -30,6 +30,18 @@ export function userStoreRoot(env: NodeJS.ProcessEnv = process.env, homeDir?: st
   return path.join(home, USER_STORE_DIRNAME);
 }
 
+/**
+ * Flow 541: the operator assistant chat's workspace, `~/.keryx/assistant`. Every
+ * `keryx acp --profile assistant` session is bound to it (`acp/assistant-workspace.ts`
+ * creates it). Not the decider's data directory (`keryxConfigDir()/assistant`, which
+ * holds its bot token and rights): this one is the agent's working directory.
+ * Never creates directories.
+ */
+export function assistantWorkspaceDir(env: NodeJS.ProcessEnv = process.env, homeDir?: string): string {
+  // Absolute, so the registry, the held-session check and every store key see one path even for a relative `KERYX_HOME`.
+  return path.resolve(userStoreRoot(env, homeDir), "assistant");
+}
+
 export interface UserStorePaths {
   root: string;
   skills: string;

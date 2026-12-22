@@ -1,0 +1,26 @@
+# Flow Journal
+
+- 2026-12-06T22:01:30.077Z - flow created
+- 2026-12-06T22:03:11.365Z - task-added: T5: Canonical line form, prefix digest, upload serializer, git state, fixture builder
+- 2026-12-06T22:03:11.697Z - task-added: T6: Per-session sync state file and installation identifier
+- 2026-12-06T22:03:12.063Z - task-added: T7: Typecheck, targeted tests, shell source audit, native coverage inventory
+- 2026-12-06T22:03:12.724Z - frozen: 8 criteria; checksum recorded
+- 2026-12-06T22:03:13.079Z - started
+- 2026-12-06T22:03:13.421Z - task-done: T1: Collect remaining context
+- 2026-12-06T22:03:13.750Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-06T22:03:25.032Z - task-attempt: T2: started (attempt 1) — 526-T2
+- 2026-12-06T22:03:25.367Z - task-attempt: T5: started (attempt 1) — 526-T5
+- 2026-12-06T22:03:25.696Z - task-attempt: T6: started (attempt 1) — 526-T6
+- 2026-12-06T22:08:36.224Z - task-done: T6: Per-session sync state file and installation identifier
+- 2026-12-06T22:15:58.180Z - task-done: T2: Implement per plan
+- 2026-12-06T22:22:26.510Z - task-done: T5: Canonical line form, prefix digest, upload serializer, git state, fixture builder
+- 2026-12-06T22:29:33.402Z - task-done: T7: Typecheck, targeted tests, shell source audit, native coverage inventory
+- 2026-12-06T22:36:46.979Z - task-added: T8: Review round 1 fixes: serializer path scrub, slate frames, emit ordering
+- 2026-12-06T22:36:47.273Z - task-attempt: T8: started (attempt 1) — 526-T8
+- 2026-12-06T22:53:56.802Z - task-done: T8: Review round 1 fixes: serializer path scrub, slate frames, emit ordering
+- 2026-12-06T22:54:19.000Z - note: review ran as three direct reviewers (testing, security, logic) instead of a managed review package: review plan refused without a terminal and its attended plan picked an unrelated prior round; no mutation pass was run
+- 2026-12-06T22:54:19.000Z - note: review round 1 — 0 blocker, 3 major (all upload-form privacy), fixed in T8 with 8 minors; left open: tool name/id shape validation, hubUrl validation, __proto__ key in canonicalLine, non-atomic no-hard-link fallback, summary.messageCount counting withheld frame lines
+- 2026-12-06T22:54:19.000Z - note: the full-screen shell emit points have no behavioural test (no headless seam; an unregistered source-text audit is not allowed)
+- 2026-12-06T22:54:19.000Z - note: completion for this flow is a pull request opened against docs/hub-session-sync; flow complete is not run by this session
+- 2026-12-06T23:00:31.345Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1383 (warning: PR is not a draft)
+- 2026-12-06T23:00:31.675Z - task-done: T4: Self-review and prepare draft PR

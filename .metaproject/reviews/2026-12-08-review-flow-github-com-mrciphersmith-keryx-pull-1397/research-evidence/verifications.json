@@ -1,0 +1,19 @@
+{
+ "status": "DONE",
+ "verifier": "review-verifier",
+ "summary": "1 finding, 0 executed, 1 site-checked, 0 unverifiable. F-001 (review-highload, major): the shape exists at both named sites and the installed query library behaves as the finding says; the visibility leg is reachable through the page, the delete leg is not (the page leaves the session view, which cancels the read). Nothing was run, so the interleaving itself is not observed.",
+ "verifications": [
+  {
+   "finding": "R1-015",
+   "verdict": "confirmed",
+   "method": "site-check",
+   "evidence": "Sites read at head f8ed34b3c. apps/hub-web/src/features/session-library/hooks.ts:92 (sessionChanged) and :98 (sessionDeleted) call client.setQueryData on libraryKeys.session(...); the only invalidation after either is rereadList (hooks.ts:88, list key only). `keryx ctx rg -n --all \"cancelQueries\" apps/hub-web/src/features/session-library` -> 0 matches. Library, @tanstack/query-core 5.105.0 (package.json:3): queryClient.ts:315-317 setQueryData -> query.setData(data, { manual: true }); query.ts:961-976 the 'success' reducer resets fetchStatus to 'idle' only when !action.manual, and nothing in setData touches #retryer, so a running fetch stays alive; query.ts:869-880 that fetch then does `const data = await retryer.start()` ... `this.setData(data)` with no check of what was written meanwhile, so its answer replaces the manual write. queryClient.ts:535-548 with query.ts:714-716: invalidateQueries/refetchQueries default cancelRefetch true and cancel a running fetch of a query that has data, so an invalidation of the session key after the write would close the gap, as the finding says. Reachability of the visibility leg: owner-controls.tsx:61-69 the catch calls cache.reread(session.id) (hooks.ts:104-106, void invalidateQueries on the session key, not awaited) and finally sets busy to null; every control is gated on `busy !== null` only (owner-controls.tsx:113, 143, 154, 168, 179), none on the query's isFetching, so the owner can act again while that re-read is out. session-view.tsx:64 Retry is disabled by read.isFetching but OwnerControls at :76-78 render whenever read.data is live, so they are enabled during a Retry refetch after a background error; transcript.tsx:139 Reload calls hooks.ts:68-71, which invalidates the session key, again with controls enabled. Nothing reads the session again afterwards: App.tsx:151 staleTime 15000, refetchOnWindowFocus false, and hooks.ts:20 networkMode 'always' makes refetchOnReconnect default to false (queryClient.ts:1110-1112). Not reachable as written for the delete leg: owner-controls.tsx:88-90 calls onDeleted right after the write, view.tsx:26-30 navigates off the session, the last observer is removed, and because the query function reads `signal` (hooks.ts:50) query.ts:635-644 cancels the fetch with revert, restoring #revertState, which query.ts:974 set to the manually written tombstone. NOT executed: no test, build or script was run (the dispatch forbids it); the out-of-order arrival is derived from source, not observed."
+  }
+ ],
+ "stats": {
+  "confirmed": 1,
+  "refuted": 0,
+  "unverifiable": 0,
+  "not_checked": 0
+ }
+}

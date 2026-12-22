@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runAgentTurn } from "./agent";
+import { reviewGateSessionIds, runAgentTurn } from "./agent";
 import type { AgentDeps, AgentIO, RunAgentTurnOptions } from "./agent";
 import { ReviewGateAbortedError, type findReviewGateState } from "../review/completion-gate";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -249,4 +249,196 @@ test("an unattended run is not held: there is no one to re-prompt", async () => 
   const { history, finishReason } = await run({ unattended: true });
   expect(history.some((m) => m.content.includes("The managed review"))).toBe(false);
   expect(finishReason).toBe("no-progress");
+});
+
+test("a Desktop single-reviewer run is not redirected into managed-review completion", async () => {
+  const keys = ["KERYX_DESK_REVIEW_SHELL", "KERYX_DESK_REVIEW_PROJECT_ROOT", "KERYX_DESK_REVIEW_OPTIONS"] as const;
+  const saved = keys.map(key => process.env[key]);
+  process.env.KERYX_DESK_REVIEW_SHELL = "1";
+  process.env.KERYX_DESK_REVIEW_PROJECT_ROOT = root;
+  process.env.KERYX_DESK_REVIEW_OPTIONS = JSON.stringify({ mode: "manual", orchestrator: false, adaptive: false, modelPools: { strong: [], middle: [], light: [] } });
+  try {
+    const provider = scriptedProvider([[{ kind: "text_delta", text: "Ingest completed." }, { kind: "model_end" }]]);
+    const { history, system } = await run({ provider, reviewGateState: async () => openReview() });
+    expect(history.some(message => message.provenance === "harness" && message.content.includes("The managed review"))).toBe(false);
+    expect(system.join("")).not.toContain("[review-gate]");
+  } finally {
+    keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+  }
+});
+
+
+async function turns(lines: string[], over: Partial<AgentDeps>): Promise<{ history: NormalizedMessage[]; system: string[] }> {
+  const system: string[] = [];
+  const io: AgentIO = { write: () => undefined, onSystem: (t) => system.push(t) };
+  const history = reviewHistory();
+  let id = 0;
+  for (const line of lines) {
+    const rounds = Array.from({ length: 8 }, () => [{ kind: "text_delta" as const, text: "still consolidating" }, { kind: "model_end" as const }]);
+    await runAgentTurn(io, { provider: scriptedProvider(rounds), providerId: "scripted", modelId: "m", tools: [probe], systemInstruction: "sys", idSeq: () => `t-${id++}`, maxRounds: 30, maxToolCalls: 60, reviewGateWait: async () => undefined, ...over }, history, line, {});
+  }
+  return { history, system };
+}
+
+const nudges = (history: NormalizedMessage[]): number => history.filter((m) => m.provenance === "harness" && m.content.includes("The managed review")).length;
+
+test("the no-progress count lives with the session: a new turn does not start the nudges again", async () => {
+  const { history, system } = await turns(["hello", "any news", "and now", "once more", "last try"], { reviewGateState: async () => openReview() });
+  // Without session-level counters every turn nudged again and the count reached one per turn or more.
+  expect(nudges(history)).toBeLessThanOrEqual(3);
+  expect(system.join("")).toContain("[review-gate] Review pr-1-all is not complete");
+});
+
+test("at most one reminder per turn when nothing changed since it, so the operator's next message gets the session", async () => {
+  const { history } = await turns(["hello"], { reviewGateState: async () => openReview() });
+  expect(nudges(history)).toBe(1);
+});
+
+test("a message from the operator that waits is not put behind a reminder", async () => {
+  const { history, system } = await turns(["hello"], { reviewGateState: async () => openReview(), hasPendingUserInput: () => true });
+  expect(nudges(history)).toBe(0);
+  expect(system.join("")).toContain("A message from the operator is waiting");
+});
+
+test("a no-progress nudge waits before it is sent (backoff), and the first one does not", async () => {
+  const waits: number[] = [];
+  await turns(["hello", "any news"], { reviewGateState: async () => openReview(), reviewGateWait: async (ms) => { waits.push(ms); } });
+  expect(waits).toEqual([10_000]);
+});
+
+test("the gate is told this session's ids: its slate directory name and its hook session id", () => {
+  expect(reviewGateSessionIds("/data/sessions/proj/sess-42", "hook-7")).toEqual(["sess-42", "hook-7"]);
+  expect(reviewGateSessionIds(undefined, undefined)).toEqual([]);
+});
+
+const consolidationState = (): NonNullable<Awaited<ReturnType<typeof findReviewGateState>>> => ({
+  reviewId: "pr-1-all",
+  packageDir: ".metaproject/reviews/pr-1-all",
+  blockers: ["raw observations are not reconciled"],
+  signature: "reconcile",
+  rawResults: 22,
+  plannedDispatches: 22,
+});
+
+async function scripted(rounds: Partial<NormalizedEvent>[][], line: string, over: Partial<AgentDeps> = {}): Promise<{ history: NormalizedMessage[]; system: string[] }> {
+  const system: string[] = [];
+  const io: AgentIO = { write: () => undefined, onSystem: (t) => system.push(t) };
+  const history = reviewHistory();
+  let id = 0;
+  await runAgentTurn(io, { provider: scriptedProvider(rounds), providerId: "scripted", modelId: "m", tools: [probe], systemInstruction: "sys", idSeq: () => `s-${id++}`, maxRounds: 30, maxToolCalls: 60, reviewGateWait: async () => undefined, reviewGateState: async () => consolidationState(), ...over }, history, line, {});
+  return { history, system };
+}
+
+test("a review round cut off at the output limit is said so and told the one small step, not repeated blind", async () => {
+  const { history, system } = await scripted([[{ kind: "model_end", outputLimitReached: true }], [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]], "hello");
+  const note = history.find((m) => m.provenance === "harness" && m.content.includes("cut off at the output limit"));
+  expect(note?.content).toContain("keryx review consolidate --package .metaproject/reviews/pr-1-all");
+  expect(note?.content).toContain("ONE small tool call");
+  expect(system.join("")).toContain("[output limit] The model's reply was cut off at the output-token limit");
+});
+
+test("an empty round in a managed review is recorded and named, and only twice in a row", async () => {
+  const empty: Partial<NormalizedEvent>[] = [{ kind: "model_end" }];
+  const { history } = await scripted([empty, empty, empty, empty], "hello");
+  const notes = history.filter((m) => m.provenance === "harness" && m.content.includes("Your last round was empty"));
+  expect(notes).toHaveLength(2);
+});
+
+test("shell history without a package or a Desktop round does not cause a review reminder", async () => {
+  const { history } = await scripted([[{ kind: "text_delta", text: "Diagnostic finished." }, { kind: "model_end" }]], "hello", {
+    reviewGateState: async () => ({ ...consolidationState(), packageDir: "", blockers: ["no package"], signature: "unbound" }),
+  });
+  expect(history.some((m) => m.provenance === "harness" && m.content.includes("The managed review"))).toBe(false);
+});
+
+test("an empty reply after closure does not produce a review reminder", async () => {
+  const { history } = await scripted([[{ kind: "model_end" }]], "hello", { reviewGateState: async () => null });
+  expect(history.some((m) => m.provenance === "harness" && m.content.includes("Your last round was empty"))).toBe(false);
+});
+
+test("a narrated step in a managed review is answered with the command to run, not a general reminder", async () => {
+  const narrated: Partial<NormalizedEvent>[] = [{ kind: "text_delta", text: "Сейчас собираю findings" }, { kind: "model_end" }];
+  const { history } = await scripted([narrated, [{ kind: "text_delta", text: "Сейчас соберу findings ещё раз" }, { kind: "model_end" }]], "run the consolidation");
+  const reprompts = history.filter((m) => m.provenance === "harness" && m.content.includes("The step to take is this command"));
+  expect(reprompts.length).toBeGreaterThan(0);
+  expect(reprompts[0]?.content).toContain("keryx review consolidate --package .metaproject/reviews/pr-1-all");
+  expect(reprompts[0]?.content).not.toContain("Resend a single compliant tool call");
+});
+
+test("a tool call cut off at the output limit is not run in a managed review: the round is named as cut off", async () => {
+  const cutCall: Partial<NormalizedEvent>[] = [
+    { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
+    { kind: "tool_call_end", toolCallId: "c1", input: '{"value":"never closed' },
+    { kind: "model_end", outputLimitReached: true },
+  ];
+  const { history } = await scripted([cutCall, [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]], "hello");
+  expect(history.some((m) => m.role === "tool" && m.content.includes("probe failure"))).toBe(false);
+  expect(history.some((m) => m.role === "tool" && m.content.includes("invalid input"))).toBe(false);
+  expect(history.some((m) => m.provenance === "harness" && m.content.includes("cut off at the output limit"))).toBe(true);
+});
+
+// Flow 567: Auto mode puts a card past its own limit to a person. When the person does not confirm it, the orchestrator
+// tells the model to leave the round open and end with what is missing, so the gate must accept that stop.
+const MISSING = "The round stays open: readiness item 3 is not waived. Not run: mutation testing.";
+
+async function unconfirmedCardTurn(
+  mode: "ask" | "auto",
+  answer: Awaited<ReturnType<NonNullable<AgentIO["requestApproval"]>>>,
+  card: { tool?: string; package?: string } = {},
+): Promise<{ finals: string[]; nudges: number; modelCalls: number; system: string; invoked: number }> {
+  let invoked = 0;
+  const name = card.tool ?? "review_waive_readiness";
+  const tool: InteractiveTool = {
+    definition: { name, description: "a card", inputSchema: { type: "object", properties: { package: { type: "string" } }, required: ["package"], additionalProperties: false }, risk: "write" },
+    autoModeGrant: true,
+    confirmation: async () => ({ card: ["Accept failing readiness item 3?"], token: "t1", autoModeRefusal: "a failing readiness item is a person's decision" }),
+    invoke: async () => {
+      invoked += 1;
+      return { output: "waived", isError: false };
+    },
+  };
+  const { provider, calls } = countingProvider([
+    [
+      { kind: "tool_call_start", toolCallId: "c1", toolName: name },
+      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ package: card.package ?? "pr-1-all" }) },
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: MISSING }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "Asked again." }, { kind: "model_end" }],
+  ]);
+  const finals: string[] = [];
+  const { history, system } = await run(
+    { provider, tools: [tool], reviewGateState: async () => openReview(), reviewGateWait: async () => undefined },
+    {},
+    { permissionMode: () => mode, requestApproval: async () => answer, onAssistantText: (text) => finals.push(text) },
+  );
+  const nudges = history.filter((m) => m.provenance === "harness" && m.content.includes("The managed review")).length;
+  return { finals, nudges, modelCalls: calls(), system: system.join(""), invoked };
+}
+
+test.each<[string, Parameters<typeof unconfirmedCardTurn>[1], string]>([
+  ["the person said no", false, "the review_waive_readiness card was not confirmed"],
+  ["nobody answered", { approved: false, unanswered: "30 min" }, "nobody answered the review_waive_readiness card within 30 min"],
+])("auto mode: a stop after an unconfirmed review card is final at once, with no reminder (%s)", async (_name, answer, reason) => {
+  const r = await unconfirmedCardTurn("auto", answer);
+  expect(r.invoked).toBe(0);
+  expect(r.modelCalls).toBe(2);
+  expect(r.nudges).toBe(0);
+  expect(r.finals).toEqual([MISSING]);
+  expect(r.system).toContain(reason);
+  expect(r.system).toContain("missing artifacts: report.md");
+});
+
+test("ask mode: a card nobody answered ends the turn too, but a plain no still gets the reminder", async () => {
+  const silent = await unconfirmedCardTurn("ask", { approved: false, unanswered: "30 min" });
+  expect(silent.nudges).toBe(0);
+  expect(silent.finals).toEqual([MISSING]);
+  const refused = await unconfirmedCardTurn("ask", false);
+  expect(refused.nudges).toBe(1);
+  expect(refused.finals).not.toContain(MISSING);
+});
+
+test("auto mode: an unconfirmed card of another package, or a declined publication, does not release the open review", async () => {
+  expect((await unconfirmedCardTurn("auto", false, { package: "pr-2-all" })).nudges).toBe(1);
+  expect((await unconfirmedCardTurn("auto", false, { tool: "review_publish" })).nudges).toBe(1);
 });

@@ -28,7 +28,8 @@ describe("flow 479 AC1/AC2: the review-degradation skill", () => {
   });
 
   test("the orchestrator hands the reviewer the --degradation payload before dispatch", () => {
-    const orchestrator = readFileSync(path.join(ROOT, ".metaproject/skills/gdskills/review/review-orchestrator/SKILL.md"), "utf8");
+    // Scope B, which says what each scope-B reviewer is handed, lives in the orchestrator's detail document.
+    const orchestrator = readFileSync(path.join(ROOT, ".metaproject/skills/gdskills/review/review-orchestrator/SKILL.detail.md"), "utf8");
     expect(orchestrator).toMatch(/review blast-radius [^\n]*--degradation[^\n]*\n?[^\n]*hand its stdout to the reviewer verbatim/);
   });
 

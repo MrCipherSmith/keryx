@@ -1,3 +1,4 @@
+import { renderAgentConductMarkdown } from "./agent-conduct";
 import { renderProjectMetaprojectReferenceBlock } from "./agent-entrypoint-blocks";
 import { ORCHESTRATORS_INLINE_NOTE } from "./orchestrators-inline";
 import { renderMetaprojectGitignoreBlock as renderGeneratedGitignoreBlock } from "./metaproject-gitignore";
@@ -168,6 +169,7 @@ export function renderIndexMarkdown({
   ].map((item) => `- ${item}`).join("\n");
 
   const intentRows = [
+    "| Browse OpenSpec requirements, changes, archive | `openspec` | `skills/gdskills/quality/openspec-read/SKILL.md`; `keryx openspec list/show/search` | Read the selected checkout without modifying it. |",
     enableGdskills
       ? "| Any repository task / unclear request | `metaproject-router` | `skills/gdskills/core/metaproject-router/SKILL.md` | Classify the intent first, then route to the narrowest capability. |"
       : "",
@@ -243,7 +245,7 @@ export function renderIndexMarkdown({
           "For Metaproject requirements packages under `docs/requirements` (README, PRD, specification, policies, schemas), use `skills/gdskills/planning/docpack-orchestrator/SKILL.md`; for current-codebase reverse-engineering documentation, use `autodoc-orchestrator` from `skills/catalog.md`.",
           "For known modules/components/stores/services/domain entities, check generated project skills under `project-skills/<module>/<entity>/` before generic guidance.",
           ORCHESTRATORS_INLINE_NOTE,
-          "When orchestrating multi-agent work, dispatch gdskills workers through the schema contracts in `core/gdskills/contracts/` (subagent-dispatch -> subagent-result) and read `rules/core/subagent-status-protocol.md`; validate a concrete message with `keryx skills contracts validate <file> --schema <name>`.",
+          "When orchestrating multi-agent work, dispatch gdskills workers through the schema contracts in `core/gdskills/contracts/` (subagent-dispatch -> subagent-result) and read `rules/process/subagent-status-protocol.md`; validate a concrete message with `keryx skills contracts validate <file> --schema <name>`.",
         ]
       : []),
     ...(enableHealth
@@ -398,6 +400,7 @@ export function renderIndexGateMarkdown({
       : "",
     enableGdctx ? "| search code | `keryx ctx rg \"<pattern>\" [path]` |" : "",
     enableGdctx ? "| run a command with long output | `keryx ctx run -- <cmd>` |" : "",
+    "| OpenSpec | `keryx openspec list/show/search` |",
     enableGdwiki ? "| architecture, domain, decisions, why | `wiki/index.md`, `keryx wiki ask` |" : "",
     enableMemory ? "| past decisions, lessons, constraints | `keryx memory search \"<query>\"` |" : "",
     enableTesting ? "| what tests to run, test context | `keryx test related <file>` |" : "",
@@ -429,7 +432,7 @@ export function renderIndexGateMarkdown({
 
   return `# Metaproject Index
 
-Routing pointers. Everything else is in [\`${ROUTING_FILENAME}\`](${ROUTING_FILENAME}) — read it only if what you need is not below.
+Routing pointers. See [\`${ROUTING_FILENAME}\`](${ROUTING_FILENAME}) for other intents.
 
 | need | use |
 |---|---|
@@ -438,6 +441,8 @@ ${rows || "| any repository task | `rules/` |"}
 ${binding}
 
 Treat requests as intents; the user does not need to know these command names.
+
+${renderAgentConductMarkdown()}
 `;
 }
 
@@ -1748,7 +1753,8 @@ export function renderMetaprojectGitignoreBlock(): string {
 export function renderProjectRulesReadme(): string {
   return `# Project Rules
 
-This directory holds two different kinds of rule files. Do not treat them the same way.
+This directory holds imported entrypoint rules and the rule layers keryx installs. Do not treat
+them the same way.
 
 ## Imported entrypoint rules (this directory)
 
@@ -1759,22 +1765,47 @@ imported from root agent entrypoints such as \`AGENTS.md\` or \`CLAUDE.md\`.
 - update the root entrypoint first when changing project-wide instructions;
 - rerun \`keryx rules sync\`, \`keryx init\`, or \`keryx update\` to resync imported rule files.
 
+## Rule layers keryx installs
+
+| Folder | Holds |
+|---|---|
+| \`process/\` | Agent conduct (mandatory for every agent) and engineering procedures |
+| \`core/\` | Language-neutral coding principles |
+| \`stacks/<pack>/\` | Language and framework rules from the stack packs this project uses |
+| \`activity/\` | How to apply the layers above when implementing, testing or reviewing |
+| \`project/\` | This project's own rules; \`project/<layer>/<name>.mdc\` is read in place of keryx's \`<layer>/<name>.mdc\` |
+
+\`process/agent-conduct.mdc\` is installed for every project. The other layers come with the
+skills module. A layer the installed keryx version does not ship yet has no folder.
+
 ## Core rule library (\`core/*.mdc\`)
 
-\`core/*.mdc\` is an on-demand rule library, not something loaded automatically. A rule file is
+\`core/*.mdc\` (and every procedure under \`process/\`) is an on-demand rule library, not something loaded automatically. A rule file is
 read only when a skill or \`routing.md\` cites it by path.
 
 - \`alwaysApply\` and \`globs\` in each rule's frontmatter are Cursor-format metadata for Cursor's
   own auto-attach behavior; keryx itself does not read or act on either field;
-- a stack-specific rule (e.g. \`nestjs-dto.mdc\`, \`mobx-store-template.mdc\`) declares the stack(s)
-  it applies to via a \`stack_requires\` frontmatter key, using the same tag vocabulary as a
-  skill's \`metadata.stack_requires\`; it is only relevant to projects on that stack;
-- the bundled tree (\`src/gdskills/bundled/rules/core/\`) is the source of truth — \`core/\` here is
-  an installed mirror, and \`keryx init\`/\`keryx update\` overwrite it wholesale on install;
-  a rule retired from the bundled tree is removed from here too when it is an unmodified shipped
+- a stack-specific rule lives in its stack pack, under \`stacks/<pack>/\` (e.g.
+  \`stacks/nestjs/nestjs-dto.mdc\`, \`stacks/mobx/mobx-store-template.mdc\`); \`keryx init\` and
+  \`keryx update\` install a pack's rules when stack detection finds the pack's stack, together
+  with the packs it extends (\`mobx\` brings \`react\`, which brings \`ts-js-node\`).
+
+## Updates
+
+- the bundled tree (\`src/gdskills/bundled/rules/<layer>/\`) is the source of truth — \`core/\`,
+  \`process/\` and \`activity/\` here are installed mirrors, and \`keryx init\`/\`keryx update\`
+  overwrite them wholesale on install; put your own changes in \`project/\`;
+- a rule retired from the bundled tree is removed from here too when it is an unmodified shipped
   copy; otherwise it is kept (with a warning that says why — edited, not a regular file, oversized,
   or unreadable/unremovable), since discarding it silently could lose your changes or hide a
-  filesystem problem.
+  filesystem problem;
+- a rule that moved from \`core/\` to another layer is installed at its new path, and its old
+  \`core/\` copy is removed the same way once the new path is in place: an unmodified shipped copy
+  goes, an edited one stays and the warning names the new path to carry your edits to; a rule
+  that moved to a stack pack this project's stack does not select no longer applies here, so its
+  unmodified \`core/\` copy goes without a new path.
+- a project override of a moved rule follows it: \`project/core/<name>.mdc\` is moved to
+  \`project/<layer>/<name>.mdc\`, the slot read now; when both exist, the old one is kept and reported.
 `;
 }
 
@@ -2269,19 +2300,36 @@ export function renderSecurityPrePushHook(): string {
     # Avoid rescanning content identical to a known tip on the destination.
     # Keep locally modified inherited files and never trust unrelated remotes.
     # Failed comparisons retain the candidates (conservative fallback).
-    if [ -n "$destination_remote" ] && [ -n "$range_files" ]; then
+    # One "git cat-file" reads every candidate at the pushed commit and at each
+    # distinct tip. A loop of two diffs and one grep per candidate for every tip
+    # took minutes against a remote with hundreds of branches, and its early-exit
+    # grep broke the pipe of the printf feeding it.
+    if [ -n "$destination_remote" ] && [ -n "$range_files" ] && [ -n "$remote_tips" ]; then
       range_files="$(printf '%s\\n' "$range_files" | LC_ALL=C sort -u)"
-      for published_tip in $remote_tips; do
-        if unpublished="$(git diff --name-only --no-renames "$published_tip" "$local_sha" 2>/dev/null)" &&
-           worktree_changes="$(git diff --name-only --no-renames "$local_sha" -- 2>/dev/null)"; then
-          differences="$(printf '%s\\n%s\\n' "$unpublished" "$worktree_changes" | LC_ALL=C sort -u)"
-          range_files="$(printf '%s\\n' "$range_files" | while IFS= read -r candidate; do
-            if printf '%s\\n' "$differences" | grep -Fqx -- "$candidate"; then
-              printf '%s\\n' "$candidate"
-            fi
-          done)"
-        fi
-      done
+      tips="$(printf '%s\\n' "$remote_tips" | LC_ALL=C sort -u)"
+      # Asks "<commit>:<path> <n> <L|T>": L for the pushed commit, T for a tip.
+      # A path with a blank is not asked about (the query splits there) and a
+      # push too large to ask about is not filtered: both stay candidates.
+      identical="$(printf '%s\\n%s\\n\\001\\n%s\\n' "$local_sha" "$tips" "$range_files" |
+        awk 'sep { file[++n] = $0; next } $0 == "\\001" { sep = 1; next } { tip[++m] = $0 }
+          END {
+            if (m * n > 2000000) exit
+            for (i = 1; i <= m; i++) for (j = 1; j <= n; j++)
+              if (file[j] !~ /[ \\t]/) print tip[i] ":" file[j] " " j " " (i == 1 ? "L" : "T")
+          }' |
+        git cat-file --batch-check='%(objectname) %(rest)' 2>/dev/null |
+        awk 'NF != 3 { next }
+          $3 == "L" { pushed[$2] = $1; next }
+          $3 == "T" && ($2 in pushed) && pushed[$2] == $1 { same[$2] = 1 }
+          END { list = ""; for (j in same) list = list " " j; if (list != "") print list " " }')"
+      if [ -n "$identical" ]; then
+        worktree_changes="$(git diff --name-only --no-renames "$local_sha" -- 2>/dev/null)" || identical=""
+      fi
+      if [ -n "$identical" ]; then
+        range_files="$(printf '%s\\n\\001\\n%s\\n' "$worktree_changes" "$range_files" |
+          awk -v drop="$identical" 'sep { n++; if (index(drop, " " n " ") == 0 || ($0 in edited)) print; next }
+            $0 == "\\001" { sep = 1; next } { edited[$0] = 1 }')"
+      fi
     fi
     if [ -n "$range_files" ]; then
       changed_files="$changed_files

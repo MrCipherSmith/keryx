@@ -1,0 +1,107 @@
+STATUS: DONE
+
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Slice-02 (requirements docs, roadmap, src/acp assistant leg, server.ts wiring, telegram-approval/decision, shell command registration) adds the operator-assistant leg to the ACP races behind an env opt-in. Layering mostly follows existing seams (DecisionSource, raceProjectedApproval, shell RUNNERS). There are no blockers or majors. There are four minor structural defects: the session process writes resolutions into the assistant broker outside the assistant's journalled commit path; acp and assistant now depend on each other; the question path adds an ad-hoc race next to ProjectedDecision and leaves vetted questions without the leg; and the stateRef the session mints has no consumer across the process boundary. One info: a remote-surface invariant comment is no longer true.",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "ARCH-W2-01",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "        resolveRequest(id, { status: \"dropped\", reason: \"settled-by-session\" }, options.dir);",
+      "problem": "Each opted-in ACP session process now writes resolutions into the assistant broker (`dropped` / `settled-by-session`). That makes it a second resolution writer, outside the assistant process's own commit path. In callbacks.ts, every other writer of a closing resolution (`commitAnswer`, `closeExpired`) also writes a journal record and edits the Telegram escalation. This one does neither. It also contradicts the broker's own contract: broker.ts says the session side \"Never writes, so a session that gives up leaves the row `pending`\", and that the assistant or an operator surface calls `resolveRequest`.",
+      "impact": "Trigger: the desktop (or Telegram session topic, or Hub) settles a permission or question while its escalation is posted in the assistant topic. Outcome: the row is closed on disk, but the assistant journal has no `dropped` record for it (closeExpired journals the same outcome), and the Telegram message keeps live Allow/Deny buttons until someone presses one and gets 'Closed'. The journal under-counts closures, and the topic shows stale state.",
+      "suggested_fix": "Keep one owner of closing side effects. Option 1: the session writes a withdrawal marker (or the same `dropped` row), and the assistant process reconciles every non-pending row it did not close itself on its poll tick: it journals it with `journalDropped` and edits the message with `editClosed`. Option 2: route the drop through a broker function that is documented as the session's single permitted write. Then update the broker header so the contract matches the code.",
+      "evidence": "src/acp/assistant-leg.ts closeWhenSettledElsewhere calls resolveRequest(... dropped ...) from the session process. src/assistant/broker.ts header line 'Never writes, so a session that gives up leaves the row `pending`'. src/assistant/callbacks.ts closeExpired = resolveRequest + journalDropped + editClosed, and commitAnswer = resolveRequest + journalOperatorAnswer + editClosed. callbacks.ts only edits a non-pending row when it is pressed (requestStatus -> editClosed 'Closed'). The process/escalation code has no proactive reconciliation (searched requestStatus|readResolution|editClosed in process.ts, escalation.ts, callbacks.ts).",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W2-02",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "import { classifyRequest } from \"../assistant/classifier\";",
+      "problem": "This import closes a bidirectional module dependency between src/acp and src/assistant. src/acp/assistant-leg.ts imports src/assistant/{answer-provider,broker,classifier,types}, and src/assistant/classifier.ts imports `permissionIsEscalated` from src/acp/permission (the ACP transport adapter). The per-machine assistant process, a standalone domain module, therefore depends on the ACP protocol adapter, and that adapter depends on it in return. Per clean-architecture, cross-module coupling should run one way.",
+      "impact": "There is no runtime cycle today: acp/permission.ts is pure and imports types only. But either module now drags the other into its import graph. Any future runtime import from acp/permission into the acp server graph would create a real cycle through the assistant process. The assistant classifier is also tied to ACP-specific code, even though the specification says it is built from the permission layer's reason codes, not from the ACP transport.",
+      "suggested_fix": "Move `permissionIsEscalated` (and the ApprovalMeta flag reading it needs) into a transport-neutral module, for example src/lib/permission-escalation.ts, imported by both acp/permission.ts and assistant/classifier.ts. Alternatively, have the ACP leg pass a precomputed `escalated: boolean` to classifyRequest so src/assistant never imports src/acp.",
+      "evidence": "keryx ctx rg over src/assistant for imports from ../acp/ found src/assistant/classifier.ts:23 `import { permissionIsEscalated } from \"../acp/permission\";` (plus a test, telegram-live-fake.test.ts importing ../acp/assistant-leg). src/acp/assistant-leg.ts imports ../assistant/answer-provider, ../assistant/broker, ../assistant/classifier and ../assistant/types.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W2-03",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "export async function raceWithAssistant<D>(options: {",
+      "problem": "Questions get a second, ad-hoc race primitive instead of the existing seam. The server already races question sources with `ProjectedDecision<string>` (askVettedQuestion), and this PR extends `DecisionSource` with \"assistant\" for that purpose. `raceWithAssistant` instead re-implements the race with Promise.race and has no `current(source)` guard, which ProjectedDecision applies to every source (`!turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId)`). The assistant leg is also wired only into the plain path of askClientFor; askVettedQuestion has no assistant leg at all.",
+      "impact": "Behaviour of the two question paths diverges. An opted-in session whose question takes the vetted Telegram path never offers it to the assistant, which contradicts AC3/R5 ('a request from an opted-in session is offered to the assistant'). An assistant answer on the plain path is accepted without the session-currency check that approvals get through raceProjectedApproval. Each later change to question settlement must be made in two race implementations.",
+      "suggested_fix": "Make the assistant a `ProjectedDecision` source in both question paths: claim(\"assistant\", optionId) from the leg, with the same `current` predicate askVettedQuestion uses, and wrap the plain desktop-only path in a ProjectedDecision when the leg is present. Then delete raceWithAssistant. This mirrors how the permission path already uses raceProjectedApproval.",
+      "evidence": "src/acp/server.ts askVettedQuestion uses `new ProjectedDecision<string>({ ... current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) && ... })` and builds no assistant leg. askClientFor returns early into askVettedQuestion before the new `assistant?.askLeg(...)` line. src/acp/telegram-decision.ts adds \"assistant\" to DecisionSource, but only raceProjectedApproval uses it.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W2-04",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "export function stateRefOf(sessionId: string, turn: object | undefined): string {",
+      "problem": "The stale-state design (R10/AC12) is split across a process boundary with no channel back. The ACP session mints `sessionStateRef` from module-level mutable state (`turnCounter`, a WeakMap keyed by in-process turn objects). The only checker is `dropIfStale`, reached through `createAssistantProvider({ currentStateRef })` in the assistant process, and no production caller supplies `currentStateRef`. The assistant process has no way to learn a session's current ref, so the ref is written into every row and never compared. Separately, module-level state in src/acp goes against the server.ts rule that state is 'connection-scoped local state, never module-level globals'.",
+      "impact": "AC12 ('dropped and the request asked again when the session state changed') is met only in a unit test that injects currentStateRef. In production, staleness is handled by a different mechanism: the race's abort, plus the session-side drop in ARCH-W2-01. That mechanism never re-asks, and `sessionStateRef` is dead data. Readers of the specification will assume a check that does not run.",
+      "suggested_fix": "Pick one mechanism and document it. Option 1: treat the session-side abort-and-drop as the R10 implementation, remove the unwired currentStateRef/reask path (or mark it A2), and record the deviation in the specification. Option 2: publish each session's current ref somewhere the assistant can read (for example, a per-session file in the assistant dir updated at turn start) and pass `currentStateRef` in process.ts. In either case, move the counter into connection scope (create it inside createAssistantSeam).",
+      "evidence": "keryx ctx rg 'currentStateRef|reask|dropIfStale|sessionStateRef' over src returns no match in src/assistant/process.ts. Only answer-provider.ts (optional dep), stale.ts and tests reference it. src/acp/assistant-leg.ts declares `let turnCounter = 0; const turnRefs = new WeakMap<object, string>();` at module scope. The src/acp/server.ts header says state is 'connection-scoped local state, never module-level globals'.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W2-05",
+      "severity": "info",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "            // One ask goes to at most one remote surface today: a Telegram prompt exists for the routine root",
+      "problem": "This invariant, and its twin in telegram-approval.ts onSettled ('No tool is projected to both today'), is no longer true. For an opted-in session, the assistant leg is attached to every ask that carries `ask.approval`, regardless of telegramPrompt or Hub projection. A routine root listing can therefore be projected to the session's Telegram topic and the assistant topic at the same time.",
+      "impact": "When the assistant leg settles such an ask, the session topic is closed with the generic 'cancelled' text (the abort reason only special-cases desktop). The comments that justify that choice describe a state that no longer holds.",
+      "suggested_fix": "Update both comments to include the assistant leg, and decide what the session topic should say when the operator answered through the assistant (for example, pass an 'assistant' abort reason).",
+      "evidence": "server.ts builds assistantLeg whenever `assistant !== undefined && ask.approval !== undefined` and enters raceProjectedApproval on `telegramPrompt !== undefined || hub?.answerable === true || assistantLeg !== undefined`. In telegram-approval.ts onSettled: `projection.abort(outcome.kind === \"answered\" && outcome.source === \"desktop\" ? \"shell\" : \"cancelled\")`.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 4, "info": 1 },
+  "inputs_unreadable": []
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Worktree: `/home/altsay/keryx-assistant`, PR 1529, slice-02 (docs/requirements/keryx-operator-assistant/*, cli-reference, commands-by-task, roadmap, src/acp/assistant-leg{,.test}.ts, src/acp/server.ts, shell-command-runners.ts, shell-commands.ts, telegram-approval.ts, telegram-decision.ts)
+- Stack detected: generic TypeScript (Bun), ACP server, file-based broker
+
+### Summary
+The opt-in assistant leg plugs into the existing permission race cleanly: a new `DecisionSource`, an optional `assistant` projection in `raceProjectedApproval`, and a `/assistant` runner placed like its neighbours. I found no blockers or majors. The structural problems:
+- The session process writes broker resolutions outside the assistant's journalled commit path (ARCH-W2-01).
+- `src/acp` and `src/assistant` now depend on each other through `classifier -> acp/permission` (ARCH-W2-02).
+- Questions use a new ad-hoc race next to `ProjectedDecision`, and vetted questions never reach the assistant (ARCH-W2-03).
+- The specified stale-state check (R10/AC12) has a producer in the session and no production consumer in the assistant process (ARCH-W2-04).
+- Info: a "one remote surface per ask" comment is no longer true (ARCH-W2-05).
+
+### Stats
+- blocker: 0 | major: 0 | minor: 4 | info: 1
+
+Already reported in wave 1 and not repeated here: the hand-copied desktop contract, the global-view predicate, polling per window, and `display.ts` dropping `lastError`.
+
+Routing audit: graph_used: no (the slice diff was supplied and the questions were direct import edges); wiki_used: not-relevant (the specification and acceptance criteria were the intent source); ctx_used: yes (`keryx ctx rg` for every search); raw_rg_used: no.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

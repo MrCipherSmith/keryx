@@ -1,0 +1,13 @@
+{
+  "contract_version": "1.0.0",
+  "kind": "answer",
+  "body": "",
+  "in_reply_to_turn": 2,
+  "answers": [
+    {
+      "question_id": "Q1",
+      "answer": "Use the v2 API."
+    }
+  ],
+  "origin": "parent"
+}

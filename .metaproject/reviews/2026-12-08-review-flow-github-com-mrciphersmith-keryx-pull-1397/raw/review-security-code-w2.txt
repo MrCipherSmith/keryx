@@ -1,0 +1,93 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Slice-03 (hub-web production sources of the session library, API client, navigation, texts) read in full. No exploitable vulnerability and no major found. The page renders all stored content as React text or through the existing Markdown component (skipHtml, images replaced by alt text, link filter), sends mutations through the shared client (same-origin credentials, X-Requested-With, Idempotency-Key), keeps session data only in the scope-keyed query cache that sign-out clears, and leaves authority with the Hub (src/hub/session-sync/authorization.ts decides every read and write; the client owner check only hides controls). One minor: a session the Hub starts answering 404 for (made private again) stays on screen from the query cache next to the 'not found or not shared' notice. One info: an id of '.' or '..' in the address is sent to a different Hub route; no gain shown. Nothing was executed (exec_budget_s 0); both findings rest on reading the code.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "SEC-W2-001",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/session-view.tsx",
+      "line": null,
+      "quote": "const live = read.data?.state === \"live\" ? read.data.session : undefined;",
+      "problem": "The open-session page decides what to show from `read.data` alone, and a failed re-read does not clear `read.data`. When the Hub answers 404 for a session it earlier answered 200 for (the owner made it private again; AC5 'after it is made private again they cannot read it'), the query goes to the error state with the previous data kept, so the page shows the 'This session was not found or is not shared with you' notice and, below it, the title, the facts and the whole `LibraryTranscript` from the cached archive pages. The 410 path does not have this shape: `readSession` turns 410 into a successful `{ state: \"deleted\" }`, which replaces the data. Only the 404 path keeps the content.",
+      "impact": "Trigger: reader B opens a project-visible session; the owner sets it to 'Only me'; B re-reads it (Retry, or leaves and reopens it after the 15 s staleTime, within the cache lifetime). Outcome: B's page keeps displaying the transcript of a session the Hub now refuses, for as long as the tab keeps the cache entry. No new data reaches B: everything shown was delivered while the session was shared, and 'Show more lines' fails with 404. So this is not an attacker gain; it is the client mirror of the visibility rule lagging behind the Hub, which the owner would not expect after making the session private.",
+      "suggested_fix": "Treat a 404 of the session read as the end of the cached copy: in `SyncedSessionView` do not render the `live` branch while `isMissing(error)`, and drop the cached data with `client.removeQueries` for `libraryKeys.session(...)` and `libraryKeys.archive(...)` of that session (the way `sessionDeleted` already removes the archive). Add a case to `tests/session-library-transcript.case.tsx`: load a shared session, make the fake Hub answer 404, re-read, expect no transcript region.",
+      "evidence": "session-view.tsx: `error` and `live` are computed independently (`const error = useStickyError(read.error, read.isSuccess);` then the quoted line) and rendered independently (`{error != null ? <Notice tone=\"error\">…` and `{live ? (<> … <LibraryTranscript …/> </>) : null}`). hooks.ts `useSyncedSession` is a plain `useQuery` with no `placeholderData`/reset on error; @tanstack/react-query is 5.105.0 (apps/hub-web/package.json), where a failed refetch keeps the last successful `data`. api.ts `readSession` rethrows everything but 410 `session-deleted`. The only 404 test, tests/session-library-transcript.case.tsx 'a session that is missing or not shared says so and retry re-fetches', starts from a session that was never loaded, so the loaded-then-404 state is not pinned. Not run: the behaviour is derived from the code and the query library's documented semantics, not from an executed probe.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-library-404-after-load-keeps-cached-transcript",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "SEC-W2-002",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "line": null,
+      "quote": "collectionPath(projectId) + \"/\" + encodeURIComponent(sessionId);",
+      "problem": "`encodeURIComponent` leaves '.' and '..' unchanged, and the session id comes straight from the `synced` address parameter (`navigation.ts`: `p.get(\"synced\") || undefined`). With `?project=P&view=library&synced=..` the path handed to `fetch` is `/hub/v1/projects/P/synced-sessions/..`, which URL parsing collapses to `/hub/v1/projects/P/`: the read goes to a route other than the one the builder names. The same holds for `project=..` in `collectionPath`.",
+      "impact": "No gain shown, hence info. The requests a crafted link causes are GETs with the person's own session. The owner controls (POST visibility, DELETE) render only when the answer carries `session.ownerId === principal.id`, and I found no Hub route under the collapsed paths that answers in that shape; what the Hub answers at `/hub/v1/projects/P/` was not checked. It would become a real finding if some GET under `/hub/v1/projects/<id>/` returned an object with a `session` owned by the caller, because Delete would then be sent to the collapsed path.",
+      "suggested_fix": "Reject an id that is '.' or '..' (or does not match the Hub's id shape) in `navigation.ts` `read()` before it becomes `syncedSessionId`, or in `sessionPath`. Not required for this change.",
+      "evidence": "api.ts `collectionPath`/`sessionPath`; navigation.ts `read()`; apps/hub-web/src/api/client.ts `request` only refuses a path that does not start with '/' or starts with '//'. Pre-existing sibling of the same shape: apps/hub-web/src/api/remote.ts:12 `remoteProject=(projectId:string)=>'/projects/'+encodeURIComponent(projectId)`; src/hub/session-sync/contract.ts `segment` does the same on the Hub side. Enumerated with `keryx ctx rg \"encodeURIComponent\\((sessionId|projectId|id)\\)\" apps/hub-web/src/api apps/hub-web/src/features/remote` (2 hits) plus the two builders of this diff; other features were not enumerated.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-library-dot-segment-id-in-path",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "finding"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+## Security Review
+
+### Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: diff, slice-03 only (21 hub-web source and documentation files); read in full
+- Also read, outside the slice, to check claims: `apps/hub-web/src/components/Markdown.tsx`, `apps/hub-web/src/api/client.ts`, `src/hub/session-sync/http.ts`, `src/hub/session-sync/authorization.ts`, the route builders of `src/hub/session-sync/contract.ts`, `App.tsx` `clear()`
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 1
+- Info: 1
+
+### Findings
+
+**[SEC-W2-001] minor — a session the Hub now answers 404 for stays displayed from the cache**
+`apps/hub-web/src/features/session-library/session-view.tsx`. After the owner makes a shared session private, a reader's re-read fails with 404, but `read.data` keeps the last good answer, so the notice "not found or not shared with you" appears above the still-rendered title, facts and transcript. No new data is fetched; the cost is that the page keeps showing what the Hub refuses. Fix: do not render the live branch on a 404 and remove the session and archive queries. Derived from the code and the query library's semantics; not executed.
+
+**[SEC-W2-002] info — `.` / `..` as an id in the address reaches another Hub route**
+`apps/hub-web/src/features/session-library/api.ts`. `encodeURIComponent` does not encode dot segments, so `synced=..` collapses the request path to `/hub/v1/projects/<id>/`. Only GETs follow from a crafted link and no answer shape that would expose the owner controls was found; what the Hub answers there was not checked. The same shape exists before this change in `src/api/remote.ts`.
+
+### Clean areas (checked, with the sites)
+- XSS / HTML injection: no `dangerouslySetInnerHTML`, `eval` or `Function` in the slice. Stored text is rendered as React text (`transcript.tsx` `Fold` `<pre>`, user and system lines `<pre>`); assistant text goes through `Markdown` with `skipHtml`, images replaced by their alt text, and `safeLinksOnly` (http/https, no credentials in the URL; links get `rel="noopener noreferrer"`). `interpolation.escapeValue: false` in `i18n/index.ts` is safe here because every `t(...)` result is rendered as text; i18next is 26.5.11, whose default does not resolve nesting or placeholders inside interpolated values, so a title or a tool name cannot pull in other keys.
+- Authorization: the client check `live.ownerId === principal.id` (`session-view.tsx`, `list.tsx`) only hides controls. The Hub decides: `decideSessionAccess` in `src/hub/session-sync/authorization.ts` (private read is owner only and answers 404; visibility and delete are owner only; a tombstone is visible to its owner only), called from `authorizeSession` and `remove` in `http.ts`. No Hub production code is in this change.
+- CSRF: `postJson` and `deleteJson` go through `request` in `api/client.ts` (same-origin credentials, `X-Requested-With`, `Idempotency-Key`); the Hub runs `checkOrigin` for cookie requests that are not GET in `reauthenticate` (`http.ts`).
+- Browser storage and secrets: the slice has no `localStorage`, `sessionStorage`, IndexedDB or Cache API write of session data (the only storage write in the slice is the pre-existing locale key in `i18n/index.ts`); query keys start with `scopeKey`, and `App.tsx` `clear()` calls `queryClient.clear()` and `resetNavigation()`. The new `ApiError.detail` holds the Hub's error object in memory only and is not logged. The address carries the session id only.
+- Input validation of server data on the client: `tombstoneOf` checks every field before use; `toEntry` / `toolCallsOf` check shapes and fall back to a folded JSON line; role is checked against a fixed set before it indexes `MESSAGE_LOOK`.
+- Injection (SQL, command, template), cryptography, open redirect, path traversal on a filesystem: not present in this slice.
+- Data access statement texts (`common.en.ts`, `common.ru.ts`, `library.*.ts`): the four `synced*` sentences and the changed `agents` sentence agree with `authorization.ts` as read (owner-only private read; project-visible read for any principal with project access, agents included through `authorizeAgentRequest` for GET). The tests that pin them are in another slice and were not read here.
+
+### Not verified
+- Nothing was run (read-only dispatch, exec budget 0). SEC-W2-001 is not backed by an executed probe.
+- What the Hub answers at `/hub/v1/projects/<id>/` and whether any Hub GET has side effects was not checked.
+- Tests, the e2e script, the flow records and `src/hub/web-assets.generated.ts` are outside this slice.
+- History (`git log`/`git blame`) was not needed and not read: every file of the feature is new in this change.
+
+### Routing audit
+- graph_used: no (payload `layers` block read; no further graph query needed for a slice of new files)
+- wiki_used: no (not-relevant: the contract was read directly in `src/hub/session-sync`)
+- ctx_used: yes (`keryx ctx rg`, `keryx ctx read`)
+- raw_rg_used: no

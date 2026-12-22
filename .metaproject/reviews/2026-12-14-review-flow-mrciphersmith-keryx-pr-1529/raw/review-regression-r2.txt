@@ -1,0 +1,56 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-regression",
+  "summary": "Delta round 2 over the post-round-1 fixes. One regression: the new isGlobalView (apps/desktop/src/shell/AppShell.tsx) now hides the side panel in the Assistant view, but the palette's side-panel and GitHub-list openers in App.tsx still only leave Settings, so from the Assistant view they write the preference and nothing appears. The other edits to existing code hold: configDir threading keeps the default directory for ordinary users, the test-gate move satisfies the core-package invariants, the journal outcome widening has no exhaustive consumer, and the assistant_pending removal leaves no reference.",
+  "findings": [
+    {
+      "id": "RG2-001",
+      "severity": "major",
+      "file": "apps/desktop/src/App.tsx",
+      "line": null,
+      "quote": "  const paletteSideGroup = useCallback<NavigationPaletteInput[\"openSideGroup\"]>((group, sub) => {\n    if (view === \"settings\") leaveSettings();\n    openSideGroup(group, sub);\n  }, [view, leaveSettings]);",
+      "problem": "The delta adds isGlobalView (AppShell.tsx) and switches AppShell's `showRail` from `p.view !== \"settings\"` to `!isGlobalView(p.view)`. The side panel is drawn only when `showRail` is true (`const side = prefs.sidePanel !== null && ... && showRail`), so the side panel is no longer drawn in the Assistant view. The palette openers in App.tsx were written for the old rule, where only Settings had no panel: `paletteSideGroup` leaves only Settings before calling `openSideGroup`. In the Assistant view it calls `openSideGroup`, which only does `setPrefs({ sidePanel: group })` (panels/sideGroups.ts), and nothing appears. The same goes for every palette item routed through `openSideGroup` from navigationPaletteItems (paletteNav.ts): 'Show session panel', 'Show changed files', and the GitHub list items while connected. Before this delta, `showRail` was true in the Assistant view and these commands opened the panel there.",
+      "impact": "The operator opens the Assistant view (now also offered as a palette 'Go to' item) and runs 'Show session panel', 'Show changed files' or a GitHub list item from the palette. The command closes the palette and nothing visible happens. It also silently changes the remembered side-panel group, which shows up later in a project view. A command that used to work becomes a silent no-op in this view.",
+      "suggested_fix": "In App.tsx, make the palette openers leave any global view, not only Settings. For example, in `paletteSideGroup`: `if (view === \"settings\") leaveSettings(); else if (isGlobalView(view)) go(\"session\")` (or go to the last project view). Then call `openSideGroup`. Update the comment above it to say 'global views' instead of 'Settings'. Add a paletteNav/App test showing that 'Show session panel' run from the Assistant view ends with the panel drawn.",
+      "evidence": "AppShell.tsx:155 `const showRail = !isGlobalView(p.view);` and the next line gates `side` on `showRail`. isGlobalView returns true for \"assistant\" (AppShell.tsx:23-24). App.tsx:617-620 paletteSideGroup checks only `view === \"settings\"`. panels/sideGroups.ts:9-16 openSideGroup only calls setPrefs. App.tsx:629 passes paletteSideGroup into navigationPaletteItems, which this delta also extends with `v-assistant`. The base side of the delta had `const showRail = p.view !== \"settings\";`.",
+      "confidence": "medium",
+      "reviewer": "review-regression",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/App.tsx:617 (paletteSideGroup: Show session panel, Show changed files, GitHub list items)"
+        ],
+        "enumeration_method": "Followed every consumer of the changed predicate. `keryx ctx rg \"navigationPaletteItems\\(|isGlobalView|view !== \\\"settings\\\"|view === \\\"settings\\\"\" apps/desktop/src` returned 20 matches. Settings-only checks that gate panel drawing or leaving: App.tsx:300 shownBoard (the board modal is still drawn in Assistant: correct), 379/418/688/1045 (Settings return bookkeeping: unaffected), 618 paletteSideGroup (broken), 622 paletteBoard (the board still renders in Assistant: unaffected). The AppShell.tsx sites already use isGlobalView. paletteSideGroup is the only opener whose target is gated by showRail."
+      }
+    }
+  ],
+  "follow_ups": [
+    "Scope A, below the scope-B severity floor, so not filed as a finding: src/acp/telegram-approval.ts now aborts the session-topic projection with reason \"assistant\" when the operator answers through the assistant. src/remote/client.ts closeByFor (line 79) maps any reason other than \"cancelled\" to \"shell\", and http-surface.ts closeApproval (lines 1055-1058) turns \"shell\" into 'Answered in the shell at <time>.' So the session topic now says an assistant answer was given in the shell. Before this delta it said 'Cancelled ... no longer open'. The new comment in telegram-approval.ts claims closeByFor 'closes as answered elsewhere', which the code does not do. Either add an \"assistant\"/\"elsewhere\" close kind through client.ts, protocol.ts:478 and http-surface.ts:1047 with matching text, or correct the comment."
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+Summary (round 2, delta, scope B: regression only)
+
+Checked and found to hold:
+- src/acp/server.ts askClientFor cancelDesktop: it now sends `_keryx/telegram/decision` `closed` only when `clientRequests.cancel` returns true. client-requests.ts:117 returns boolean. This matches the sibling sites at server.ts:894 and :1488.
+- configDir threading (shell-command-runners.ts, tui-shell.ts, commands/shell.ts):
+  - Inside launchTuiAgentShell (starts at line 4495), `opts.configDir` is read only at the /assistant call (10757). The other `opts.configDir` readers (3302–3429) belong to pickProvidersTabbedStep's own opts, and `opts` is never passed on wholesale.
+  - For ordinary users, `keryxConfigDir(undefined)` resolves to the default directory, and runAssistantCommand → assistantDirPath(keryxConfigDir(dir)) gives the same path as before. The only change is under a cacheDir override, where it now matches the readline path (shell.ts:3169/5034).
+  - ACP `host.configDir` is `options.shellConfigDir`, which the other runners already use.
+- Test gates: src/assistant is zoned `client` (src/lib/import-zones.ts:295). Moving it from test:core to test:client:cancel-resume is what core-package.test.ts:757-759 requires (the core gate selects no client-zoned test). The no-gap assertion (733-734) and the every-filter-matches assertion (742-750) still hold, since `src/assistant/` has tests. The ci.yml leg list is unchanged, and ci-test-plan.ts reads test:core filters only.
+- Journal outcome widening (`undelivered`): readJournal now accepts such lines. listDecisions' filter and its `answered` checks are not exhaustive switches. commands/assistant.ts, display.ts and the desktop assistant views do not branch on outcome. No consumer breaks.
+- Removal of assistant_pending, assistantPending and ASSISTANT_SUMMARY: no remaining reference in src/ or apps/. PendingView is still used by AssistantStatusView. The lib.rs re-indent is cosmetic.
+- Palette counts: v-assistant moved from App.tsx into navigationPaletteItems. App.tsx is its only caller, so it is not duplicated. The test counts (6 leading items, 8 items while disconnected) match.
+- Docs: the delta diff touches no docs file, so there was nothing to check there.
+
+Coverage: no blast-radius record was supplied for this delta round. The set above is my own walk with keryx ctx rg from each changed symbol, not a computed and capped set, so I cannot say whether a cap would have dropped files. Runtime edges (the Telegram close text reached over HTTP to serve) are outside the code graph. I traced that one by hand; it is in follow_ups.
+
+Not run: tests-to-run (operator instruction: CI runs tests). Typecheck was also not run.
+
+Routing audit: graph_used: no (narrow delta, consumers enumerated by search); wiki_used: not-relevant; ctx_used: yes (keryx ctx rg); raw_rg_used: no (a raw grep/awk escape was used only on the scratchpad diff file, not on project code).

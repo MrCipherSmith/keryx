@@ -166,7 +166,7 @@ describe("codec lookup fails closed", () => {
   });
 
   test("the list is enumerable and agrees with the codecs' own ids", () => {
-    expect(externalCodecIds()).toEqual(["codex-cli", "claude-cli", "antigravity-cli"]);
+    expect(externalCodecIds()).toEqual(["codex-cli", "claude-cli", "antigravity-cli", "grok-build"]);
     expect(EXTERNAL_CODECS.map((codec) => codec.id)).toEqual(externalCodecIds());
   });
 });

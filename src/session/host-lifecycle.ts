@@ -1,6 +1,7 @@
 import type { NativeContextReset } from "./host-context";
 import type { SessionRestriction } from "./commands/plan";
 import type { Control, ProtocolResult } from "../remote-control/protocol";
+import type { RefusalCode } from "./refusal";
 
 export interface NativeForkHistorySeed {
   sourceSessionId: string; nativeSessionId: string; throughHistoryCursor: number; nativeArchiveCount: number; nativeArchiveDigest: string;
@@ -20,7 +21,8 @@ export interface SessionLifecycleInput {
 /** Local machine materialization only. The callback verifies original immutable human command
  * authority and obtains the server-selected receipt/record; it never calls a human endpoint. */
 export interface SessionLifecyclePort {
-  apply(input: SessionLifecycleInput): Promise<ProtocolResult<Control["SessionOperationReceipt"]>>;
+  /** `refusal`: the cause of a refusal decided before anything changed, the source session included; without it the effect is not known. */
+  apply(input: SessionLifecycleInput): Promise<ProtocolResult<Control["SessionOperationReceipt"]> & { refusal?: RefusalCode }>;
   list(input: SessionLifecycleInput): Promise<ProtocolResult<Control["SessionRecord"][]>>;
   open(input: SessionLifecycleInput): Promise<ProtocolResult<Control["SessionRecord"]>>;
 }

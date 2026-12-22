@@ -1,0 +1,135 @@
+STATUS: DONE_WITH_CONCERNS
+
+Per-item verdicts (fix commit b1a0bb44e, read at the worktree head):
+1. Two turns over one session — closed. No `await` between `refuseIfBusy` (src/acp/server.ts:2731) and `activeTurns.set` (:2873, and :2775 for the slash-command slot, :902 for the issue-questions slot).
+2. Hub turn in `inflight` + `inputEnded` — closed. No unhandled rejection, no double handling. The `inputEnded` half has no test in this diff (D-001, minor).
+3. `LiveShellShare.start()` closes an orphaned share on a failed poll — closed. Terminal share: changed only in the case that was already broken (share stranded, no DELETE).
+4. Hub-origin turn runs in `ask` — closed for the turn's gate. One other mode reader is not the turn's (D-002, info/question).
+5. `hub on`/`off`/`on` inside the first transport load — closed.
+6. Hook asks desktop-only; no preview kept while unshared — closed. Preview text already kept is dropped at the next chunk after `off`, not at `off` itself (D-004, info).
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "delta-server-r2",
+  "slices": [{ "id": "fix-server", "coverage": "slices/fix-server.diff read in full (1058 lines). Head sources read: src/acp/hub-share.ts and src/lib/hub-machine/live-shell-share.ts whole; src/acp/server.ts ranges 432-456, 588-637, 880-914, 1010-1038, 1085-1134, 1150-1185, 1250-1424, 2215-2242, 2500-3139, 3770-3894; src/tui/tui-shell.ts 4615-4636 and 11836-11930; src/lib/linked-projects.ts 76-105 and 400-436; src/acp/shell-delegate.ts 425-481; src/commands/agent.ts 6322-6447; src/acp/server-harness.test-helpers.ts whole." }],
+  "summary": "All six round-1 findings are closed at the head and none of the fixes introduces a blocker or major. Item 1: every statement from the busy check to the slot registration is synchronous on all three paths that take a slot; the linked-projects read now runs inside the turn's try, cannot throw (it is best-effort and returns \"\" on any failure), and if anything in that region did throw the finally frees the slot, sends the Hub `finished` update and leaves `state.history` untouched because nothing before `runAgentTurn` writes to it. Item 2: the Hub turn's promise is in `inflight`; its rejection is observed once by hub-share's `.catch` (one log line) and the server's own `.finally(...).catch(() => undefined)` only swallows the derived promise. Item 3: the failed-poll branch retires the share through the same `close()` the successful poll uses. Item 4: the turn's `permissionMode` is `ask` whenever the origin is Hub or Telegram. Item 5: an aborted opening marker no longer blocks a later `on`, and each `on` removes only its own marker. Item 6: `exactSummary` refuses `hookAsk`, and `trackHubPreview` keeps nothing for a message that began unshared. The new tests for items 1-5 would fail without their fix and wait on events, not sleeps. Concerns: `inputEnded` is not pinned by any test in this diff (minor); three info notes. Not run: nothing was executed (read-only); the brief's test evidence is for head 284766ac7, which predates this fix commit, so no test run is known to me for b1a0bb44e.",
+  "findings": [
+    {
+      "id": "D-001",
+      "severity": "minor",
+      "file": "src/acp/server.ts",
+      "line": 608,
+      "quote": "stopping: () => stopping || inputEnded,",
+      "problem": "The `inputEnded` half of fix 2 has no test in this diff. The three cases under \"a Hub message at the host's own gate\" flip `world.stopping` on a standalone `AcpHubShares` whose deps are the test's own, so they exercise hub-share's gate and never the server's `stopping || inputEnded`. The server test \"is persisted when the connection ends under it\" sends its Hub message before `h.end()` and none after.",
+      "impact": "Trigger: stdin reaches end of input while a turn is still draining, and a Hub message arrives during the drain (the share keeps polling until `hubShares.closeAll()` in the outer finally). With `|| inputEnded` removed, that message starts a new turn that `while (inflight.size > 0)` then waits for, with no client to watch it; a Hub that keeps sending keeps the process alive. Every test in the diff still passes with the flag deleted, so a later edit can drop it unnoticed.",
+      "suggested_fix": "Add one server-level test: park a Hub-started or desktop turn (the FIFO helper already in the file does this), call the harness's end without awaiting `done`, queue a Hub message, release the parked turn, and expect the message acked `rejected`, no second `_keryx/hub_share/turn` `started` frame, and `done` to settle.",
+      "evidence": "src/acp/server.ts:608, :1424, :3831 (the only three sites of `inputEnded`); src/acp/hub-share.test.ts cases list in the fix diff (`[\"a server that began to stop\", (world) => { world.stopping = true; }]`) uses `standalone()`, whose `stopping` dep is `world.stopping`. I searched only the diff for a test of the flag, not every test file under src/acp.",
+      "confidence": "medium",
+      "reviewer": "delta-server-r2",
+      "dedupe_key": "input-ended-flag-untested",
+      "location_class": "in-diff",
+      "degradation_class": "blind-test"
+    },
+    {
+      "id": "D-002",
+      "severity": "info",
+      "publication": "question",
+      "file": "src/acp/server.ts",
+      "line": 2527,
+      "quote": "onRunStarted: (run) => nameSessionFromDelegate(sessionId, run),\n      permissionMode: () => modeOf(sessionId),",
+      "problem": "Fix 4 forces `ask` on the turn's own gate (`createAcpAgentIo`, :2953). A model-started external run (`spawn_subagent` with `runtime.agent`, `startForModel` in src/acp/shell-delegate.ts:452) is authorised by a second reader that still returns the session's stored mode, not the turn's effective one.",
+      "impact": "Trigger: session in `trust` or `auto`, shared, client is terminal-capable, a Hub message makes the model call `spawn_subagent` with an external runtime. The `spawn_subagent` call itself is asked at the desktop under the turn's `ask` (risk `delegate`, and it is neither a shell command nor a patch, so the Hub cannot answer it), so a desktop approval still stands in front of the run: I do not see a widening. What differs from the stated rule is the second decision: after that approval the external run starts because the session is in trust, and in a session in `ask` the same approved call is refused. The same reader serves Telegram-origin turns (pre-existing). Not confirmed by running; the `delegate` branch of `resolveApprovalDecision` was not read.",
+      "suggested_fix": "Owner question: should a remote-origin turn be able to start an external agent at all? If not, have `externalRunsFor`'s `permissionMode` answer `ask` while the session's active turn is Hub- or Telegram-origin (record the origin on `AcpActiveTurn`).",
+      "evidence": "src/acp/server.ts:2527 and :2234 (`runExternal: (request) => externalRunsFor(sessionId, state).startForModel(request)`); src/acp/shell-delegate.ts:452 (`if ((input.permissionMode?.() ?? \"ask\") === \"ask\") return denied(...)`); src/acp/server.ts:2953 (the only reader the fix changed). Enumerated with `keryx ctx rg \"modeOf\\(|permissionMode\" src/acp/server.ts`: readers at :2527 (external runs), :2586 (command host, not reachable from a Hub message: a Hub line never runs a command), :2953 (the turn).",
+      "confidence": "low",
+      "reviewer": "delta-server-r2",
+      "dedupe_key": "hub-turn-external-run-reads-session-mode",
+      "location_class": "pre-existing"
+    },
+    {
+      "id": "D-003",
+      "severity": "info",
+      "file": "src/acp/telegram-approval.test.ts",
+      "line": 155,
+      "quote": "expect(raceProjectedApproval).toBe(raceProjectedApproval);",
+      "problem": "The rename that removed the `raceTelegramApproval` alias turned the alias check into a comparison of a value with itself. It can never fail.",
+      "impact": "Dead assertion at the end of \"a Hub-only race has no deadline of its own\"; no behaviour is affected.",
+      "suggested_fix": "Delete the line.",
+      "evidence": "Fix diff hunk `@@ -152,5 +152,5 @@` of src/acp/telegram-approval.test.ts. No reference to `raceTelegramApproval` remains under src, apps or docs (`keryx ctx rg`, 0 matches), so the alias removal itself breaks no importer.",
+      "confidence": "high",
+      "reviewer": "delta-server-r2",
+      "dedupe_key": "tautological-alias-assertion",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "D-004",
+      "severity": "info",
+      "file": "src/acp/hub-share.ts",
+      "line": 290,
+      "quote": "if (!shared) {\n    previewWithheld.add(turn);\n    delete turn.hubPreview;\n    return;\n  }",
+      "problem": "Preview text gathered while the session was shared is dropped at the first text chunk or tool call after the share ends, not when it ends. Between `hub off` and that next update, and to the end of the turn if no further update comes, `turn.hubPreview` still holds it.",
+      "impact": "Trigger: `hub off` (or a lost lease) in the middle of a streamed message. Nothing is sent: the only reader is the closed share's poll, and the text had already been shared under the opt-in. It only makes the comment at src/acp/server.ts:596 (\"no preview text is kept before that\") slightly wider than what holds after an off. A share reopened before the next chunk continues with the whole text since the last tool call, which is correct. A share opened mid-message gets no preview until the next tool call, and none for the rest of a turn that makes no further tool call; the finished message still arrives through the history. That is the behaviour the function's comment states.",
+      "suggested_fix": "None needed. If the claim should hold exactly, clear `hubPreview` of the session's active turn in the host's `onState(\"off\")`.",
+      "evidence": "src/acp/hub-share.ts:283-299 (`trackHubPreview` is the only writer); src/acp/server.ts:2935-2936 (called only from `turnUpdates`); src/acp/hub-share.ts:267-270 (`onState` does not touch the turn).",
+      "confidence": "high",
+      "reviewer": "delta-server-r2",
+      "dedupe_key": "preview-retained-after-off-until-next-chunk",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "D-005",
+      "severity": "info",
+      "file": "src/acp/hub-share.test.ts",
+      "line": null,
+      "quote": "expect(waited).toBeGreaterThanOrEqual(1900);",
+      "problem": "Two tests in the diff depend on wall-clock time. \"a release waits two seconds for a Hub that never answers the removal\" asserts 1900 ms <= elapsed < 3500 ms. \"releasing the shared session ends its share\" sleeps `POLL_MS * 6` to show that no further request is made. Neither belongs to the six fixes under review.",
+      "impact": "The sleep is for the absence of an event, which has nothing to wait on, and the comment says so. The window test can fail on a loaded runner if a 2000 ms timer fires more than 1500 ms late; it adds about two seconds to the suite.",
+      "suggested_fix": "Acceptable as is. To remove the clock, give `AcpHubShares` a test seam for `RELEASE_WAIT_MS` as it has for `pollMs`.",
+      "evidence": "Fix diff, src/acp/hub-share.test.ts hunks at `@@ -187,6 +209,29 @@` and the \"the switch\" describe block.",
+      "confidence": "medium",
+      "reviewer": "delta-server-r2",
+      "dedupe_key": "wall-clock-tests-in-fix-round",
+      "location_class": "in-diff"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "review-highload-w3:HL-W3-001", "disposition": "closed" },
+    { "id": "review-logic-w3:F-002", "disposition": "closed" },
+    { "id": "review-logic-w3:F-001", "disposition": "closed" },
+    { "id": "review-highload-w4:HL-W4-001", "disposition": "closed" },
+    { "id": "review-logic-w4:F-001", "disposition": "closed" },
+    { "id": "review-security-code-w3:SEC-W3-001", "disposition": "closed" },
+    { "id": "review-highload-w3:HL-W3-002", "disposition": "closed" },
+    { "id": "review-security-code-w4:SEC-W4-001", "disposition": "closed" }
+  ],
+  "follow_ups": [
+    "Run the suites at b1a0bb44e: the brief's test evidence is for 284766ac7, before the fix. At least `bun run check:static` and `bun test src/acp/ src/lib/hub-machine/`.",
+    "The round-1 finding behind \"no preview text is kept while a session is not shared\" was not located in the six raw files by my search (I matched on `appendHubPreview`/`trackHubPreview` and on finding ids, and read only the head of review-logic-w3.txt); its id is missing from prior_dispositions. The behaviour was checked against the dispatch's wording."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 4 }
+}
+```
+
+Evidence per item
+
+1. src/acp/server.ts:2730-2873 walked statement by statement. After `refuseIfBusy` (:2731): `refuseIfStopping`, `requireProvider`, `touch`, `withoutStoredRuns`, `trailingNotesAwaitingTurn`, the early `return` for all-stored results (no turn), `sessionModel`, `parseAcpSlashPrompt`; the slash-command branch sets its slot at :2775 before its first `await` (:2779); `resumeIssueQuestions` (:2763 -> :895) sets its slot at :902 before its first `await` (:906) or returns with no questions; then `issueContextForSession`, `renderAcpPrompt`, `sessionTools`, `reasoningFor`, the `depsWith` closure (not called), `randomUUID`, the turn literal, `activeTurns.set` (:2873). The keyword `await` does not occur on any of these lines outside the two branches named, where it follows the slot. The Hub side: `host.submit` (src/acp/hub-share.ts:237-248) tests `busy()` and calls `deps.submit` in one synchronous run, and `handleSessionPrompt` runs synchronously to :2899, so check and registration cannot be separated for a Hub message either. `_keryx/command` `/compact` and `/rewind` take their slot at :2667 in the same synchronous run as their check at :2657 (`withSessionWork` runs `work()` before its first await).
+   Moved read: `loadLinkedProjectsPromptBlock` (src/lib/linked-projects.ts:416-436) catches every failure and returns "". A throw anywhere at :2899-:2901 lands in the `finally` at :3105: timer cleared, slot deleted (:3125), Hub `finished` sent (:3130); a client prompt is answered with the JSON-RPC error, a Hub turn's rejection is logged once. `state.history` is first written inside `runAgentTurn` (:3046) and by `appendTerminalResultNotes` (:3044), both after the read. `buildAgentSystemInstruction` now also runs inside the try.
+   Tests: both FIFO tests park the turn in the read and fail on the old code (the Hub message would be acked `applied` in the first, the desktop prompt would get a result instead of `session-busy` in the second). They synchronise on `takenUp` (a refused request in wire order) and on Hub acks. Skipped on Windows.
+2. src/acp/server.ts:609-615. `task` rejects when the prologue refuses or the turn throws; hub-share.ts:240-246 attaches `.catch(logError).finally(...)` to it, so it is handled once. The server's `void task.finally(...).catch(() => undefined)` silences only its own derived promise. `inflight` is a `const` declared at :3778, later than this closure; the closure runs only after the read loop exists, so there is no temporal-dead-zone read. At end of input the Hub turn is aborted with the others (:3857-3860), drained (:3869-3871), and persists while the lease is held. `inputEnded` is set after `clientRequests` can no longer answer and refuses only `host.submit` and a `hub on` still loading the transport; a Hub message accepted in the microtasks before the flag is set is in `activeTurns` when the abort loop runs. I found no legitimate case it refuses: after end of input the shell profile aborts every turn anyway. The persistence test fails without the fix (the turn unwinds after `registry.release`, takes the lease-lost branch, logs the line the test forbids).
+3. src/lib/hub-machine/live-shell-share.ts:262-284. Failed poll with the host gone: catch returns at :266, finally clears `#inFlight`, sees `!this.active && this.#active`, calls `close()`: state `off`, DELETE sent; `#detach` awaits the already-cleared `#inFlight`. The 401/403/404/410 path with the host gone now falls through to the throw and reaches the same branch. Poll paths that already closed leave `#active` false, so no second close. Terminal (src/tui/tui-shell.ts:11860-11920): the host id is `liveSession.summary.id`; before the fix a failed poll after a session change left `hubShare` set, inactive, never deleted from the Hub and never rescheduled; now it is closed as on the success path. The terminal host has no `onState`, so nothing new is printed. The new test waits on the `off` state and the DELETE, and times out without the fix.
+4. src/acp/server.ts:2953. Subagent calls go through the parent's gate; the test starts from stored mode `trust` and waits for the ask, which never comes on the old code.
+5. src/acp/hub-share.ts:99-140, 159-173. `on`(p1), `off` (p1.aborted), `on`(p2 replaces p1): p1 returns `off` and leaves p2's marker; p2 opens the share. Once the transport is loaded `??=` does not await, so `on` is synchronous and the window no longer exists. The test issues all three calls synchronously and fails on the old code at `status` and at the second `on`'s answer.
+6. src/acp/hub-share.ts:306-308 and 283-299; rows \"an ask a hook raised\" and \"a patch a hook asked about\" in the AC3 table test; `trackHubPreview` unit tests cover unshared start, opt-in mid-message, boundary and the byte limit.
+
+Not read / not verified
+- Nothing was run. No test result is known for b1a0bb44e.
+- src/acp/server.ts outside the ranges listed in `slices`; in particular `resumeIssueQuestions` after line 914 (its second call into `handleSessionPrompt` at :919), `handleSessionCancel`, the idle-cap code, `sessionTools`/`buildShellRoster`.
+- src/tui/tui-shell.ts beyond the two ranges; src/tui/remote-control-surface.ts not opened.
+- src/commands/agent.ts: only 6322-6447; `resolveApprovalDecision` and the `delegate` branch were not read (D-002 rests on that, hence low confidence).
+- src/acp/hub-share.network.test.ts and the unchanged parts of hub-share.test.ts and live-shell-share.test.ts (helpers `ackOf`, `approvalOf`, `baseHost`, `runLog`) were read only as far as the diff shows them.
+- Of the round-1 raw files, only the finding statements matched by search and the first 36 lines of review-logic-w3.txt; the flow package (description, acceptance criteria, plan, journal) and the specification were not opened.
+- The desktop client and anything under src/hub, src/session/sync, src/remote.
+
+Routing audit: graph_used: no (not-relevant: the files were named by the dispatch); wiki_used: no (not-relevant: a fix-diff check against named findings); ctx_used: yes (`keryx ctx rg` for every search); raw_rg_used: no.

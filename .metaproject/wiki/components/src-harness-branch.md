@@ -10,24 +10,23 @@ Summary: "`src/harness/branch` implements append-only session branching (`forkBr
 
 ## Overview
 
-`src/harness/branch` owns the append-only branching and context-compaction records for a harness session tree. `branch.ts` forks a new branch at an immutable entry, and `compaction.ts` records a compacted range as a derived summary that never replaces the source entries. Both modules are pure: they return typed records plus a marker `SessionEntry` for the caller to persist, and they write nothing themselves.
+`src/harness/branch` records append-only session-tree branches and context compaction for a harness session. `forkBranch` in `branch.ts` starts a branch at an existing entry, and `compact` in `compaction.ts` records a compacted range as a derived summary. Neither removes or rewrites source entries. Both return typed records plus a marker `SessionEntry` for the caller to persist, and neither writes anything itself.
 
 ## How it works
 
-The two modules share one pattern. Each function takes an injected `deps` object (`clock`, `idSeq`) so that output is deterministic given the same clock and id source, and each returns a deep-frozen record together with a marker entry. Ids and hashes are content addresses computed with `node:crypto` over a key-sorted `canonicalStringify`.
+`branch.ts` and `compaction.ts` follow the same pattern.
 
-On the branch side, `forkBranch` calls `collectAncestorIds`, which walks `causal.parentEventId` back to the root. The walk is inclusive of the fork entry and guarded by a `seen` set against cycles. The function then appends a `branch_metadata` marker whose `entryId` becomes the branch's `leafEntryId`, and `currentLeaf` reads that leaf back.
-
-On the compaction side, `compact` hashes the summary text, derives a `compactionId`, and creates a `compaction` marker parented on the last source entry. The returned `CompactionEntry.derivedEntryId` points at that marker. The evidence guarantee is enforced by the caller through `assertEvidencePreserved`, which throws `EvidenceDeletionError` if any pre-compaction entry id is missing from the post-compaction list. `rebuildBoundedContext` then produces the deduplicated reference list and carries `summaryHash` through unchanged.
-
-Merge is deliberately not implemented. `mergeBranches` always returns `{ kind: "rejected", reason }` and mutates neither branch.
+- `forkBranch` and `compact` take a `deps` object with `clock` and `idSeq`, the only sources of time and ids, so output is deterministic for a given clock and id source. Each returns a deep-frozen record and a marker `SessionEntry`. Ids and hashes are content addresses computed with `node:crypto` over a key-sorted `canonicalStringify`.
+- Branching: `forkBranch` calls `collectAncestorIds`, which walks `causal.parentEventId` back to the root. The walk includes the fork entry and stops on a repeated id. The branch's `leafEntryId` is the appended `branch_metadata` marker, and `currentLeaf` reads it back. A branch id is generated from `deps.idSeq` when the caller does not pass one.
+- Compaction: `compact` hashes the summary text, derives a `compactionId`, and creates a `compaction` marker parented on the last source entry. `CompactionEntry.derivedEntryId` points at that marker. The caller enforces the evidence guarantee with `assertEvidencePreserved`, which throws `EvidenceDeletionError` if any entry from before the compaction is missing afterwards. `rebuildBoundedContext` returns the deduplicated `references` and carries `summaryHash` through.
+- Merge is not implemented. `mergeBranches` always returns `{ kind: "rejected", reason }` and changes neither branch.
 
 ## Key concepts
 
 - **BranchMetadata**: the immutable branch record (`branchId`, `sessionId`, `forkEntryId`, `leafEntryId`, `immutableAncestorIds`, `createdAt`). `immutableAncestorIds` always includes `forkEntryId`, so it is never empty.
 - **Fork entry and leaf entry**: the fork entry is the immutable parent the branch grows from. The leaf is the newly appended `branch_metadata` marker that becomes the tip.
 - **CompactionEntry**: the provenance record for one compaction (`compactionId`, `sourceEntryIds`, `derivedEntryId`, `summaryHash`, `evidenceLedgerCursor`, `createdAt`).
-- **Derived, non-authoritative summary**: the summary is stored only as a sha256 hash and is never trusted. No source entry is rewritten or deleted.
+- **Derived, non-authoritative summary**: the compaction record keeps only the sha256 of the summary text, and the source entries stay in place.
 - **SessionSnapshot and SessionEntry**: the shared inputs, typed in `resume/store` and `session/types`. `ArtifactRef.kind` distinguishes `branch_metadata` from `compaction`.
 - **Deps seam** (`BranchDeps`, `CompactionDeps`): the only place where time and ids enter, which keeps the functions testable.
 

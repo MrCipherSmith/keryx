@@ -14,51 +14,41 @@ Summary: "`src/harness/context` groups 2 file(s). Depends on `src/contracts`. Ex
 
 ## Overview
 
-`src/harness/context` centers on a single implementation file:
-
-- `src/harness/context/manifest.ts`
-
-The module owns the manifest types, the source and scope shapes, the `MAX_CONTEXT_BYTES` and `MAX_CONTEXT_TOKENS` constants, and the `buildContextManifest` builder. Its companion test file (`src/harness/context/manifest.test.ts`) checks the output against the frozen manifest schema through `src/contracts/validator`. It is a declarative record of context state; it does not load files, call the network, or orchestrate anything itself.
+`src/harness/context` owns the trusted-context manifest. A manifest records which context sources a run loaded, how each one is fingerprinted, and whether it may act as policy. The module is one file, `manifest.ts`, and it does no I/O: callers pass source descriptions in and get a `ContextManifest` back.
 
 ## How it works
 
-The builder is a pure function of its inputs plus one injected clock. It runs in a short pipeline inside `buildContextManifest`:
+`buildContextManifest` runs a fixed pipeline in `manifest.ts`:
 
-1. **Normalize.** `normalizeSource` coerces each entry of the opaque `sources` array into a `ContextSourceInput`. Anything malformed falls back to safe defaults (`kind` becomes `"unknown"`, `available` becomes `false` unless it is exactly `true`), so bad input cannot silently count as loaded.
-2. **Map each source.** `mapSource` produces a `ContextManifestSource`. The two branches are the core trust rule. An available source is fingerprinted with a sha256 of its content, graded `reliability: "exact"`, and marked `trustedAsPolicy: true`. An unavailable source is kept, not dropped. It gets a fingerprint derived from its kind and path, takes the caller's `skipReason` as its summary, and is graded `reliability: "unknown"` with `trustedAsPolicy: false`.
-3. **Scope.** Distinct non-empty source paths become `scope.paths`, and `scope.scopeHash` is a sha256 of that list.
-4. **Limits.** `actualBytes` sums the UTF-8 byte length of available content. `estimatedTokens` is that byte count divided by four, rounded up. The `maxBytes` and `maxTokens` values are echoed from the caller's `limits` argument. The builder does not compare them against the constants, so enforcing the ceilings is left to callers.
-5. **Hash and stamp.** `contextHash` is a sha256 over `projectRoot`, scope, sources and limits, with no timestamp in it. `createdAt` comes from `deps.clock()`. Two builds over identical input and clock output are byte-identical, which makes the manifest suitable for comparison and caching.
+1. **Normalize.** `normalizeSource` coerces each entry of the opaque `sources` array into a `ContextSourceInput`. Malformed fields fall back to safe values: `kind` becomes `"unknown"`, and `available` is true only when it is exactly `true`. Bad input therefore cannot count as loaded.
+2. **Map.** `mapSource` produces a `ContextManifestSource`. An available source is hashed with sha256 over its content, graded `reliability: "exact"`, and marked `trustedAsPolicy: true`. An unavailable source is kept, not dropped. It gets a fingerprint over its kind and path, takes `skipReason` as its summary, and is graded `"unknown"` with `trustedAsPolicy: false`.
+3. **Scope.** Distinct non-empty source paths become `scope.paths`. `scope.scopeHash` is a sha256 of that list.
+4. **Limits.** `actualBytes` is the UTF-8 length of the available content. `estimatedTokens` is that count divided by four, rounded up. `maxBytes` and `maxTokens` are copied from the caller's `limits`. The builder does not compare them with `MAX_CONTEXT_BYTES` or `MAX_CONTEXT_TOKENS`, so enforcing the ceilings is left to the caller.
+5. **Hash and stamp.** `contextHash` is a sha256 over `projectRoot`, scope, sources and limits, with no timestamp in it. `createdAt` comes from `deps.clock()`, the only time source. Identical input and clock output give a byte-identical manifest.
 
-The file imports only `node:crypto`. Keeping time behind `deps.clock` and avoiding filesystem access keeps the builder deterministic and easy to test.
+The file imports only `node:crypto`.
 
 ## Key concepts
 
-- **ContextManifest** is the output: `schemaVersion`, `contextHash`, `projectRoot`, `createdAt`, `scope`, `sources` and `limits`. Two optional fields, `worktree` and `freshness`, are declared but this builder never sets them.
-- **ContextSourceInput** is the raw, caller-facing description of one source. It is either `available` with `content`, or unavailable with a `skipReason`.
-- **ContextManifestSource** is the normalized form. Its trust is expressed by the pair `reliability` (`SourceReliability`: `exact`, `estimated`, `unknown`) and `trustedAsPolicy`. Only the `exact` and `unknown` grades are produced here; `estimated` is in the type but never assigned.
-- **SourceRedaction** (`not-needed`, `applied`, `failed-safe`) is declared on the source type, but this file never assigns it.
-- **ContextManifestScope** names the paths the context covers, plus a `scopeHash`. `base` and `head` are optional and not set by the builder.
-- **ContextManifestLimits** pairs the caller's ceilings with the measured `actualBytes` and `estimatedTokens`.
-- **Dependency injection.** `BuildContextManifestDeps` supplies only `clock`. The module's constants (`MAX_CONTEXT_BYTES`, 2 MiB, and `MAX_CONTEXT_TOKENS`, 200,000) are documented Release 0 ceilings; they are exported for callers and are not read by the builder.
+- **ContextManifest**: the output, with `schemaVersion`, `contextHash`, `projectRoot`, `createdAt`, `scope`, `sources` and `limits`. The optional `worktree` and `freshness` fields are in the type, but this builder never sets them.
+- **ContextSourceInput**: the caller-facing description of one source. It is either available with `content`, or unavailable with a `skipReason`.
+- **ContextManifestSource**: the normalized record. Its trust is the pair `reliability` (`SourceReliability`) and `trustedAsPolicy`. This file produces only `exact` and `unknown`. The type also allows `estimated`, but nothing here assigns it.
+- **SourceRedaction**: an exported type. The builder never sets a `redaction` field.
+- **ContextManifestScope** and **ContextManifestLimits**: the covered paths with their `scopeHash`, and the declared ceilings with the measured `actualBytes` and `estimatedTokens`. The builder never sets `base` or `head`.
+- **BuildContextManifestDeps**: carries only `clock`. `MAX_CONTEXT_BYTES` (2 MiB) and `MAX_CONTEXT_TOKENS` (200,000) are exported for callers and are not read here.
 
 ## Main flows
 
 ### Build a manifest from loaded and skipped sources
 
-1. A caller passes a `BuildContextManifestInput` (`projectRoot`, `sources`, `limits`) and a `BuildContextManifestDeps` with a `clock`.
-2. `buildContextManifest` normalizes and maps every entry. Loaded sources come out trusted, and skipped optional artifacts come out recorded and untrusted.
-3. The builder computes the scope, limits and `contextHash`, then returns the manifest with `createdAt` from the clock.
+1. The caller passes a `BuildContextManifestInput` (`projectRoot`, `sources`, `limits`) and a `BuildContextManifestDeps` with `clock`.
+2. `buildContextManifest` normalizes and maps every entry. Loaded sources come out trusted, and skipped ones come out recorded and untrusted.
+3. It computes scope, limits and `contextHash`, then returns the manifest with `createdAt` from the clock.
 
 ### Record an unavailable optional artifact
 
 1. A source arrives with `available: false` and a `skipReason`.
-2. `mapSource` emits it with `trustedAsPolicy: false`, `reliability: "unknown"`, and the skip reason as `summary`. It still counts in `scope.paths` and the hash, so a skipped artifact is visible in the record rather than missing from it.
-
-### Verify the output against the contract
-
-1. `manifest.test.ts` builds manifests from fixtures and checks them with `validateAgainstSchema` from `src/contracts/validator`. This is the only place the module touches `src/contracts` at runtime. The production file has no such import.
-2. Other code in `src/` refers to `ContextManifestSource` and `mapSource` only in comments and tests, such as `src/harness/policy/types.ts` and `src/harness/budget/reconcile.test.ts`. The consumer relationship with `src/harness/budget` is described in the Dependents section below; in the source read for this page it appears to rely on those types rather than on imports from this file.
+2. `mapSource` emits it with `trustedAsPolicy: false`, `reliability: "unknown"` and the skip reason as `summary`. Its path still counts in `scope.paths` and in the hash, so the skip stays visible in the record.
 
 ## Dependencies
 

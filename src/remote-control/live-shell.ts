@@ -21,6 +21,8 @@ export const liveShellLimits = {
 /** A successful machine poll advertises support before the shell sends context. */
 export const liveShellContextHeader = "Keryx-Live-Shell-Context";
 export const liveShellStreamHeader = "Keryx-Live-Shell-Stream";
+/** A Hub that sends this header on a poll reply accepts `syncedSessionId` on later updates. */
+export const liveShellSyncedHeader = "Keryx-Live-Shell-Synced";
 
 /** Invisible direction/formatting characters and CR can disguise a command in a preview. */
 export function canShowExactApproval(preview: string): boolean {
@@ -66,6 +68,8 @@ export type LiveShellUpdate = {
   messages?: LiveShellMessage[];
   context?: LiveShellContext;
   ack?: { id: string; status: "applied" | "rejected"; output?: string };
+  /** The Hub session identifier of this shell's stored copy; sent only after the Hub announced support. */
+  syncedSessionId?: string;
 };
 export type LiveShellReply = { command: LiveShellCommand | null };
 export type LiveShellSummary = {
@@ -75,6 +79,11 @@ export type LiveShellSummary = {
   title: string;
   busy: boolean;
   stopTurnId: string | null;
+  /**
+   * The stored copy of this shell's session. The Hub returns it only to a reader who is allowed to see
+   * that stored session; every other reader gets the summary without it.
+   */
+  syncedSessionId?: string;
 };
 export type LiveShellDelivery = {
   id: string;
@@ -82,10 +91,18 @@ export type LiveShellDelivery = {
   status: "pending" | "applied" | "rejected" | "unconfirmed";
   output?: string;
 };
+/** Why a reader may not control a live shell from the Hub. */
+export type LiveShellControlRefusalCode = "session-author-required" | "machine-pairing-required" | "session-author-unknown" | "session-author-mismatch";
+export type LiveShellControl = { allowed: true } | { allowed: false; reason: LiveShellControlRefusalCode };
 export type LiveShellDetail = {
   shell: LiveShellSummary;
   messages: LiveShellMessage[];
   controllerHeld: boolean;
+  /**
+   * May the reader control this shell from the Hub, and if not, why: the code the Hub would answer a claim with.
+   * Filled by the Hub on every read; absent from a Hub older than this field.
+   */
+  control?: LiveShellControl;
   delivery: LiveShellDelivery | null;
   context?: LiveShellContext;
   preview?: string;

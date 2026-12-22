@@ -1,0 +1,691 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "566",
+  "slug": "review-round-continuation",
+  "title": "Review round continuation: a new head before publication is a new pass of the same round",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T09:50:17.653Z",
+  "updatedAt": "2026-12-22T14:42:11.761Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:229a1198ac2257b3b3ed3755a9d49d140cbfd3ac7426014be9d3a0232d05c19f",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row superseded by T5-T11 in tasks.md"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row superseded by T5-T11 in tasks.md"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row superseded by T5-T11 in tasks.md"
+    },
+    {
+      "id": "T5",
+      "title": "Core: round-continuation rules, review.json passes, store pass column, session options, R6 settings, R4 advance gate, catch-up command",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T09:56:57.352Z",
+            "outcome": "started",
+            "detail": "566-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Publication: base-only move is current (R2), head-moved without old base, catch-up primary (R3), answers by finding id",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:50:30.902Z",
+            "outcome": "started",
+            "detail": "566-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Watcher: push/review_requested routing by publication state, on_head_move, base-only not a move",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:50:31.149Z",
+            "outcome": "started",
+            "detail": "566-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Desktop: session card follows round with catch-up turn, Review panel actions, publish dialog, PR card, Rust allow-list",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:50:31.464Z",
+            "outcome": "started",
+            "detail": "566-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Skill: review-orchestrator Head moved uses catch-up (both copies) and preflight tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T09:57:35.254Z",
+            "outcome": "started",
+            "detail": "566-T9 (parallel with T5; command names fixed in plan)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Docs: CHANGELOG Unreleased line, desktop-app and cli-reference guides",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [
+        "T6",
+        "T7",
+        "T8",
+        "T9"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T13:09:01.467Z",
+            "outcome": "started",
+            "detail": "566-T10"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Verify: AC-to-test map, push, draft PR, CI green",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T14:42:11.761Z",
+            "outcome": "started",
+            "detail": "CI fix round 1 on f882fdc61"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T12",
+      "title": "Fix T5: a settings change on the same range is not a new round (R4); a re-request round does not reuse a completed attempt",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:50:31.708Z",
+            "outcome": "started",
+            "detail": "566-T12"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Fix: openReviewRound opens N+1 only per R4 (published same-range reopen, expired-deadline restart)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T12"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:56:29.952Z",
+            "outcome": "started",
+            "detail": "566-T13"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Watcher reads on_head_move with a cheap store query per poll",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:58:43.079Z",
+            "outcome": "started",
+            "detail": "566-T14"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Session publish path points an earlier pass at the round's later pass",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:59:27.877Z",
+            "outcome": "started",
+            "detail": "566-T15"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T16",
+      "title": "Record a Skip in review.json so it closes the round (D-C1); skill names --requested-at; expired round renews budget on a new pass",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T13"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:59:57.699Z",
+            "outcome": "started",
+            "detail": "566-T16"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T17",
+      "title": "Fix Desktop follow-ups: ReviewBoard test failures, base-only PR card is current, pass and pass mode in the Reviews list summary",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T8"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T13:06:48.882Z",
+            "outcome": "started",
+            "detail": "566-T17"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T09:50:17.653Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T09:56:27.697Z",
+      "event": "task-added",
+      "detail": "T5: Core: round-continuation rules, review.json passes, store pass column, session options, R6 settings, R4 advance gate, catch-up command"
+    },
+    {
+      "at": "2026-12-22T09:56:27.963Z",
+      "event": "task-added",
+      "detail": "T6: Publication: base-only move is current (R2), head-moved without old base, catch-up primary (R3), answers by finding id"
+    },
+    {
+      "at": "2026-12-22T09:56:28.223Z",
+      "event": "task-added",
+      "detail": "T7: Watcher: push/review_requested routing by publication state, on_head_move, base-only not a move"
+    },
+    {
+      "at": "2026-12-22T09:56:28.512Z",
+      "event": "task-added",
+      "detail": "T8: Desktop: session card follows round with catch-up turn, Review panel actions, publish dialog, PR card, Rust allow-list"
+    },
+    {
+      "at": "2026-12-22T09:56:28.764Z",
+      "event": "task-added",
+      "detail": "T9: Skill: review-orchestrator Head moved uses catch-up (both copies) and preflight tests"
+    },
+    {
+      "at": "2026-12-22T09:56:29.006Z",
+      "event": "task-added",
+      "detail": "T10: Docs: CHANGELOG Unreleased line, desktop-app and cli-reference guides"
+    },
+    {
+      "at": "2026-12-22T09:56:29.256Z",
+      "event": "task-added",
+      "detail": "T11: Verify: AC-to-test map, push, draft PR, CI green"
+    },
+    {
+      "at": "2026-12-22T09:56:41.882Z",
+      "event": "frozen",
+      "detail": "16 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T09:56:42.223Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-22T09:56:42.474Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-22T09:56:42.755Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-22T09:56:43.029Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-22T09:56:43.326Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-22T09:56:57.352Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 566-T5"
+    },
+    {
+      "at": "2026-12-22T09:57:35.254Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 566-T9 (parallel with T5; command names fixed in plan)"
+    },
+    {
+      "at": "2026-12-22T10:02:47.674Z",
+      "event": "task-done",
+      "detail": "T9: Skill: review-orchestrator Head moved uses catch-up (both copies) and preflight tests"
+    },
+    {
+      "at": "2026-12-22T12:49:44.256Z",
+      "event": "task-done",
+      "detail": "T5: Core: round-continuation rules, review.json passes, store pass column, session options, R6 settings, R4 advance gate, catch-up command"
+    },
+    {
+      "at": "2026-12-22T12:50:30.647Z",
+      "event": "task-added",
+      "detail": "T12: Fix T5: a settings change on the same range is not a new round (R4); a re-request round does not reuse a completed attempt"
+    },
+    {
+      "at": "2026-12-22T12:50:30.902Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 566-T6"
+    },
+    {
+      "at": "2026-12-22T12:50:31.149Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 566-T7"
+    },
+    {
+      "at": "2026-12-22T12:50:31.464Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 566-T8"
+    },
+    {
+      "at": "2026-12-22T12:50:31.708Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 566-T12"
+    },
+    {
+      "at": "2026-12-22T12:56:25.936Z",
+      "event": "task-done",
+      "detail": "T12: Fix T5: a settings change on the same range is not a new round (R4); a re-request round does not reuse a completed attempt"
+    },
+    {
+      "at": "2026-12-22T12:56:29.652Z",
+      "event": "task-added",
+      "detail": "T13: Fix: openReviewRound opens N+1 only per R4 (published same-range reopen, expired-deadline restart)"
+    },
+    {
+      "at": "2026-12-22T12:56:29.952Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 566-T13"
+    },
+    {
+      "at": "2026-12-22T12:58:42.536Z",
+      "event": "task-done",
+      "detail": "T7: Watcher: push/review_requested routing by publication state, on_head_move, base-only not a move"
+    },
+    {
+      "at": "2026-12-22T12:58:42.819Z",
+      "event": "task-added",
+      "detail": "T14: Watcher reads on_head_move with a cheap store query per poll"
+    },
+    {
+      "at": "2026-12-22T12:58:43.079Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 566-T14"
+    },
+    {
+      "at": "2026-12-22T12:59:18.436Z",
+      "event": "task-done",
+      "detail": "T6: Publication: base-only move is current (R2), head-moved without old base, catch-up primary (R3), answers by finding id"
+    },
+    {
+      "at": "2026-12-22T12:59:27.616Z",
+      "event": "task-added",
+      "detail": "T15: Session publish path points an earlier pass at the round's later pass"
+    },
+    {
+      "at": "2026-12-22T12:59:27.877Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 566-T15"
+    },
+    {
+      "at": "2026-12-22T12:59:51.268Z",
+      "event": "task-done",
+      "detail": "T13: Fix: openReviewRound opens N+1 only per R4 (published same-range reopen, expired-deadline restart)"
+    },
+    {
+      "at": "2026-12-22T12:59:57.415Z",
+      "event": "task-added",
+      "detail": "T16: Record a Skip in review.json so it closes the round (D-C1); skill names --requested-at; expired round renews budget on a new pass"
+    },
+    {
+      "at": "2026-12-22T12:59:57.699Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 566-T16"
+    },
+    {
+      "at": "2026-12-22T13:01:11.357Z",
+      "event": "task-done",
+      "detail": "T14: Watcher reads on_head_move with a cheap store query per poll"
+    },
+    {
+      "at": "2026-12-22T13:02:12.186Z",
+      "event": "task-done",
+      "detail": "T15: Session publish path points an earlier pass at the round's later pass"
+    },
+    {
+      "at": "2026-12-22T13:06:48.360Z",
+      "event": "task-done",
+      "detail": "T8: Desktop: session card follows round with catch-up turn, Review panel actions, publish dialog, PR card, Rust allow-list"
+    },
+    {
+      "at": "2026-12-22T13:06:48.625Z",
+      "event": "task-added",
+      "detail": "T17: Fix Desktop follow-ups: ReviewBoard test failures, base-only PR card is current, pass and pass mode in the Reviews list summary"
+    },
+    {
+      "at": "2026-12-22T13:06:48.882Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — 566-T17"
+    },
+    {
+      "at": "2026-12-22T13:08:09.793Z",
+      "event": "task-done",
+      "detail": "T16: Record a Skip in review.json so it closes the round (D-C1); skill names --requested-at; expired round renews budget on a new pass"
+    },
+    {
+      "at": "2026-12-22T13:09:01.467Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 566-T10"
+    },
+    {
+      "at": "2026-12-22T13:10:52.057Z",
+      "event": "task-done",
+      "detail": "T10: Docs: CHANGELOG Unreleased line, desktop-app and cli-reference guides"
+    },
+    {
+      "at": "2026-12-22T13:14:39.420Z",
+      "event": "task-done",
+      "detail": "T17: Fix Desktop follow-ups: ReviewBoard test failures, base-only PR card is current, pass and pass mode in the Reviews list summary"
+    },
+    {
+      "at": "2026-12-22T14:42:11.761Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — CI fix round 1 on f882fdc61"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/review/round-continuation.test.ts src/review/review-catch-up.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/review/review-catch-up.test.ts src/review/prior-round.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/review/review-catch-up.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/review/desk-publication.test.ts src/review/review-entity.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/review/review-advance.test.ts src/review/round-continuation.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/review/round-continuation.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/review/review-advance.test.ts src/review/review-catch-up.test.ts src/review/session-attempt.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "sh -c 'cd apps/desktop && bun test src/review/SessionReviewActivity.dom.test.tsx src/review/updateRound.test.ts'"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/review/desk-publication.test.ts"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "bun test src/review/watcher-follow.test.ts src/review/head-move.test.ts"
+    },
+    "AC11": {
+      "kind": "exec",
+      "check": "bun test src/review/watcher-follow.test.ts"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "bun test src/review/review-state.test.ts src/commands/review-state.test.ts"
+    },
+    "AC13": {
+      "kind": "exec",
+      "check": "sh -c 'cd apps/desktop && bun test src/reviews/ReviewPanel.dom.test.tsx src/review'"
+    },
+    "AC14": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/review-orchestrator-preflight.test.ts src/gdskills/skill-sync.test.ts src/gdskills/review-orchestrator-skill-parity.test.ts"
+    },
+    "AC15": {
+      "kind": "invariant",
+      "check": "sh -c 'grep -q \"catch-up\" CHANGELOG.md && grep -q \"review catch-up\" docs/docs/cli-reference.md && grep -qi \"pass\" docs/docs/desktop-app.md'"
+    },
+    "AC16": {
+      "kind": "judged"
+    }
+  }
+}

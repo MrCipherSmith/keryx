@@ -5,8 +5,14 @@ import { promisify } from "node:util";
 import { assertWritableContained, removeContained, writeContained } from "../../lib/contained-write";
 import { isNotFound } from "../../lib/fs";
 import type { ProbeTask } from "../../learning/probe-schema";
+import { bindWorktreeMetaproject } from "../../worktree/metaproject";
 import type { ProbeRunnerPort, ProbeTurnInput, ProbeTurnResult } from "./runner";
 const exec = promisify(execFile);
+/**
+ * Left out of the Metaproject an arm is given: today's memory may already hold the pattern under test, and a copy
+ * would hand it to the base arm too. A project that tracks its Metaproject gives both arms the pinned commit's.
+ */
+const NOT_IN_AN_ARM = ["memory"] as const;
 export class ProbeIsolationError extends Error {
   readonly code = "PROBE_ISOLATION";
 }
@@ -71,6 +77,8 @@ export function createProbeGitPort(options: ProbeGitOptions): ProbeRunnerPort {
     await writeContained(repo, marker, owner);
     for (const arm of ["base", "probe"] as const) {
       await git("worktree", "add", "--detach", roots[arm], options.commit);
+      // The checkout is the probe's own shape; its Metaproject comes from the shared mechanism, as for every worktree.
+      await bindWorktreeMetaproject(roots[arm], { exclude: NOT_IN_AN_ARM });
       for (const artifact of task.goldArtifacts) {
         await removeContained(roots[arm], artifact);
         if (await exists(path.join(roots[arm], artifact))) throw new ProbeIsolationError("Gold artifact remains reachable");

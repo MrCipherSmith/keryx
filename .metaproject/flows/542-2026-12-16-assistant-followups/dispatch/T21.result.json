@@ -1,0 +1,76 @@
+{
+  "task_id": "task-21",
+  "task_name": "Docs for flow 542's user-visible changes",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Wrote the docs_needed items of T10 and T13. cli-reference.md: sessions_list untrusted, project accepted in projects_list form, ACP kind other (assistant tools bullet); new bullet for session/prompt _meta.keryx.source 'assistant'. specification.md: section 6.2 paragraph (untrusted sessions_list, From the assistant mark, never sets the title, kind other), section 6.4 bullet (New chat confirmation, queue carried paused, Background assistant status), section 6.6 note that Desktop takes the chat pair only through set-chat-model and the dev bridge refuses a lone key. prd.md: R21 two sentences, R23 New chat sentence. The workspace pin (cli-reference.md, specification.md 6.1) and keryx's lone-pair refusal (cli-reference.md config verbs, specification.md 6.6) were already written by T6/T5 and were not duplicated.",
+  "files_modified": [
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md",
+    "docs/requirements/keryx-operator-assistant/prd.md"
+  ],
+  "files_created": [
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T21.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not applicable (docs only)",
+  "type_check_result": "not applicable (docs only)",
+  "test_result": "bun run docs:check pass: 2592 links 0 broken, 0 undeclared retired spellings, 67 tests 0 fail",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "AC5 (docs part); AC1-AC4 are other tasks",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The README.md.ts owned file needed no change; the owned code files assistantSettingsLimits.ts and assistantSettingsBridge.test.ts already carry another lane's uncommitted lone-pair edits and were not touched.",
+      "where": "apps/desktop/dev/assistantSettingsLimits.ts"
+    }
+  ],
+  "assumptions": [
+    "T10 named a 'shell-profile session/prompt _meta.keryx section' that does not exist as a table in cli-reference.md; the source row went in as a bullet after Discovery, next to the terminalResults text it parallels.",
+    "The F-034 send-bound documentation (Desktop bounds the open, keryx derives its wait) is not in T10 or T13 docs_needed and belongs to its own task; not written here, and the 45 s / 60 s figures in the existing text are unchanged."
+  ],
+  "notes": "Not verified: the 'worded by Desktop as a send to a project' and 'Background assistant' / 'Resume queue' claims rest on T10/T13 reports and the Approvals test names, not on a re-read of the Desktop sources; the Rust 'no single-key form' claim rests on the SettingsAction doc comment (assistant.rs:67) and the dev bridge on loneChatPairKeyProblem's use at bridge.ts:906. Verified in committed or current code: server.ts source handling (3174, 3304, 3590, 4023), store.ts firstOperatorMessage skip, agent-io.ts kind other, assistant-tools.ts untrusted and sanitizeForDisplay matching. No commit, stash or git add."
+}

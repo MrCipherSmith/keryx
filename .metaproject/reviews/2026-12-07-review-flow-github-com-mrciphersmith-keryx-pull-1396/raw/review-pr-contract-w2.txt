@@ -1,0 +1,34 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "reviewer": "review-pr-contract",
+  "status": "DONE",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/flow.json",
+      "quote": "\"basis\": \"derived\"",
+      "problem": "The 18 AC confirmations and signatures (acConfirmed AC1..AC18, 'signatures' array) each record the git user.email of the checkout: 36 occurrences of a personal GitHub noreply address, in a public repository. The recorded 'source' text itself says: 'this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer.' The flow dispatches' own constraint says no e-mail addresses of real people in committed files.",
+      "why_it_matters": "A noreply address is low risk, but it is a personal identifier committed to a public repo 36 times, and 'basis: derived' means the signature does not prove who confirmed the criteria, so the gate input is weaker than it looks.",
+      "fix": "Re-confirm with an explicit --signed-by handle (a login, not an e-mail), or accept the noreply identifier knowingly; do not rely on the derived signature as owner sign-off."
+    },
+    {
+      "id": "PC-002",
+      "severity": "info",
+      "file": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/flow.json",
+      "quote": "\"title\": \"Self-review and prepare draft PR\",\n      \"kind\": \"review\",\n      \"origin\": \"scaffold\",\n      \"status\": \"todo\"",
+      "problem": "flow.json at the head has status in-progress and T4 (self-review) still todo, while the PR is presented as complete. No PR claim is contradicted (the body says nothing about T4); noted because the flow state shows an open review task. Unverified whether flow.json is updated before merge.",
+      "why_it_matters": "A reader of the flow package sees an open review task on a PR described as finished.",
+      "fix": "Close T4 through the flow CLI once this review round is ingested, or leave as is."
+    }
+  ]
+}
+
+## Summary
+
+The PR body in pr-context.md has no checklist boxes (no Documentation / Tests / Breaking change boxes), so the box-vs-diff table is empty; the claims were worked instead. Slice-02 holds only the flow's own planning records (dispatch T5-T13, flow.json, resolved/T10, T13, T5), no product code or docs, so the documentation-outside-the-diff check does not apply to it.
+
+Checked against the slice: AC ids and verify commands in the dispatches match the PR body table (flow AC6 = spec AC-7 on the Hub-bytes test; AC7 = spec AC-14; AC9 = AC-27; AC10 = AC-28; AC11 = AC-29; AC13 token handling in the uploader/outbox/sessions.sync tests). No secrets, tokens, real hosts or AI attribution found in the dispatch or resolved JSON (the only attribution text is the conduct rule itself). The one personal-data item is PC-001. Not verified: contents of slices outside slice-02; whether the listed test commands pass (round tests are in research-evidence/verify-tests-to-run-1.txt, not read here).

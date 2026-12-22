@@ -1,0 +1,527 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "544",
+  "slug": "model-capability-profile-p1",
+  "title": "Model capability profile P1: schema, measured source, family patterns, layered resolver, curated rows mirroring today's tables (ADR-0001 model profiles)",
+  "status": "done",
+  "createdAt": "2026-12-19T18:45:15.561Z",
+  "updatedAt": "2026-12-20T10:17:25.654Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-19T19:16:14.224Z",
+      "note": "model-capability-resolve.test.ts passes locally at bdc3ff488 (bun test src/harness/routing: 548 pass, 0 fail)"
+    },
+    "AC2": {
+      "at": "2026-12-19T19:16:14.582Z",
+      "note": "model-capability-resolve.test.ts passes locally at bdc3ff488 (bun test src/harness/routing: 548 pass, 0 fail)"
+    },
+    "AC3": {
+      "at": "2026-12-19T19:16:14.900Z",
+      "note": "model-capability-curated.test.ts and its 30 snapshots pass locally at bdc3ff488"
+    },
+    "AC4": {
+      "at": "2026-12-19T19:16:15.228Z",
+      "note": "model-capability-curated.test.ts and its 30 snapshots pass locally at bdc3ff488"
+    },
+    "AC5": {
+      "at": "2026-12-19T19:16:15.549Z",
+      "note": "model-capability-resolve.test.ts passes locally at bdc3ff488 (bun test src/harness/routing: 548 pass, 0 fail)"
+    },
+    "AC6": {
+      "at": "2026-12-19T19:16:15.877Z",
+      "note": "git diff --name-only origin/main...HEAD lists only 7 files under src/harness/routing"
+    },
+    "AC7": {
+      "at": "2026-12-19T19:16:16.219Z",
+      "note": "bun run check:static (eslint, tsc, tsc scripts) passes at bdc3ff488"
+    }
+  },
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T18:51:45.238Z",
+            "outcome": "started",
+            "detail": "implemented inline by the orchestrating session"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T18:52:42.909Z",
+            "outcome": "started",
+            "detail": "two parallel test subagents (sonnet)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-19T18:45:15.561Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-19T18:51:44.310Z",
+      "event": "frozen",
+      "detail": "7 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-19T18:51:44.614Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-19T18:51:44.923Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-19T18:51:45.238Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1) — implemented inline by the orchestrating session"
+    },
+    {
+      "at": "2026-12-19T18:52:42.579Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-19T18:52:42.909Z",
+      "event": "task-attempt",
+      "detail": "T3: started (attempt 1) — two parallel test subagents (sonnet)"
+    },
+    {
+      "at": "2026-12-19T18:56:59.378Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-19T19:16:00.427Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-19T19:16:14.224Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: model-capability-resolve.test.ts passes locally at bdc3ff488 (bun test src/harness/routing: 548 pass, 0 fail) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T19:16:14.582Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: model-capability-resolve.test.ts passes locally at bdc3ff488 (bun test src/harness/routing: 548 pass, 0 fail) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T19:16:14.900Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: model-capability-curated.test.ts and its 30 snapshots pass locally at bdc3ff488 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T19:16:15.228Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: model-capability-curated.test.ts and its 30 snapshots pass locally at bdc3ff488 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T19:16:15.550Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: model-capability-resolve.test.ts passes locally at bdc3ff488 (bun test src/harness/routing: 548 pass, 0 fail) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T19:16:15.877Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: git diff --name-only origin/main...HEAD lists only 7 files under src/harness/routing (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T19:16:16.219Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: bun run check:static (eslint, tsc, tsc scripts) passes at bdc3ff488 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T09:14:23.944Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (owner named by the operator in chat 2026-12-20)"
+    },
+    {
+      "at": "2026-12-20T10:14:06.943Z",
+      "event": "completing",
+      "detail": "merged commit: d15ca33d3"
+    },
+    {
+      "at": "2026-12-20T10:17:25.649Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-20T10:17:25.654Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/544-2026-12-19-model-capability-profile-p1/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes | review:terminal-dispositions: no ingested round to read findings from; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes | review:head-commit: no ingested round to compare against the PR head; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes | review:verifier-stats: no ingested round to read verification stats from; reason: Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.; operator: yes"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-resolve.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-resolve.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-curated.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-curated.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-resolve.test.ts"
+    },
+    "AC6": {
+      "kind": "invariant",
+      "check": "git diff --quiet origin/main -- src/harness/provider src/session src/commands src/harness/routing/turn-cost.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun run typecheck"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-19T19:16:14.224Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
+    },
+    {
+      "at": "2026-12-19T19:16:14.582Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
+    },
+    {
+      "at": "2026-12-19T19:16:14.900Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
+    },
+    {
+      "at": "2026-12-19T19:16:15.228Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
+    },
+    {
+      "at": "2026-12-19T19:16:15.549Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
+    },
+    {
+      "at": "2026-12-19T19:16:15.877Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
+    },
+    {
+      "at": "2026-12-19T19:16:16.219Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
+    },
+    {
+      "at": "2026-12-20T10:17:25.653Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/544-2026-12-19-model-capability-profile-p1/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599",
+      "headCommit": "d15ca33d3"
+    }
+  ],
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "completionAttempts": [
+    {
+      "at": "2026-12-20T10:17:25.649Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "7 confirmed"
+        },
+        {
+          "name": "main-merge",
+          "status": "pass",
+          "detail": "d15ca33d3 is contained in origin/main"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "d15ca33d3 is contained in origin/main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "4 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "544-2026-12-19-model-capability-profile-p1 is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/544-2026-12-19-model-capability-profile-p1/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/544-2026-12-19-model-capability-profile-p1/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "no PR is recorded on this flow, so no external comment can exist"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/544-2026-12-19-model-capability-profile-p1/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Review ran outside managed review (focused multi-reviewer pass, findings fixed and recorded in the flow journal); no managed round was recorded; the operator accepted this exception on 2026-12-20.",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-20T10:17:25.648Z"
+        }
+      ]
+    }
+  ],
+  "merged": {
+    "commit": "d15ca33d3",
+    "ref": "origin/main",
+    "at": "2026-12-20T10:17:25.653Z"
+  }
+}

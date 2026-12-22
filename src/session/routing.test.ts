@@ -43,3 +43,14 @@ test("session routing does not attach a receipt for a rejected candidate", async
   expect(snapshot).toMatchObject({ effectiveCandidateId: candidate.candidateId, routingDecision: "classifier-fallback", fallbackReason: "candidate-unavailable" });
   expect(snapshot.selectionReceiptId).not.toBe(receipt);
 });
+
+// Review r6 mutant M6-ROUT-1: a classified candidate must publish the config's level, not only be ready.
+test("session routing refuses a classified candidate that does not publish the session's level", async () => {
+  const publishing = { ...candidate, reasoningEfforts: ["none", "low"] as Control["RoutingCandidate"]["reasoningEfforts"] };
+  const silent = { ...candidate, candidateId: "silent", modelId: "silent", reasoningEfforts: ["none"] as Control["RoutingCandidate"]["reasoningEfforts"] };
+  const low: Control["SessionConfig"] = { ...config, reasoningEffort: "low", routing: { ...config.routing, candidateIds: [publishing.candidateId, silent.candidateId] } };
+  const routing = createSessionRouting({ config: low, availability: { ...availability, candidates: [publishing, silent] }, classify: async () => ({ candidateId: silent.candidateId }) });
+  expect(await routing.select("task", low)).toMatchObject({ effectiveCandidateId: publishing.candidateId, routingDecision: "classifier-fallback", fallbackReason: "candidate-unavailable" });
+  const accepted = createSessionRouting({ config: low, availability: { ...availability, candidates: [publishing, silent] }, classify: async () => ({ candidateId: publishing.candidateId }) });
+  expect(await accepted.select("task", low)).toMatchObject({ effectiveCandidateId: publishing.candidateId, routingDecision: "classified" });
+});

@@ -8,14 +8,17 @@
 // mapping, and quarantine itself.
 //
 // It adds NO new behavior and does not broaden any primitive's contract — it only
-// fixes the composition order and propagates denials. Pure and deterministic:
-// provider detection, the ledger, and `deps.idSeq`/`deps.clock` are all injected;
-// nothing here reads a clock/RNG, the network, `process.env`, or the filesystem,
-// and it never writes flow state (D-02 preserved — the parent owns completion).
+// fixes the composition order and propagates denials. Deterministic: provider
+// detection, the ledger, and `deps.idSeq`/`deps.clock` are all injected; nothing
+// here reads a clock/RNG, the network or `process.env`, and it never writes flow
+// state (D-02 preserved — the parent owns completion). The one filesystem seam
+// is the account classifier (`SubagentContext.providerClass`, default `providerClass` from
+// `./model`): it reads `auth.json` and `llm-providers.json` of the config dir it was
+// bound to, so a host with its own config dir passes `providerClassIn(dir)`.
 import { childRunModel, spawnChild } from "./spawn";
 import type { SpawnChildDeps, SpawnChildInput, SpawnChildRequest } from "./spawn";
 import type { RemainingBudgetLedger } from "./ledger";
-import type { ChildModelRequest, ModelSelection, ParentModelContext } from "./model";
+import type { ChildModelRequest, ModelSelection, ParentModelContext, ProviderClass } from "./model";
 import { quarantineChildSummary } from "./quarantine";
 import type { QuarantineResult } from "./quarantine";
 import type { ChildContractExtension } from "./contract";
@@ -66,6 +69,8 @@ export interface SubagentContext {
   parentLeafEntryId?: string;
   /** Count this child against the named scope (a review wave) instead of the ledger's own child count. */
   childScope?: string;
+  /** The model gate's provider classifier, bound to the host's config dir (see `SpawnChildInput.providerClass`). */
+  providerClass?: (id: string) => ProviderClass;
 }
 
 /** One subagent dispatch request (the per-child variable inputs). */
@@ -76,6 +81,8 @@ export interface SpawnSubagentRequest {
   policyRequest: PolicyProfile;
   durableResultArtifact: SpawnChildRequest["durableResultArtifact"];
   modelRequest?: ChildModelRequest;
+  /** If supplied by a plan, admission must select this exact provider and model. */
+  expectedModel?: ModelSelection;
 }
 
 /** Result of {@link spawnSubagent}: the assembled child or a fail-closed denial. */
@@ -88,7 +95,7 @@ export type SpawnSubagentResult =
       provenance: Provenance;
       reservation: { reservationId: string; maxRuntimeMs: number; maxToolCalls?: number };
     }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; kind?: "model-mismatch" };
 
 /** The credentialed provider allowlist derived from a detection result (AC2). Pure. */
 export function allowedProvidersFromDetected(
@@ -120,7 +127,7 @@ export function spawnSubagent(
     parentProvenance: ctx.parentProvenance,
     contextManifestHash: ctx.contextManifestHash,
     canonicalContractVersion: ctx.canonicalContractVersion,
-    parentRemainingBudget: ctx.ledger.remaining,
+    parentRemainingBudget: ctx.ledger.remainingFor(ctx.childScope),
     parentPolicy: ctx.parentPolicy,
     parentModel: ctx.parentModel,
     allowedProviders,
@@ -140,11 +147,20 @@ export function spawnSubagent(
     ...(config.tiers !== undefined ? { modelTiers: config.tiers } : {}),
     ...(config.envOverride !== undefined ? { modelEnvOverride: config.envOverride } : {}),
     ...(ctx.parentLeafEntryId !== undefined ? { parentLeafEntryId: ctx.parentLeafEntryId } : {}),
+    ...(ctx.providerClass !== undefined ? { providerClass: ctx.providerClass } : {}),
   };
 
   const spawned = spawnChild(spawnInput, deps);
   if (!spawned.ok) {
     return { ok: false, reason: spawned.reason };
+  }
+
+  const runModel = childRunModel(spawned.extension);
+  const provider = runModel?.provider ?? ctx.parentModel.providerId;
+  const model = runModel?.model ?? ctx.parentModel.modelId;
+  if (request.expectedModel && (request.expectedModel.providerId !== provider || request.expectedModel.modelId !== model)) {
+    const expected = `${request.expectedModel.providerId}/${request.expectedModel.modelId}`;
+    return { ok: false, kind: "model-mismatch", reason: `the authorized child model does not match the review plan. The saved assignment requires ${expected}, but routing selected ${provider}/${model}. Check project Review and Subagents routing. Restore the saved route or update the reviewer plan for the same revision before retrying.` };
   }
 
   // Commit the reservation to the single run-scoped authority AFTER a granted
@@ -159,7 +175,7 @@ export function spawnSubagent(
   return {
     ok: true,
     extension: spawned.extension,
-    runModel: childRunModel(spawned.extension),
+    runModel,
     provenance: spawned.provenance,
     reservation: admitted.reservation,
   };

@@ -123,9 +123,10 @@ describe("AC7: the bundled skill tree is evaluated, over a real denominator", ()
     // Minus the three `code-*` review profiles (`code-ai-review`,
     // `code-style-review`, `code-mobx-store-review`; flow 488): 75 - 3 = 72.
     // Minus `commit`, `push` and `pr`, plus the one `git-publish` that replaces
-    // them (flow 489): 72 - 3 + 1 = 70.
+    // them (flow 489): 72 - 3 + 1 = 70. Plus the OpenSpec reader (flow 514).
+    // Plus `ux-guidelines`, the research-backed UX corpus: 71 + 1 = 72.
     const files = bundledSkillFiles(path.join(defaultBundledRoot(), "skills"));
-    expect(files.length).toBe(70);
+    expect(files.length).toBe(72);
 
     const evaluation = realTree();
     expect(evaluation.skills).toBe(files.length);
@@ -1834,7 +1835,7 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     expect(message).not.toMatch(/raise the ceiling only/i);
 
     const rule = readFileSync(
-      path.join(defaultBundledRoot(), "rules", "core", "skills-storage-workflow.mdc"),
+      path.join(defaultBundledRoot(), "rules", "process", "skills-storage-workflow.mdc"),
       "utf8",
     );
     expect(rule).toContain("A ceiling **moves down**, never up");
@@ -1904,10 +1905,10 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     // rather than restated: `review/review-clean-code` is the entry a review
     // actually raised (545 -> 1200) while every test stayed green, so that
     // exact edit is the one this proves is now caught.
-    expect(SKILL_LENGTH_CEILINGS.get("review/review-clean-code")).toBe(204);
+    expect(SKILL_LENGTH_CEILINGS.get("review/review-clean-code")).toBe(192);
     const raised = ceilingMismatches(new Map(SKILL_LENGTH_CEILINGS).set("review/review-clean-code", 1200));
     expect(raised).toHaveLength(1);
-    expect(raised[0]).toContain("review/review-clean-code: ships 204 lines, ceiling records 1200");
+    expect(raised[0]).toContain("review/review-clean-code: ships 192 lines, ceiling records 1200");
     expect(raised[0]).toContain("the ratchet forbids");
 
     // …and a skill that grows past a ceiling nobody touched is the other

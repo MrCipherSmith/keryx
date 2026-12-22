@@ -31,6 +31,20 @@ credential/permission files (`auth.json`, `permissions.json`,
 a compromised or confused turn cannot use `auto` mode to grant itself new
 authority.
 
+## Subagents run under your mode
+
+A `read_only` subagent (the default) has no shell and no writes, so starting
+one never asks. A `general` subagent has `shell_exec` and `apply_patch`, and
+each of its calls goes through **your** session's gate: the same mode, the same
+approval prompt, the same plan posture, the same publish leases, and its writes
+land in your `/rewind` checkpoint. Starting it asks in `ask` mode. The subagent may
+run in another folder: one of the project's [linked projects](../cli-reference.md#ref)
+(`spawn_subagent` with `project: "<name>"`). Its prompt then points it at that
+folder's own `CLAUDE.md`, `AGENTS.md` and keryx index. Starting a subagent in a
+linked project always asks, even a `read_only` one, because it reads outside this
+project. Its commands there are asked with the folder named, no saved shell rule
+answers them, and "always allow" is not offered for them.
+
 ## Round limit per turn
 
 The mode also decides how many model rounds one turn may run before it stops.
@@ -66,8 +80,24 @@ have approved"), not about judgement, so it does not change this.
 | `trust` | You. |
 | `auto` | The model picks the recommended option, or the first one, and says so. |
 
+Review cards follow their own rule. `auto` answers the ones whose effect stays in the local
+review, but a gap in the review itself is yours to accept, and the card then says
+`Auto mode leaves this to you` with the reason:
+
+| Card | `auto` answers it |
+|---|---|
+| Waive a failing readiness item, or run fewer reviewers than required | Never |
+| Accept files nobody reviewed | Up to 20 files and 20% of the scope |
+| Skip the mutation pass | Up to 10 unrun mutants |
+| Dismiss a finding the premise judge held | Only a minor one |
+
+What `auto` accepted is counted in the readiness line and listed at the top of the
+published review as `Accepted by Auto mode, no person confirmed it`.
+
 In `auto` the model is told `[auto mode] chose this without asking the user`, so
-it cannot present the choice as yours, and the shell prints a
+it cannot present the choice as yours. It is also told to carry on with that choice
+instead of putting the same question to you again in its reply, and to name it in
+its final report as a choice you can overrule. The shell prints a
 `◇ answered without asking (auto):` line with the question and the chosen
 label. Such a question uses no tool-call budget and is not remembered as an answer
 of yours. It is not an invocation, so the tool-call budget is untouched and no hook is
@@ -274,7 +304,7 @@ outside the working tree. This table is the single list; the code reads it from
 | `keryx <command> --help` | up to four words, no other flags |
 | `keryx harness list`, `status`, `--help` | |
 | `keryx agents external list --no-probe` | only with `--no-probe` |
-| `keryx review attach`, `start`, `scope`, `slice`, `dispatch-check`, `retry-plan`, `ledger`, `floor`, `blast-radius`, `budget`, `tier`, `status`, `reviewers`, `required`, `ingest`, `complete` | |
+| `keryx review attach`, `start`, `plan`, `scope`, `slice`, `dispatch-check`, `retry-plan`, `ledger`, `floor`, `blast-radius`, `budget`, `tier`, `status`, `reviewers`, `required`, `ingest`, `complete` | |
 | `keryx flow status`, `list`, `check`, `next` | |
 | `keryx gdgraph find`, `context`, `affected`, `cycles`, `orphans` | |
 | `keryx ctx rg`, `read`, `diff` | |

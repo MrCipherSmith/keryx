@@ -11,6 +11,9 @@ class ExplicitMachineConnector extends HubConnector{
  override async binding():Promise<HubBinding>{return {url:this.url,projectId:this.local.projectId,checkoutId:this.local.checkoutId,tokenEnv:'KERYX_MACHINE_NOT_AN_ENV_TOKEN'};}
  override async status(){return {ok:true as const,connection:{url:this.url,projectId:this.local.projectId,checkoutId:this.local.checkoutId}};}
 }
+/** Cap on one serialized read result. */
+const READ_LIMIT_BYTES=32768;
+const fits=(value:unknown)=>Buffer.byteLength(JSON.stringify(value))<=READ_LIMIT_BYTES;
 /** One event-driven coordinator per Hub/project, sharing the existing validated incremental sync: every mapped checkout of a project reads the one cache. */
 export class MachineContextSync{
  private readonly projects=new Map<string,{connector:ExplicitMachineConnector;revision:number;target:number;cacheDir?:string;running?:Promise<void>}>();
@@ -28,7 +31,17 @@ export class MachineContextSync{
   const project=this.projects.get(projectId);if(!project)throw new MachineError('scope-denied');if(project.running)await project.running;if(!project.cacheDir||project.revision<project.target)throw new MachineError('context-setup-required');
   const cached=await readContext(path.join(project.cacheDir,'context.json'),projectId);if(!cached.value||cached.value.revision<project.revision)throw new MachineError('invalid-cache');
   const document=documentId===undefined?undefined:cached.value.documents.find(d=>d.id===documentId);if(documentId!==undefined&&!document)throw new MachineError('not-found');
-  const value={source:'hub-canonical',projectId,revision:cached.value.revision,...(document?{document}:{manifest:cached.value.manifest})};if(Buffer.byteLength(JSON.stringify(value))>32768)throw new MachineError('quota-exceeded');return value;
+  const head={source:'hub-canonical',projectId,revision:cached.value.revision};
+  if(document){const value={...head,document};if(!fits(value))throw new MachineError('quota-exceeded');return value;}
+  const full={...head,manifest:cached.value.manifest};if(fits(full))return full;
+  // The document list alone must never fail the read: a reader needs ids and paths to ask for one document, not the digests.
+  const compact=cached.value.manifest.map(({id,path:documentPath,kind,version})=>({id,path:documentPath,kind,version}));
+  const whole={...head,manifest:compact};if(fits(whole))return whole;
+  const ordered=[...compact].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+  const partial=(manifest:typeof compact)=>({...head,manifest,manifestTruncated:true as const,manifestTotal:compact.length});
+  let used=Buffer.byteLength(JSON.stringify(partial([]))),count=0;
+  for(const entry of ordered){const size=Buffer.byteLength(JSON.stringify(entry))+(count?1:0);if(used+size>READ_LIMIT_BYTES)break;used+=size;count++;}
+  return partial(ordered.slice(0,count));
  }
  hasProject(projectId:string):boolean{return this.projects.has(projectId);}
  async initialize():Promise<void>{for(const id of this.projects.keys())await this.invalidate(id,0);}

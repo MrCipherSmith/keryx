@@ -5,6 +5,10 @@
 // would call, and serve's own Telegram hub as the delivery path. A digest therefore never
 // opens a second bot client, and a delivery that serve cannot make yet (the hub is not
 // connected) simply waits in the digest's queue for a later tick.
+//
+// Flow 562: an agent-task run report's notification is never sent by its run. The run queues it
+// in the schedule's delivery queue, and the ticker's flush below sends it (serve only fires
+// digests; any other schedule is fired by its own OS timer and only flushed here).
 
 import { listProjects } from "../lib/project-registry";
 import type { RemoteHub } from "../remote/hub";
@@ -12,6 +16,7 @@ import { flushDeliveries, hubSink, type DigestSink } from "../scheduler/digest-d
 import type { DigestDeps } from "../scheduler/digest-run";
 import { createDigestTicker, type DigestTicker } from "../scheduler/digest-ticker";
 import { runTriggerOnce } from "./trigger";
+import type { AgentTaskDeps } from "./trigger-agent-task";
 
 export interface ServeDigestOptions {
   /** The hub of the running serve; `undefined` while Telegram is not connected. */
@@ -41,10 +46,10 @@ export function serveDigestRoots(cwd: string = process.cwd()): string[] {
  * down, a limit hit) is already in the run record, the report and the topic, and must not make
  * serve itself exit non-zero when it is stopped later. The exit code is put back as it was.
  */
-export async function fireDigest(root: string, name: string, digest: DigestDeps): Promise<void> {
+export async function fireDigest(root: string, name: string, digest: DigestDeps, agentTask: AgentTaskDeps = {}): Promise<void> {
   const before = process.exitCode;
   try {
-    await runTriggerOnce(root, name, { digest }, { scheduleOnly: true });
+    await runTriggerOnce(root, name, { digest, agentTask }, { scheduleOnly: true });
   } finally {
     process.exitCode = before;
   }

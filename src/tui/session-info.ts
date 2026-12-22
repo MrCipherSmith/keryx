@@ -59,6 +59,12 @@ export type SessionInfoSource = {
   estimateTokens?: number | undefined;
   /** Live provider limits (window / rate-limit / balance). Absent fields stay unknown. */
   limits?: ModelLimits | undefined;
+  /**
+   * ADR-0001 model profiles, flow P5: the selected model's capability profile
+   * with sources and, when a probe could fill an unknown field, the command
+   * (`loadModelProfileStatusRows`). Built from disk; `/status` never probes.
+   */
+  modelProfileRows?: readonly SessionInfoRow[] | undefined;
   sessionText?: string | undefined;
   workspaces?: readonly WorkspaceInfo[] | undefined;
   flows?: readonly FlowInspectorItem[] | undefined;
@@ -165,6 +171,7 @@ export function buildSessionInfoSnapshot(source: SessionInfoSource): SessionInfo
     { label: "Provider", value: displayOrMissing(provider) },
     { label: "Model", value: displayOrMissing(model) },
     { label: "Routing", value: "unified" },
+    ...(source.modelProfileRows ?? []),
   ];
   if (source.summary?.parentSessionId !== undefined && source.summary.parentSessionId.length > 0) {
     sessionRows.push({ label: "Parent", value: source.summary.parentSessionId });

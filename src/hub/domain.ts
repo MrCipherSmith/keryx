@@ -6,6 +6,7 @@ import { legacyStorageLimits } from "./legacy-limits";
 import { canTransition } from "../flow/machine";
 import type { CodeRevision, GitDeliveryAdapter, GitDeliveryRequest, GitDeliveryResult, HubConfig, HubDocument, HubFlow, LegacyReviewReceipt, Principal, Project, Proposal, Receipt, RevisionChange, RevisionFile } from "./contracts";
 import type { HubState } from "./store";
+import { HUB_DOCUMENT_KINDS, importKindForPath, isHubDocumentKind } from "./document-kinds";
 export class HubFailure extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
@@ -161,17 +162,22 @@ export async function hubMutate(state: HubState, actor: Principal, path: string[
   if (path.length === 3 && path[2] === "import") {
     version(body.expectedVersion, p.version); const sourceRevision = text(body.sourceRevision, "sourceRevision");
     const seen = new Set<string>(); const documents: HubDocument[] = []; const proposals: Proposal[] = [];
+    // One pass over the stored documents per request, not one per incoming document. The first document of a path wins, as a
+    // scan from the start would; a path created by this request needs no entry, because `seen` refuses its second occurrence.
+    const stored = new Map<string, HubDocument>();
+    for (const d of state.documents) if (d.projectId === p.id && !stored.has(d.path)) stored.set(d.path, d);
     for (const raw of list(body.documents, 500)) {
       const item = object(raw); const path = pathName(item.path); const content = documentContent(item.content);
       if (seen.has(path)) fail(400, "duplicate-path", "Duplicate document path"); seen.add(path);
-      if (item.kind !== "wiki" && item.kind !== "spec") fail(400, "invalid-kind", "Expected wiki or spec");
-      const existing = state.documents.find((d) => d.projectId === p.id && d.path === path);
+      const kind = isHubDocumentKind(item.kind) ? item.kind : fail(400, "invalid-kind", `Expected one of: ${HUB_DOCUMENT_KINDS.join(", ")}`);
+      const existing = stored.get(path);
       if (existing) {
-        if (existing.kind !== item.kind) fail(409, "kind-conflict", "Document kind cannot change");
+        // Kind is fixed at first import. A page below the decisions root stored as wiki before the decision kind existed stays wiki.
+        if (existing.kind !== kind && !(existing.kind === "wiki" && kind === "decision" && importKindForPath(path)?.kind === "decision")) fail(409, "kind-conflict", "Document kind cannot change");
         if (existing.contentDigest !== sha256(content)) proposals.push(proposal(state, actor, p, existing, content, "Imported source changed", sourceRevision));
         documents.push(existing);
       } else {
-        const doc: HubDocument = { id: randomUUID(), projectId: p.id, path, kind: item.kind, content, contentDigest: sha256(content), version: 1, approval: "unreviewed", sourceRevision };
+        const doc: HubDocument = { id: randomUUID(), projectId: p.id, path, kind, content, contentDigest: sha256(content), version: 1, approval: "unreviewed", sourceRevision };
         state.documents.push(doc); changedDocument(state, p, doc); documents.push(doc);
       }
     }

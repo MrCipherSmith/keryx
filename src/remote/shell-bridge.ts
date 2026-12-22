@@ -145,6 +145,11 @@ export interface RemoteBridgeHost extends Partial<Omit<RemoteCommandHost, "isBus
   sessionResumed?(): boolean;
   /** What a status question from the topic is answered with besides the bridge's own counts (flow 419, AC6). */
   sessionState?(): { queued: number; mode?: string };
+  /**
+   * The address of the LIVE session in the Hub web application, when its history is stored on a Hub.
+   * Asked again at every heartbeat: the session under a topic changes while the client stays.
+   */
+  hubLink?(): string | undefined;
 }
 
 export interface RemoteBridgeOptions {
@@ -539,6 +544,9 @@ export class RemoteBridge {
             : `◇ approval ${frame.approvalId}: ${frame.decision === "allow" ? "an allow" : "a deny"} from Telegram arrived but nothing here was waiting for it; not applied`,
         ),
       onUnconfirmedChange: () => this.host.onChange?.(),
+      // Read from the host each time, never captured: after a session switch that keeps the topic
+      // the next heartbeat reports the new session's link, or none.
+      hubLink: () => this.host.hubLink?.(),
     };
     const client = this.options.makeClient !== undefined ? this.options.makeClient(clientOptions) : new RemoteClient(clientOptions);
     this.client = client;

@@ -1,0 +1,132 @@
+STATUS: DONE_WITH_CONCERNS
+
+## Performance Review
+
+### Scope
+- Branch feat/assistant-chat-agent, base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f, explicit-hash-range, slice-08 read in full (src/assistant/{answer-provider,callbacks,classifier,config-write,display,escalation,process,rights-write,rights,store,telegram-config,types}.ts, chat-relay.test.ts, display.test.ts, rights-write.test.ts, src/cli-registry.ts).
+- Context read at head: src/assistant/process.ts (tick loop, DEFAULT_POLL_MS = 1_000), src/remote/bot-api-http.ts (call/editMessageText error mapping), src/remote/fake-bot-api.ts (editTextFor / editable), src/assistant/store.ts listRequestIds, src/assistant/broker.ts listPending.
+- Test evidence: research-evidence/verify-tests-to-run-1.txt is present; no finding below rests on it (no timing data in it bears on these paths).
+
+### Summary
+- blocker: 0 | major: 1 | minor: 1 | info: 2
+
+### Findings
+
+### [F-001] A session-closed chat row whose edit fails for good is re-edited on every 1 s tick, forever
+- Severity: major
+- File: src/assistant/callbacks.ts:203 (closeSettledInChat), co-cause src/assistant/callbacks.ts:290-291 (handleCallback)
+- Hot path: the assistant process tick loop, every DEFAULT_POLL_MS = 1_000 ms (process.ts:39, :263 `await telegram.started.handler.sweep()`), for the life of the process and again after every restart.
+- Problem: `closeSettledInChat` adds an id to `settledChecked` and writes `closedAt` only when `editClosed` returns true; on false it `continue`s and retries next tick, with no attempt cap, no backoff and no classification of the failure. Two failures are permanent, and the repository's own FakeBotApi models both: (a) "message is not modified" (fake-bot-api.ts:713-714) — reached deterministically when the operator presses a button in the window between the chat closing the row and the next sweep: handleCallback (callbacks.ts:290-291) edits the message to the same `sessionClosure(...)` label/closing but neither writes `closedAt` nor adds to `settledChecked`, so the next sweep sends an identical edit and gets 400 not-modified, every tick; (b) "message to edit not found" (fake-bot-api.ts:737) — the operator deleted the message or the topic. bot-api-http.ts:126 maps both to BotApiError "rejected", which editClosed swallows into `false` plus an `edit-failed` event.
+- Why it matters: each stuck row costs one outbound HTTPS request to api.telegram.org plus one `edit-failed` event per second, unbounded in time, and stuck rows accumulate (each new press-in-window or deleted message adds one more req/s). Every such request goes to the same chat the assistant posts real escalations to; sustained per-second edits to one group are the pattern that draws 429s, and a 429 on `sendToAssistantTopic` makes escalatePending record new requests `undelivered`. (That last consequence is Telegram's rate-limit behaviour, an external claim with no pinned file:line, so it is stated as the likely effect, not the basis of the severity; the severity rests on the in-repo unbounded per-tick retry.)
+- Fix: treat a definite 400 as final. Either (1) have editClosed return a tri-state ("ok" | "transient" | "final"), where BotApiError kind "rejected" (not-modified, message-to-edit-not-found) is final: mark `settledChecked` and write `closedAt` as for success; retry only "network"/"server"/"rate-limited", with a per-id attempt cap or backoff. And/or (2) in handleCallback, after a successful closure edit of a non-pending row, write `closedAt` the same way closeSettledInChat does, so the sweep never re-sends the same text. Add a chat-relay test for press-before-sweep that asserts `api.edits.length` stops growing across several sweeps.
+- Confidence: high (both permanent failures and the press-then-sweep order are reproducible with the in-repo FakeBotApi; not run — exec budget 0).
+- class_scope: sites ["src/assistant/callbacks.ts:203", "src/assistant/callbacks.ts:291"]; enumeration_method: `keryx ctx rg -n "editClosed\(" src/assistant/callbacks.ts` → 4 call sites (203, 226, 265, 291). 226 (closeExpired) and 265 (commitAnswer) run once, gated by a successful `resolveRequest`, and never retry, so they cannot loop; 203 is the only retrying caller, and 291 is the edit that leaves the message in the state that makes 203's retry fail permanently.
+
+### [F-002] Each 1 s tick adds a full inbox listing plus sort, and re-reads pending chat rows already read that tick
+- Severity: minor
+- File: src/assistant/callbacks.ts:183 (`for (const id of listEscalatedIds(deps.dir)) {`), src/assistant/escalation.ts:268-275
+- Hot path: every tick (1 s). The inbox is never pruned (store.ts removes only stale resolution temp files), so the listing is O(all rows ever).
+- Problem: `listEscalatedIds` does `readdirSync` of the whole inbox and `.sort()`s it every tick, on top of the inbox scans recoverPending/listPending already do in the same tick (process.ts:243, escalatePending, sweep's own listPending). The sort is unused (the loop's order does not matter). A pending assistant-chat row is not added to `settledChecked`, so it also costs readRequest + requestStatus every tick, which recoverPending has just read. After a restart, the first sweep reads request + resolution + escalation for every escalation ever posted (once per start).
+- Why it matters: small per tick today; it grows with the never-pruned inbox and runs every second. Not on any user-visible path, hence minor.
+- Fix: drop the `.sort()`; feed closeSettledInChat from the tick's own listing (or from listRequestIds' names, filtering `.escalation.json`) instead of a second readdir; skip pending ids by consulting the pending set the tick already holds. Inbox retention is pre-existing and separate.
+- Confidence: medium
+
+### [F-003] settledChecked grows by one entry per escalated row for the process lifetime
+- Severity: info
+- File: src/assistant/callbacks.ts:175 (`const settledChecked = new Set<string>();`)
+- Hot path: one insertion per escalated row; never evicted.
+- Problem/impact: ≤40-byte ids, bounded by the inbox file count. Negligible memory; noted only because it is an unbounded collection and its bound is the (also unbounded) inbox. If F-002's fix moves to a pending/closed-aware listing, this set can go.
+- Fix: none needed now; drop or bound it together with any future inbox retention.
+- Confidence: high
+
+### [F-004] The importer guard test reads every source file under src/ on each run
+- Severity: info
+- File: src/assistant/rights-write.test.ts (`const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(`)
+- Hot path: once per test run; test-only.
+- Problem/impact: a recursive walk plus readFileSync of every non-test .ts/.js file under src (asserts > 200) to look for one import. Adds test wall time proportional to the source tree; not production cost. The comment explains why it avoids lib/config-dir.scan.
+- Fix: optional — use `keryx gdgraph`/a cached import index, or `Bun.Glob` with a prefilter on the substring "rights-write" before running the regex.
+- Confidence: high
+
+### Clean Areas
+- CLI/TUI hot paths: config-write/rights-write are operator one-shot commands; the synchronous `withFileLock` (5 s cap) and sync I/O there are not on an interactive render or keystroke path.
+- display.ts `tokenSet: loadAssistantBotToken(dir).ok`: one stat + small file read per status call, dwarfed by listLiveSessions/listPending in the same call. No finding.
+- process.ts `assistantRelayAvailable`: pid read + telegramStatus once per relayed approval/question in the assistant chat (user-paced), not per tick. No finding.
+- escalation.ts: assistant-chat rows now skip `considerWithin` (no model call, no rights read) — a cost reduction.
+- answer-provider/classifier/types/store/rights: constant-time additions (one string compare, one extra allowed key, one optional int validation). No N+1, no React/MobX code, no bundle imports, no pagination surface in this slice.
+- Memory leaks: no new listeners, timers or subscriptions in the slice.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-performance",
+  "summary": "One major: closeSettledInChat retries a failed Telegram edit on every 1 s tick with no cap; a press between the chat's close and the next sweep (handleCallback edits without writing closedAt) or a deleted message makes the failure permanent, so the assistant sends one editMessageText per stuck row per second forever. One minor on the extra per-tick inbox listing/sort; two info.",
+  "slices": [{ "id": "slice-08", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "reviewer": "review-performance",
+      "file": "src/assistant/callbacks.ts",
+      "line": null,
+      "quote": "if (!(await editClosed(record, closure.label, closure.closing))) continue;",
+      "problem": "closeSettledInChat marks a row (settledChecked, closedAt) only when editClosed succeeds and otherwise retries on the next sweep with no cap, backoff or failure classification. Permanent edit failures never clear: 400 'message is not modified' (deterministic when the operator presses between the chat's close and the next sweep, because handleCallback at callbacks.ts:290-291 edits to the same sessionClosure text but writes no closedAt) and 400 'message to edit not found' (message or topic deleted). Both are modelled by the in-repo FakeBotApi (fake-bot-api.ts:713-714, :737) and mapped to BotApiError 'rejected' by bot-api-http.ts:126.",
+      "impact": "The sweep runs every DEFAULT_POLL_MS = 1_000 ms (process.ts:39, :263), so each stuck row costs one outbound editMessageText to api.telegram.org plus one edit-failed event per second for the life of the process and after every restart; stuck rows accumulate. Likely effect (external Telegram rate-limit behaviour, not pinned): sustained per-second edits to the escalation chat draw 429s that then make new escalation posts fail and be recorded undelivered.",
+      "suggested_fix": "Classify the edit failure: on BotApiError kind 'rejected' (not-modified, message-to-edit-not-found) treat the row as closed — add to settledChecked and write closedAt; retry only network/server/rate-limited, with an attempt cap or backoff. Also have handleCallback write closedAt after it closes a non-pending row's message, so the sweep never re-sends identical text. Add a chat-relay test for press-before-sweep asserting api.edits stops growing over repeated sweeps.",
+      "evidence": "callbacks.ts:183-211 at head 170188e4: `if (!(await editClosed(...))) continue;` precedes `settledChecked.add(id)` and the closedAt write. callbacks.ts:290-291: `if (record !== undefined && record.closedAt === undefined && status.status !== \"answered\") { await editClosed(record, closure.label, closure.closing); }` — no closedAt write after. fake-bot-api.ts:713-714 throws 'Bad Request: message is not modified' for identical text and keyboard; :737 'message to edit not found'. bot-api-http.ts:126 throws BotApiError('rejected') for any other 4xx. process.ts:39 DEFAULT_POLL_MS = 1_000; process.ts:263 calls sweep() each tick. chat-relay.test.ts covers only press-after-sweep.",
+      "confidence": "high",
+      "class_scope": {
+        "sites": ["src/assistant/callbacks.ts:203", "src/assistant/callbacks.ts:291"],
+        "enumeration_method": "keryx ctx rg -n \"editClosed\\(\" src/assistant/callbacks.ts -> 4 call sites (203, 226, 265, 291). 226 (closeExpired) and 265 (commitAnswer) run once behind a successful resolveRequest and never retry; 203 is the only retrying caller; 291 is the edit that leaves the message in the state that makes 203's retry fail permanently."
+      },
+      "degradation_class": "performance",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "reviewer": "review-performance",
+      "file": "src/assistant/callbacks.ts",
+      "line": null,
+      "quote": "for (const id of listEscalatedIds(deps.dir)) {",
+      "problem": "Every 1 s tick now also readdirSync's the whole (never-pruned) inbox and sorts it (escalation.ts:268-275; the sort is unused), and re-reads request + resolution for each pending assistant-chat row that recoverPending already read in the same tick. After a restart the first sweep reads three files per escalation ever posted.",
+      "impact": "Small per tick today; grows with the inbox, which store.ts never prunes. Off any user-visible path.",
+      "suggested_fix": "Drop the .sort(); derive escalated ids from the tick's existing inbox listing instead of a second readdir; skip ids the tick already knows are pending.",
+      "evidence": "callbacks.ts:183 loop over listEscalatedIds each sweep; escalation.ts:271-275 readdirSync(...).filter(...).sort(); store.ts:217-227 listRequestIds scans the same inbox for recoverPending each tick (process.ts:243) and again inside escalatePending/sweep via listPending; pending chat rows hit `if (status.status === \"pending\") continue;` without being added to settledChecked.",
+      "confidence": "medium",
+      "degradation_class": "performance",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "reviewer": "review-performance",
+      "file": "src/assistant/callbacks.ts",
+      "line": null,
+      "quote": "const settledChecked = new Set<string>();",
+      "problem": "In-memory set gains one id per escalated row for the process lifetime with no eviction; its bound is the inbox file count, itself unpruned.",
+      "impact": "Negligible memory (ids are at most 40 bytes).",
+      "suggested_fix": "None now; revisit with any inbox retention or F-002's listing change.",
+      "evidence": "callbacks.ts:175, adds at :187, :192, :199, :204; no delete anywhere in the handler.",
+      "confidence": "high",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "reviewer": "review-performance",
+      "file": "src/assistant/rights-write.test.ts",
+      "line": null,
+      "quote": "const files = readdirSync(root, { recursive: true, encoding: \"utf8\" }).filter(",
+      "problem": "The importer guard walks src/ recursively and reads every non-test source file to run one regex.",
+      "impact": "Test wall time proportional to the source tree; no production cost.",
+      "suggested_fix": "Optional: prefilter file contents on the substring 'rights-write' before the regex, or use an import index.",
+      "evidence": "rights-write.test.ts 'no production module but src/commands/assistant.ts loads rights-write': readdirSync recursive + readFileSync per file, asserts files.length > 200.",
+      "confidence": "high",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 2 },
+  "inputs_unreadable": []
+}
+```

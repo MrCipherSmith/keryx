@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { waveEventsPath } from "../review/wave-events";
 import { reviewCommand } from "./review";
-import { printNextHelp } from "./review-next";
+import { printNextHelp, runNext } from "./review-next";
 
 const ORIGINAL_CWD = process.cwd();
 const realLog = console.log;
@@ -76,4 +76,13 @@ test("only wave-events changes: --help says so, and the read-only line no longer
 
   await reviewCommand(["next", "--package", pkg, "--reviewers", "review-logic"]);
   expect(logs.join("\n")).not.toContain("read-only: nothing was written");
+});
+
+test("a merged pull request is said while reviewers are still to be dispatched", async () => {
+  await writeFile(path.join(pkg, "manifest.json"), JSON.stringify({ target: { kind: "pr", ref: "https://github.com/example/project/pull/7" } }), "utf8");
+  const next = (state: string) => runNext(["--package", pkg], { rejectUnknownFlags: () => {}, prLookup: async () => ({ exists: true, state }) });
+  await next("OPEN");
+  expect(logs.join("\n")).not.toContain("notice:");
+  await next("MERGED");
+  expect(logs.join("\n")).toContain("notice: the pull request is merged");
 });

@@ -1,0 +1,191 @@
+{
+  "v": 1,
+  "package": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e/.metaproject/reviews/2026-12-08-review-flow-github-com-mrciphersmith-keryx-pull-1397",
+  "target": {
+    "kind": "pr",
+    "ref": "https://github.com/MrCipherSmith/keryx/pull/1397",
+    "base": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d",
+    "head": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba"
+  },
+  "round": {
+    "number": 1,
+    "mode": "first",
+    "source": "none",
+    "previous": null,
+    "range": {
+      "base": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d",
+      "head": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba"
+    },
+    "fixHunks": 0,
+    "newHunks": 138,
+    "priorFindings": 0,
+    "carried": 0,
+    "line": "round 1 — no previous round found (sources tried: local-package: none, git-history: none, github-block: none, github-comments: none, flow: not consulted (the package is not bound to a flow))"
+  },
+  "slices": {
+    "fix": [],
+    "new": [
+      {
+        "id": "slice-01",
+        "files": [
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/description.md",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/tasks.md"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-logic",
+          "review-style"
+        ]
+      },
+      {
+        "id": "slice-02",
+        "files": [
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T12.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T13.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T5.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T6.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T7.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T9.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/flow.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T10.implement.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T12.implement.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T13.implement.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T6.implement.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T7.implement.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T10.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T12.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T13.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T5.test.json",
+          ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T9.test.json"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-03",
+        "files": [
+          "apps/hub-web/CONTRACTS.md",
+          "apps/hub-web/README.md",
+          "apps/hub-web/src/api/client.ts",
+          "apps/hub-web/src/app/App.tsx",
+          "apps/hub-web/src/app/data-access.tsx",
+          "apps/hub-web/src/app/navigation.ts",
+          "apps/hub-web/src/features/session-library/api.ts",
+          "apps/hub-web/src/features/session-library/facts.tsx",
+          "apps/hub-web/src/features/session-library/hooks.ts",
+          "apps/hub-web/src/features/session-library/list.tsx",
+          "apps/hub-web/src/features/session-library/owner-controls.tsx",
+          "apps/hub-web/src/features/session-library/session-library.css",
+          "apps/hub-web/src/features/session-library/session-view.tsx",
+          "apps/hub-web/src/features/session-library/transcript-model.ts",
+          "apps/hub-web/src/features/session-library/transcript.tsx",
+          "apps/hub-web/src/features/session-library/view.tsx",
+          "apps/hub-web/src/i18n/common.en.ts",
+          "apps/hub-web/src/i18n/common.ru.ts",
+          "apps/hub-web/src/i18n/index.ts",
+          "apps/hub-web/src/i18n/library.en.ts",
+          "apps/hub-web/src/i18n/library.ru.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-layout",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-ui-ux"
+        ]
+      },
+      {
+        "id": "slice-04",
+        "files": [
+          "apps/hub-web/tests/browser-support.mjs",
+          "apps/hub-web/tests/client.case.ts",
+          "apps/hub-web/tests/data-access.case.tsx",
+          "apps/hub-web/tests/localization.case.ts",
+          "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+          "apps/hub-web/tests/navigation.case.tsx",
+          "apps/hub-web/tests/session-library-storage.case.tsx",
+          "apps/hub-web/tests/session-library-support.tsx",
+          "apps/hub-web/tests/session-library-transcript.case.tsx"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-architecture",
+          "review-frontend",
+          "review-logic",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-05",
+        "files": [
+          "apps/hub-web/tests/session-library.case.tsx",
+          "docs/docs/guides/team-hub-session-sync.md",
+          "docs/requirements/hub-session-sync/README.md",
+          "docs/requirements/hub-session-sync/implementation-plan.md",
+          "docs/requirements/hub-session-sync/specification.md",
+          "src/hub/data-access-statement.test.ts",
+          "src/hub/session-sync/web-library.http.test.ts"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-frontend",
+          "review-logic",
+          "review-style",
+          "review-testing-practices"
+        ]
+      }
+    ]
+  },
+  "roster": [
+    "review-architecture",
+    "review-degradation",
+    "review-frontend",
+    "review-highload",
+    "review-layout",
+    "review-logic",
+    "review-performance",
+    "review-regression",
+    "review-security-code",
+    "review-testing-practices",
+    "review-ui-ux"
+  ],
+  "dispatches": 27,
+  "minutes": {
+    "min": 14,
+    "max": 35
+  },
+  "overThreshold": false,
+  "overReasons": [],
+  "planKey": "ffabda74c6d028d0",
+  "warnings": [],
+  "next": "dispatch"
+}

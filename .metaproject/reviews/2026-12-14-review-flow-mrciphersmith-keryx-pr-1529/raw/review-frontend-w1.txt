@@ -1,0 +1,124 @@
+STATUS: DONE
+
+```REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "Desktop slice of PR 1529 (AssistantView, platform/assistant.ts, Rust assistant.rs, dev/bridge.ts mirror, AppShell/App wiring) reviewed in full. The JSON contract matches src/assistant/display.ts field for field, and the Rust command and the bridge mirror agree (same subcommands, --json, 64 KB, 20 s, same error text). Five minor defects: in the packaged app the Tauri rejection is a string, so the panel drops every specific Rust error message; the 5 s setInterval does not skip while a read is in flight, so slow reads overlap and can starve the view; the Telegram row says 'Last delivery failed' for a config-invalid state, which is the only error the CLI emits; the pending rows leave out the request id and session that the Shell prints (AC14 parity); and the global view still draws the project side rail, side panel and project highlight. One info question on SSH windows. No blocker or major.",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "setFailed(error instanceof Error && error.message ? error.message : \"The assistant status could not be read.\");",
+      "problem": "In Keryx.app the rejection is not an Error. tauriBackend.invoke passes @tauri-apps/api `invoke` through unchanged, and the Rust commands return `Result<Value, String>`, so the promise rejects with the bare string (for example \"The bundled Keryx executable is unavailable.\" or \"The assistant status reader timed out; retry.\"). `error instanceof Error` is false, so the panel always shows the generic fallback. The dom test throws `new Error(...)` and does not see this.",
+      "impact": "The operator never sees why the panel failed in the shipped app, whether the binary is missing, the read timed out or the JSON was invalid. All the Rust-side messages are dead text. Only the browser dev bridge and tests show the real message.",
+      "suggested_fix": "Use the existing helper `errMessage(error)` from ../lib/format, which handles both Error and string, and keep the fallback for an empty string. Add a test whose `load` rejects with a plain string.",
+      "evidence": "apps/desktop/src/platform/tauriBackend.ts: `invoke: (command, args) => invoke(command, args)` (no wrapping). src-tauri/src/assistant.rs returns `Err(\"...\".into())` strings. apps/desktop/src/lib/format.ts:43 `errMessage(e)` returns `e instanceof Error ? e.message : String(e)`, the project's helper for this case, already imported in App.tsx.",
+      "confidence": "high",
+      "reviewer": "review-frontend"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "const timer = window.setInterval(() => void refresh(), pollMs);",
+      "problem": "Each tick calls refresh() whether or not the previous read has finished. Every read starts a `keryx assistant status --json` child process with a 20 s deadline (Rust spawn_blocking, or execFile in the bridge), and each call increments `version`, which throws away the result of any read still running. When one read takes longer than 5 s, up to four readers run at once. Every result also arrives after a newer read has started, so none is ever committed and the view stays on the spinner, or on stale data. A read slows down with many active projects, because the session feed resolves the bus root with sequential git calls per project, or when one project path hangs.",
+      "impact": "Under a slow feed the panel never renders, with no error shown, while child processes pile up on the machine. This continues for as long as any project window, including a hidden background one, stays on the Assistant view.",
+      "suggested_fix": "Skip a tick while a read is in flight (an `inFlight` ref checked at the top of refresh, as TelegramServeSettings does with `refreshing.current`), or schedule the next read with setTimeout after the previous one settles. Disable Refresh while busy, or let it reuse the in-flight promise.",
+      "evidence": "AssistantView.tsx refresh: `const mine = ++version.current;` and `if (!alive.current || mine !== version.current) return;`. Precedent guard: apps/desktop/src/project/TelegramServeSettings.tsx:36 `if (busyRef.current || refreshing.current) return;`. Cost: src/assistant/session-feed.ts:187-188 run per-project sources sequentially, and src/bus/paths.ts:73,78 call gitCommonDir and gitToplevel per project.",
+      "confidence": "medium",
+      "reviewer": "review-frontend"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "return telegram.lastError ? { label: \"Last delivery failed\", error: telegram.lastError } : { label: \"Configured\" };",
+      "problem": "The only object form the CLI emits is `{ lastError: { kind: \"config-invalid\", host: \"api.telegram.org\" } }`, for an invalid Telegram config. The panel renders it as \"Last delivery failed: config-invalid at api.telegram.org\". No delivery happened: the config could not be read. The Shell renders the same state as \"error config-invalid (api.telegram.org)\". The dom test fixture uses `kind: \"timeout\"`, a value the CLI never produces, so the test pins copy for a state that does not exist.",
+      "impact": "The operator is told a send failed and goes looking at the network or proxy, when the real fault is the assistant's Telegram config. The Desktop and Shell wording also diverge for the same state (AC14).",
+      "suggested_fix": "Label the object form neutrally (\"Error: <kind> (<host>)\", the Shell's wording), or map kind `config-invalid` to \"Configuration invalid\". Change the test fixture to the `config-invalid` value the CLI emits.",
+      "evidence": "src/assistant/display.ts:73-76 `telegramViewOf`: `if (state === \"invalid\") return { lastError: { kind: \"config-invalid\", host: TELEGRAM_HOST } }`. It is the only object case. display.ts:104 is the Shell text. AssistantView.dom.test.tsx fixture: `telegram: { lastError: { kind: \"timeout\", host: \"api.telegram.org\" } }`.",
+      "confidence": "high",
+      "reviewer": "review-frontend"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "<div className=\"settings-row-title\">{p.class} · {p.kind} · {p.tool}</div>",
+      "problem": "A pending row shows class, kind, tool, project, relative time and status, but not the request id or the session it belongs to. The Shell line for the same row prints `id raisedAt class tool project session <sessionId>`. Two pending requests from two sessions in one project look identical in the Desktop panel. The id the operator uses with the CLI (`keryx assistant revoke <id>`, and the id in the Telegram message) does not appear. AC14 requires the panel to match the Shell for the same state.",
+      "impact": "This is a parity gap with the CLI pending list. An operator who sees a pending request in Desktop cannot tell which session raised it, or match it to the Telegram escalation or the journal entry.",
+      "suggested_fix": "Render `p.sessionId` (or the session name looked up from `status.sessions`) and `p.id` in the row, for example as secondary help text, and assert both in the dom test.",
+      "evidence": "src/assistant/display.ts:116-118 `pendingLine` prints `${row.id}  ${row.raisedAt}  ${row.class}  ${row.tool}  ${row.project}  session ${row.sessionId}`. The AssistantView pending `<li>` never reads `p.id` (used only as the key) or `p.sessionId`.",
+      "confidence": "high",
+      "reviewer": "review-frontend"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "line": null,
+      "quote": "const showRail = p.view !== \"settings\";",
+      "problem": "The PR documents `assistant` as global like `settings` (\"the operator assistant belongs to no project\"), but only the project-views nav was hidden for it. `showRail`, the side panel (`side`), `SideRail visible` and the ProjectButton `active={path === cwd && view !== \"settings\"}` still treat Assistant as a project view. The current project's side panel (Session, Code and GitHub groups) stays open next to the global panel, and the rail highlights both the current project (`is-active`) and the Assistant button. App.tsx also passes `sidePanelVisible={view !== \"settings\"}` to SessionView, so the session side panel counts itself visible while Assistant is shown.",
+      "impact": "Navigation is inconsistent: a global destination is drawn with one project's tools beside it and two active rail items. The new rail test only checks that `main nav` is gone, so it does not cover this.",
+      "suggested_fix": "Introduce `const globalView = p.view === \"settings\" || p.view === \"assistant\"` and use it for `showRail`, the ProjectButton `active` test, and App's `sidePanelVisible`. Or document on purpose that the side panel stays, and drop the current project's active highlight.",
+      "evidence": "AppShell.tsx:151 `showRail`, :153 `side`, :190/:195 `visible={showRail}`. In the diff hunk at line 337: `active={path === cwd && view !== \"settings\"}`. App.tsx:996 `sidePanelVisible={view !== \"settings\"}`.",
+      "confidence": "medium",
+      "reviewer": "review-frontend"
+    },
+    {
+      "id": "F-006",
+      "severity": "info",
+      "file": "apps/desktop/src/App.tsx",
+      "line": null,
+      "quote": "{view === \"assistant\" ? <div className=\"view\"><AssistantView /></div> : null}",
+      "problem": "In an SSH project window (`host` set), the panel reads the local machine's bundled keryx (assistant.rs uses `locator::bundled`). Sessions on the SSH host never appear, and the view does not say which machine it shows. Settings handles the same situation for Telegram with an explicit `host` branch.",
+      "impact": "From an SSH window an operator may read \"No sessions seen\" as being about the remote machine.",
+      "suggested_fix": "State \"This computer\" in the view header, or show the same note the Telegram settings give when `host` is set. Is the local-machine scope intended for SSH windows?",
+      "evidence": "src-tauri/src/assistant.rs `crate::locator::bundled(exe.parent())`. App.tsx telegramIntegration `host ? <p ...>Manage the Telegram bot and serve settings on {host} ...` precedent.",
+      "confidence": "medium",
+      "reviewer": "review-frontend",
+      "publication": "question"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 5, "info": 1 },
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "follow_ups": []
+}
+```
+
+## Frontend review: slice-01 (PR 1529, Desktop part of the operator assistant)
+
+**Scope:** I read the whole slice diff (1683 lines). The flow files under `.metaproject/flows/540-*` were context only. I also read `src/assistant/display.ts`, `src/commands/assistant.ts`, `src/assistant/session-feed.ts`, `apps/desktop/src/platform/{backend,tauriBackend}.ts` and the relevant parts of `App.tsx` and `AppShell.tsx` at HEAD.
+
+**Checked and clean:**
+- **Contract.** `platform/assistant.ts` types match `src/assistant/display.ts` field for field. The Rust command and `dev/bridge.ts` run the same subcommands with `--json`, the same 64 KB and 20 s limits and the same error text. Both commands are registered in `lib.rs`.
+- **Effect lifecycle.** The `alive` and `version` refs, plus clearing the interval on unmount, prevent state updates after unmount and stale overwrites.
+- **Empty and error states.** Empty, error-with-Retry and first-load spinner are all present and covered by the dom tests.
+- **Keys and landmarks.** List keys are stable (`sessionId` is deduplicated by the session feed; `id` is unique for pending rows). Sections carry `aria-labelledby`, and the rail button has `aria-current`.
+- **Store layer.** There is no MobX in this slice, so the store checks do not apply.
+
+**Findings:**
+1. **F-001: specific error messages are lost in the app.** Tauri rejects with a string, so the `instanceof Error` check always falls back to the generic message. The fix is `errMessage(error)`.
+2. **F-002: polls overlap.** The 5 s interval does not skip while a read is in flight. A slow feed can starve the view and pile up child processes.
+3. **F-003: wrong Telegram wording.** A `config-invalid` state is labelled "Last delivery failed". The test fixture uses a kind the CLI never emits.
+4. **F-004: pending rows lack id and session.** The Shell prints both, so the panel does not meet AC14 parity.
+5. **F-005: the global view still draws project chrome.** The project side rail, side panel and project highlight stay on in Assistant.
+6. **F-006 (info, question):** an SSH window shows the local machine's assistant without saying so.
+
+**Not findings, noted:** `assistantPending()` and the `assistant_pending` command are wired in Rust, the bridge and TS but nothing uses them yet. This is dead surface, not a defect.
+
+**Routing audit:**
+- graph_used: no (not relevant; the diff and payload named the files).
+- wiki_used: no (not relevant; I needed code-level contract facts).
+- ctx_used: yes (`keryx ctx rg`).
+- raw_rg_used: no.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

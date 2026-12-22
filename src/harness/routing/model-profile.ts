@@ -47,15 +47,27 @@ import { ensureKeryxConfigDir, keryxConfigDir, readConfigFile, writeOwnerOnlyFil
 import { updateConfigFile } from "../../lib/config-update";
 import { withFileLock } from "../../lib/fs";
 import { loadShellConfig, shellConfigPath } from "../../lib/shell-config";
+// The account layer (no `commands/` import).
+import { listFurtherAccounts } from "../../lib/provider-accounts";
+import { providerTypeOf } from "../../lib/provider-account-records";
 import { MODEL_RANK_HINTS, TIER_RANK_HINTS, pinHintsFor, rankModelId, type ModelRankHint } from "../../gdskills/model-tier";
 import type { AvailablePredicate } from "./table";
+import {
+  isCapabilityFieldPath,
+  isValidCapabilityValue,
+  sanitizeStoredCapabilities,
+  type CapabilityFieldPath,
+  type CapabilityValues,
+  type StoredCapabilities,
+  type StoredCapabilitySource,
+} from "./model-capability";
 
 // ---------------------------------------------------------------------------
 // Types (PRD §6.1)
 // ---------------------------------------------------------------------------
 
-/** Where a field's value came from, in the order each is tried (PRD §6.1). */
-export type ProfileSource = "reported" | "curated" | "guessed" | "operator" | "unknown";
+/** Where a field's value came from (PRD §6.1). `measured` (ADR-0001 model profiles) is a value a probe confirmed on the wire. */
+export type ProfileSource = "reported" | "curated" | "guessed" | "operator" | "measured" | "unknown";
 
 export type PrioritySource = "auto" | "operator";
 
@@ -65,12 +77,20 @@ export type StrengthTier = "light" | "standard" | "deep";
 export type NumericProfileField = { readonly value: number; readonly source: ProfileSource } | { readonly value: "unknown"; readonly source: "unknown" };
 
 export interface ModelProfile {
+  /** Synthetic metadata (curated or manually created) has no live availability observation. */
+  readonly availabilityUnverified?: true;
   readonly providerId: string;
   readonly modelId: string;
   readonly strengthTier: { readonly value: StrengthTier; readonly source: ProfileSource };
   readonly priceInputPerMillion: NumericProfileField;
   readonly priceOutputPerMillion: NumericProfileField;
   readonly contextLength: NumericProfileField;
+  /**
+   * ADR-0001 model profiles: sparse stored capability values (operator,
+   * measured or reported) beyond the columns above. Curated values are never
+   * stored here — `./model-capability-resolve.ts` merges them at read time.
+   */
+  readonly capabilities?: StoredCapabilities;
   readonly priority: { readonly value: number; readonly source: PrioritySource };
   /** False once a live fetch no longer lists this model (§6.2) — the profile is kept, not deleted. */
   readonly available: boolean;
@@ -251,16 +271,41 @@ interface CuratedEntry {
 
 const CURATED_SEED: Readonly<Record<string, Readonly<Record<string, CuratedEntry>>>> = {
   anthropic: {
-    "claude-sonnet-5": { tier: "standard", priceInputPerMillion: 3, priceOutputPerMillion: 15, contextLength: 200_000 },
-    "claude-sonnet-5-5": { tier: "standard", priceInputPerMillion: 3, priceOutputPerMillion: 15, contextLength: 200_000 },
-    "claude-opus-4-8": { tier: "deep", priceInputPerMillion: 15, priceOutputPerMillion: 75, contextLength: 200_000 },
-    "claude-opus-5-5": { tier: "deep", priceInputPerMillion: 15, priceOutputPerMillion: 75, contextLength: 200_000 },
-    "claude-haiku-4-5": { tier: "light", priceInputPerMillion: 0.8, priceOutputPerMillion: 4, contextLength: 200_000 },
+    // https://platform.claude.com/docs/en/models/sonnet-5/overview, checked 2026-12-20.
+    "claude-sonnet-5": { tier: "standard", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/sonnet-5-5/overview, checked
+    // 2026-12-20. Flat rates; the Batch discount is not modelled.
+    "claude-sonnet-5-5": { tier: "standard", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/opus-4-8/overview, checked 2026-12-20.
+    "claude-opus-4-8": { tier: "deep", priceInputPerMillion: 5, priceOutputPerMillion: 25, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/opus-5-5/overview, checked
+    // 2026-12-20. Flat rates; the Batch discount is not modelled.
+    "claude-opus-5-5": { tier: "deep", priceInputPerMillion: 4, priceOutputPerMillion: 20, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/haiku-4-5/overview, checked 2026-12-20.
+    "claude-haiku-4-5": { tier: "light", priceInputPerMillion: 1, priceOutputPerMillion: 5, contextLength: 200_000 },
   },
+  // Standard short-context prices and the API window. Above 272k input tokens
+  // OpenAI bills input and cache at 2x and output at 1.5x for the whole request;
+  // one price per model is held here, so that tier is not modelled. Cache ratios
+  // are in `model-capability-curated.ts`.
   openai: {
-    "gpt-5.6": { tier: "deep", priceInputPerMillion: 1.25, priceOutputPerMillion: 10, contextLength: 400_000 },
-    "gpt-5.6-terra": { tier: "standard", priceInputPerMillion: 0.5, priceOutputPerMillion: 4, contextLength: 300_000 },
-    "gpt-5.6-luna": { tier: "light", priceInputPerMillion: 0.15, priceOutputPerMillion: 0.6, contextLength: 200_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.3-astra, checked 2026-12-20.
+    "gpt-6.3-astra": { tier: "deep", priceInputPerMillion: 8, priceOutputPerMillion: 40, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.2-sol, checked 2026-12-20.
+    "gpt-6.2-sol": { tier: "deep", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.1-sol, checked 2026-12-20.
+    "gpt-6.1-sol": { tier: "deep", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.1-terra, checked 2026-12-20.
+    "gpt-6.1-terra": { tier: "standard", priceInputPerMillion: 1, priceOutputPerMillion: 5, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6-luna, checked 2026-12-20.
+    "gpt-6-luna": { tier: "light", priceInputPerMillion: 0.1, priceOutputPerMillion: 0.5, contextLength: 1_050_000 },
+    // `gpt-5.6` is OpenAI's alias for gpt-5.6-sol:
+    // https://developers.openai.com/api/docs/models/gpt-5.6-sol, checked 2026-12-20.
+    "gpt-5.6": { tier: "deep", priceInputPerMillion: 5, priceOutputPerMillion: 30, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-5.6-terra, checked 2026-12-20.
+    "gpt-5.6-terra": { tier: "standard", priceInputPerMillion: 2, priceOutputPerMillion: 12, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-5.6-luna, checked 2026-12-20.
+    "gpt-5.6-luna": { tier: "light", priceInputPerMillion: 0.2, priceOutputPerMillion: 1.2, contextLength: 1_050_000 },
   },
   gemini: {
     "gemini-3.7-flash": { tier: "light", priceInputPerMillion: 0.3, priceOutputPerMillion: 2.5, contextLength: 1_000_000 },
@@ -287,6 +332,7 @@ assertCuratedCoverage("gemini", GEMINI_MODELS);
 function curatedProfile(providerId: string, modelId: string, entry: CuratedEntry, now: string): ModelProfile {
   const priceInputPerMillion: NumericProfileField = { value: entry.priceInputPerMillion, source: "curated" };
   return {
+    availabilityUnverified: true,
     providerId,
     modelId,
     strengthTier: { value: entry.tier, source: "curated" },
@@ -418,7 +464,7 @@ export function parseModelProfileFieldsFromBody(body: unknown): Record<string, P
 // trusted, same posture as `provider-catalog-cache.ts`'s `sanitizeEntry`).
 // ---------------------------------------------------------------------------
 
-const PROFILE_SOURCES: ReadonlySet<string> = new Set(["reported", "curated", "guessed", "operator", "unknown"]);
+const PROFILE_SOURCES: ReadonlySet<string> = new Set(["reported", "curated", "guessed", "operator", "measured", "unknown"]);
 const PRIORITY_SOURCES: ReadonlySet<string> = new Set(["auto", "operator"]);
 const STRENGTH_TIERS: ReadonlySet<string> = new Set(["light", "standard", "deep"]);
 
@@ -455,6 +501,7 @@ function sanitizeStoredProfile(value: unknown): ModelProfile | undefined {
   // existed (every profile written by keryx prior to this rewrite) — see the
   // field's own doc on `ModelProfile`.
   const chatCapable = typeof record.chatCapable === "boolean" ? record.chatCapable : true;
+  const capabilities = sanitizeStoredCapabilities(record.capabilities);
   return {
     providerId: record.providerId,
     modelId: record.modelId,
@@ -462,8 +509,10 @@ function sanitizeStoredProfile(value: unknown): ModelProfile | undefined {
     priceInputPerMillion,
     priceOutputPerMillion,
     contextLength,
+    ...(capabilities !== undefined && { capabilities }),
     priority: { value: priority.value, source: priority.source as PrioritySource },
     available: record.available,
+    ...(record.availabilityUnverified === true && { availabilityUnverified: true }),
     chatCapable,
     lastSeenAt: record.lastSeenAt,
     refreshedAt: record.refreshedAt,
@@ -617,16 +666,107 @@ export function loadStoredModelProfiles(dir?: string): Record<string, ModelProfi
 }
 
 /**
+ * ADR-0001 model profiles: curated values live in code. A profile write stores
+ * the whole effective profile, curated columns included, so a stored column
+ * whose source is `curated` is only a copy of the seed at write time and reads
+ * as the seed's current figure. Operator, reported, measured and unknown columns
+ * are returned as stored, as is a column of a model the seed no longer lists.
+ */
+function withCurrentSeed(profile: ModelProfile, seed: ModelProfile | undefined): ModelProfile {
+  if (seed === undefined) return profile;
+  let replaced = false;
+  const current = (stored: NumericProfileField, seeded: NumericProfileField): NumericProfileField => {
+    if (stored.source !== "curated" || stored.value === seeded.value) return stored;
+    replaced = true;
+    return seeded;
+  };
+  const priceInputPerMillion = current(profile.priceInputPerMillion, seed.priceInputPerMillion);
+  const priceOutputPerMillion = current(profile.priceOutputPerMillion, seed.priceOutputPerMillion);
+  const contextLength = current(profile.contextLength, seed.contextLength);
+  if (!replaced) return profile;
+  const priority = profile.priority.source === "operator" ? profile.priority : { value: computeAutoPriority(priceInputPerMillion), source: "auto" as const };
+  return { ...profile, priceInputPerMillion, priceOutputPerMillion, contextLength, priority };
+}
+
+/** The curated seed with `stored` over it, each stored row's curated columns brought up to date ({@link withCurrentSeed}). */
+function overSeed(stored: Readonly<Record<string, ModelProfile>>, nowIso: string, dir?: string): Record<string, ModelProfile> {
+  const seeds = curatedSeedProfiles(nowIso);
+  const out: Record<string, ModelProfile> = { ...seeds };
+  // Each lookup reads `auth.json`, so once per provider, and only for a row that needs the seed.
+  const types = new Map<string, string>();
+  const typeOf = (providerId: string): string => {
+    const type = types.get(providerId) ?? providerTypeOf(providerId, dir);
+    types.set(providerId, type);
+    return type;
+  };
+  for (const [key, profile] of Object.entries(stored)) {
+    const copied = [profile.priceInputPerMillion, profile.priceOutputPerMillion, profile.contextLength].some((field) => field.source === "curated");
+    // The seed is keyed by provider TYPE: a further account (`anthropic-2`) reads its type's entry.
+    out[key] = copied ? withCurrentSeed(profile, seeds[profileKey(typeOf(profile.providerId), profile.modelId)]) : profile;
+  }
+  return out;
+}
+
+/**
  * The operator's effective catalogue (AC3/AC4/AC15): every stored profile,
- * plus a curated-seed entry for any curated id NOT already stored (a stored
+ * plus a curated-seed entry for any curated id NOT already stored. A stored
  * entry — however it got there, including a prior curated-seed write or a
- * live refresh — always wins; AC4's "never overwriting"). Pure read; does
- * NOT persist the seed to disk (persistence happens the first time something
- * actually writes — `setModelProfileField` or `refreshModelProfiles`).
+ * live refresh — wins (AC4's "never overwriting"), except for its `curated`
+ * columns, which follow the seed. Pure read; does NOT persist the seed to disk
+ * (persistence happens the first time something actually writes —
+ * `setModelProfileField` or `refreshModelProfiles`).
  */
 export function loadModelProfiles(dir?: string, now: () => number = Date.now): Record<string, ModelProfile> {
   const nowIso = new Date(now()).toISOString();
-  return { ...curatedSeedProfiles(nowIso), ...loadStoredModelProfiles(dir) };
+  return withAccountAliases(overSeed(loadStoredModelProfiles(dir), nowIso, dir), dir);
+}
+
+/**
+ * Flow 542: a further account (`deepseek-2`) serves its type's models, so until
+ * it has a stored profile of its own it sees the TYPE's profiles (stored or
+ * curated) under its own id — the same context length and price for tiers and
+ * cost estimates. An account with any profile of its own gets no aliases: its
+ * refreshes are its catalogue. Never written here; an operator correction
+ * materializes them first (see {@link aliasesToMaterialize}).
+ */
+function withAccountAliases(profiles: Record<string, ModelProfile>, dir?: string): Record<string, ModelProfile> {
+  const owners = new Set(Object.values(profiles).map((profile) => profile.providerId));
+  const out = { ...profiles };
+  for (const account of listFurtherAccounts(dir)) {
+    if (owners.has(account.id)) continue;
+    for (const profile of Object.values(profiles)) {
+      if (profile.providerId === account.type) {
+        out[profileKey(account.id, profile.modelId)] = { ...profile, providerId: account.id };
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Flow 542 (review-logic w4 F-013): the aliases `providerId` still sees in
+ * `aliased` (= `withAccountAliases(unaliased)`), to be stored alongside an
+ * operator correction. The correction is the account's first stored profile
+ * whenever it has aliases at all, and a stored profile ends aliasing for the
+ * account — so without writing them, one `routing profile set` would leave the
+ * account with that single profile and drop every other model's curated price,
+ * context and tier. Materializing on that first write (rather than aliasing per
+ * missing key on every read) keeps the read rule whole: a refreshed account's
+ * catalogue is still exactly its refresh, never padded with its type's models.
+ * The cost: from then on the account's copies are its own and do not follow
+ * later changes to its type's profiles, like any stored profile. Empty for the
+ * first account of a type and for an account that already owns a profile.
+ */
+function aliasesToMaterialize(
+  providerId: string,
+  unaliased: Readonly<Record<string, ModelProfile>>,
+  aliased: Readonly<Record<string, ModelProfile>>,
+): Record<string, ModelProfile> {
+  const out: Record<string, ModelProfile> = {};
+  for (const [key, profile] of Object.entries(aliased)) {
+    if (profile.providerId === providerId && unaliased[key] === undefined) out[key] = profile;
+  }
+  return out;
 }
 
 /** `AvailablePredicate` (`./table.ts`) built from a profile map (AC10). A `"model"` id with no profile at all is treated as available — no data is not evidence of absence. */
@@ -660,16 +800,21 @@ function buildField(reported: number | undefined, curatedFallback: NumericProfil
   return { value: "unknown", source: "unknown" };
 }
 
-function freshProfile(providerId: string, modelId: string, parsed: ParsedModelProfileFields | undefined, nowIso: string): ModelProfile {
-  const tier = guessStrengthTier(modelId);
-  const priceInputPerMillion = buildField(parsed?.priceInputPerMillion, undefined);
+/**
+ * A model's first live sighting. What the gateway reports wins; a field it leaves out keeps the curated seed's value
+ * for that model (`seed`), when there is one. A stored profile replaces the seed for its id on every later read, so
+ * a field written here as unknown would hide what the seed knows about it.
+ */
+function freshProfile(providerId: string, modelId: string, parsed: ParsedModelProfileFields | undefined, nowIso: string, seed: ModelProfile | undefined): ModelProfile {
+  const tier = seed?.strengthTier ?? guessStrengthTier(modelId);
+  const priceInputPerMillion = buildField(parsed?.priceInputPerMillion, seed?.priceInputPerMillion);
   return {
     providerId,
     modelId,
     strengthTier: tier,
     priceInputPerMillion,
-    priceOutputPerMillion: buildField(parsed?.priceOutputPerMillion, undefined),
-    contextLength: buildField(parsed?.contextLength, undefined),
+    priceOutputPerMillion: buildField(parsed?.priceOutputPerMillion, seed?.priceOutputPerMillion),
+    contextLength: buildField(parsed?.contextLength, seed?.contextLength),
     priority: { value: computeAutoPriority(priceInputPerMillion), source: "auto" },
     available: true,
     chatCapable: resolveChatCapable(modelId, parsed?.chatCapable),
@@ -679,16 +824,17 @@ function freshProfile(providerId: string, modelId: string, parsed: ParsedModelPr
 }
 
 /** Update an EXISTING profile's non-`operator` fields from a fresh live sighting (AC7, AC9, AC18). `chatCapable` is always recomputed — it is not an operator-correctable field (`ModelProfileFieldName`). */
-function updateProfile(existing: ModelProfile, parsed: ParsedModelProfileFields | undefined, nowIso: string): ModelProfile {
-  const tier = existing.strengthTier.source === "operator" ? existing.strengthTier : guessStrengthTier(existing.modelId);
+function updateProfile(existing: ModelProfile, parsed: ParsedModelProfileFields | undefined, nowIso: string, seed: ModelProfile | undefined): ModelProfile {
+  const tier = existing.strengthTier.source === "operator" ? existing.strengthTier : seed?.strengthTier ?? guessStrengthTier(existing.modelId);
   const priceInputPerMillion =
-    existing.priceInputPerMillion.source === "operator" ? existing.priceInputPerMillion : buildField(parsed?.priceInputPerMillion, undefined);
+    existing.priceInputPerMillion.source === "operator" ? existing.priceInputPerMillion : buildField(parsed?.priceInputPerMillion, seed?.priceInputPerMillion);
   const priceOutputPerMillion =
-    existing.priceOutputPerMillion.source === "operator" ? existing.priceOutputPerMillion : buildField(parsed?.priceOutputPerMillion, undefined);
-  const contextLength = existing.contextLength.source === "operator" ? existing.contextLength : buildField(parsed?.contextLength, undefined);
+    existing.priceOutputPerMillion.source === "operator" ? existing.priceOutputPerMillion : buildField(parsed?.priceOutputPerMillion, seed?.priceOutputPerMillion);
+  const contextLength = existing.contextLength.source === "operator" ? existing.contextLength : buildField(parsed?.contextLength, seed?.contextLength);
   const priority = existing.priority.source === "operator" ? existing.priority : { value: computeAutoPriority(priceInputPerMillion), source: "auto" as const };
+  const { availabilityUnverified: _unverified, ...observed } = existing;
   return {
-    ...existing,
+    ...observed,
     strengthTier: tier,
     priceInputPerMillion,
     priceOutputPerMillion,
@@ -740,16 +886,20 @@ export async function refreshModelProfiles(
       let changed = 0;
       let unavailable = 0;
       const next: Record<string, ModelProfile> = { ...store };
+      const seeds = curatedSeedProfiles(nowIso);
+      // The curated seed is keyed by provider TYPE: a further account (`openai-2`) reads its type's entry.
+      const seedType = providerTypeOf(providerId, deps.dir);
 
       for (const modelId of liveSet) {
         const key = profileKey(providerId, modelId);
+        const seed = seeds[profileKey(seedType, modelId)];
         const existing = store[key];
         if (existing === undefined) {
-          next[key] = freshProfile(providerId, modelId, parsedFields[modelId], nowIso);
+          next[key] = freshProfile(providerId, modelId, parsedFields[modelId], nowIso, seed);
           added += 1;
           continue;
         }
-        const updated = updateProfile(existing, parsedFields[modelId], nowIso);
+        const updated = updateProfile(existing, parsedFields[modelId], nowIso, seed);
         if (!profilesEqualIgnoringTimestamps(existing, updated) || existing.available !== true) {
           changed += 1;
         }
@@ -764,7 +914,8 @@ export async function refreshModelProfiles(
         if (profile.providerId !== providerId) continue;
         if (liveSet.has(profile.modelId)) continue;
         if (profile.available === false) continue; // already marked; not a new "went unavailable"
-        next[key] = { ...profile, available: false, refreshedAt: nowIso };
+        const { availabilityUnverified: _unverified, ...observed } = profile;
+        next[key] = { ...observed, available: false, refreshedAt: nowIso };
         unavailable += 1;
       }
 
@@ -796,8 +947,10 @@ export type ModelProfileFieldValue =
 
 /**
  * Set one field on one profile as an operator correction (AC8). Reads the
- * CURRENT effective profile (curated-merged, under the lock) as the base so
- * an untouched field keeps its prior value/source. The whole read-modify-
+ * CURRENT effective profile (curated-merged and account-aliased, under the
+ * lock) as the base so an untouched field keeps its prior value/source; on a
+ * further account's first stored write its other aliases are stored with it
+ * ({@link aliasesToMaterialize}). The whole read-modify-
  * write runs under `withModelProfilesLock` (AC3 rewrite), the same lock
  * `refreshModelProfiles` uses, so a `routing profile set` racing a live
  * refresh never clobbers the other's write. Best-effort; never throws —
@@ -805,8 +958,6 @@ export type ModelProfileFieldValue =
  * what it asked for) even though it could not be persisted.
  */
 export async function setModelProfileField(providerId: string, modelId: string, update: ModelProfileFieldValue, dir?: string, now: () => number = Date.now): Promise<ModelProfile> {
-  const key = profileKey(providerId, modelId);
-  const nowIso = new Date(now()).toISOString();
   const computeNext = (base: ModelProfile): ModelProfile => {
     switch (update.field) {
       case "tier":
@@ -825,7 +976,21 @@ export async function setModelProfileField(providerId: string, modelId: string, 
       }
     }
   };
+  return writeProfileUpdate(providerId, modelId, computeNext, dir, now);
+}
+
+/** The locked read-modify-write both profile writers share. Best-effort; never throws (see {@link setModelProfileField}). */
+async function writeProfileUpdate(
+  providerId: string,
+  modelId: string,
+  computeNext: (base: ModelProfile) => ModelProfile,
+  dir: string | undefined,
+  now: () => number,
+): Promise<ModelProfile> {
+  const key = profileKey(providerId, modelId);
+  const nowIso = new Date(now()).toISOString();
   const fallbackBase: ModelProfile = {
+    availabilityUnverified: true,
     providerId,
     modelId,
     strengthTier: guessStrengthTier(modelId),
@@ -841,16 +1006,69 @@ export async function setModelProfileField(providerId: string, modelId: string, 
   try {
     return await withModelProfilesLock(dir, (store) => {
       const nowIsoSeed = new Date(now()).toISOString();
-      const effective = { ...curatedSeedProfiles(nowIsoSeed), ...store };
+      const unaliased = overSeed(store, nowIsoSeed, dir);
+      const effective = withAccountAliases(unaliased, dir);
       const base = effective[key] ?? fallbackBase;
       const next = computeNext(base);
-      const nextStore = { ...store, [key]: next };
+      const nextStore = { ...store, ...aliasesToMaterialize(providerId, unaliased, effective), [key]: next };
       writeModelProfilesFileUnlocked(nextStore, dir);
       return next;
     });
   } catch {
     return computeNext(fallbackBase);
   }
+}
+
+/** One capability value to store; `source` defaults to `operator`. */
+export type ModelCapabilityUpdate = {
+  [K in CapabilityFieldPath]: { readonly path: K; readonly value: CapabilityValues[K]; readonly source?: StoredCapabilitySource };
+}[CapabilityFieldPath];
+
+/** Which stored value may replace which inside `capabilities`. */
+const SOURCE_RANK: Readonly<Record<StoredCapabilitySource, number>> = { operator: 3, measured: 2, reported: 1 };
+
+const COLUMN_FIELDS: Partial<Record<CapabilityFieldPath, "contextLength" | "priceInputPerMillion" | "priceOutputPerMillion">> = {
+  "context.window": "contextLength",
+  "price.input": "priceInputPerMillion",
+  "price.output": "priceOutputPerMillion",
+};
+
+/**
+ * Store one capability value (ADR-0001 model profiles), under the same lock and
+ * the same materialize-the-effective-profile rule as
+ * {@link setModelProfileField}. An operator's `context.window` or `price.*`
+ * lands in the profile's own column; everything else, measured and reported
+ * figures included, in `capabilities` with the time it was written. A write from
+ * a lower-ranked source than the stored capability is ignored; an operator
+ * column outranks any capability at read time. Throws on a malformed value,
+ * which the next read would otherwise drop silently.
+ */
+export async function setModelCapabilityField(
+  providerId: string,
+  modelId: string,
+  update: ModelCapabilityUpdate,
+  dir?: string,
+  now: () => number = Date.now,
+): Promise<ModelProfile> {
+  const source: StoredCapabilitySource = update.source ?? "operator";
+  const { path, value } = update;
+  if (!isCapabilityFieldPath(path) || !isValidCapabilityValue(path, value)) {
+    throw new Error(`invalid value for ${path}: ${JSON.stringify(value)}`);
+  }
+  const column = source === "operator" ? COLUMN_FIELDS[path] : undefined;
+  const at = new Date(now()).toISOString();
+  return writeProfileUpdate(
+    providerId,
+    modelId,
+    (base) => {
+      if (column !== undefined) return { ...base, [column]: { value: value as number, source } };
+      const current = base.capabilities?.[path];
+      if (current !== undefined && SOURCE_RANK[source] < SOURCE_RANK[current.source]) return base;
+      return { ...base, capabilities: { ...base.capabilities, [path]: { value, source, at } } };
+    },
+    dir,
+    now,
+  );
 }
 
 // ---------------------------------------------------------------------------

@@ -396,7 +396,8 @@ describe("AC3: shell_job_kill kills the entire process group, including an outli
     // sleep — deterministic regardless of scheduler jitter, and fails fast
     // with a clear error if the shell never got to fork/echo at all.
     let grandchildPid: number | undefined;
-    let buffered = "";
+    // start() consumes output already present when it returns.
+    let buffered = started.output;
     const deadline = Date.now() + 3_000;
     while (Date.now() < deadline) {
       const read = registry.readOutput(started.jobId);
@@ -1584,4 +1585,58 @@ describe("exit is reported only after the process's output has drained", () => {
       expect(read.output.endsWith("LAST-LINE")).toBe(true);
     }
   }, 60_000);
+});
+
+test("a child context given as a function is read at each spawn, so a later task sees what changed", async () => {
+  let model = "model-a";
+  const jobs = createJobRegistry({ childEnv: () => ({ KERYX_SESSION_MODEL: model }), initialBufferMs: 0 });
+  try {
+    const first = await jobs.start('printf "%s" "$KERYX_SESSION_MODEL"');
+    if (!first.ok) throw new Error("failed to start fixture");
+    await jobs.waitForExit(first.jobId, 5000);
+    model = "model-b";
+    const second = await jobs.start('printf "%s" "$KERYX_SESSION_MODEL"');
+    if (!second.ok) throw new Error("failed to start fixture");
+    await jobs.waitForExit(second.jobId, 5000);
+    const outA = jobs.readOutput(first.jobId), outB = jobs.readOutput(second.jobId);
+    if (!outA.ok || !outB.ok) throw new Error("fixture output unavailable");
+    expect(outA.output).toContain("model-a");
+    expect(outB.output).toContain("model-b");
+  } finally { await jobs.sweepAll(); }
+});
+
+test("per-session child context stays scoped to its supervisor", async () => {
+  const a = createJobRegistry({ childEnv: { KERYX_REVIEW_SESSION_ID: "session-a" }, initialBufferMs: 0 });
+  const b = createJobRegistry({ childEnv: { KERYX_REVIEW_SESSION_ID: "session-b" }, initialBufferMs: 0 });
+  try {
+    const first = await a.start('printf "%s" "$KERYX_REVIEW_SESSION_ID"');
+    const second = await b.start('printf "%s" "$KERYX_REVIEW_SESSION_ID"');
+    if (!first.ok || !second.ok) throw new Error("failed to start fixture");
+    await Promise.all([a.waitForExit(first.jobId, 5000), b.waitForExit(second.jobId, 5000)]);
+    const outA = a.readOutput(first.jobId), outB = b.readOutput(second.jobId);
+    if (!outA.ok || !outB.ok) throw new Error("fixture output unavailable");
+    expect(outA.output).toContain("session-a");
+    expect(outB.output).toContain("session-b");
+  } finally { await a.sweepAll(); await b.sweepAll(); }
+});
+
+test("each live shell task carries its own private lifecycle token", async () => {
+  const registry = createJobRegistry({ initialBufferMs: 0 });
+  try {
+    const first = await registry.start('printf "%s" "$KERYX_REVIEW_TASK_TOKEN"; sleep 30');
+    const second = await registry.start('printf "%s" "$KERYX_REVIEW_TASK_TOKEN"; sleep 30');
+    if (!first.ok || !second.ok) throw new Error("failed to start fixture");
+    // Wait for the output itself: on a loaded machine a shell can take longer than any fixed
+    // pause to print. The tasks sleep far longer than this wait, so both are still live after it.
+    const printed = (jobId: string): string => {
+      const read = registry.readOutputSince(jobId, 0);
+      if (!read.ok) throw new Error("fixture output unavailable");
+      return read.output;
+    };
+    expect(await pollUntil(() => printed(first.jobId) !== "" && printed(second.jobId) !== "", 4_000)).toBe(true);
+    const a = printed(first.jobId), b = printed(second.jobId);
+    expect(a).not.toBe(b);
+    expect(registry.activeTaskTokens?.()).toEqual(expect.arrayContaining([a, b]));
+    expect(registry.list().every(task => !("taskToken" in task))).toBe(true);
+  } finally { await registry.sweepAll(); }
 });

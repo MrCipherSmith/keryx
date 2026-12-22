@@ -458,8 +458,11 @@ function closeHost(state: HostState, opts: { restoreFocus: boolean; runOnClose: 
     }
     const r = state.chrome.renderer;
     const current = r.currentFocusedRenderable;
-    // A newer surface owns its focus; otherwise return to the still-live holder.
-    if (current === null || containsNode(state.backdrop, current)) {
+    // A newer surface owns its focus; otherwise return to the still-live holder. A focus left on a node that is
+    // detached, hidden or destroyed is no surface at all: a choice that closed under the modal leaves its options
+    // list focused until its nodes are destroyed a tick later, and treating that list as the owner left the shell
+    // with no keyboard when the modal closed within that tick.
+    if (current === null || containsNode(state.backdrop, current) || !focusIsLive(current, r.root)) {
       const previous = state.savedFocus;
       if (previous !== null && focusIsLive(previous, r.root)) previous.focus();
       else state.chrome.focusComposer();

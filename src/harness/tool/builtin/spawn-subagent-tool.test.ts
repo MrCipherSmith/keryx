@@ -1,3 +1,4 @@
+import { observeReviewProvider, type ShellEvent } from "../../../commands/shell-events";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -20,8 +21,14 @@ import {
 } from "./spawn-subagent-tool";
 import { harnessEnvelopePrefix, runAgentTurn } from "../../../commands/agent";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../../provider/types";
+import { approveProjectRouting, setRoutingCategory } from "../../routing/settings";
+import { writeActiveReview } from "../../../review/active-review";
+import type { DeskReviewOptions } from "../../../review/desk-run-options";
 import { splitUsage } from "../../../review/dispatch-usage";
 import { isEmptyOutput, parseReviewResult } from "../../../review/ledger";
+import { ReviewerActivity } from "./reviewer-activity";
+import { DeskRunStore } from "../../../review/desk-run-store";
+import { desktopReviewerQuestion } from "../../../review/desk-reviewer-question";
 
 function stubProvider(text: string): ProviderPort {
   return {
@@ -707,40 +714,30 @@ test("status: Timeout passes NON-EMPTY partial output through the same quarantin
   }
 });
 
-/**
- * Streams a keep-alive chunk every 5ms and watches its OWN `opts.signal` —
- * exactly what a real, cancellable provider does — stopping only once that
- * signal aborts. It never stops on its own otherwise, so this isolates AC6:
- * the only way this test can settle quickly is if `toolCtx.signal` (passed
- * to `tool.invoke` as a real caller would via `commands/agent.ts`) actually
- * reaches this generator's `opts.signal`.
- */
-function abortAwareProvider(): ProviderPort {
+/** The stream can finish only when the actual provider signal is aborted. */
+function abortAwareProvider(onStarted: () => void): ProviderPort {
   return {
     describe: () => ({ capabilities: PROBE_CAPABILITIES, descriptor: { providerId: "abort-aware" } }),
     async *stream(_req, opts: StreamOptions): AsyncGenerator<NormalizedEvent> {
-      let n = 0;
-      yield { kind: "text_delta", sequence: n++, attemptId: opts.attemptId, text: "streaming" };
-      while (!(opts.signal?.aborted ?? false)) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        yield { kind: "text_delta", sequence: n++, attemptId: opts.attemptId, text: "." };
-      }
+      const signal = opts.signal;
+      if (!signal) throw new Error("expected a cancellable provider stream");
+      onStarted();
+      yield { kind: "text_delta", sequence: 0, attemptId: opts.attemptId, text: "streaming" };
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
     },
   };
 }
 
 test("AC6 (flow 352 audit): aborting the PARENT turn's signal reaches the in-flight child", async () => {
-  // Long enough that hitting it (instead of the abort) would fail the bound
-  // below outright — without the fix, `toolCtx.signal` was never wired into
-  // the child's own signal, so `abortAwareProvider`'s loop above never sees
-  // it abort and the call would run until this deadline, not before it.
+  // Keep the child deadline beyond the test timeout to distinguish parent cancellation.
   const prev = process.env[ENV_SUBAGENT_TIMEOUT_MS];
   process.env[ENV_SUBAGENT_TIMEOUT_MS] = "60000";
+  const started = Promise.withResolvers<void>();
   try {
     const tool = createSpawnSubagentTool({
       cwd: process.cwd(),
       getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
-      makeProvider: () => abortAwareProvider(),
+      makeProvider: () => abortAwareProvider(started.resolve),
       getDetectedProviders: () => [{ name: "ollama" }],
       idSeq: (() => {
         let n = 0;
@@ -750,26 +747,14 @@ test("AC6 (flow 352 audit): aborting the PARENT turn's signal reaches the in-fli
     });
     const parentTurn = new AbortController();
     const resultPromise = tool.invoke({ task: "stream until the parent turn aborts" }, { signal: parentTurn.signal });
-    // Let the child actually start streaming before interrupting it.
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await started.promise;
     parentTurn.abort();
-
-    const race = await Promise.race([
-      resultPromise.then((result) => ({ settled: true as const, result })),
-      new Promise<{ settled: false }>((resolve) => setTimeout(() => resolve({ settled: false }), 2000)),
-    ]);
-
-    expect(race.settled).toBe(true);
-    if (race.settled) {
-      // It settled on the ABORT, not on the 60s deadline this test would
-      // otherwise have had to wait out.
-      expect(race.result.status).not.toBe("Timeout");
-    }
+    expect((await resultPromise).status).not.toBe("Timeout");
   } finally {
     if (prev === undefined) delete process.env[ENV_SUBAGENT_TIMEOUT_MS];
     else process.env[ENV_SUBAGENT_TIMEOUT_MS] = prev;
   }
-});
+}, 2_000);
 
 test("status: Denied keeps the existing isError:true behavior and gains the matching status (AC7)", async () => {
   const tool = createSpawnSubagentTool({
@@ -796,6 +781,31 @@ test("status: Denied keeps the existing isError:true behavior and gains the matc
   expect(result.status).toBe("Denied");
   expect(result.isError).toBe(true);
   expect(result.output).toMatch(/denied by MAE/);
+});
+
+test("a turn in the auto permission mode has no child-count cap: the spawn past the counted cap still runs", async () => {
+  const tool = createSpawnSubagentTool({
+    cwd: process.cwd(),
+    getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
+    makeProvider: () => textProvider("done"),
+    getDetectedProviders: () => [{ name: "ollama" }],
+    idSeq: (() => {
+      let n = 0;
+      return () => `id-${n++}`;
+    })(),
+    clock: () => "2020-01-01T00:00:00.000Z",
+  });
+  const auto = { parentGate: { requestApproval: async () => false, permissionMode: () => "auto" as const } };
+  for (let i = 0; i <= SUBAGENT_TURN_MAX_CHILDREN; i += 1) {
+    const result = await tool.invoke({ task: `auto ${i}`, mode: "read_only" }, auto);
+    expect(result.status).toBe("Completed");
+  }
+  // The counted pool of the other modes is separate and still applies to them.
+  const trust = { parentGate: { requestApproval: async () => false, permissionMode: () => "trust" as const } };
+  for (let i = 0; i < SUBAGENT_TURN_MAX_CHILDREN; i += 1) {
+    expect((await tool.invoke({ task: `trust ${i}`, mode: "read_only" }, trust)).status).toBe("Completed");
+  }
+  expect((await tool.invoke({ task: "trust over the cap", mode: "read_only" }, trust)).status).toBe("Denied");
 });
 
 test("status: Error keeps the existing isError:true behavior and gains the matching status (AC7)", async () => {
@@ -980,6 +990,260 @@ test("an UNAPPROVED project `subagents` routing entry is ignored — the child i
 
   expect(result.isError).toBe(false);
   expect(usedProviderModel).toEqual({ providerId: "ollama", modelId: "parent-model" });
+});
+
+test("an isolated reviewer reads the approved host project routing and verifies the exact planned model", async () => {
+  const project = await mkdtemp(path.join(tmpdir(), "keryx-desk-routing-"));
+  routingRoots.push(project);
+  const checkout = path.join(project, "private-checkout");
+  await mkdir(checkout);
+  const location = { cwd: project, configDir: project };
+  const session = { providerId: "ollama", modelId: "session-model" };
+  await setRoutingCategory("user", location, "subagents", { mode: "model", target: { providerId: "other", modelId: "unconnected" } });
+  await setRoutingCategory("project", location, "subagents", { mode: "model", target: session });
+  let children = 0;
+  const tool = createSpawnSubagentTool({
+    cwd: checkout, routingProjectRoot: project, routingConfigDir: project,
+    getParentModel: () => session, getDetectedProviders: () => [{ name: "ollama" }],
+    makeProvider() { children++; return stubProvider("reviewed"); },
+  });
+  const request = { task: "Inspect the changes", mode: "read_only", expected_model: { provider: "ollama", model: "session-model" } };
+  expect((await tool.invoke(request)).output).toContain("candidate-unverified");
+  expect(approveProjectRouting(location).ok).toBe(true);
+  const mismatch = await tool.invoke({ ...request, expected_model: { provider: "ollama", model: "different" } });
+  expect(mismatch.isError).toBe(true);
+  expect(mismatch.output).toContain("does not match the review plan");
+  expect(mismatch.output).toContain("ollama/different");
+  expect(mismatch.output).toContain("ollama/session-model");
+  // The caller named the model itself: the refusal says how to make the two agree instead of sending it to the operator.
+  expect(mismatch.output).toContain("run `keryx review tier` without --session-provider/--session-model");
+  expect(children).toBe(0);
+  expect((await tool.invoke(request)).isError).toBe(false);
+  expect(children).toBe(1);
+});
+
+test("only an unchanged prepared Desktop reviewer call resolves the host-authorized Review model", async () => {
+  const project = await mkdtemp(path.join(tmpdir(), "keryx-desk-routing-"));
+  routingRoots.push(project);
+  const checkout = path.join(project, "private-checkout");
+  const pkg = ".metaproject/reviews/test-round";
+  const location = { cwd: project, configDir: project };
+  const session = { providerId: "ollama", modelId: "session-review-model" };
+  await mkdir(path.join(checkout, pkg, "raw"), { recursive: true });
+  await writeFile(path.join(checkout, pkg, "manifest.json"), JSON.stringify({ status: "draft" }));
+  const request = {
+    task: "Inspect the prepared changes",
+    mode: "read_only",
+    label: "review-logic",
+    review_wave: { package: pkg, pass: "round" },
+    expected_model: { provider: session.providerId, model: session.modelId },
+    context_files: [],
+    save_result_to: `${pkg}/raw/review-logic-w1.txt`,
+  };
+  const writeQueue = (calls: unknown[], modelRouting?: unknown[], completedAssignments?: string[]) =>
+    writeFile(path.join(checkout, pkg, "desktop-dispatch.json"), JSON.stringify({ calls, modelRouting, completedAssignments }));
+  await writeQueue([request]);
+  expect(await writeActiveReview(checkout, { id: "test-round", dir: pkg })).toBe(true);
+  await setRoutingCategory("user", location, "review", { mode: "model", target: session });
+  await setRoutingCategory("user", location, "subagents", { mode: "model", target: { providerId: "other", modelId: "unconnected" } });
+  const used: string[] = [];
+  const deps = {
+    cwd: checkout, routingConfigDir: project,
+    getParentModel: () => session, getDetectedProviders: () => [{ name: "ollama" }],
+    makeProvider(_providerId: string, modelId: string) {
+      used.push(modelId);
+      return stubProvider("reviewed");
+    },
+  };
+  const desktop = createSpawnSubagentTool({ ...deps, routingProjectRoot: project });
+  const ordinary = createSpawnSubagentTool(deps);
+  expect((await ordinary.invoke(request)).output).toContain("candidate-unverified");
+  expect((await desktop.invoke({ ...request, task: "Run a different task" })).output).toContain("candidate-unverified");
+  expect((await desktop.invoke({ ...request, mode: "general" })).output).toContain("candidate-unverified");
+  expect(used).toEqual([]);
+  expect((await desktop.invoke(request)).status).toBe("Completed");
+  expect(used).toEqual([session.modelId]);
+
+  const fixed = createSpawnSubagentTool({ ...deps, routingProjectRoot: project, preparedReviewOnly: true });
+  const ref = { assignment: request.save_result_to };
+  expect(fixed.definition.inputSchema.required).toEqual(["assignment"]);
+  for (const invalid of [request, { ...ref, mode: "general" }, { assignment: "../outside" }]) {
+    expect((await fixed.invoke(invalid)).status).toBe("Denied");
+  }
+  // Go through the coordinator's real permission gate, as the Desktop shell does.
+  // Calling invoke() directly does not verify the prepared schema carries its delegate risk.
+  const parent = scriptedChildProvider(round => round === 1
+    ? toolCalls({ id: "reviewer", name: "spawn_subagent", input: JSON.stringify(ref) })
+    : textRound("finished"));
+  const results: string[] = [];
+  let seq = 0;
+  await runAgentTurn(
+    { write: () => {}, permissionMode: () => "trust", onToolResult: (_name, result) => results.push(result.output) },
+    { cwd: checkout, unattended: true, provider: parent.provider, providerId: session.providerId,
+      modelId: session.modelId, tools: [fixed], systemInstruction: "Review the prepared assignment.", idSeq: () => `desk-${++seq}` },
+    [], "Dispatch the reviewer",
+  );
+  expect(results.join("\n")).toContain("reviewed");
+  expect(used).toEqual([session.modelId, session.modelId]);
+
+  const poolModel = { provider: "anthropic", model: "fixture-reviewer" };
+  const { setModelProfileField } = await import("../../routing/model-profile");
+  const observedAt = new Date().toISOString();
+  await setModelProfileField(poolModel.provider, poolModel.model, { field: "contextLength", value: 100_000 }, project);
+  const selections: Array<{ provider: string; model: string }> = [];
+  const unavailableModel = { provider: poolModel.provider, model: "not-in-live-catalog" };
+  const modelPools = { strong: [], middle: [unavailableModel, poolModel], light: [] as Array<typeof poolModel> };
+  const scoped = createSpawnSubagentTool({
+    ...deps, preparedReviewOnly: true, routingProjectRoot: project,
+    deskOptions: { mode: "manual", adaptive: false, maxWaves: 1, modelPools },
+    getDetectedProviders: () => [{ name: "ollama" }, { name: poolModel.provider, models: [poolModel.model], observedAt }],
+    describeProvider: () => {
+      const description = stubProvider("").describe();
+      return { ...description, capabilities: { ...description.capabilities, toolCalls: true } };
+    },
+    makeProvider(provider, model) {
+      selections.push({ provider, model });
+      return stubProvider("reviewed on selected provider");
+    },
+  });
+  const selected = { ...request, expected_model: poolModel };
+  await writeQueue([selected]);
+  expect((await scoped.invoke(ref)).output).toContain("reviewed on selected provider");
+  expect(selections).toEqual([poolModel]);
+  await writeQueue([{ ...selected, expected_model: unavailableModel }]);
+  expect((await scoped.invoke(ref)).output).toContain("reviewed on selected provider");
+  expect(selections).toEqual([poolModel, poolModel]);
+  const later = { ...selected, save_result_to: selected.save_result_to.replace("-w1", "-w2") };
+  await writeQueue([later]);
+  expect((await scoped.invoke({ assignment: later.save_result_to })).output).toContain("wave limit");
+  expect(selections).toEqual([poolModel, poolModel]);
+
+  // The same candidate can be configured in multiple tiers. Its earlier membership
+  // lookup had no authorized alternative when the two pools did not intersect.
+  modelPools.light.push(unavailableModel);
+  const shared = { ...selected, expected_model: unavailableModel };
+  await writeQueue([shared], [{ result: shared.save_result_to, tier: "middle" }]);
+  expect((await scoped.invoke(ref)).output).toContain("reviewed on selected provider");
+  expect(selections).toEqual([poolModel, poolModel, poolModel]);
+  await writeQueue([shared], [{ result: shared.save_result_to, tier: "light" }]);
+  expect((await scoped.invoke(ref)).output).toContain("candidate-unverified");
+  expect(selections).toEqual([poolModel, poolModel, poolModel]);
+
+  await writeQueue([shared], [{ result: shared.save_result_to, tier: "middle" }], [shared.save_result_to]);
+  expect((await scoped.invoke(ref)).status).toBe("Denied");
+  expect(selections).toEqual([poolModel, poolModel, poolModel]);
+
+  const changed = { ...request, expected_model: { ...request.expected_model, model: "different" } };
+  await writeQueue([changed]);
+  expect((await desktop.invoke(changed)).output).toContain("no longer matches the host-authorized Review model");
+  await writeQueue([request]);
+  await setRoutingCategory("user", location, "review", { mode: "model", target: { ...session, modelId: "updated-review-model" } });
+  expect((await desktop.invoke(request)).output).toContain("no longer matches the host-authorized Review model");
+  expect((await fixed.invoke(ref)).status).toBe("Denied");
+  expect(used).toEqual([session.modelId, session.modelId]);
+});
+
+test("a reviewer of a review the host started resolves the Review category and the operator's pools; one the caller declares does not", async () => {
+  const project = await mkdtemp(path.join(tmpdir(), "keryx-session-pools-"));
+  routingRoots.push(project);
+  const pkg = ".metaproject/reviews/session-round";
+  const session = { providerId: "ollama", modelId: "session-model" };
+  await mkdir(path.join(project, pkg, "raw"), { recursive: true });
+  await writeFile(path.join(project, pkg, "manifest.json"), JSON.stringify({ status: "draft" }));
+  expect(await writeActiveReview(project, { id: "session-round", dir: pkg })).toBe(true);
+  const poolModel = { provider: "anthropic", model: "fixture-middle" };
+  const unavailable = { provider: "anthropic", model: "not-in-live-catalog" };
+  const { setModelProfileField } = await import("../../routing/model-profile");
+  await setModelProfileField(poolModel.provider, poolModel.model, { field: "contextLength", value: 100_000 }, project);
+  const observedAt = new Date().toISOString();
+  const selections: Array<{ provider: string; model: string }> = [];
+  let options: DeskReviewOptions | undefined;
+  let hosted = false;
+  const reviewModel = { provider: "anthropic", model: "fixture-review" };
+  await setModelProfileField(reviewModel.provider, reviewModel.model, { field: "contextLength", value: 100_000 }, project);
+  const tool = createSpawnSubagentTool({
+    cwd: project, routingConfigDir: project,
+    getParentModel: () => session,
+    getSessionReview: () => hosted ? { ...(options && { options }) } : undefined,
+    getDetectedProviders: () => [{ name: "ollama" }, { name: poolModel.provider, models: [poolModel.model, reviewModel.model], observedAt }],
+    describeProvider: () => {
+      const description = stubProvider("").describe();
+      return { ...description, capabilities: { ...description.capabilities, toolCalls: true } };
+    },
+    makeProvider(provider, model) {
+      selections.push({ provider, model });
+      return stubProvider("reviewed");
+    },
+  });
+  // What an orchestrator in a live session sends: no `mode` (read-only by default), the wave, the model `review tier` printed.
+  const request = {
+    task: "Review slice-01", label: "review-logic", review_wave: { package: pkg, pass: "round" },
+    expected_model: poolModel, save_result_to: `${pkg}/raw/review-logic-w1.txt`,
+  };
+
+  // No host settings: a model the caller names selects nothing, and the refusal says how to make the plan agree.
+  const unsupplied = await tool.invoke(request);
+  expect(unsupplied.status).toBe("Denied");
+  expect(unsupplied.output).toContain("does not match the review plan");
+  expect(unsupplied.output).toContain("run `keryx review tier` without --session-provider/--session-model");
+  expect(selections).toEqual([]);
+
+  hosted = true;
+  options = { mode: "auto", adaptive: false, modelPools: { strong: [], middle: [unavailable, poolModel], light: [] } };
+  expect((await tool.invoke(request)).status).toBe("Completed");
+  expect(selections).toEqual([poolModel]);
+  // A pool member the live catalogue does not hold: the next model of the same pool stands in.
+  expect((await tool.invoke({ ...request, expected_model: unavailable })).status).toBe("Completed");
+  expect(selections).toEqual([poolModel, poolModel]);
+  // A model outside every pool gains nothing from the settings, and neither does a write-capable child.
+  expect((await tool.invoke({ ...request, expected_model: { provider: "anthropic", model: "outside-the-pools" } })).output)
+    .toContain("does not match the review plan");
+  expect((await tool.invoke({ ...request, mode: "general" })).status).not.toBe("Completed");
+  expect(selections).toEqual([poolModel, poolModel]);
+  // The session's own model is not a pool member: it runs as an ordinary child, as before.
+  expect((await tool.invoke({ ...request, expected_model: { provider: session.providerId, model: session.modelId } })).status).toBe("Completed");
+  expect(selections.at(-1)).toEqual({ provider: session.providerId, model: session.modelId });
+
+  // A project copy of the review skill older than `expected_model` names only the relative tier: the tier's pool
+  // applies, so the operator's models are not dropped for the session model.
+  const byTier = { task: request.task, label: request.label, review_wave: request.review_wave, save_result_to: request.save_result_to };
+  const count = selections.length;
+  expect((await tool.invoke({ ...byTier, model_tier: "standard" })).status).toBe("Completed");
+  expect(selections.slice(count)).toEqual([poolModel]);
+  // A tier whose pool the operator left empty, and a call with no tier, keep the session's own routing.
+  expect((await tool.invoke({ ...byTier, model_tier: "deep" })).status).toBe("Completed");
+  expect((await tool.invoke(byTier)).status).toBe("Completed");
+  expect(selections.slice(count + 1)).toEqual([
+    { provider: session.providerId, model: session.modelId }, { provider: session.providerId, model: session.modelId }]);
+  // The tier never replaces a model the caller named, and reaches no pool for a write-capable child.
+  expect((await tool.invoke({ ...request, model_tier: "standard", expected_model: { provider: "anthropic", model: "outside-the-pools" } })).output)
+    .toContain("does not match the review plan");
+  await tool.invoke({ ...byTier, model_tier: "standard", mode: "general" });
+  expect(selections.slice(count + 1)).not.toContainEqual(poolModel);
+
+  // Fixed settings whose pool has nothing usable: refused, naming the pool. Adaptive: the project's Review route stands in.
+  options = { mode: "auto", adaptive: false, modelPools: { strong: [], middle: [unavailable], light: [] } };
+  const before = selections.length;
+  const fixed = await tool.invoke({ ...request, expected_model: unavailable });
+  expect(fixed.status).toBe("Denied");
+  expect(fixed.output).toContain("middle pool (anthropic/not-in-live-catalog)");
+  expect(selections.length).toBe(before);
+  options = { ...options, adaptive: true };
+  expect((await tool.invoke({ ...request, expected_model: unavailable })).status).toBe("Completed");
+  expect(selections.at(-1)).toEqual({ provider: session.providerId, model: session.modelId });
+
+  // One setting decides what a review runs on. The operator gives Review its own model: `keryx review tier` prints
+  // it, and a reviewer of a review the host started resolves the same category, with launch settings or without.
+  await setRoutingCategory("user", { cwd: project, configDir: project }, "review", { mode: "model", target: { providerId: reviewModel.provider, modelId: reviewModel.model } });
+  options = undefined;
+  expect((await tool.invoke({ ...request, expected_model: reviewModel })).status).toBe("Completed");
+  expect(selections.at(-1)).toEqual(reviewModel);
+  // No review from the host: a wave and a model the caller names do not reach the Review category.
+  hosted = false;
+  const ordinary = await tool.invoke({ ...request, expected_model: reviewModel });
+  expect(ordinary.status).toBe("Denied");
+  expect(ordinary.output).toContain("does not match the review plan");
+  expect(selections.at(-1)).toEqual(reviewModel);
 });
 
 test("a malformed routing.config.json refuses the spawn with the reason, never routing around it", async () => {
@@ -1230,14 +1494,19 @@ test("flow 460 (H): save_result_to carries the child's token use as a KERYX_USAG
     },
   });
   try {
+    const events: ShellEvent[] = [];
     const measured = createSpawnSubagentTool({
+      observeProvider: (port, reviewer, provider, model) =>
+        observeReviewProvider(port, { emit: event => events.push(event) }, { participant: "reviewer", reviewer }, provider, model, root),
       cwd: root,
       getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
       makeProvider: () => usageProvider({ inputTokens: 1200, outputTokens: 340 }),
       getDetectedProviders: () => [{ name: "ollama" }],
     });
-    expect((await measured.invoke({ task: "review", save_result_to: "raw/review-logic.txt" })).status).toBe("Completed");
-    const saved = await readFile(path.join(root, "raw/review-logic.txt"), "utf8");
+    expect((await measured.invoke({ task: "review", save_result_to: "raw/review-logic-w2.txt" })).status).toBe("Completed");
+    expect(events.map(event => event.type)).toEqual(["request_start", "request_usage"]);
+    expect(events[1]).toMatchObject({ reviewer: "review-logic", provider: "ollama", model: "fake", usage: { inputTokens: 1200, outputTokens: 340 } });
+    const saved = await readFile(path.join(root, "raw/review-logic-w2.txt"), "utf8");
     const { body, usage } = splitUsage(saved);
     expect(usage).toEqual({ tokens_in: 1200, tokens_out: 340, model: "ollama/fake" });
     expect(parseReviewResult(saved)).toMatchObject({ reviewer: "review-logic", status: "DONE" });
@@ -1251,6 +1520,157 @@ test("flow 460 (H): save_result_to carries the child's token use as a KERYX_USAG
     });
     await silent.invoke({ task: "review", save_result_to: "raw/review-style.txt" });
     expect(await readFile(path.join(root, "raw/review-style.txt"), "utf8")).not.toContain("KERYX_USAGE");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("review activity names the host's final submission while redacting unregistered calls", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-review-submission-"));
+  routingRoots.push(root);
+  const raw = await recordReviewerPlan(root, [{ label: "review-logic", file: "review-logic-w1.txt" }]);
+  const events: ShellEvent[] = [];
+  const { provider } = scriptedChildProvider(round => round === 1
+    ? toolCalls({ id: "read", name: "get_cwd" })
+    : toolCalls(
+      { id: "unregistered", name: "model_generated_name" },
+      { id: "submission", name: "submit_result", input: JSON.stringify({ status: "partial", summary: "Reviewed", result: {} }) },
+    ));
+  const tool = createSpawnSubagentTool({
+    cwd: root,
+    onReviewerActivity: event => events.push(event),
+    configuredMaxToolCalls: 1,
+    getParentModel: () => ({ providerId: "ollama", modelId: "test" }),
+    makeProvider: () => provider,
+    getDetectedProviders: () => [{ name: "ollama" }],
+  });
+  expect((await tool.invoke({ task: "Review", save_result_to: `${raw}/review-logic-w1.txt` })).status).toBe("BudgetExhausted");
+  expect(events.at(-1)).toMatchObject({ activity: "finished", outcome: "partial", finalOutput: "Reviewed",
+    reason: "The reviewer reached its execution budget." });
+  expect(events.filter(event => event.type === "reviewer_activity" && event.activity === "tool_end"))
+    .toMatchObject([{ tool: "get_cwd", ok: true }, { tool: "unknown_tool", ok: false }, { tool: "submit_result", ok: true }]);
+});
+
+async function recordReviewerPlan(root: string, calls: Array<{ label: string; file: string }>) {
+  const pkg = ".metaproject/reviews/test-round";
+  await mkdir(path.join(root, pkg, "raw"), { recursive: true });
+  await writeFile(path.join(root, pkg, "manifest.json"), JSON.stringify({ status: "draft" }));
+  await writeFile(path.join(root, pkg, "desktop-dispatch.json"), JSON.stringify({ calls: calls.map(call =>
+    ({ label: call.label, save_result_to: `${pkg}/raw/${call.file}` })) }));
+  expect(await writeActiveReview(root, { id: "test-round", dir: pkg })).toBe(true);
+  return `${pkg}/raw`;
+}
+
+test("a late parent cancellation preserves the completed reviewer outcome", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-review-completed-"));
+  const events: ShellEvent[] = [];
+  try {
+    const label = "review-logic";
+    const file = `${label}-w1.txt`;
+    const raw = await recordReviewerPlan(root, [{ label, file }]);
+    const activity = new ReviewerActivity(event => events.push(event), () => new Date().toISOString());
+    await activity.start(root, path.join(root, raw, file));
+    activity.finish({ status: "Completed", output: "a saved result", isError: false }, true);
+    expect(events).toMatchObject([
+      { activity: "started", reviewer: label },
+      { activity: "finished", reviewer: label, outcome: "completed" },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("review dispatch telemetry links actual tool activity and usage across waves and retries", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-review-activity-"));
+  const events: ShellEvent[] = [];
+  const sink = { emit: (event: ShellEvent) => events.push(event) };
+  let answer: string;
+  try {
+    const raw = await recordReviewerPlan(root, [1, 2].map(wave =>
+      ({ label: "review-logic", file: `review-logic-w${wave}.txt` })));
+    const tool = createSpawnSubagentTool({
+      cwd: root,
+      onReviewerActivity: sink.emit,
+      observeProvider: (port, reviewer, provider, model, sessionId) =>
+        observeReviewProvider(port, sink, { participant: "reviewer", reviewer, ...(sessionId && { sessionId }) }, provider, model, root),
+      getParentModel: () => ({ providerId: "ollama", modelId: "test" }),
+      makeProvider: () => scriptedChildProvider(i => i === 1
+        ? [{ kind: "reasoning_delta", text: "SECRET_REASONING" }, { kind: "text_delta", text: "Inspecting the assigned changes" },
+          ...toolCalls({ id: "1", name: "get_cwd", input: '{"private":"SECRET_ARGUMENT"}' },
+          { id: "2", name: "SECRET_MODEL_GENERATED_NAME" }, { id: "3", name: "private_unregistered_name" },
+          { id: "4", name: "get_cwd", input: "{}" })]
+        : [{ kind: "text_delta", text: answer }, { kind: "usage_update", usage: { exact: true, inputTokens: 12, outputTokens: 3 } }, { kind: "model_end" }]).provider,
+      getDetectedProviders: () => [{ name: "ollama" }],
+    });
+    for (const [wave, status] of [[1, "DONE"], [2, "BLOCKED"], [2, "NEEDS_CONTEXT"]] as const) {
+      answer = `STATUS: ${status}\n\`\`\`REVIEW_RESULT\n${JSON.stringify({ status, reviewer: "review-logic", slices: ["slice-01"], findings: [], summary: "Reviewed the assigned slice", needs_context: ["Need the PR-head fixture"], reasoning: "SECRET_REASONING" })}\n\`\`\``;
+      const offset = events.length;
+      await tool.invoke({ task: "SECRET_TASK", save_result_to: `${raw}/review-logic-w${wave}.txt` });
+      const batch = events.slice(offset);
+      const activity = batch.filter(event => event.type === "reviewer_activity");
+      expect(activity).toMatchObject([
+        { activity: "started" }, { activity: "message", text: "Inspecting the assigned changes" }, { activity: "tool_start", tool: "get_cwd" },
+        { activity: "tool_end", tool: "get_cwd", ok: false }, { activity: "tool_start", tool: "unknown_tool" },
+        { activity: "tool_end", tool: "unknown_tool", ok: false }, { activity: "tool_start", tool: "unknown_tool" },
+        { activity: "tool_end", tool: "unknown_tool", ok: false }, { activity: "tool_start", tool: "get_cwd" },
+        { activity: "tool_end", tool: "get_cwd", ok: true }, { activity: "finished", outcome: status === "DONE" ? "completed" : "partial",
+          finalOutput: "Reviewed the assigned slice", ...(status === "DONE" ? {} : { reason: "Need the PR-head fixture" }) },
+      ]);
+      const sessionId = activity[0]!.sessionId;
+      for (const event of activity) {
+        expect(event).toMatchObject({ sessionId, reviewer: "review-logic", wave });
+        expect(Number.isFinite(Date.parse(event.at))).toBe(true);
+      }
+      expect(batch.filter(event => event.type === "request_usage")).toContainEqual(expect.objectContaining({
+        sessionId, model: "test", usage: expect.objectContaining({ inputTokens: 12, outputTokens: 3 }),
+      }));
+    }
+    const offset = events.length;
+    for (const file of ["notes/raw/review-logic-w1.txt", `${raw}/triage.txt`]) {
+      expect((await tool.invoke({ task: "an auxiliary task", save_result_to: file })).isError).toBe(false);
+    }
+    const auxiliary = events.slice(offset);
+    expect(auxiliary.some(e => e.type === "reviewer_activity")).toBe(false);
+    expect(auxiliary.filter(e => e.type === "request_usage").every(e => !("sessionId" in e))).toBe(true);
+    const sessions = events.filter(e => e.type === "reviewer_activity" && e.activity === "started");
+    expect(new Set(sessions.map(e => "sessionId" in e && e.sessionId)).size).toBe(3);
+    expect(JSON.stringify(events)).not.toContain("SECRET_");
+    expect(JSON.stringify(events)).not.toContain("private_unregistered_name");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("review dispatch telemetry closes errors and aborted sessions without exposing provider output", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-review-ended-"));
+  const events: ShellEvent[] = [];
+  const parent = new AbortController();
+  try {
+    const raw = await recordReviewerPlan(root, [{ label: "review-style", file: "review-style.txt" }]);
+    for (const cancel of [false, true]) {
+      const started = Promise.withResolvers<void>();
+      const tool = createSpawnSubagentTool({
+        cwd: root,
+        onReviewerActivity: event => events.push(event),
+        getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
+        getDetectedProviders: () => [{ name: "ollama" }],
+        makeProvider: () => {
+          if (cancel) return abortAwareProvider(started.resolve);
+          throw new Error("PRIVATE_PROVIDER_FAILURE");
+        },
+      });
+      const result = tool.invoke({ task: "test", save_result_to: `${raw}/review-style.txt` }, { signal: parent.signal });
+      if (cancel) {
+        await started.promise;
+        parent.abort();
+      }
+      await result.catch(() => {});
+    }
+    expect(events).toMatchObject([
+      { activity: "started", wave: 1 }, { activity: "finished", outcome: "failed" },
+      { activity: "started", wave: 1 }, { activity: "finished", outcome: "cancelled" },
+    ]);
+    expect(JSON.stringify(events)).not.toContain("PRIVATE_PROVIDER_FAILURE");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1551,8 +1971,8 @@ test("AC4: the refusal names the cap, wave or turn, and the next step", async ()
   }
 }, 120_000);
 
-test("AC6: one turn opens at most 25 waves; the 26th is refused", async () => {
-  expect(SUBAGENT_TURN_MAX_WAVES).toBe(25);
+test("AC6: one turn opens at most 100 waves; the next is refused", async () => {
+  expect(SUBAGENT_TURN_MAX_WAVES).toBe(100);
   const ids = Array.from({ length: SUBAGENT_TURN_MAX_WAVES + 1 }, (_, i) => `chunk-${i}`);
   const { root, pkg } = await reviewProject(ids);
   try {
@@ -1561,7 +1981,7 @@ test("AC6: one turn opens at most 25 waves; the 26th is refused", async () => {
       const r = await tool.invoke({ task: pass, review_wave: { package: pkg, pass } });
       expect(r.status).toBe("Completed");
     }
-    const extra = await tool.invoke({ task: "wave 26", review_wave: { package: pkg, pass: ids[SUBAGENT_TURN_MAX_WAVES] } });
+    const extra = await tool.invoke({ task: "extra wave", review_wave: { package: pkg, pass: ids[SUBAGENT_TURN_MAX_WAVES] } });
     expect(extra.status).toBe("Denied");
     expect(extra.output).toContain(`${SUBAGENT_TURN_MAX_WAVES} review waves`);
     expect(extra.output).toContain("new turn");
@@ -1572,3 +1992,105 @@ test("AC6: one turn opens at most 25 waves; the 26th is refused", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("manual reviewer waits without spending a request, consumes the operator's context in the same session and saves its revised result", async () => {
+  const data = await mkdtemp(path.join(tmpdir(), "keryx-reviewer-context-"));
+  const prior = process.env.KERYX_DATA_DIR, priorWatchdog = process.env.KERYX_SPAWN_CALL_WATCHDOG_MS;
+  process.env.KERYX_DATA_DIR = data;
+  process.env.KERYX_SPAWN_CALL_WATCHDOG_MS = "200";
+  const store = new DeskRunStore();
+  const key = { repo: "fixture/repo", repositoryId: "repo-id", viewer: "operator", number: 5 };
+  const controller = new AbortController();
+  let pending: ReturnType<typeof runAgentTurn> | undefined;
+  try {
+    const id = store.request(data, key, { baseSha: "a".repeat(40), headSha: "b".repeat(40) });
+    if (!id) throw new Error("Expected a new manual run");
+    const attempt = store.byId(id)!;
+    attempt.run.state = "running";
+    store.save(attempt);
+    const dir = store.directory(id), cwd = path.join(dir, "checkout");
+    await mkdir(path.join(dir, "run"), { recursive: true });
+    const raw = await recordReviewerPlan(cwd, [{ label: "review-layout", file: "review-layout-w1.txt" }]);
+    const save = raw + "/review-layout-w1.txt";
+    const env = { KERYX_DESK_REVIEW_SHELL: "1", KERYX_DESK_OPERATOR_RUN: id, KERYX_AUTONOMOUS_ANSWERS_FILE: path.join(dir, "run/answers.ndjson") };
+    expect(desktopReviewerQuestion(cwd, { ...env, KERYX_DESK_OPERATOR_RUN: "" })).toBeUndefined();
+    const ask = desktopReviewerQuestion(cwd, env);
+    if (!ask) throw new Error("Expected the manual Desktop question host");
+    const report = (status: string) => JSON.stringify({ status, reviewer: "review-layout", summary: status === "DONE" ? "Rechecked measurements" : "Need responsive verification",
+      needs_context: status === "DONE" ? [] : ["What was the measured width?"], findings: [] });
+    const { provider, requests } = scriptedChildProvider(i => textRound(report(i === 1 ? "NEEDS_CONTEXT" : "DONE")));
+    const events: ShellEvent[] = [];
+    const tool = createSpawnSubagentTool({ cwd, askReviewerContext: ask, onReviewerActivity: e => events.push(e),
+      makeProvider: () => provider, getParentModel: () => ({ providerId: "ollama", modelId: "test" }), getDetectedProviders: () => [{ name: "ollama" }] });
+    const parent = scriptedChildProvider(i => i === 1 ? toolCalls({ id: "delegate", name: "spawn_subagent",
+      input: JSON.stringify({ task: "Inspect the fixture", timeout_ms: 200, save_result_to: save }) }) : textRound("Review finished"));
+    const outputs: string[] = [];
+    let sequence = 0;
+    pending = runAgentTurn({ write: () => {}, permissionMode: () => "trust", onToolResult: (_name, r) => outputs.push(r.output) },
+      { cwd, unattended: true, provider: parent.provider, providerId: "ollama", modelId: "test", tools: [tool],
+        systemInstruction: "Review the assignment.", idSeq: () => "call-" + ++sequence }, [], "Run the reviewer", { signal: controller.signal });
+    let question;
+    for (let i = 0; i < 100 && !question; i++) {
+      await Bun.sleep(20);
+      question = store.pendingQuestions(id)[0];
+    }
+    if (!question) throw new Error("Expected a reviewer question");
+    expect(question).toMatchObject({ reviewContext: true, allowFreeform: true,
+      question: expect.stringContaining("What was the measured width?") });
+    expect(question.reviewerSessionId).toBeUndefined();
+    const startedReviewer = events[0];
+    if (startedReviewer?.type !== "reviewer_activity" || startedReviewer.activity !== "started") {
+      throw new Error("Expected a reviewer session");
+    }
+    expect(startedReviewer).toMatchObject({ reviewer: "review-layout", wave: 1 });
+    const { sessionId: reviewerSessionId } = startedReviewer;
+    await Bun.sleep(250);
+    expect(requests).toHaveLength(1);
+    expect(existsSync(path.join(cwd, save))).toBe(false);
+    store.atomic(() => store.answerQuestion(key, id, question.id, "320px at the narrowest viewport"));
+    await pending;
+    expect(outputs.join("\n")).toContain("Rechecked measurements");
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.messages).toContainEqual(expect.objectContaining({ role: "user", content: expect.stringContaining("320px at the narrowest viewport") }));
+    expect(requests[1]!.messages).toContainEqual(expect.objectContaining({ role: "assistant", content: expect.stringContaining("What was the measured width?") }));
+    expect(parseReviewResult(await readFile(path.join(cwd, save), "utf8"))).toMatchObject({ status: "DONE", summary: "Rechecked measurements" });
+    expect(store.pendingQuestions(id)).toHaveLength(0);
+    expect(events.filter(e => e.type === "reviewer_activity" && e.activity === "answer")).toMatchObject([{ sessionId: reviewerSessionId, text: "320px at the narrowest viewport" }]);
+    expect(events.at(-1)).toMatchObject({ sessionId: reviewerSessionId, outcome: "completed" });
+  } finally {
+    controller.abort();
+    await pending;
+    store.close();
+    if (priorWatchdog === undefined) delete process.env.KERYX_SPAWN_CALL_WATCHDOG_MS;
+    else process.env.KERYX_SPAWN_CALL_WATCHDOG_MS = priorWatchdog;
+    if (prior === undefined) delete process.env.KERYX_DATA_DIR;
+    else process.env.KERYX_DATA_DIR = prior;
+    await rm(data, { recursive: true, force: true });
+  }
+});
+
+test("a declined, repeated or cancelled request keeps its reviewer and never starts another unapproved turn", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-partial-review-"));
+  try {
+    const reviewer = "review-logic";
+    const raw = await recordReviewerPlan(root, [1, 2, 3].map(wave => ({ label: reviewer, file: reviewer + "-w" + wave + ".txt" })));
+    const payload = JSON.stringify({ reviewer, status: "NEEDS_CONTEXT", needs_context: ["Where is the source?"], summary: "Source missing." });
+    for (const [index, mode] of (["decline", "repeat", "cancel"] as const).entries()) {
+      const { provider, requests } = scriptedChildProvider(() => textRound(payload));
+      const events: ShellEvent[] = [], controller = new AbortController();
+      let asked = 0;
+      const tool = createSpawnSubagentTool({ cwd: root, onReviewerActivity: event => events.push(event),
+        askReviewerContext: async (_question, _session, signal) => {
+          asked++;
+          if (mode === "cancel") { controller.abort(); expect(signal.aborted).toBe(true); return undefined; }
+          return mode === "decline" ? null : "Please check the repository again";
+        },
+        getParentModel: () => ({ providerId: "ollama", modelId: "test" }), getDetectedProviders: () => [{ name: "ollama" }], makeProvider: () => provider,
+      });
+      await tool.invoke({ task: "Review fixture", save_result_to: raw + "/" + reviewer + "-w" + (index + 1) + ".txt" }, { signal: controller.signal });
+      expect(asked).toBe(1);
+      expect(requests).toHaveLength(mode === "repeat" ? 2 : 1);
+      expect(events.at(-1)).toMatchObject({ outcome: mode === "cancel" ? "cancelled" : "partial" });
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

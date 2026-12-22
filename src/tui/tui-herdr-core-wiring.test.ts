@@ -194,7 +194,7 @@ describe("tui-shell wiring (source audit)", () => {
 
   test("the shell's finally clears the status before its first await", () => {
     expect(source).toMatch(
-      /\} finally \{\n(?:\s*\/\/[^\n]*\n)*\s*hostStatus\.exit\(\);\n\s*const preservation = await finalizeShell\?\.\(\);/,
+      /\} finally \{\n(?:\s*\/\/[^\n]*\n)*\s*hostStatus\.exit\(\);\n\s*closeMenuDecision\?\.\(\);\n\s*const preservation = await finalizeShell\?\.\(\);/,
     );
   });
 

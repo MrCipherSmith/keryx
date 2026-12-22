@@ -1,14 +1,20 @@
+import { isModelTier } from "../gdskills/model-tier";
+import { reviewAssignmentTier } from "./assignment-tier";
+import { readRoundNumber } from "./round-record";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { type DriverFile } from "./driver-read";
+import { type DriverFile, isReviewerInputPayload } from "./driver-read";
 import { packagePlanGate } from "./estimate";
 import { evaluateRetry, withProcessed } from "./retry-eval";
 import { writeFileAtomic } from "../lib/fs";
 import { parseReviewResult, sha, type ParsedResult } from "./ledger";
 import { type RetryState, type ReviewerResult, applyEscalations, emptyRetryState, escalationsFor, needsContextQuestions, normalizeRetryState, scopeFingerprint } from "./retry-plan";
+import { reviewerStatus } from "./reviewer-status";
 import { type SliceEntry, type SliceManifest } from "./slice";
 import { DRIVERS_DIR, RAW_DIR, packageReviewers } from "./wave-drivers";
+import { desktopPassAllocator } from "./desktop-review-passes";
+import { REVIEW_WAVE_ROUND } from "./wave-key";
 import { requiredSlices } from "./waves";
 
 /**
@@ -42,6 +48,9 @@ export type NextDispatch = {
   detail: string;
   /** The model recorded for this reviewer (a driver or an earlier reply), echoed so the dispatcher keeps it. */
   model?: string;
+  tier: ReturnType<typeof reviewAssignmentTier>["tier"];
+  tierReason: string;
+  modelClass: ReturnType<typeof reviewAssignmentTier>["modelClass"];
   /** Where the reply is to be saved: the driver's `result`, else `raw/<reviewer>-w<wave>.txt`. */
   result: string;
   driver?: string;
@@ -49,6 +58,11 @@ export type NextDispatch = {
   /** A stalled reviewer's open slices re-cut smaller: they exist on disk only after `--apply` (or `retry-plan`). */
   recut?: number;
   needsApply?: boolean;
+  /**
+   * The `review_wave` to pass on this dispatch's `spawn_subagent`: the original slice wave its slices belong to, so each
+   * wave counts its own children and runtime pool. `round` when the slices map to no original wave.
+   */
+  reviewWave?: { package: string; pass: string };
 };
 
 export type NextResult = {
@@ -71,6 +85,8 @@ export type NextResult = {
   planAuthorized: boolean | null;
   /** True when the plan is authorized and there is something to dispatch: the orchestrator goes on without asking. */
   continue: boolean;
+  /** Set by the front ends when the pull request is merged and dispatches are left (`mergedNotice`); `continue` is then false. */
+  notice?: string;
 };
 
 type Reply = { name: string; hash: string; mtimeMs: number; wave: number | undefined; result: ParsedResult };
@@ -107,7 +123,7 @@ async function collectReplies(packageDir: string, driverOf: ReadonlyMap<string, 
 
 const FINISHED = new Set(["DONE", "DONE_WITH_CONCERNS"]);
 
-const statusOf = (reply: Reply): string => String(reply.result.status ?? "").trim().toUpperCase();
+const statusOf = (reply: Reply): string => reviewerStatus(reply.result.status);
 
 /** A finished reply that lists no `slices` and asks nothing: it says nothing about what was covered, so nothing is taken from it. */
 const isSliceless = (reply: Reply): boolean => FINISHED.has(statusOf(reply)) && !Array.isArray(reply.result.slices) && needsContextQuestions(reply.result.needs_context).length === 0;
@@ -122,6 +138,7 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
   const statePath = path.join(sliceDir, "retry-state.json");
   let state: RetryState = existsSync(statePath) ? normalizeRetryState(JSON.parse(await readFile(statePath, "utf8"))) : emptyRetryState();
   const driverFiles = await readDriverFiles(packageDir);
+  const round = readRoundNumber(packageDir) ?? 1;
   const driverOf = new Map<string, { reviewer: string; wave?: number | undefined }>();
   for (const driver of driverFiles) if (driver.result !== undefined) driverOf.set(path.basename(driver.result), { reviewer: driver.reviewer, wave: driver.wave });
   let fingerprint: string | undefined;
@@ -196,7 +213,7 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
         : FINISHED.has(status) && plan.decision === "wave" && refused.length === 0 ? "missing"
         : "retry";
       added.push(...plan.newSlices);
-      const dispatch = describeDispatch({ reviewer, plan, reason, reply, sliceDir, driverFiles, manifest });
+      const dispatch = describeDispatch({ reviewer, plan, reason, reply, sliceDir, driverFiles, round });
       if (refused.length > 0 && usable.length === 0) dispatch.detail = `${refused.map((entry) => entry.name).join(", ")} rejected (no "slices" list); ${dispatch.detail}`;
       dispatches.push(dispatch);
     } catch (error) {
@@ -214,7 +231,8 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
     await writeFileAtomic(statePath, `${JSON.stringify(state, null, 2)}\n`);
     for (const dispatch of dispatches) if (dispatch.needsApply === true) delete dispatch.needsApply;
   }
-  const planAuthorized = await planAuthorization(packageDir, manifest);
+  assignWaves(dispatches, manifest, packageDir);
+  const planAuthorized = await planAuthorization(packageDir, manifest, input.apply === true);
   return {
     done: dispatches.length === 0 && blocked.length === 0,
     package: packageDir,
@@ -229,15 +247,37 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
   };
 }
 
-async function planAuthorization(packageDir: string, manifest: SliceManifest): Promise<boolean | null> {
+/**
+ * Name each dispatch's `review_wave` by the original slice wave of its slices (a re-cut slice by the slice it was cut
+ * from), with the allocator the Desktop admission uses, so the native spawn guard counts children and runtime per wave
+ * and not per round. A dispatch the allocator cannot place keeps `round`, which every package admits.
+ */
+function assignWaves(dispatches: NextDispatch[], manifest: SliceManifest, packageDir: string): void {
+  const parents = new Map(manifest.slices.map((entry) => [entry.id, entry.retryOf] as const));
+  const originOf = (id: string, seen = new Set<string>()): string[] => {
+    const from = parents.get(id);
+    if (from === undefined || from.length === 0 || seen.has(id)) return [id];
+    seen.add(id);
+    return from.flatMap((parent) => originOf(parent, seen));
+  };
+  let allocate: ((slices: readonly string[]) => string) | undefined;
+  try { allocate = desktopPassAllocator(manifest); } catch { allocate = undefined; }
+  for (const dispatch of dispatches) {
+    let pass: string;
+    try { pass = allocate?.(dispatch.slices.flatMap((id) => originOf(id))) ?? REVIEW_WAVE_ROUND; } catch { pass = REVIEW_WAVE_ROUND; }
+    dispatch.reviewWave = { package: packageDir, pass };
+  }
+}
+
+async function planAuthorization(packageDir: string, manifest: SliceManifest, autoAuthorize: boolean): Promise<boolean | null> {
   try {
-    return (await packagePlanGate(packageDir, { manifestValue: manifest })).refusal === undefined;
+    return (await packagePlanGate(packageDir, { manifestValue: manifest, autoAuthorize })).refusal === undefined;
   } catch {
     return null;
   }
 }
 
-type DriverView = { reviewer: string; file: string; wave?: number; slices: string[]; result?: string; model?: string };
+type DriverView = { reviewer: string; file: string; wave?: number; slices: string[]; result?: string; model?: string; declaredTier?: Parameters<typeof reviewAssignmentTier>[0]["declared"] };
 
 async function readDriverFiles(packageDir: string): Promise<DriverView[]> {
   const dir = path.join(packageDir, DRIVERS_DIR);
@@ -247,6 +287,9 @@ async function readDriverFiles(packageDir: string): Promise<DriverView[]> {
     let driver: DriverFile;
     try { driver = JSON.parse(await readFile(path.join(dir, name), "utf8")) as DriverFile; } catch { continue; }
     if (typeof driver.reviewer !== "string") continue;
+    // As in `readDrivers`: a reviewer-input payload beside the drivers lists the same slices and sorts before the driver
+    // (`x-w1-input.json` < `x-w1.json`), so it would be handed out as the driver and `review_dispatch` would write to it.
+    if (isReviewerInputPayload(name, driver)) continue;
     const slices = (Array.isArray(driver.slices) ? driver.slices : []).map((entry) => (typeof entry === "string" ? entry : (entry as { id?: unknown })?.id)).filter((id): id is string => typeof id === "string");
     out.push({
       reviewer: driver.reviewer,
@@ -255,6 +298,7 @@ async function readDriverFiles(packageDir: string): Promise<DriverView[]> {
       slices,
       ...(typeof driver.result === "string" ? { result: driver.result } : {}),
       ...(typeof driver.model === "string" && driver.model.trim() !== "" ? { model: driver.model.trim() } : {}),
+      ...(isModelTier(driver.declaredTier) && { declaredTier: driver.declaredTier }),
     });
   }
   return out;
@@ -269,9 +313,9 @@ function describeDispatch(input: {
   reply: Reply | undefined;
   sliceDir: string;
   driverFiles: readonly DriverView[];
-  manifest: SliceManifest;
+  round: number;
 }): NextDispatch {
-  const { reviewer, plan, reason, reply, sliceDir, driverFiles } = input;
+  const { reviewer, plan, reason, reply, sliceDir, driverFiles, round } = input;
   const ids = plan.wave.map((entry) => entry.id);
   const mine = driverFiles.filter((driver) => driver.reviewer === reviewer);
   const matching = mine.find((driver) => ids.length > 0 && ids.every((id) => driver.slices.includes(id)));
@@ -286,6 +330,7 @@ function describeDispatch(input: {
     bytes: plan.wave.reduce((total, entry) => total + entry.bytes, 0),
     reason,
     detail: plan.reason,
+    ...reviewAssignmentTier({ reviewer, slices: plan.wave, declared: matching?.declaredTier ?? mine[0]?.declaredTier, round }),
     ...(model === undefined ? {} : { model }),
     result: matching?.result ?? `${RAW_DIR}/${reviewer}-w${wave}.txt`,
     ...(matching === undefined ? {} : { driver: matching.file }),
@@ -306,10 +351,12 @@ export function renderNext(result: NextResult, relativeTo: string = process.cwd(
     const reviewers = new Set(result.dispatches.map((entry) => entry.reviewer)).size;
     lines.push(`review next: ${result.dispatches.length} dispatch(es) for ${reviewers} reviewer(s); dispatch them in one batch, save each reply under its result path, then run \`keryx review next --package ${rel(result.package)}\` again.`);
   }
-  if (result.continue) lines.push(CONTINUE_LINE);
+  if (result.notice !== undefined) lines.push(`notice: ${result.notice}`);
+  else if (result.continue) lines.push(CONTINUE_LINE);
   for (const entry of result.dispatches) {
-    lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"}`);
+    lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"} · ${entry.tier} tier (${entry.modelClass}): ${entry.tierReason}`);
     lines.push(`    result: ${entry.result}${entry.driver === undefined ? "" : `  driver: ${entry.driver}`}`);
+    if (entry.reviewWave !== undefined) lines.push(`    review_wave: ${JSON.stringify({ package: rel(entry.reviewWave.package), pass: entry.reviewWave.pass })}`);
     lines.push(`    ${entry.detail}`);
     for (const question of entry.needsContext ?? []) lines.push(`    context: ${question}`);
     if (entry.needsApply === true) lines.push(`    ${entry.recut} re-cut slice(s) are written by \`keryx review next --package ${rel(result.package)} --apply\``);

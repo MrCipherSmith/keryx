@@ -471,6 +471,9 @@ async function withSignalCleanup<T>(packageDir: string, body: (register: (cleanu
  * A clean detached checkout of `rev` for the duration of `use`. The checkout never runs the operator's
  * post-checkout hook; its removal, with its registration and the extra cleanup, is registered with the
  * lock-scope signal handler.
+ *
+ * Not bound to the Metaproject, on purpose: no agent is sent here, the checkout lives for one graph build, and a
+ * copy of today's Metaproject would put files into the graph that the commit being reviewed does not have.
  */
 async function withDetachedWorktree<T>(
   deps: LayerDeps,

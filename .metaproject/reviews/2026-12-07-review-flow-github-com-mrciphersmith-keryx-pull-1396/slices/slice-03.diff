@@ -1,0 +1,2238 @@
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T6.implement.json
+@@ 1,129 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/hub/client-command.ts",
++    "src/hub/connector.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/hub/client-command.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json
+@@ 1,130 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/lib/config-dir.ts",
++    "src/session/sync/outbox.ts",
++    "src/session/sync/state.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:src/session/sync/outbox.ts",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "content:src/lib/config-dir.ts",
++      "tier": "must_read",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T8.implement.json
+@@ 1,130 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/session/sync/hub-client.ts",
++    "src/session/sync/state.ts",
++    "src/session/sync/uploader.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:src/session/sync/hub-client.ts",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "task-text:retries",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T9.implement.json
+@@ 1,132 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/commands/acp.ts",
++    "src/commands/sessions-sync.ts",
++    "src/commands/sessions.ts",
++    "src/commands/shell.ts",
++    "src/session/sync/sender.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:src/commands/sessions-sync.ts",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/commands/acp.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "task-text:cli",
++      "tier": "must_read",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T11.test.json
+@@ 1,82 @@
++{
++  "schema": 1,
++  "for": "test",
++  "files": [
++    "src/session/sync/sender.ts",
++    "src/session/sync/sync-integration.test.ts",
++    "src/session/sync/uploader.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/test.mdc",
++      "sha256": "6d9a4b902bbf4b19310710f9090854e8548db4d0fde4c16d204a137d5f8a6cb7",
++      "bytes": 2070,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/session/sync/sender.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- apps/desktop/src/panels/SideTabs.dom.test.tsx
+@@ 82,125 @@
+   await unregisterDom();
+ });
+ 
+ beforeEach(async () => {
+   await act(() => root.render(null));
+   prefs.setPrefs({ sidePanel: null, sessionSidebar: false });
+ });
+ 
+ const click = (el: Element) => act(async () => void (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true })));
+ const tabBtn = (label: string) => Array.from(document.querySelectorAll('.side-switch [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
+ const setTab = (t: import("../lib/prefs").SidePanelTab | null) => act(() => void prefs.setPrefs({ sidePanel: t }));
+ 
+ const AGENT: Subagent = {
+   id: "a1", label: "reviewer", status: "running", parentToolCallId: "call-7", detail: null, model: undefined, runtime: undefined,
+   entries: [{ kind: "task", text: "Review the diff" }],
+ } as unknown as Subagent;
+ const ITEMS: Item[] = [
+   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
+ ];
+ 
+-async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string } = {}) {
++async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView } = {}) {
+   const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
+-    ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}) };
++    ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
++    ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
+   const s = new Proxy(
+     { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
+     { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => {}) },
+   );
+   await act(() =>
+     root.render(
+       React.createElement(
+         ToastProvider,
+         null,
+         React.createElement(shell.AppShell, {
+           cwd: "/p", recents: [], projects: ["/p"], live: [], view: over.view ?? "session", title: "Session", hasSession: true,
+           status: { tone: "ok", label: "Ready" }, flowsActive: 0, activity: "idle",
+           onView: () => {}, onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
+           onNewWindow: () => {}, onCloseProject: () => {}, onPalette: () => {},
+           children: React.createElement(SessionView, {
+             s: s as never, cwd: "/p", projectName: "p", ...(over.host ? { host: over.host } : {}), sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
+           }),
+         }),
+       ),
+     ),
+
+--- apps/desktop/src/panels/SideTabs.dom.test.tsx
+@@ 275,312 @@
+ 
+ const HUB = ["_keryx/command", "_keryx/hub_share"];
+ const hubSwitch = () => document.querySelector('.titlebar-right [aria-label="Share session to Team Hub"], [aria-label="Share session to Team Hub"]');
+ 
+ test("the Team Hub switch and its notice are drawn for a local conversation, and not for one running on a remote host", async () => {
+   await mount({ extensions: HUB, note: "Not enrolled" });
+   expect(hubSwitch()).not.toBeNull();
+   expect(document.querySelector(".hub-share-state")?.textContent).toBe("Off");
+   expect(document.body.textContent).toContain("Not enrolled");
+   await mount({ extensions: HUB, note: "Not enrolled", host: "ssh-box" });
+   expect(document.querySelector('[aria-label="Remote conversation"]')).not.toBeNull();
+   expect(hubSwitch()).toBeNull();
+   expect(document.querySelector(".hub-share")).toBeNull();
+   expect(document.body.textContent).not.toContain("Not enrolled");
+ });
+ 
+ test("the Team Hub switch is not drawn for a keryx without the extension", async () => {
+   await mount({ extensions: ["_keryx/command"] });
+   expect(hubSwitch()).toBeNull();
+ });
++
++test("the session sync state is drawn in the title bar beside the Team Hub switch for a local conversation, and not for a remote host or a keryx without the extension", async () => {
++  const sessionSync = { state: "failing" as const, reason: "not-found", message: "Session sync: failing (not-found): The Hub does not know this session." };
++  const SYNC = [...HUB, "_keryx/session_sync"];
++  await mount({ extensions: SYNC, sessionSync });
++  const status = document.querySelector<HTMLElement>(".session-sync-state");
++  expect(status?.textContent).toBe("Sync failing");
++  expect(status?.getAttribute("role")).toBe("status");
++  expect(status?.title).toBe(sessionSync.message);
++  // Beside the share control: the same parent, right after it.
++  expect(status?.previousElementSibling).toBe(document.querySelector(".hub-share"));
++  await mount({ extensions: SYNC });
++  expect(document.querySelector(".session-sync-state")).toBeNull();
++  await mount({ extensions: SYNC, sessionSync, host: "ssh-box" });
++  expect(document.querySelector(".session-sync-state")).toBeNull();
++  await mount({ extensions: HUB, sessionSync });
++  expect(document.querySelector(".session-sync-state")).toBeNull();
++});
+
+--- apps/desktop/src/session/sessionSync.test.ts
+@@ 1,164 @@
++import { describe, expect, test } from "bun:test";
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import type { SessionUpdate } from "../acp/types";
++import { initialState, reducer, shownView, type Action, type RoutedUpdate, type WindowState } from "./reducer";
++import {
++  SESSION_SYNC,
++  readSessionSyncState,
++  sessionSyncLabel,
++  sessionSyncTitle,
++  supportsSessionSync,
++  type SessionSyncState,
++  type SessionSyncView,
++} from "./sessionSync";
++import { SessionSyncStatus } from "./SessionSyncStatus";
++
++const u = (x: Record<string, unknown>) => x as unknown as SessionUpdate;
++const sync = (sessionSync: unknown) => u({ sessionUpdate: SESSION_SYNC, sessionSync });
++const routed = (sessionId: string, update: SessionUpdate): RoutedUpdate => ({ sessionId, update, at: 1 });
++const run = (s: WindowState, ...actions: Action[]) => actions.reduce(reducer, s);
++const said = (s: WindowState, sessionId: string, ...states: unknown[]) =>
++  run(s, { t: "updates", updates: states.map((state) => routed(sessionId, sync(state))) });
++const view = (state: SessionSyncState, reason: string | null = null, message: string | null = null): SessionSyncView => ({ state, reason, message });
++
++const STATES: readonly SessionSyncState[] = ["none", "pending", "synced", "retrying", "failing", "blocked", "stopped"];
++const FAILING_LINE = "Session sync: failing (not-found): The Hub does not know this session.";
++
++/** A window holding s1 (shown) and s2. */
++const twoHeld = run(
++  { ...initialState, phase: "ready" },
++  { t: "created", sessionId: "s1", show: true },
++  { t: "created", sessionId: "s2", show: false },
++);
++
++describe("reading a _keryx/session_sync update", () => {
++  test("every state keryx sends is read, with its reason and message", () => {
++    for (const state of STATES) expect(readSessionSyncState(sync({ state }))).toEqual(view(state));
++    expect(readSessionSyncState(sync({ state: "failing", reason: "not-found", message: FAILING_LINE }))).toEqual(view("failing", "not-found", FAILING_LINE));
++  });
++
++  test("another update, a malformed one and an unknown state are ignored", () => {
++    expect(readSessionSyncState(u({ sessionUpdate: "_keryx/hub_share", sessionSync: { state: "synced" } }))).toBeNull();
++    expect(readSessionSyncState(u({ sessionUpdate: SESSION_SYNC }))).toBeNull();
++    expect(readSessionSyncState(sync("synced"))).toBeNull();
++    expect(readSessionSyncState(sync(null))).toBeNull();
++    expect(readSessionSyncState(sync({}))).toBeNull();
++    expect(readSessionSyncState(sync({ state: "paused" }))).toBeNull();
++    expect(readSessionSyncState(sync({ state: 3 }))).toBeNull();
++    // An inherited name is not a state.
++    expect(readSessionSyncState(sync({ state: "toString" }))).toBeNull();
++  });
++
++  test("a reason or message that is not text is dropped, the state is kept", () => {
++    expect(readSessionSyncState(sync({ state: "blocked", reason: 7, message: { text: "x" } }))).toEqual(view("blocked"));
++    expect(readSessionSyncState(sync({ state: "blocked", reason: "", message: "" }))).toEqual(view("blocked"));
++  });
++
++  test("the extension is what turns the indicator on", () => {
++    expect(supportsSessionSync(["_keryx/info", SESSION_SYNC])).toBe(true);
++    expect(supportsSessionSync(["_keryx/info", "_keryx/hub_share"])).toBe(false);
++    expect(supportsSessionSync([])).toBe(false);
++  });
++});
++
++describe("the label and its tooltip", () => {
++  test("nothing for none, a quiet word for pending and synced, the state for a problem", () => {
++    expect(STATES.map((state) => sessionSyncLabel(view(state)))).toEqual(["", "Sync pending", "Synced", "Sync retrying", "Sync failing", "Sync blocked", "Sync stopped"]);
++  });
++
++  test("a problem's tooltip is keryx's line, else its reason code, else the label; a quiet state explains itself", () => {
++    expect(sessionSyncTitle(view("failing", "not-found", FAILING_LINE))).toBe(FAILING_LINE);
++    expect(sessionSyncTitle(view("blocked", "token-missing"))).toBe("token-missing");
++    expect(sessionSyncTitle(view("stopped"))).toBe("Sync stopped");
++    expect(sessionSyncTitle(view("retrying", "transport", "Session sync: retrying (transport)"))).toBe("Session sync: retrying (transport)");
++    expect(sessionSyncTitle(view("synced"))).toBe("This session's history is copied to the Team Hub.");
++    expect(sessionSyncTitle(view("pending"))).toBe("This session's history is waiting to be copied to the Team Hub.");
++    // A quiet state never shows a stale reason.
++    expect(sessionSyncTitle(view("synced", "transport", "old"))).toBe("This session's history is copied to the Team Hub.");
++  });
++});
++
++describe("the reducer", () => {
++  test("a session shows no sync state until keryx reports one, and each report replaces the last", () => {
++    expect(shownView(twoHeld).sessionSync).toBeUndefined();
++    const failing = said(twoHeld, "s1", { state: "pending" }, { state: "failing", reason: "not-found", message: FAILING_LINE });
++    expect(shownView(failing).sessionSync).toEqual(view("failing", "not-found", FAILING_LINE));
++    expect(shownView(said(failing, "s1", { state: "synced" })).sessionSync).toEqual(view("synced"));
++  });
++
++  test("an unchanged report, an unknown state and a malformed update change nothing; a new reason in the same state does", () => {
++    const blocked = said(twoHeld, "s1", { state: "blocked", reason: "token-missing" });
++    expect(said(blocked, "s1", { state: "blocked", reason: "token-missing" })).toBe(blocked);
++    expect(said(blocked, "s1", { state: "paused" })).toBe(blocked);
++    expect(run(blocked, { t: "updates", updates: [routed("s1", u({ sessionUpdate: SESSION_SYNC }))] })).toBe(blocked);
++    expect(shownView(said(blocked, "s1", { state: "blocked", reason: "token-rejected" })).sessionSync?.reason).toBe("token-rejected");
++  });
++
++  test("the state is per session: the shown one never shows another session's", () => {
++    const s = said(twoHeld, "s2", { state: "stopped", reason: "session-deleted" });
++    expect(shownView(s).sessionSync).toBeUndefined();
++    expect(s.convs["s2"]?.sessionSync?.state).toBe("stopped");
++    expect(shownView(run(s, { t: "show", sessionId: "s2" })).sessionSync?.state).toBe("stopped");
++    expect(shownView(run(s, { t: "show", sessionId: "s2" }, { t: "show", sessionId: "s1" })).sessionSync).toBeUndefined();
++  });
++
++  test("a lost connection shows none, and the state keryx re-sends during the reload is shown again", () => {
++    const failing = said(twoHeld, "s1", { state: "failing", reason: "not-found" });
++    const lost = run(failing, { t: "connectionReset" });
++    expect(lost.convs["s1"]?.sessionSync).toBeUndefined();
++    // Not held: a report for it is not taken.
++    expect(said(lost, "s1", { state: "synced" }).convs["s1"]?.sessionSync).toBeUndefined();
++    const reloaded = run(lost,
++      { t: "loadStart", sessionId: "s1" },
++      { t: "updates", updates: [routed("s1", sync({ state: "failing", reason: "not-found" }))] },
++      { t: "loadDone", sessionId: "s1", show: true },
++    );
++    expect(shownView(reloaded).sessionSync).toEqual(view("failing", "not-found"));
++  });
++});
++
++describe("the title-bar element", () => {
++  const html = (sessionSync: SessionSyncView | undefined, options: { extensions?: readonly string[]; sessionId?: string | null } = {}): string =>
++    renderToStaticMarkup(createElement(SessionSyncStatus, {
++      s: {
++        extensions: options.extensions ?? [SESSION_SYNC],
++        state: { sessionId: options.sessionId === undefined ? "s1" : options.sessionId, ...(sessionSync ? { sessionSync } : {}) },
++      },
++    }));
++
++  test("nothing is drawn for none, for a session with no report, for no session and for a keryx without the extension", () => {
++    expect(html(view("none"))).toBe("");
++    expect(html(undefined)).toBe("");
++    expect(html(view("failing", "not-found"), { sessionId: null })).toBe("");
++    expect(html(view("failing", "not-found"), { extensions: ["_keryx/hub_share"] })).toBe("");
++  });
++
++  test("a quiet word for pending and synced", () => {
++    expect(html(view("pending"))).toBe(
++      '<span class="session-sync-state is-pending" role="status" title="This session&#x27;s history is waiting to be copied to the Team Hub.">Sync pending</span>',
++    );
++    expect(html(view("synced"))).toContain(">Synced</span>");
++  });
++
++  test("a problem shows its state, with the reason as the tooltip", () => {
++    expect(html(view("failing", "not-found", FAILING_LINE))).toBe(
++      `<span class="session-sync-state is-failing" role="status" title="${FAILING_LINE}">Sync failing</span>`,
++    );
++    expect(html(view("blocked", "token-missing"))).toBe('<span class="session-sync-state is-blocked" role="status" title="token-missing">Sync blocked</span>');
++    expect(html(view("retrying", "transport"))).toContain('class="session-sync-state is-retrying"');
++    expect(html(view("stopped", "session-deleted"))).toContain(">Sync stopped</span>");
++  });
++
++  test("it is a status and no control: one span, no button", () => {
++    const markup = STATES.map((state) => html(view(state, "code"))).join("");
++    expect(markup).not.toContain("<button");
++    expect(markup.match(/role="status"/g)).toHaveLength(STATES.length - 1);
++  });
++
++  test("the stylesheet styles the element with the neighbouring element's tokens and warns for failing, blocked and stopped", async () => {
++    const css = ((await import("../styles.css", { with: { type: "text" } })) as unknown as { default: string }).default;
++    expect(css).toContain(".session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }");
++    expect(css).toContain(".session-sync-state.is-failing, .session-sync-state.is-blocked, .session-sync-state.is-stopped { color: var(--warn); }");
++  });
++});
+
+--- apps/desktop/src/session/SessionSyncStatus.tsx
+@@ 1,19 @@
++import { sessionSyncLabel, sessionSyncTitle, supportsSessionSync, type SessionSyncView } from "./sessionSync";
++
++/** The part of the session hook the sync status reads. */
++export interface SessionSyncSource {
++  extensions: readonly string[];
++  state: { sessionId: string | null; sessionSync?: SessionSyncView };
++}
++
++/**
++ * The shown session's sync to the Team Hub in the title bar: the state keryx reports, read-only. Nothing is
++ * drawn for a keryx that does not report it, or for a session that was never queued.
++ */
++export function SessionSyncStatus({ s }: { s: SessionSyncSource }) {
++  const sync = s.state.sessionSync;
++  if (!s.state.sessionId || !sync || sync.state === "none" || !supportsSessionSync(s.extensions)) return null;
++  return (
++    <span className={`session-sync-state is-${sync.state}`} role="status" title={sessionSyncTitle(sync)}>{sessionSyncLabel(sync)}</span>
++  );
++}
+
+--- apps/desktop/src/session/SessionView.tsx
+@@ 23,63 @@
+ import type { LocalAttachment } from "./chatImages";
+ import { textWithLineComments, type LineComment } from "./lineComments";
+ import { ChangesPanel } from "../panels/ChangesPanel";
+ import { userPromptContext, type UserPromptContext } from "./userPrompt";
+ import { findCommand } from "../acp/commands";
+ import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
+ import { isTauri } from "../platform/backend";
+ import { browserOpen } from "../platform/panels";
+ import type { PrLinks } from "../components/prLinks";
+ import { lostText, type Usage } from "./reducer";
+ import { QueuePanel } from "./QueuePanel";
+ import { desktopReviewRequest, resolveMode, resolveModel, type UiActions } from "./commandRunner";
+ import { modelOption, type useAcpSession } from "./useAcpSession";
+ import type { ProjectGitHubAccount } from "../platform/githubAccounts";
+ import { reviewSessionTitle, type SessionReviewLink } from "../review/sessionReview";
+ import { useProjectLocation } from "../project/ProjectLocation";
+ import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
+ import { TelegramSessionDialog } from "./TelegramSessionDialog";
+ import { TELEGRAM_SESSION } from "./telegramSession";
+ import { HubShareControl, HubShareNotice } from "./HubShareControl";
++import { SessionSyncStatus } from "./SessionSyncStatus";
+ 
+ type Session = ReturnType<typeof useAcpSession>;
+ 
+ interface Props {
+   s: Session;
+   onDraftsChange?: (dirty: boolean) => void;
+   cwd: string;
+   projectName: string;
+   host?: string;
+   onGoFlows: () => void;
+   onGoSettings: () => void;
+   onTelegramSettings?: () => void;
+   visible?: boolean;
+   /** The side panel also stays visible on the other project tabs. */
+   sidePanelVisible?: boolean;
+   githubAccount?: ProjectGitHubAccount;
+   onProjectSettings?: () => void;
+   narrow: boolean;
+   /** Finished review rounds, placed in the transcript where each round started. */
+   reviewCards?: readonly ReviewCardSlot[];
+
+--- apps/desktop/src/session/SessionView.tsx
+@@ 351,391 @@
+         {sessionControls && createPortal(<>
+           {!sidebarOpen ? (
+             <button
+               className="icon-btn titlebar-toggle"
+               onClick={() => (narrow ? setNarrowSidebar(true) : (setFloating(null), setPrefs({ sessionSidebar: true })))}
+               ref={showSessions}
+               aria-label="Show sessions"
+               title="Show sessions"
+             >
+               <Icon name="list" size={15} />
+             </button>
+           ) : null}
+           {visible && !host && isTauri() && ready ? (
+             <button className="icon-btn titlebar-toggle" aria-label="Telegram session"
+               title={state.telegram?.state === "active" ? "Telegram session connected" : "Telegram session"}
+               onClick={() => setTelegramDialog(state.sessionId)}>
+               <Icon name="telegram" size={15} />
+             </button>
+           ) : null}
+           {visible && !host && ready ? <HubShareControl s={s} /> : null}
++          {visible && !host && ready ? <SessionSyncStatus s={s} /> : null}
+         </>, sessionControls)}
+         {visible && ready && telegramDialog !== null && telegramDialog === state.sessionId && (
+           <TelegramSessionDialog key={telegramDialog} supported={s.extensions.includes(TELEGRAM_SESSION)} attachment={state.telegram}
+             onControl={(operation, name) => s.telegramSession(telegramDialog, operation, name)}
+             onClose={() => setTelegramDialog(null)} onSettings={() => { setTelegramDialog(null); (onTelegramSettings ?? onGoSettings)(); }} />
+         )}
+ 
+         {state.banners.length > 0 ? (
+           <div className="session-banners">
+             {state.banners.map((b) => (
+               <div key={b.id} className={`inline-banner tone-${b.level === "error" ? "danger" : b.level === "warn" ? "warn" : "neutral"}`}>
+                 <Icon name={b.level === "info" ? "info" : "alert"} size={14} />
+                 <span>{b.text}</span>
+                 <button className="icon-btn icon-btn-sm" onClick={() => s.dismissBanner(b.id)} aria-label="Dismiss" title="Dismiss">
+                   <Icon name="x" size={12} />
+                 </button>
+               </div>
+             ))}
+           </div>
+         ) : null}
+
+--- apps/desktop/src/session/reducer.ts
+@@ 4,44 @@
+   AvailableCommand,
+   CommandView,
+   ConfigOption,
+   ContentBlock,
+   PlanEntry,
+   SessionFlags,
+   SessionInfo,
+   SessionModeState,
+   SessionUpdate,
+   ToolCallContent,
+   ToolCallFields,
+   ToolCallStatus,
+   ToolKind,
+ } from "../acp/types";
+ import type { TaskInfo } from "../acp/providers";
+ import { applySubagentEvent, isActiveSubagent, mergeArchivedSubagents, replaySpawn, MAX_SUBAGENT_RESULT_CHARS, runningSubagents, type Subagent } from "./activity";
+ import { isLegacySystemText, isSystemMeta, parseSystemNote } from "./systemNote";
+ import { keryxPlanStatus } from "./planStaleness";
+ import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
+ import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareDirection, type HubShareView } from "./hubShare";
++import { SESSION_SYNC, readSessionSyncState, sameSessionSync, type SessionSyncView } from "./sessionSync";
+ import { readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type RemoteTurn } from "./remoteTurn";
+ 
+ /** Where a user message was typed when not in this window. */
+ export type MessageSource = RemoteTurn["source"];
+ 
+ export type Item =
+   | { kind: "user"; id: number; text: string; messageId?: string | null; context?: import("./userPrompt").UserPromptContext; failed?: boolean; sendId?: number; source?: MessageSource | undefined }
+   | { kind: "agent"; id: number; text: string; messageId?: string | null }
+   | { kind: "thought"; id: number; text: string; messageId?: string | null }
+   | {
+       kind: "tool";
+       id: number;
+       toolCallId: string;
+       title: string;
+       toolKind: ToolKind;
+       status: ToolCallStatus;
+       content: ToolCallContent[];
+       rawInput?: unknown;
+       rawOutput?: unknown;
+       autoApproved: boolean;
+
+--- apps/desktop/src/session/reducer.ts
+@@ 209,250 @@
+   call: TokenPair | null;
+   turn: TokenPair | null;
+   session: TokenPair | null;
+ }
+ 
+ export type Phase = "starting" | "ready" | "exited";
+ 
+ // ---- one session ----------------------------------------------------------
+ 
+ /** Everything the window keeps for one session it holds (or held: see `held`). */
+ export interface ConvState {
+   sessionId: string;
+   items: Item[];
+   nextId: number;
+   busy: boolean;
+   telegram?: TelegramAttachment | null;
+   /** The turn keryx runs for a message from Telegram or the Team Hub: the session is busy until it ends. */
+   remoteTurn?: RemoteTurn | null;
+   /** The session's Team Hub share; absent while it is off and nothing was asked. */
+   hubShare?: HubShareView;
++  /** How the copy of the session's history to the Team Hub stands; absent until keryx reports it. */
++  sessionSync?: SessionSyncView;
+   /** Its session/load replay is running. */
+   replaying: boolean;
+   commands: AvailableCommand[];
+   modes: SessionModeState | null;
+   configOptions: ConfigOption[];
+   plan: PlanEntry[];
+   /** When the plan last changed (ms), as this window received it; null before any plan. */
+   planUpdatedAt: number | null;
+   /** When the current (or last) turn started (ms): the plan's staleness is counted from here at the earliest. */
+   turnStartedAt: number | null;
+   usage: Usage | null;
+   title: string | null;
+   /** Prompts waiting for the running turn to end. Client-side only. */
+   queue: QueuedPrompt[];
+   /** An explicit Stop holds unsent messages until the user resumes the queue. */
+   queuePaused?: boolean;
+   /** keryx holds it on this connection. False after `_keryx/session_released` or a lost connection: read-only until reloaded. */
+   held: boolean;
+   /** Why it is not held: keryx's idle cap released it, or the connection was lost. Null while held. */
+   lostReason: LostReason | null;
+
+--- apps/desktop/src/session/reducer.ts
+@@ 551,596 @@
+         d.remoteTurn = event.turn;
+         d.turnStartedAt = at;
+         return true;
+       }
+       // A `finished` with no turn of its own (its `started` never came, or named another turn) changes nothing.
+       if (!d.remoteTurn || !sameRemoteTurn(d.remoteTurn, event.turn)) return false;
+       d.remoteTurn = null;
+       return true;
+     }
+     case HUB_SHARE: {
+       const state = readHubShareState(u);
+       if (!d.held || !state) return false;
+       const share = d.hubShare ?? HUB_SHARE_IDLE;
+       // A share that started answers the last command: what it said about a failure no longer holds. The note of a
+       // command that is not over (held after a lost answer) is the window's to end, with the command.
+       const note = share.pending || state === "off" ? share.note : null;
+       if (share.state === state && share.note === note) return false;
+       d.hubShare = { ...share, state, note };
+       return true;
+     }
++    case SESSION_SYNC: {
++      const sync = readSessionSyncState(u);
++      if (!d.held || !sync || sameSessionSync(d.sessionSync, sync)) return false;
++      d.sessionSync = sync;
++      return true;
++    }
+     case "user_message_chunk": {
+       if (!d.replaying && !d.remoteTurn) return false; // Desktop user text is added locally on send
+       const c = u as ChunkUpdate;
+       const note = delegateNoteOf((u as { _meta?: unknown })._meta);
+       const terminal = terminalNoteOf(c._meta);
+       const parentTurn = (c._meta as { keryx?: { parentTurn?: number } } | undefined)?.keryx?.parentTurn;
+       if (typeof parentTurn === "number" && Number.isSafeInteger(parentTurn) && parentTurn >= 0) d.parentTurn = parentTurn;
+       else if (!note && !terminal && d.items.at(-1)?.kind !== "user") d.parentTurn++;
+       if (note) return replayDelegateNote(d, note, replayDate(c._meta));
+       if (terminal) {
+         d.items.push({ ...terminal, kind: "terminalRun", id: d.nextId });
+         d.nextId += 1;
+         return true;
+       }
+       // The turn it starts is counted above; the line itself is keryx's, not the operator's: no bubble.
+       if (isTerminalContinuation(c._meta)) return true;
+       if (MEDIA_BLOCKS.has(c.content?.type)) return pushBlock(d, "user", c.content);
+       const source = d.remoteTurn?.source ?? ((c._meta as { keryx?: { source?: string } } | undefined)?.keryx?.source === "telegram" ? "telegram" : undefined);
+       const messageId = c.messageId ?? (d.remoteTurn ? remoteTurnMessageId(d.remoteTurn) : undefined);
+       return appendChunk(d, "user", blockText(c.content), messageId, source);
+
+--- apps/desktop/src/session/reducer.ts
+@@ 840,881 @@
+     if (i.kind === "terminalRun" && live.has(i.runId)) newestNote.set(i.runId, n);
+   });
+   const items = loaded.items.map((i, n): Item => {
+     if (i.kind !== "terminalRun" || newestNote.get(i.runId) !== n) return i;
+     const run = live.get(i.runId)!;
+     live.delete(i.runId);
+     return { ...run, id: i.id, inHistory: noteKindOf(i.state) };
+   });
+   let nextId = loaded.nextId;
+   // At the end, in no note's place: a mark an earlier reload set does not hold here.
+   for (const { inHistory: _earlierPlace, ...run } of live.values()) {
+     if (keptOnReload(run)) items.push({ ...run, id: nextId++ });
+   }
+   return { ...loaded, items, nextId };
+ }
+ 
+ /** Detached children have no verified live runtime in this connection. */
+ function releaseConversation(c: ConvState, reason: LostReason): ConvState {
+   if (!c.held && !c.busy) return c;
+   // Nothing of a share outlives the hold: keryx ends it with the session, and a new connection shares nothing.
+-  return { ...c, held: false, busy: false, telegram: null, remoteTurn: null, hubShare: undefined, lostReason: c.held ? reason : c.lostReason,
++  // The sync state is keryx's report about a session it holds: a released session shows none until it is loaded again.
++  return { ...c, held: false, busy: false, telegram: null, remoteTurn: null, hubShare: undefined, sessionSync: undefined, lostReason: c.held ? reason : c.lostReason,
+     interrupted: c.interrupted || (reason === "connection" && c.busy),
+     subagents: c.subagents.map(row => isActiveSubagent(row) ? { ...row, status: "unknown" } : row) };
+ }
+ 
+ /**
+  * The share of a held session after its reload: keryx's state from the replay (`loaded`), with the pending command and
+  * the note the window showed before it (`before`). A note with no command pending follows the state as in an update.
+  */
+ function reloadedHubShare(loaded: HubShareView | undefined, before: HubShareView | undefined): HubShareView | undefined {
+   if (!before || (!before.pending && before.note === null)) return loaded;
+   const state = loaded?.state ?? HUB_SHARE_IDLE.state;
+   if (before.pending) return { state, note: before.note, pending: true, command: before.command };
+   return { state, note: state === "off" ? before.note : null, pending: false };
+ }
+ 
+ export function reducer(state: WindowState, a: Action): WindowState {
+   switch (a.t) {
+     case "updates":
+       return routeUpdates(state, a.updates);
+     case "userSent":
+
+--- apps/desktop/src/session/reducer.ts
+@@ 1145,1186 @@
+   /** Observed native and external children of the held session. */
+   subagents: readonly Subagent[];
+ }
+ 
+ /** The shown session flattened with the window's own fields: what SessionView and App render. */
+ export interface SessionState {
+   phase: Phase;
+   exit: WindowState["exit"];
+   profile: "shell" | "editor";
+   agentVersion: string | null;
+   /** keryx serves `_keryx/session_flags` and `_keryx/session_trash`. */
+   canOrganize: boolean;
+   sessions: SessionInfo[];
+   banners: Banner[];
+   sessionId: string | null;
+   items: Item[];
+   busy: boolean;
+   telegram?: TelegramAttachment | null;
+   /** The shown session's Team Hub share; absent while it is off and nothing was asked. */
+   hubShare?: HubShareView;
++  /** How the copy of the shown session's history to the Team Hub stands; absent until keryx reports it. */
++  sessionSync?: SessionSyncView;
+   replaying: boolean;
+   /** The shown session is still held by keryx; false means read-only until it is reopened. */
+   held: boolean;
+   lostReason: LostReason | null;
+   pendingIssuePreparation?: boolean;
+   interrupted?: boolean;
+   commands: AvailableCommand[];
+   modes: SessionModeState | null;
+   configOptions: ConfigOption[];
+   plan: PlanEntry[];
+   planUpdatedAt: number | null;
+   parentTurn: number;
+   replayedTurnMembers?: ReadonlyMap<string, boolean>;
+   turnStartedAt: number | null;
+   usage: Usage | null;
+   title: string | null;
+   queue: QueuedPrompt[];
+   queuePaused?: boolean;
+   subagents: readonly Subagent[];
+   tasks: readonly TaskInfo[];
+
+--- apps/desktop/src/session/reducer.ts
+@@ 1195,1235 @@
+ const NO_CONFIG: ConfigOption[] = [];
+ const NO_PLAN: PlanEntry[] = [];
+ const NO_QUEUE: QueuedPrompt[] = [];
+ 
+ export function shownView(w: WindowState): SessionState {
+   const c = w.shownId ? w.convs[w.shownId] : undefined;
+   const loadingIds = Object.keys(w.loading);
+   return {
+     phase: w.phase,
+     exit: w.exit,
+     profile: w.profile,
+     agentVersion: w.agentVersion,
+     canOrganize: w.canOrganize,
+     sessions: w.sessions,
+     banners: w.banners,
+     sessionId: c?.sessionId ?? null,
+     items: c?.items ?? NO_ITEMS,
+     busy: (c?.busy ?? false) || !!c?.remoteTurn,
+     ...(c?.telegram ? { telegram: c.telegram } : {}),
+     ...(c?.hubShare ? { hubShare: c.hubShare } : {}),
++    ...(c?.sessionSync ? { sessionSync: c.sessionSync } : {}),
+     replaying: c?.replaying ?? false,
+     held: c?.held ?? false,
+     lostReason: c?.lostReason ?? null,
+     ...(c?.pendingIssuePreparation ? { pendingIssuePreparation: true } : {}),
+     ...(c?.interrupted ? { interrupted: true } : {}),
+     commands: c?.commands ?? NO_COMMANDS,
+     modes: c?.modes ?? null,
+     configOptions: c?.configOptions ?? NO_CONFIG,
+     plan: c?.plan ?? NO_PLAN,
+     planUpdatedAt: c?.planUpdatedAt ?? null,
+     parentTurn: c?.parentTurn ?? 0,
+     replayedTurnMembers: c && c.replayedTurn?.archiveTurn === c.parentTurn ? c.replayedTurn.members : undefined,
+     turnStartedAt: c?.turnStartedAt ?? null,
+     usage: c?.usage ?? null,
+     title: c?.title ?? null,
+     queue: c?.queue ?? NO_QUEUE,
+     ...(c?.queuePaused ? { queuePaused: true } : {}),
+     subagents: c?.subagents ?? NO_SUBAGENTS,
+     tasks: c?.tasks ?? NO_TASKS,
+     opening: w.creating > 0 || loadingIds.length > 0,
+
+--- apps/desktop/src/session/sessionSync.ts
+@@ 1,69 @@
++// How the copy of one session's history to the Team Hub stands, as the window sees it: keryx's
++// `_keryx/session_sync` updates. Mirrors `KERYX_SESSION_SYNC_UPDATE` in src/acp/protocol.ts (the wire is the
++// contract, so these are copies, not imports). Read-only: the window shows the state and asks for nothing.
++
++import type { SessionUpdate } from "../acp/types";
++
++/** The state update, and the extension keryx lists in `initialize._meta.keryx.extensions` when it reports sync. */
++export const SESSION_SYNC = "_keryx/session_sync";
++
++const STATES = ["none", "pending", "synced", "retrying", "failing", "blocked", "stopped"] as const;
++export type SessionSyncState = (typeof STATES)[number];
++
++/** What the window shows for one session's sync, as keryx last said it. */
++export interface SessionSyncView {
++  state: SessionSyncState;
++  /** keryx's short code for why it is retrying, failing, blocked or stopped. */
++  reason: string | null;
++  /** keryx's one line for a person: the reason in words and what to do. */
++  message: string | null;
++}
++
++export function supportsSessionSync(extensions: readonly string[]): boolean {
++  return extensions.includes(SESSION_SYNC);
++}
++
++const text = (value: unknown): string | null => (typeof value === "string" && value.length > 0 ? value : null);
++
++/** What a `_keryx/session_sync` update carries; null for any other update, a malformed one or an unknown state. */
++export function readSessionSyncState(update: SessionUpdate): SessionSyncView | null {
++  if (update.sessionUpdate !== SESSION_SYNC) return null;
++  const sync = (update as { sessionSync?: unknown }).sessionSync;
++  if (!sync || typeof sync !== "object") return null;
++  const { state: value, reason, message } = sync as { state?: unknown; reason?: unknown; message?: unknown };
++  const state = STATES.find((known) => known === value);
++  return state === undefined ? null : { state, reason: text(reason), message: text(message) };
++}
++
++export const SESSION_SYNC_LABEL: Readonly<Record<SessionSyncState, string>> = {
++  none: "",
++  pending: "Sync pending",
++  synced: "Synced",
++  retrying: "Sync retrying",
++  failing: "Sync failing",
++  blocked: "Sync blocked",
++  stopped: "Sync stopped",
++};
++
++const PROBLEMS: ReadonlySet<SessionSyncState> = new Set<SessionSyncState>(["retrying", "failing", "blocked", "stopped"]);
++
++/** Whether the state is one a person may have to act on. */
++export function sessionSyncNeedsAttention(state: SessionSyncState): boolean {
++  return PROBLEMS.has(state);
++}
++
++/** The word in the title bar: nothing for a session that was never queued, a quiet word otherwise. */
++export function sessionSyncLabel(sync: SessionSyncView): string {
++  return SESSION_SYNC_LABEL[sync.state];
++}
++
++/** The tooltip: for a problem state keryx's line, else its reason code; a quiet state explains itself. */
++export function sessionSyncTitle(sync: SessionSyncView): string {
++  if (sessionSyncNeedsAttention(sync.state)) return sync.message ?? sync.reason ?? SESSION_SYNC_LABEL[sync.state];
++  if (sync.state === "synced") return "This session's history is copied to the Team Hub.";
++  return sync.state === "pending" ? "This session's history is waiting to be copied to the Team Hub." : "";
++}
++
++/** Whether keryx said again what the window already shows. */
++export const sameSessionSync = (a: SessionSyncView | undefined, b: SessionSyncView): boolean =>
++  a !== undefined && a.state === b.state && a.reason === b.reason && a.message === b.message;
+
+--- apps/desktop/src/styles.css
+@@ 188,229 @@
+ .palette-empty { padding: var(--sp-5); text-align: center; color: var(--fg-muted); }
+ .palette-foot { display: flex; gap: var(--sp-4); padding: 8px var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--fg-subtle); }
+ 
+ /* ---------------- session ---------------- */
+ .session-view { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; position: relative; }
+ .session-view.with-sidebar { grid-template-columns: clamp(200px, var(--sidebar-w, 248px), 20vw) minmax(0, 1fr); }
+ /* The docked sidebar's right edge drags its width (at most a fifth of the window). */
+ .session-sidebar { position: relative; }
+ .sidebar-resize { position: absolute; right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
+ .sidebar-resize:hover, .sidebar-resize:active { background: var(--accent-soft); }
+ /* Not docked: the window's left edge reveals the sidebar over the conversation while the pointer is on it. */
+ .sidebar-hover-zone { position: absolute; left: 0; top: 0; bottom: 0; width: 10px; z-index: 19; }
+ .session-main { position: relative; }
+ .titlebar-toggle { color: var(--fg-subtle); }
+ .titlebar-toggle.is-on { color: var(--accent-text); background: var(--bg-selected); }
+ /* The session's Team Hub share: its switch and the state keryx reports, which the text carries (the colour only repeats it). */
+ .hub-share { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+ .hub-share-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }
+ .hub-share.is-shared .hub-share-state { color: var(--accent-text); }
+ .hub-share.is-lost .hub-share-state { color: var(--warn); }
++.session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }
++.session-sync-state.is-failing, .session-sync-state.is-blocked, .session-sync-state.is-stopped { color: var(--warn); }
+ .hub-share .icon-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+ /* A command in flight: the shared hover and press look is for a button that takes a click, and this one ignores it. */
+ .hub-share .icon-btn[aria-disabled="true"]:hover, .hub-share .icon-btn[aria-disabled="true"]:active { background: transparent; color: var(--fg-subtle); }
+ .hub-share .icon-btn.is-on[aria-disabled="true"]:hover, .hub-share .icon-btn.is-on[aria-disabled="true"]:active { background: var(--bg-selected); color: var(--accent-text); }
+ .info-panel { display: flex; flex-direction: column; width: 280px; min-height: 0; background: var(--bg-canvas); border-left: 1px solid var(--border); }
+ .info-body { overflow-y: auto; padding: 0 var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-3); align-content: start; }
+ .info-section { display: grid; min-width: 0; gap: 6px; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
+ .info-section:last-child { border-bottom: 0; }
+ .info-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-md); color: var(--fg); }
+ .info-line > .icon { flex: none; color: var(--fg-subtle); }
+ .info-row { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-md); min-width: 0; }
+ .info-key { flex: none; width: clamp(74px, 34%, 144px); color: var(--fg-muted); }
+ .info-val { flex: 1; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+ .session-attention .info-val, .session-attention .activity-label { overflow-wrap: anywhere; }
+ .info-val.mono { font-family: var(--mono); font-size: var(--fs-sm); }
+ .info-row .info-copy, .info-line .info-copy { flex: none; width: 20px; height: 20px; align-self: center; }
+ .info-line .info-copy { margin-left: auto; }
+ .info-dim { color: var(--fg-subtle); }
+ .info-meter { height: 4px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; }
+ .info-meter > span { display: block; height: 100%; background: var(--accent); }
+
+--- docs/docs/cli-reference.md
+@@ 369,444 @@
+ layer: `planning`/`review` go to the strongest model available at or above
+ the session's own, `subagents`/`docs`/`unattended` go one size step down, and
+ `quick` goes to the smallest available model — so `/route on` changes
+ something even before any `keryx routing set`. An explicit `/model` switch
+ during the session always wins over classification for the rest of that
+ session. When a turn is routed, a small tag (e.g. `[quick -> anthropic/
+ claude-haiku-4-5]`, naming the category, the resolved model, and which stage
+ decided it) prints under that turn, and the sidebar's `Route` row shows
+ whether routing is on and how many turns it has routed this session. Turn on
+ with `/route on` (`/route off` turns it back off; bare `/route` prints the
+ current state); the setting lives in
+ `ShellConfig.routingClassifier.enabled` (`~/.local/share/keryx/auth.json`).
+ 
+ ---
+ 
+ ## sessions
+ 
+ Inspect the append-only agent sessions recorded for the current project.
+ 
+ ```
+-keryx sessions list | fork <id> | export <id> | path
++keryx sessions list | fork <id> | export <id> | path | sync [<id>] [--json]
+ ```
+ 
+ | Subcommand | Description |
+ |---|---|
+ | `list` | Print the sessions recorded for this project, newest first. Forks are marked `↳`. The `LIVE` column reads `live` when a shell has the session open, `stale` when its holder stopped heartbeating, and is blank when no shell holds it. `--json` prints the rows as JSON, each with a `live` field: `"live"`, `"stale"` or `null`. A session that was driven from a Telegram topic has a `⇄ remote <topic>: <from> - <to>` line under its row, one span per time `/remote-control` was on, and its JSON row carries `"remote": { "name", "intervals" }`; the `keryx shell -r` picker marks it `⇄ remote`. |
+ | `fork <id>` | Branch a session: a new session with the same history and `parentSessionId` set to the original. `--title "<t>"` names it, `--json` prints the result as JSON. Writing to the fork never touches its source. |
+ | `export <id>` | Emit one session in full, for archiving or review. |
+ | `path` | Print the directory sessions are stored under. |
++| `sync [<id>]` | Send session history to the Team Hub now. Without an id: every session of this project that has unsent history, without waiting for a retry delay. With an id (full, short or a unique prefix): that session, whether or not anything is queued for it, including one that stopped at a size limit. One line per session says what happened: lines appended, history replaced under a new generation, up to date, stopped, blocked or failed, with the reason. `--json` prints `{ schemaVersion, project, mode, results, refusal? }`. Exit code `0` when every session named was sent or was up to date (also when nothing was waiting); `1` when sync is off for the checkout, the session is unknown, or any session was not sent. |
++
++The `SYNC` column of `list` is the state of the session's copy on the Team Hub:
++blank (never synced), `pending` (history waits to be sent), `synced`, `retrying`
++(a send failed and is tried again), `failing` (it kept failing; still retried,
++more slowly), `blocked` (something on your side or the Hub's must change first)
++or `stopped` (sync of this session ended: it was deleted on the Hub or reached a
++size limit). A `failing`, `blocked` or `stopped` session has a
++`! sync <state>: <reason>: <last error>` line under its row. In `--json` every
++row carries `sync`: `null`, or `{ state, reason, detail, attempts, at }`.
++
++Session sync has three modes per checkout, set with
++`keryx hub session-sync off|manual|auto`: `off` (the default) records and sends
++nothing, `manual` records which sessions have unsent history and sends only when
++`keryx sessions sync` runs, `auto` also sends in the background after each turn
++and when the shell or the agent server exits. Only interactive sessions are
++sent: a session of an unattended run or of an external agent is refused in every
++mode. The token is read from the environment variable the checkout's Hub binding
++names (`KERYX_HUB_TOKEN` unless `keryx hub connect` was given another name); it
++must be a personal token, and its value is never printed or stored by sync. The
++binding is looked up at the checkout root (the git top level), so run
++`keryx hub connect` there: a connection made from a subdirectory is not found.
++
++Setting the environment variable `KERYX_SESSION_SYNC=off` turns the background
++sync client off for one process, whatever the checkout's mode: a `keryx shell`
++or `keryx acp` started with it records and sends nothing. `keryx sessions sync`
++is a command you run yourself and is not affected by it.
+ 
+ `session` is accepted as a singular alias. Sessions are per-project — isolated by
+ git root, or by absolute cwd outside a repository — so `list` never shows another
+ project's work. The [harness page](./harness.md#sessions) covers what a session
+ holds and what forking copies.
+ 
+ ## acp
+ 
+ `keryx acp` makes keryx speak the
+ [Agent Client Protocol](https://agentclientprotocol.com) (ACP) v1: an editor
+ or another ACP client launches it as a **subprocess** and talks to it over
+ its stdin/stdout — newline-delimited JSON-RPC 2.0 in both directions, no
+ `Content-Length` framing (not LSP framing). It is not something a person runs
+ interactively; the client owns the process's lifetime and the conversation.
+ 
+ ```
+ keryx acp [--profile editor|shell] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
+ ```
+ 
+ **Profiles.** `--profile` picks what the connection offers. `editor` (the
+
+--- docs/docs/cli-reference.md
+@@ 8297,8353 @@
+ wrap-up proposal without a manual `propose` call. Operator guides:
+ [Shared Agent Context](./guides/shared-agent-context.md),
+ [`/goal`](./guides/goal.md).
+ 
+ ## Session shell task commands (flow 406)
+ 
+ Both shell surfaces support `/tasks`, `/tasks output <task_id> [cursor]`, and
+ `/tasks kill <task_id>`. Output reads report `next_cursor` without consuming
+ the agent's reader. Kill stops the supervised process group without a model
+ turn. These commands operate only on tasks tracked by this session.
+ In the TUI, unknown slash commands display a collapsible available-command
+ list with an eight-line preview (Ctrl+O, then Enter to expand).
+ 
+ ## hub
+ 
+ Team Hub prototype for canonical project context, immutable code snapshots and human-gated publication. It is separate from local `flow` state and from `keryx serve`. Run `keryx hub --help` for the exact supported arguments. The `machine` subcommands, which let a Hub run Keryx sessions on this computer, are under [hub machine](#hub-machine).
+ 
+ ```bash
+ keryx hub serve
+ keryx hub status
++keryx hub session-sync [off|manual|auto]
+ keryx hub update [version] [--check|--dry-run] [--install-dir path] [--yes]
+ keryx hub mcp --url https://hub.example.com/mcp [--token-env NAME]
+ keryx hub connect --url http://127.0.0.1:7331 --project <id> [--token-env NAME]
+ keryx hub import [--token-env NAME]
+ keryx hub sync [--token-env NAME]
+ keryx hub submit --message <text> [--token-env NAME]
+ keryx hub pull [--revision <id>] [--apply] [--token-env NAME]
+ keryx hub fetch --delivery <id> [--token-env NAME]
+ ```
+ 
+ `serve` uses the `KERYX_HUB_*` server environment. Client credentials use `KERYX_HUB_TOKEN` or the named environment variable; they are never saved in the checkout. `connect` explicitly binds each checkout with a distinct identity and records the authoritative binding in permission-restricted user configuration outside the repository. HTTPS is required for non-loopback URLs.
+ 
+ `status` reads only this checkout's authoritative local binding and prints `url`, `projectId` and `checkoutId`. It requires no token, makes no HTTP requests and does not change project/configuration files or Git state. An unconnected checkout prints a clear message; a malformed or unreadable binding fails with a sanitized error. The repository mirror is never used as a fallback.
+ 
++`session-sync` shows or sets whether this checkout's interactive sessions sync to the Hub: `off` (the default), `manual` (history is sent only on command) or `auto` (after every completed turn). Without an argument it prints the current mode; with a mode it stores it in the checkout's Hub binding (both copies) and prints it. A binding value that is not exactly `manual` or `auto` counts as `off`. Re-connecting the checkout to the same Hub and project keeps the mode, and a checkout that is not connected refuses the change. For `manual` and `auto` the command also states that synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator, and that it needs a personal token in the environment variable the binding names. The command needs no network and no token, and `status` output is unchanged.
++
+ `update` operates on a release-installed Hub on this computer, outside the checkout. Run it on the Hub server, for example through an existing SSH session. The default installation is `~/keryx-team-hub`; choose another with `--install-dir`. An omitted version means the latest stable published release; explicit stable versions accept an optional `v` prefix. `--check` reports release availability and `--dry-run` validates/previews without changing the installation, data or services. Normal update delegates to the installation-owned `hubctl` with its lock, artifact verification, consistent backup, copied-data trial and health checks. It inherits the terminal so the tool can request confirmation; `--yes` is the explicit noninteractive confirmation and cannot be combined with check/dry-run. CI builds the image; the server does not pull source or rebuild a checkout. A legacy source-build installation is refused until migrated. The tool and installation directories must be owned by root or the invoking Unix user and must not be writable by other users; root does not implicitly trust another account's executable. No project binding, Hub bearer or MCP privilege authorizes an update; the operator needs local installation/Docker access. The installed tool's failure status is preserved. Use `keryx hub update --help` for the complete syntax.
+ 
+ `mcp` is a local stdio bridge to the shared Hub MCP endpoint. It needs no checkout or local binding. The agent key comes from `KERYX_HUB_TOKEN` or `--token-env NAME`; optional Cloudflare Service Auth uses both `KERYX_CF_ACCESS_CLIENT_ID` and `KERYX_CF_ACCESS_CLIENT_SECRET`. Credentials are never accepted as raw flags. Remote URLs require HTTPS; loopback HTTP is allowed for local testing. Redirects are refused, stdout contains only MCP messages, and network failures do not automatically retry writes. See [Hub MCP clients](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-mcp/clients.md) for configuration and compatibility limits.
+ 
+ `import` reads bounded Markdown without executing OpenSpec and batches larger imports; imported content does not grant approval. It uploads six document kinds from fixed checkout roots: `spec` (`openspec/specs`, `openspec/changes`), `decision` (`.metaproject/wiki/decisions`), `wiki` (the rest of `.metaproject/wiki`), `memory` (`.metaproject/memory`), `rule` (`.metaproject/rules` and `.metaproject/skills/project-rules`, `.md` and `.mdc`) and `skill` (the rest of `.metaproject/skills`, and `.metaproject/project-skills`). Generated and machine-local data under `.metaproject/data`, flow state, configuration JSON and non-Markdown skill files are not uploaded, so a skill arrives as its Markdown instructions only. A document's kind is fixed at its first import. Before upload every document is scanned for secrets on this computer: a document with a secret finding, or one whose scan fails, is withheld, listed under `withheld` in the JSON result (path, kind, reason, policy ids — never the matched value) and on standard error, while the other documents are imported and the exit code stays 0. The secrets policy is on for this scan whatever the project's security configuration says; the entropy detector follows the project's configuration. The scan covers `keryx hub import` only: documents sent through the Hub web import form or directly to the Hub API are not scanned. A symlink is never followed: one at a path no kind would import is skipped, while a symlink at an importable path or any symlinked directory stops the import with an error naming the path. Update the Hub before any client; a Hub on the previous build refuses the new kinds with `invalid-kind` and nothing is stored. `sync` refreshes shared project context of every kind under XDG cache and preserves existing index/wiki content, adding only a managed index block and backup. Synced rules and skills stay in that cache; nothing installs them into the checkout's `.metaproject`.
+ 
+ `submit` sends tracked regular file bytes/modes and subsequent updates/deletions. Symlinks, submodules and unsafe/over-quota snapshots are refused. `pull` previews selected or named revision changes; `--apply` requires safe local state, refuses staged/local/untracked collisions and active Git operations, and records original bytes in a recovery checkpoint before writes. HEAD/index remain unchanged. An unchanged previously applied Hub snapshot can receive another selected revision; subsequent local edits are refused.
+ 
+ `fetch` fetches a published managed branch into a dedicated reference, verifies its receipt and selected delta, and previews the delivered tree. It preserves local edits and leaves reanchoring to normal Git. No PR/merge or dirty reset is performed. A failed command exits nonzero with a visible error.
+ 
+ An older globally installed CLI may not have `hub`; use the prototype source/release standalone client with the same arguments after the entry filename, omitting `hub`:
+ 
+ ```bash
+ bun --no-env-file --config=/dev/null /absolute/path/to/keryx/src/hub/client-main.ts --help
+ ```
+ 
+ The standalone context client has no `update`, `machine` or `import` subcommands; use the full Keryx CLI on the appropriate host. `import` is refused there because the secret scan it requires is part of the full installation. Machine commands are described next.
+ 
+ ### hub machine
+ 
+
+--- docs/docs/guides/team-hub-session-sync.md
+@@ 1,225 @@
++# Session sync to the Team Hub
++
++Session sync copies the history of your interactive Keryx sessions to a Team
++Hub, so that a copy of each conversation exists off your machine. It is off
++until you turn it on for a checkout, and it never slows a turn: the history is
++sent in the background, or when you ask.
++
++## What it does, and what it does not
++
++It does:
++
++- copy the history of a session to the Hub after each completed turn (`auto`),
++  or when you run a command (`manual`);
++- keep the Hub copy in step with the local session: new lines are appended, and
++  if the local history is rewound or rewritten the Hub copy is replaced;
++- show you the state of every session in `keryx sessions list`.
++
++It does not:
++
++- run anything. The Hub stores copies. It never runs a session, and it does not
++  become the owner of one: your local session store stays the only place a
++  session is written.
++- let you open a session from the Hub on another machine. Restoring a Hub copy
++  as a new local session is a later phase and is **not available yet**.
++- send your uncommitted file changes, your rewind snapshots, or any reasoning.
++- upload a session of an unattended run, a scheduled run or an external agent.
++
++## Before you start
++
++- **A Hub that has per-person sign-in and a release with session sync.** A
++  Hub where everyone signs in with the shared operator token has no individual
++  accounts, so it cannot issue personal tokens and cannot be used for session
++  sync. [Self-hosting the Team Hub](../team-hub-deployment.md) describes which
++  install modes have per-person sign-in.
++- **A personal token.** Sign in to the Hub web application with your own
++  account, open **Personal tokens**, type a name (for example the machine it is
++  for) and create the token. The value is shown once; copy it then. It carries no
++  more access than you have, and it works until you revoke it on the same page.
++- **The token in an environment variable, not in a file.** The Hub binding of a
++  checkout names the variable (`KERYX_HUB_TOKEN` unless `keryx hub connect` was
++  given another name). Export it in the shell that runs Keryx:
++
++  ```sh
++  export KERYX_HUB_TOKEN='<your personal token>'
++  ```
++
++  Keryx reads the variable when it sends and never stores or prints the value.
++  Do not paste the token into a file in your repository.
++- **A connected checkout.** From the top level of the checkout run
++  `keryx hub connect --url https://hub.example.com --project <id>`. Run it at the
++  git top level: the binding is looked up for that directory, and a connection
++  made from a subdirectory is not found.
++
++## Turn it on
++
++```sh
++keryx hub session-sync manual
++keryx hub session-sync auto
++keryx hub session-sync off
++```
++
++- `off` is the default. Nothing is recorded or sent.
++- `manual` records which sessions have unsent history and sends only when you run
++  `keryx sessions sync`.
++- `auto` records the same and also sends in the background after each completed
++  turn and when the shell or the agent server exits.
++
++`keryx hub session-sync` with no argument prints the current mode. The mode is
++stored in the checkout's Hub binding, and connecting the checkout again to the
++same Hub and project keeps it. The command needs no network and no token, and it
++refuses a checkout that is not connected. When you choose `manual` or `auto` it
++repeats the privacy statement in the next section.
++
++## What is uploaded, and what never is
++
++Uploaded:
++
++- every line of the session's history, and the context window the model works
++  from, after the same redaction that is applied before history is written to
++  disk. The reasoning of each line is removed, and so is the path of a spilled tool
++  output; such a line is marked as having withheld output;
++- from the session summary only: the title, the created and updated times, the
++  provider, the model, the message counts, the compaction count and the parent
++  session id;
++- from the checkout: the repository remote reduced to host and path (no scheme,
++  no credentials, no `.git`), the branch, the `HEAD` commit and whether the
++  working copy has uncommitted changes;
++- the absolute path of the project, as text to display, and the name of the
++  machine (its host name).
++
++Never uploaded: reasoning text, the provider's reasoning replay data, the slate
++and its archive, the rewind snapshots, preservation data, the session lease,
++spilled tool-output files, the delegate and remote-turn logs, the project key
++and the Telegram remote-control record.
++
++Redaction removes credentials Keryx recognises. A secret in a form it does not
++recognise would not be removed, so keep secrets out of conversations.
++
++## Who can read it
++
++- A synced session is **private to you** by default: other people on the
++  project cannot list or read it. There is no command or screen to share one
++  yet.
++- Synced history is stored on the Hub **without application-level encryption**,
++  and **the Hub operator can read it**. Sync only to a Hub whose operator you
++  trust with that history.
++
++## The states you will see
++
++`keryx sessions list` has a `SYNC` column, and in `--json` every row has a
++`sync` field. A session that is `failing`, `blocked` or `stopped` also has a
++`! sync <state>: <reason>: <last error>` line under its row. The shell where a
++session is open also prints one line, starting `Session sync:`, when that
++session turns `failing`, `blocked` or `stopped`, with the reason, the last error
++and what to do, and one line when it is sent again after such a problem; it says
++nothing for `pending` and `retrying`. The desktop app shows the state of a
++session as a label.
++
++| State | Meaning | What to do |
++|---|---|---|
++| blank | The session has never been synced: sync was off, or no turn has completed since you turned it on. | Nothing. |
++| `pending` | History is waiting to be sent. | With `auto` it is sent shortly after the turn; with `manual`, run `keryx sessions sync`. |
++| `synced` | The Hub holds everything the last completed turn produced. | Nothing. |
++| `retrying` | A send failed in a way that may pass (the Hub was unreachable or busy, a server error). | Nothing: it is tried again, after 5 seconds at first, then after longer delays up to 15 minutes. |
++| `failing` | Five send attempts failed, or the failure is one that retrying cannot fix. | Read the last error on the line under the row, fix the cause, then run `keryx sessions sync`. In `auto` mode it is still tried about every 15 minutes. |
++| `blocked` | Nothing can be sent until you or the Hub administrator change something. The session itself is intact and the history stays queued. | See the reasons below. |
++| `stopped` | Sync of this session has ended. | See the reasons below. |
++
++A blocked session is tried again by `keryx sessions sync` and, in `auto` mode,
++by the background client at the longest retry delay.
++
++### Reasons a session is blocked
++
++| Reason | What it means and what to do |
++|---|---|
++| `token-missing` | The environment variable is not set. Set it to your personal token. |
++| `token-rejected` | The Hub does not know the token or it was revoked. Create a new personal token and set the variable. |
++| `personal-identity-required` | The token is a shared or agent credential. Create a personal token while signed in under your own account. |
++| `project-scope-denied` | The token does not cover this Hub project. Use a personal token that does. |
++| `access-denied` | Your account has no role on this Hub. Ask the Hub operator. |
++| `sync-disabled-hub`, `sync-disabled-project`, `sync-disabled` | The Hub administrator has disabled session sync for the whole Hub, for this project, or for one of the two (the Hub did not say which). Nothing was sent. Ask the administrator. |
++| `not-origin-installation` | The Hub copy was created from another Keryx installation, and only that installation writes it. |
++| `not-owner` | The Hub copy belongs to another person. |
++| `binding-changed` | The session was synced to another Hub or Hub project than the one this checkout is bound to now. It is never sent to a Hub it was not created on. |
++
++### Reasons a session is stopped
++
++| Reason | What it means and what to do |
++|---|---|
++| `session-deleted` | The Hub copy was deleted, by its owner or by the Hub's retention. The session is never synced again and the Hub copy is never created again. |
++| `sync-limit-exceeded` | The session is over a Hub size limit (see below). Nothing was shortened and nothing of the refused upload was sent. Ask the Hub administrator about the limits, then run `keryx sessions sync <id>`: that is the only thing that tries a stopped-by-limit session again. |
++
++## Send now: `keryx sessions sync`
++
++```sh
++keryx sessions sync
++keryx sessions sync <id>
++```
++
++Without an id it sends every session of this project that has unsent history,
++without waiting for a retry delay. With an id it sends that session whether or
++not anything is queued for it, and it tries again a session that stopped at a size
++limit. It prints one result per session (lines appended, history replaced, up to
++date, blocked, stopped or failed, with the reason and what to do) and exits with
++a non-zero code when sync is off for the checkout, the session is unknown, or any
++session was not sent. The options and the JSON output are in the
++[CLI reference](../cli-reference.md#sessions).
++
++## Limits
++
++The Hub administrator sets size limits. Unless the administrator changed them,
++a request may be at most 8 MiB, a single history line at most 1 MiB, a session
++at most 100,000 history lines, and everything one person has stored on the Hub
++at most 2 GiB. Keryx checks your session against the limits before it sends the
++history. A session over a limit stops with a message that names the limit, the
++maximum and the actual value, and it is never truncated or partly sent. A
++session that has never been synced and breaks a limit can leave an empty copy
++on the Hub: its metadata, no history.
++
++## Deleting a Hub copy
++
++The Hub deletes a copy when its owner deletes it or when the administrator has
++set a retention period and the copy has not been synced for that many days. When
++a copy is deleted, Keryx stops syncing that session (`stopped`) and does not
++create it again. There is no command and no Hub screen for you to delete a copy
++yet; both are later phases.
++
++## Sessions that never sync
++
++In every mode, a session of an unattended run, of a scheduled run, or of an
++external agent is not synced, and neither is a `keryx shell` run that is not
++interactive (input that is not a terminal, or a one-shot prompt). A checkout
++that is not connected to a Hub, or whose mode is `off`, syncs nothing. Only the
++Keryx installation that created a Hub copy writes to it.
++
++## When the Hub is offline
++
++A turn never waits for the upload. If the Hub cannot be reached, the history
++stays on disk and the session is `retrying`, then `failing` after repeated
++failures; it is tried again at growing delays, and when the Hub is reachable
++again the missed history is sent. A repeated request does not create duplicate
++lines on the Hub.
++
++## Turn it off for one process
++
++Setting `KERYX_SESSION_SYNC=off` in the environment of a `keryx shell` or
++`keryx acp` process turns the background client off for that process, whatever
++the checkout's mode: nothing is recorded and nothing is sent. `keryx sessions
++sync` is a command you run yourself and is not affected.
++
++## Known limits
++
++- The binding is looked up at the checkout root. A connection made from a
++  subdirectory is not found.
++- There is no restore yet: a Hub copy cannot be opened as a local session on
++  this or another machine, and there is no command to list or share the copies.
++- The desktop app shows the sync state of a session but has no control for it;
++  set the mode with `keryx hub session-sync`.
++- Sessions are copied, not shared: a Hub copy is private to you and written only
++  by the installation that created it.
++
++The design and the wire protocol are in
++[`docs/requirements/hub-session-sync/`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-session-sync/README.md)
++on GitHub. The commands are listed in the [CLI reference](../cli-reference.md#sessions)
++and [`hub`](../cli-reference.md#hub).
+
+--- docs/docs/index.md
+@@ 36,76 @@
+ 
+ ## Guides — organised by what you are trying to do
+ 
+ - [Give an agent context about my repository](guides/give-an-agent-context.md)
+ - [Make agents follow my project's own rules](guides/apply-project-rules.md)
+ - [What every agent is told: the agent conduct block and the commit-msg hook](guides/agent-conduct.md)
+ - [Give a subagent a name instead of a paragraph](guides/agent-catalog.md)
+ - [Use Shared Agent Context (workspaces, FWK, proposals)](guides/shared-agent-context.md)
+ - [Choose an approval mode: ask, trust, auto](guides/permission-modes.md)
+ - [Diagnose shell startup](guides/shell-startup.md)
+ - [Run an agent against a repository without giving it my machine](guides/contain-an-agent.md)
+ - [Drive a foreign ACP agent (Gemini CLI) under keryx's policy](guides/acp-client.md)
+ - [Let an external agent write, then review and land its diff](guides/external-agent-write.md)
+ - [Run Keryx in the Herdr app: status, the "+" menu, delegation through hc](guides/herdr.md)
+ - [Agent web search](guides/web-search.md)
+ - [Use local SearXNG for agent web search](guides/use-local-searxng.md)
+ - [Drive keryx from a bot or another product](guides/drive-keryx-remotely.md)
+ - [Use Keryx Desktop from Telegram](guides/desktop-telegram.md)
+ - [Answer a remote approval from a bot or another product](guides/answer-remote-approvals.md)
+ - [Run Keryx sessions on your machines from Team Hub (beta)](guides/team-hub-remote-sessions.md)
++- [Session sync to the Team Hub](guides/team-hub-session-sync.md)
+ - [Review a branch and keep a durable record](guides/review-with-a-record.md)
+ - [Review every pull request with a bot, and measure it](guides/review-as-a-pr-bot.md)
+ - [Run a review unattended, on a schedule or a trigger](guides/autonomous-review.md)
+ - [Let an arbiter answer the orchestrator's questions](guides/review-arbiter.md)
+ - [Jev in the delivery loop](guides/jev-in-the-delivery-loop.md)
+ - [Get a GitHub and board digest on a schedule](guides/scheduled-digest.md)
+ - [Work on a GitHub issue in Desktop](guides/desktop-issues.md)
+ - [Explore project knowledge in Desktop](guides/desktop-metaproject.md)
+ - [Take work in from GitHub as cards in Telegram](guides/work-intake.md)
+ - [`/goal` — deterministic starts, optional autonomous continuation](guides/goal.md)
+ - [Slate for external agents](guides/slate.md)
+ - [Keep the wiki current](guides/keep-the-wiki-current.md)
+ - [Run keryx in CI](guides/run-in-ci.md)
+ - [Undo a turn with /rewind](guides/rewind.md)
+ - [Keep a record of what an agent recommended and what you chose](guides/recommendation-journal.md)
+ - [Move skills, rules, agents, and memory between projects and machines](guides/portability.md)
+ - [Write a rubric (judge) eval scenario](guides/write-a-rubric-scenario.md)
+ 
+ **Start here:** new to the project? Begin with [onboarding.md](./onboarding.md),
+ then pick the guide that matches your task.
+
+--- docs/requirements/hub-session-sync/README.md
+@@ 1,25 @@
+ # Hub session sync, shared metaproject and phone client
+-Version: 0.3.0
++Version: 0.3.1
+ 
+ Status: spec ready — all owner decisions settled 2026-12-07; implementation started, nothing merged yet. Each phase is its own Flow.
++Phase P2b (outbox, sender, commands, client reactions) is implemented in a pull request into the package branch; it is not merged and not released.
+ 
+ ## Purpose
+ 
+ Make an always-on Team Hub the place where Keryx clients keep a restorable copy
+ of their sessions and of the project's shared metaproject knowledge, and give
+ the operator a simple phone client for sessions that run in `keryx shell` and
+ the desktop app.
+ 
+ The Hub stores and shares. It does not execute agents, and it does not become
+ the owner of a running session: the local session store stays the only writer.
+ A session copied to the Hub can be opened on any other client as a new local
+ session that carries the conversation context.
+ 
+ ## Documents
+ 
+ - [Product requirements](prd.md)
+ - [Specification and acceptance criteria](specification.md)
+ - [Implementation plan](implementation-plan.md)
+ - [Wire protocol](protocol.md)
+ - [Decisions and evidence](brainstorm.md)
+
+--- docs/requirements/hub-session-sync/implementation-plan.md
+@@ 1,30 @@
+ # Hub session sync, shared metaproject and phone client — implementation plan
+-Version: 0.2.0
++Version: 0.2.1
+ 
+ Status: spec ready; implementation started 2026-12-07. Each phase is its own
+ Flow, initialized when it starts, and lands as its own pull request into the
+ package branch.
+ 
++Phase P2b (outbox, sender, commands and client reactions) is implemented in a
++pull request into the package branch; it is not merged and not released.
++
+ ## Order and dependencies
+ 
+ | Phase | Delivers | Depends on | Acceptance criteria |
+ |---|---|---|---|
+ | P0 | Owner freeze of this package and its decisions in [brainstorm.md](brainstorm.md) — done 2026-12-07 | — | — |
+ | P1 | Personal tokens; Hub storage, routes, ownership and visibility checks, limits, retention, delete | P0 | AC-6, AC-13, AC-33 |
+ | P2 | Client upload: turn-completed signal, outbox, sender, redaction on upload, `sessions sync`, client reaction to limits and deletion | P1 | AC-1 – AC-5, AC-7, AC-14, AC-15, AC-27 – AC-29 |
+ | P3 | Restore: `sessions list --hub`, `sessions pull`, sharing commands, origin note, git comparison, picker group in shell and desktop | P2 | AC-8 – AC-12, AC-30 |
+ | P4 | Hub web session library and mobile layouts; manifest, service worker | P2 | AC-19, AC-20, AC-26, AC-31, AC-32 |
+ | P5 | Web Push: keys, subscriptions, triggers, presence suppression | P4 | AC-21 – AC-23 |
+ | P6 | Desktop live share to the Hub; Telegram links | P4 | AC-24, AC-25 |
+ | P7 | Shared metaproject kinds and import secret scan | P0 | AC-16 – AC-18 |
+ 
+ P1–P3 are the session-sync core and should ship together as the first usable
+ result. P4–P6 are the phone client. P7 is independent and gated on its own
+ owner decision.
+ 
+ Delivery splits, so that work not blocked by P1 starts early:
+ 
+ - P2a — turn-completed signal and upload serializer (no network); P2b — outbox,
+
+--- docs/requirements/hub-session-sync/protocol.md
+@@ 1,22 @@
+ # Hub session sync protocol
+-Version: 0.3.1
++Version: 0.3.2
+ 
+ Status: the Hub side is implemented by phase P1; the client phases consume it. This document describes the contract as the Hub implements it.
+ 
+ The wire contract is code: `src/hub/session-sync/contract.ts` holds the request and response types, the error codes, the default limits, the route builders and the digest functions. It imports nothing but `node:crypto`, so client code uses it without the Hub server. This document describes the same contract in prose; where the two differ, the module is wrong or this document is, and the difference is a defect to fix. Request validation lives in `src/hub/session-sync/requests.ts`, the authorization decision in `authorization.ts`, the synced-session and settings routes in `http.ts`, and the digest-relevant storage rules in `storage.ts`. The personal-token routes are in `personal-tokens-http.ts` and their storage is `personal-tokens.ts`. All of these are in the same directory.
+ 
+ All routes are under `/hub/v1`. Bodies and responses are JSON (`Content-Type: application/json`). Every response carries `Cache-Control: no-store`. The synced-session and settings routes do not use the Hub's `Idempotency-Key` header; the idempotency identity of a mutation is `operationId` in the body.
+ 
+ ## Authentication
+ 
+ Every route needs a credential. Two kinds reach the synced-session routes.
+ 
+ - A bearer credential: `Authorization: Bearer <value>`. The value is a personal token, a Hub bootstrap token (operator, reviewer, agent) or a named agent token. When an `Authorization` header is present the Hub does not look at cookies.
+ - A browser session cookie, from the Hub's per-person sign-in or from a bootstrap human token. A cookie mutation must carry an `Origin` header equal to the Hub origin, else 403 `origin-denied`. A bearer request needs no `Origin`.
+ 
+ Only a per-person principal can own a synced session: a human principal with an issuer and a subject that is not read-only. A personal token and a per-person browser session both resolve to such a principal. The role (operator or reviewer) does not matter for owning sessions. A bootstrap operator or reviewer token, and every agent, are shared principals: they can read project-visible sessions and use the settings routes, but cannot create a session.
+ 
+ An unknown or malformed credential is 401 `unauthorized`. A project-scope refusal is 403 `project-scope-denied`.
+ 
+ ### Personal tokens
+ 
+
+--- docs/requirements/hub-session-sync/protocol.md
+@@ 207,288 @@
+ 4. A receipt for `operationId` exists in this session: it is returned with 200 when the request digest equals the stored one, else 409 `idempotency-conflict`. This comes before the checks below, so a retry after the counters moved, or while sync is disabled, still gets its original receipt.
+ 5. Sync is disabled for the Hub or the project: 403 `session-sync-disabled`.
+ 6. Limits: every line of `lines` and of `context.lines` against the line limit, then the archive line total, then the owner storage budget, else 413 `sync-limit-exceeded`.
+ 7. Expectations, in one check: `expectedGeneration` equals the Hub's generation; for append also `expectedNextSeq` and `expectedPrefixDigest`; when a `context` is present (append, replace, context) `context.contextVersion` equals the stored `contextVersion + 1`. A mismatch is 409 `stale-expectation` with `current`.
+ 8. Lines of `lines` and `context.lines` are objects without a top-level `reasoning` or `spillPath`, else 400 `forbidden-field`.
+ 9. `resultPrefixDigest`, when sent, equals the fold the Hub computes over the uploaded lines (starting from the current `prefixDigest` for append and from `EMPTY_ARCHIVE_DIGEST` for replace), and `context.digest`, when sent, equals `contextDigest(context.lines)`, else 400 `digest-mismatch`.
+ 10. Lines, context, counters, `meta` and the receipt are written.
+ 
+ Create runs in the same queue and transaction: the principal must be a per-person writer (403 `personal-identity-required`), sync must be enabled (403 `session-sync-disabled`), then the body is validated (400 `invalid-request`), then the upsert runs. Visibility runs the authorization of the table below, then validates its body. Delete runs the authorization and then the tombstone. Hub and project settings writes check the operator first, then the body.
+ 
+ ### Idempotency
+ 
+ Append, replace and context are idempotent by `operationId`, scoped to the session. The request digest is the SHA-256 of the canonical JSON (see Digests) of `{ route, body }`, where `route` is `append`, `replace` or `context` and `body` is the validated request body in which every element of `lines` and of `context.lines` is replaced by its `lineDigest`. A `lineDigest` leaves out the top-level `ts` key, and the reason is that the local session store restamps `ts` on lines that have none, so a retry may differ in it only. A client does not compute the request digest; it only has to resend the same request. Every other field takes part: `operationId`, `installationId`, the expectations, `resultPrefixDigest`, `context` with its `digest`, `meta`, `more`. The same `operationId` on another route has another digest and is 409 `idempotency-conflict`.
+ 
+ A repeated request returns the receipt of the first acceptance, with the counters of that time, not the current ones. A request with a stale expectation is not recorded; the client refreshes from `error.current` (or `GET /<id>`) and sends a new `operationId` unless it is retrying the identical request. Receipts older than the 256 most recent are forgotten, and a deleted session loses all its receipts.
+ 
+ ### Stale expectation
+ 
+ The 409 body is `{ error: { code: "stale-expectation", message, current } }` with `current` = `{ generation, nextSeq, prefixDigest, contextVersion, contextDigest, uploadComplete }` as the Hub holds them. A client uploading from its local archive compares `current` with its own state, appends the missing suffix when the Hub holds a prefix of it, and replaces when they diverge.
+ 
++Client note: limits are checked before expectations (Order of checks, steps 6 and 7), so a client whose counters are behind can be answered 413 `sync-limit-exceeded` with `limit.kind` `archive-lines` or `owner-bytes` where a current client would have been answered `stale-expectation`: an append is counted on top of lines the Hub already holds. The client therefore re-reads the session before it treats such an answer as a real limit, adopts the Hub's counters when they differ from the ones it used and builds the request again, and it stops syncing the session only when the Hub's counters are the ones the refused request was built on. The other two kinds, `line-bytes` and `request-bytes`, do not depend on the counters and are final at once.
++
+ ### Chunked uploads: `more` and `uploadComplete`
+ 
+ `more: true` on append or replace says further lines of the same upload follow. The Hub then stores `uploadComplete: false`; any append or replace without `more: true` stores `true`. The flag is on the session and in every receipt. The Hub does not block reads or uploads while it is false; a reader that wants a whole upload waits until it is true. A client splits a large upload into one replace (or append) with `more: true`, then appends with expectations taken from the previous receipt, the last one without `more`. Each request is checked against the limits on its own.
+ 
+ ### Context versions
+ 
+ The Hub keeps one context window per session, for the current generation. `context.contextVersion` must equal the stored `contextVersion + 1` on every request that carries a context. The counter only moves forward: it is not reset by a replace, so the first context after a replace carries the previous version plus one, not 1. A context upload for a version that is not the next one is 409 `stale-expectation`. The Hub stores the context digest it computes. `GET /<id>/context` returns the stored context of the current generation and is 404 `context-not-found` before the first context upload of a session. A replace always stores a context, so after one the current generation has a context.
+ 
+ ### Archive read
+ 
+ `fromSeq` is a count (default 0), `limit` an integer of at least 1 (default 500, values above 2000 are used as 2000). A repeated, empty or malformed parameter is 400 `invalid-request`. The page covers the current generation from `fromSeq`, in `seq` order. The Hub reads the sizes of the candidate lines first and loads only the lines the page will carry, so the memory of a read follows the size budget below, not the number of lines. A page also stops before its serialized JSON response, framing included, would exceed the request-size limit in UTF-8 bytes; its first line is always returned, so a single line can make a page larger than the limit. `nextSeq` is the `seq` after the last returned line (or `min(fromSeq, session nextSeq)` for an empty page) and `hasMore` is `nextSeq < session nextSeq`. A client pages with `fromSeq = nextSeq` until `hasMore` is false. The lines are returned as stored, with their original `ts`.
+ 
+ ### Visibility
+ 
+ `POST /<id>/visibility` changes `visibility` of the caller's live session, returns `{ session }`, and does not change `syncedAt`. It works while sync is disabled.
+ 
+ ### Delete and tombstones
+ 
+ `DELETE /<id>` by the owner replaces the session by a tombstone `{ id, projectId, ownerId, deleted: true, deletedAt, deletedBy }` with `deletedBy` `owner` or `retention`, and deletes its lines, context and receipts in the same transaction. It does not check the installation. Repeating it returns 200 with the same tombstone. Deleting an unknown id is 404. The origin key stays, so create for the same origin answers 410 `session-deleted` and never recreates the session.
+ 
+ When a project is deleted (the Hub allows it only with no live synced session in it), its tombstones and its session-sync setting row are deleted with it.
+ 
+ What each actor sees of a tombstone: the owner gets 410 `session-deleted` with the tombstone on every route (read, archive, context, upload, visibility, create of the same origin) except delete, which is 200. Everyone else gets 404 `not-found`, whatever the visibility was. A tombstone is never in a list.
+ 
+ ## Digests
+ 
+ All digests are lowercase SHA-256 hex of the UTF-8 bytes of a string. Lines are JSON objects; they are digested in a canonical form that does not depend on key order and excludes the write timestamp.
+ 
+ | Value | Definition |
+ |---|---|
+ | `canonicalLine(line)` | `JSON.stringify` of the line with object keys sorted recursively and the top-level `ts` key removed. Keys are sorted by UTF-16 code unit order (the default JavaScript sort). Arrays keep their order. An object property whose value is `undefined` is left out. There is no whitespace; strings and numbers are written as ECMAScript `JSON.stringify` writes them. A nested `ts` key stays. |
+ | `lineDigest(line)` | SHA-256 of `canonicalLine(line)`. |
+ | `EMPTY_ARCHIVE_DIGEST` | SHA-256 of the text `keryx-synced-session-archive-v1`, which is `e20a7998f893c43b430019dcc66e3f7bcf9a9edb75c1d8778fe8b67b90f3a80c`. |
+ | `extendPrefixDigest(previous, line)` | SHA-256 of the text `previous`, a newline (`\n`), then `lineDigest(line)`. |
+ | prefix digest of a generation | `EMPTY_ARCHIVE_DIGEST` folded over the lines of the generation in `seq` order with `extendPrefixDigest`. |
+ | `EMPTY_CONTEXT_DIGEST` | SHA-256 of the text `keryx-synced-session-context-v1`, which is `79d27ebd5c98e03f50a99dfe5a3975114885980ed919175085a27ad1ce6dec79`. |
+ | `contextDigest(lines)` | The same fold over the context lines, starting from `EMPTY_CONTEXT_DIGEST`. The digest of an empty context is `EMPTY_CONTEXT_DIGEST`. |
+ 
++The client implements the same definitions separately, in `src/session/sync/canonical.ts`. `src/hub/session-sync/digest-vectors.fixture.json` is the vector set both sides share: a test on the Hub side and a test on the client side each read it, so a change to either implementation that moves a digest fails one of them.
++
+ The Hub rejects a line that is not an object, or that has a top-level `reasoning` or `spillPath` key (also inside `context.lines`), with 400 `forbidden-field`. A line nested deeper than 64 levels is 400 `invalid-request`. An own key named `__proto__` is an ordinary key: it is kept and sorted like any other. The client removes these fields before upload; the Hub check is a second guard, not the redaction.
+ 
+ ## Limits
+ 
+ Limits are Hub configuration, read from the environment at start. A request over a limit is refused whole with 413 `sync-limit-exceeded` and a `limit` object; the Hub never truncates.
+ 
+ | `limit.kind` | Environment variable | Default | What is measured |
+ |---|---|---|---|
+ | `request-bytes` | `KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES` | 8 MiB (8388608) | The request body in bytes. A declared `Content-Length` over the limit is refused without reading; otherwise the Hub stops reading once the limit is crossed, so `actual` is the declared length or the bytes read up to that point, not necessarily the full body size. |
+ | `line-bytes` | `KERYX_HUB_SESSION_SYNC_MAX_LINE_BYTES` | 1 MiB (1048576) | The UTF-8 size of `JSON.stringify` of one line of `lines` or `context.lines` as received, `ts` included. `actual` is the first offending line. |
+ | `archive-lines` | `KERYX_HUB_SESSION_SYNC_MAX_ARCHIVE_LINES` | 100000 | The archive size after the request: `nextSeq + lines.length` for append, `lines.length` for replace. Context lines are not counted in the archive total, but a request that sends more `context.lines` than this limit is refused the same way, before any line is processed. |
+ | `owner-bytes` | `KERYX_HUB_SESSION_SYNC_MAX_OWNER_BYTES` | 2 GiB (2147483648) | The stored bytes of one person on this Hub after the request, as described below. |
+ 
+ A value must be a positive integer; the request limit must not exceed 32 MiB (33554432), the Hub-wide body ceiling. An invalid value makes the Hub refuse to start. The current limits are returned by both settings reads.
+ 
+ `line-bytes` and `request-bytes` bound one request. `owner-bytes` bounds what one person stores: the sum, over every live session the person owns on this Hub (all projects), of the UTF-8 size of the stored lines of the current generation and of the stored context lines, each as `JSON.stringify` writes them. The Hub keeps this as a counter on each session, so checking it reads the person's session records and not their entries; the number of sessions a person may create is not bounded by this limit. An append adds the size of its lines (and replaces the context size when it carries a context), a replace sets both sizes to those of the request, and a context upload sets the context size. An upload is refused with 413 when the person's total after it would exceed the budget and exceed what the person stores now, so an upload that shrinks or keeps the total is never refused for the budget. `limit.actual` is that total after the upload, `limit.max` the budget. A deleted session (tombstone) stores nothing and frees its bytes. The budget is checked after the archive-line limit and before the expectations, so a client over budget learns it before it learns its counters are stale.
+ 
+ ## Settings
+ 
+ | Route | Behaviour |
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 1,22 @@
+ # Hub session sync, shared metaproject and phone client — specification
+-Version: 0.3.1
++Version: 0.3.2
+ 
+ Status: spec ready; implementation started 2026-12-07. Every surface below is
+ planned until the phase that delivers it is merged. Statements about
+ current behaviour cite the source path they were read from.
+ 
+ ## 1. Identity
+ 
+ - Package: `hub-session-sync`.
+ - Three capabilities, shippable separately: **session sync** (sections 3–7),
+   **shared metaproject kinds** (section 8), **phone client** (section 9).
+ - Terms:
+   - *local session* — a directory in the local session store
+     (`src/session/store.ts`).
+   - *synced session* — the Hub copy of one local session.
+   - *origin installation* — the Keryx installation that created a synced
+     session and is the only one allowed to append to it.
+   - *restore* — creating a new local session from a synced session.
+ 
+ ## 2. Current state the design starts from
+ 
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 96,146 @@
+ - with the whole `reasoning` field removed — both the opaque replay data
+   (D-4) and the visible reasoning text (D-14);
+ - with `spillPath` removed and the line marked as having withheld output.
+ 
+ From `summary.json`, only: title, created and updated times, provider, model,
+ message counts, compaction count and parent session identifier. The project
+ key and the remote-control record (Telegram topic name and intervals) are not
+ uploaded.
+ 
+ From the checkout at upload time: normalized repository remote (host and path,
+ no scheme, no credentials, no `.git` suffix), branch, `HEAD` commit, and
+ whether the working copy has uncommitted changes. The original absolute project
+ path is uploaded as a display string.
+ 
+ Never uploaded: reasoning text, `reasoning.replay`, `slate.json` and the slate archive, the
+ rewind shadow repository, preservation data, the lease, spilled tool-output
+ files, delegate and remote-turn logs.
+ 
+ ### 5.2 Upload
+ 
++Delivery state: phase P2b implements the client upload of sections 3.2 to 7 —
++the outbox, the sender, `keryx sessions sync`, the `SYNC` column of
++`keryx sessions list` and the client's reaction to limits, deletion and refusals —
++in a pull request into the package branch. It is not merged and not released;
++until it is, the rule in the header applies. The source paths are
++`src/session/sync/` (`sender.ts`, `uploader.ts`, `upload-plan.ts`,
++`hub-client.ts`, `outbox.ts`, `state.ts`, `status.ts`), `src/commands/sessions-sync.ts`,
++`src/commands/sessions.ts`, `src/hub/connector.ts` and `src/hub/client-command.ts`.
++The choices the implementation made where this specification leaves a point
++open are listed in section 7.1; they are notes on the code, not requirements.
++
+ 1. When a turn completes, and when a session is finalized on exit, the client
+    records the session in the outbox and returns. The turn does not wait. The
+    trigger is a turn-completed signal, which the session store does not emit
+    today and which this work adds for the shell and the desktop path.
+    Mid-turn checkpoints are never uploaded.
+ 2. A background sender takes the outbox, and for each session compares the
+    local archive with the acknowledged state:
+    - the acknowledged prefix digest still matches → **append** the tail lines
+      with their starting `seq`;
+    - it does not match (history was rewound or rewritten) → **replace**: open a
+      new `generation` and upload the archive from the start.
+ 3. The context window is uploaded as a whole when its digest changed, with an
+    incremented `contextVersion`.
+ 4. Requests are idempotent: each carries an operation identifier, the expected
+    `generation` and the expected next `seq`. A repeated request returns the
+    original receipt. A request with a stale expectation is rejected with the
+    Hub's current counters and the client recomputes.
+ 5. Failures back off and retry. After a bounded number of attempts the session
+    is marked "sync failing" in the session list with the last error; the
+    outbox entry stays.
+
+--- docs/requirements/hub-session-sync/specification.md
+@@ 224,374 @@
+   stored unencrypted at the application level and is readable by the Hub
+   operator.
+ 
+ ## 7. Session sync: client surface
+ 
+ | Surface | Behaviour |
+ |---|---|
+ | `keryx sessions sync [<id>]` | Send pending history now; print per-session result. |
+ | `keryx sessions list --hub` | List synced sessions visible to the caller for the bound project, with owner, visibility, origin machine label, updated time and git state. |
+ | `keryx sessions pull <hub-session-id> [--into <path>]` | Restore into the current or named checkout. |
+ | `keryx sessions share <id> --project` / `--private` | Change visibility. |
+ | `keryx sessions forget <id>` | Delete the Hub copy; the local session is untouched. |
+ | Session picker in `keryx shell` and the desktop app | A "From Hub" group listing the same sessions; choosing one restores it. |
+ | Hub web application | Session library per project: list, read-only transcript, visibility control and delete for the owner. |
+ 
+ The shell and the desktop app share the session store and therefore the same
+ upload hook; the desktop application needs no Hub client of its own for sync.
+ Its picker and commands go through the existing shell-profile command
+ extension.
+ 
++### 7.1 Implementation notes, phase P2b
++
++These notes record choices the client implementation made where sections 3.2 to
++7 are silent. They describe the code in the pull request named in section 5.2;
++they do not change a requirement or an acceptance criterion in section 11.
++
++- Mode. `manual` records each completed turn in the outbox and sends nothing
++  until `keryx sessions sync` runs. `auto` records the turn and also sends in the
++  background. `off` records nothing, and a checkout that is not connected to a
++  Hub does too. The mode is set with `keryx hub session-sync [off|manual|auto]`
++  and stored in the checkout's Hub binding (`sessionSync`); a stored value that
++  is not exactly `manual` or `auto` reads as `off`, and connecting again to the
++  same Hub and project keeps it.
++- Binding and token. The binding is looked up at the checkout root, the
++  directory `keryx hub connect` ran in; a connection made from a subdirectory is
++  not found. A binding that exists but cannot be read sends nothing and deletes
++  nothing. The personal token is read at send time from the environment
++  variable the binding names (`KERYX_HUB_TOKEN` unless `connect` was given
++  another name). It is never written to the outbox, the sync state, a log or
++  command output.
++- Files. The outbox is one owner-only file per session under
++  `<data dir>/sync/outbox/`, holding identifiers, the retry bookkeeping and the
++  last error, never a history line. The upload lock is under
++  `<data dir>/sync/locks/` and the installation identifier is
++  `<data dir>/sync/installation.json`. The only file added to a session
++  directory is `sync-state.json`. Besides the counters of section 3.2 it records
++  the Hub URL and project the session was created on, the context digest, and
++  the stop record below. A session whose state names another Hub or project than
++  the binding is not uploaded (blocked `binding-changed`).
++- States. `keryx sessions list` derives the state of a session from the sync
++  state and the outbox: none (blank), `pending`, `synced`, `retrying`, `failing`,
++  `blocked` and `stopped`. A completed turn makes a session `pending`. A
++  successful upload removes the outbox entry, so the session is `synced`; a turn
++  that was queued while the upload ran leaves it `pending`. A failure that can
++  be retried (no usable answer from the Hub, a 5xx, `hub-busy`, `hub-stopping`,
++  another process uploading the same session, or counters that kept changing
++  during one upload) makes it `retrying`, with a delay that starts at 5 seconds,
++  doubles and is capped at 15 minutes, shortened by up to a quarter at random.
++  After 5 failed attempts it is `failing`, and a failure that cannot be retried
++  or a session whose files cannot be read is `failing` at once; in both the
++  entry stays, with the last error, and is tried again at the capped interval
++  and by the command.
++- Blocked. A refusal a person has to resolve makes the session `blocked` and is
++  not a stop: no token in the environment, a rejected token (`unauthorized`),
++  a shared or agent token (`personal-identity-required`, read from `canOwn` in
++  the project settings before any history is sent), a token or account that does
++  not reach the project (`project-scope-denied`, `access-denied`), session sync
++  disabled by the administrator for the Hub or for the project (told apart from
++  the project settings; the neutral reason `sync-disabled` when that read does
++  not say), `not-origin-installation`, `not-owner` and `binding-changed`. The
++  entry stays, attempts are not counted, and it is tried again at the capped
++  interval and by the command.
++- Stopped. Two outcomes stop a session and are recorded in its sync state:
++  `session-deleted` (the Hub copy was deleted, by its owner or by retention) and
++  `sync-limit-exceeded`. A stopped session has no outbox entry, writes none and
++  sends nothing. A deletion stop is never retried and the Hub session is never
++  created again. A limit stop is retried only by `keryx sessions sync <id>`
++  with an id; the stop record stays until that retry succeeds. `keryx sessions
++  sync` without an id works only on queued sessions and so leaves a stopped one
++  alone.
++- Limits. The client checks every line and the totals against the limits the
++  Hub's project settings state before it sends the history, and stops the session
++  instead of shortening anything. Because the Hub session is created first, a
++  never-synced session that breaks a limit leaves an empty Hub session
++  (metadata, no history line); a limit refusal of the create request itself is
++  reported as a failure, not a stop, because there is no Hub session to record
++  the stop against. A line or a context window that fits no request is a stop
++  (`request-bytes`). Limits are checked on the Hub before expectations, which is
++  why the client re-reads the session when an `archive-lines` or `owner-bytes`
++  refusal arrives (protocol.md, "Stale expectation").
++- Metadata. The machine label is the host name. Metadata strings are clipped to
++  the bounds in protocol.md; history lines are never clipped. A new Hub session
++  is created without a `visibility`, so the Hub's default, `private`, applies.
++- Uploaded lines. A line is built from an allowlist of known transcript fields,
++  so a field a later version adds stays on the machine until it is added on
++  purpose. A line marked as made from the slate is not uploaded at all. A path
++  into a sessions directory is replaced by a marker, and a literal project key
++  left in text is replaced as well, before the redaction pass; that pass is
++  repeated until the text stops changing, with at most four passes.
++- Which sessions. Only interactive sessions are recorded. The kind is read again
++  from the session's summary at send time: a session of an unattended run or of
++  an external agent is refused in every mode and its entry is dropped, and a
++  summary that cannot be read sends nothing. The readline shell is interactive
++  only when its input is a terminal and it was not given a one-shot prompt. The
++  agent server signals a completed turn for its `shell` profile, the one the
++  desktop app uses, and not for its `editor` profile.
++- Process. The sender subscribes to the turn-completed signal, records the turn
++  in the outbox and returns; the upload runs in the background, one session at a
++  time, under a per-session lock. In `auto` mode it drains, shortly after start,
++  the entries an earlier process left behind. When `keryx shell` or `keryx acp`
++  exits it first records the last turn and then waits at most 3 seconds for one
++  drain. `KERYX_SESSION_SYNC=off` turns the client off for one
++  process: no subscription, no timer, no file read or written, whatever the
++  mode. `keryx sessions sync` is not affected by it.
++- Command. `keryx sessions sync [<id>]` prints one result per session and exits
++  with 1 when sync is off, the checkout is not connected or its binding cannot
++  be read, the session is unknown or any session was not sent; it exits with 0 when every session named was sent
++  or was up to date, and also when nothing was waiting. The options and the JSON
++  shape are in the CLI reference, sections `sessions` and `hub`.
++- Section 7, what P2b delivers. Of the table in section 7 only
++  `keryx sessions sync [<id>]` is delivered, together with the `SYNC` column and
++  the `sync` field of `keryx sessions list --json`. `keryx sessions list --hub`,
++  `pull`, `share`, `forget` and the "From Hub" picker group belong to phase P3,
++  and the session library of the Hub web application to phase P4b; none of them
++  exists yet, so a Hub copy cannot be restored, shared or deleted from a client.
++- Statement on stored history. `keryx hub session-sync manual` and `auto` print
++  that synced history is private to its author by default, is stored without
++  application-level encryption and can be read by the Hub operator. `keryx hub
++  status` and the Hub web application do not state it yet, so the part of
++  section 6 and AC-26 that names them is not delivered by this phase.
++
+ ## 8. Shared metaproject kinds
+ 
+ Delivery state: phase P7 implements this section in a pull request into the
+ package branch. It is not merged and not released; until it is, the rule in the
+ header applies and this section describes planned behaviour. The source paths
+ below are where the pull request puts it.
+ 
+ ### 8.1 Kinds and checkout roots
+ 
+ The document kind set is closed: `wiki | spec | memory | rule | skill |
+ decision` (`src/hub/document-kinds.ts`). The Hub import route, the client's
+ cache validation and the Hub MCP tool descriptions all read that one list.
+ 
+ Import reads these checkout-relative roots:
+ 
+ | Kind | Checkout root | File types | Source of the root |
+ |---|---|---|---|
+ | `spec` | `openspec/specs`, `openspec/changes` | `.md` | unchanged from the starting state (section 2) |
+ | `decision` | `.metaproject/wiki/decisions` | `.md` | `.metaproject/modules/gdwiki.md` (page type `decision`) |
+ | `wiki` | the rest of `.metaproject/wiki` | `.md` | `.metaproject/modules/gdwiki.md` |
+
+--- mkdocs.yml
+@@ 80,120 @@
+   - Onboarding: onboarding.md
+   - Guides:
+       - Give an agent context: guides/give-an-agent-context.md
+       - Diagnose shell startup: guides/shell-startup.md
+       - Make agents follow my project rules: guides/apply-project-rules.md
+       - What every agent is told (agent conduct): guides/agent-conduct.md
+       - Choose an approval mode (ask, trust, auto): guides/permission-modes.md
+       - "Undo a turn with /rewind": guides/rewind.md
+       - "Keep a record of what an agent recommended and what you chose": guides/recommendation-journal.md
+       - Run an agent without giving it your machine: guides/contain-an-agent.md
+       - Give a subagent a name instead of a paragraph: guides/agent-catalog.md
+       - "ACP client: drive a foreign agent under keryx's policy": guides/acp-client.md
+       - "Let an external agent write (claude-cli)": guides/external-agent-write.md
+       - Run Keryx in the Herdr app: guides/herdr.md
+       - Agent web search: guides/web-search.md
+       - Use local SearXNG for web search: guides/use-local-searxng.md
+       - Drive keryx from a bot: guides/drive-keryx-remotely.md
+       - Use Keryx Desktop from Telegram: guides/desktop-telegram.md
+       - Answer a remote approval from a bot: guides/answer-remote-approvals.md
+       - "Run Keryx sessions on your machines from Team Hub (beta)": guides/team-hub-remote-sessions.md
++      - Session sync to the Team Hub: guides/team-hub-session-sync.md
+       - Review with a durable record: guides/review-with-a-record.md
+       - Review as a pull request bot: guides/review-as-a-pr-bot.md
+       - Review a pull request with nobody at the keyboard: guides/autonomous-review.md
+       - Let the review arbiter answer policy questions: guides/review-arbiter.md
+       - Jev in the delivery loop: guides/jev-in-the-delivery-loop.md
+       - Get a GitHub and board digest on a schedule: guides/scheduled-digest.md
+       - Work on a GitHub issue in Desktop: guides/desktop-issues.md
+       - Explore project knowledge in Desktop: guides/desktop-metaproject.md
+       - Take work in from GitHub as cards in Telegram: guides/work-intake.md
+       - Shared Agent Context (experimental): guides/shared-agent-context.md
+       - "/goal: deterministic starts, autonomous continuation": guides/goal.md
+       - Slate for external agents: guides/slate.md
+       - Keep the wiki current: guides/keep-the-wiki-current.md
+       - Run keryx in CI: guides/run-in-ci.md
+       - Move skills, rules, agents, and memory between projects and machines: guides/portability.md
+       - Write a rubric (judge) eval scenario: guides/write-a-rubric-scenario.md
+   - Architecture: architecture.md
+   - The agent harness: harness.md
+   - Keryx for macOS (desktop app): desktop-app.md
+   - Desktop Telegram module: desktop-telegram-module.md

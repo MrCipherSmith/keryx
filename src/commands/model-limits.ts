@@ -7,11 +7,14 @@
 
 import { isLoopbackHost, isPrivateEgressHost } from "../harness/mutation/guard";
 import { envWithSavedApiKeys } from "../lib/shell-config";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
+import { accountCredentialEnv, codexAccountOption, providerTypeOf } from "../lib/provider-accounts";
 import { fetchOpenAiCodexCatalog } from "./subscription-models";
 import {
   DEFAULT_MODELS_PATH,
   balanceCapableProvider,
   fetchProviderBalance,
+  type OpenAiCompatProvider,
   providerApiKey,
   providerByName,
   resolveProviderBaseUrl,
@@ -277,16 +280,12 @@ function ollamaShowAllowed(baseUrl: string): boolean {
 
 async function fetchCompatLimits(
   fetchFn: typeof fetch,
-  providerName: string,
+  compat: OpenAiCompatProvider,
   model: string,
   baseUrl: string | undefined,
   env: Record<string, string | undefined>,
   timeoutMs: number,
 ): Promise<Pick<ModelLimits, "contextWindow" | "contextSource" | "rateLimit">> {
-  const compat = providerByName(providerName);
-  if (compat === undefined) {
-    return {};
-  }
   const resolved = resolveProviderBaseUrl(
     { ...compat, ...(baseUrl !== undefined ? { baseUrl } : {}) },
     env,
@@ -363,9 +362,10 @@ async function fetchCodexLimits(
   model: string,
   configDir: string | undefined,
   timeoutMs: number,
+  account: { account?: string },
 ): Promise<Pick<ModelLimits, "contextWindow" | "contextSource">> {
   try {
-    const catalog = await fetchOpenAiCodexCatalog(fetchFn, { timeoutMs, ...(configDir !== undefined ? { configDir } : {}) });
+    const catalog = await fetchOpenAiCodexCatalog(fetchFn, { timeoutMs, ...(configDir !== undefined ? { configDir } : {}), ...account });
     const contextWindow = Object.hasOwn(catalog.contextWindows, model) ? catalog.contextWindows[model] : undefined;
     return contextWindow === undefined ? {} : { contextWindow, contextSource: "live-models" };
   } catch {
@@ -396,21 +396,24 @@ export function startSessionLimits(
 
 export async function loadSessionLimits(input: LoadSessionLimitsInput): Promise<ModelLimits> {
   const fetchFn = input.fetch ?? globalThis.fetch;
-  const env = envWithSavedApiKeys(input.env ?? process.env);
   const timeoutMs = input.timeoutMs ?? MODEL_LIMITS_TIMEOUT_MS;
   const provider = input.provider.trim();
   const model = input.model.trim();
+  // An account decides by its type and reads only its own credential.
+  const type = providerTypeOf(provider, input.configDir);
+  const env = accountCredentialEnv(provider, envWithSavedApiKeys(input.env ?? process.env, input.configDir), input.configDir);
+  const compat = providerByName(provider, input.configDir, input.env ?? process.env);
 
   const limitsPromise: Promise<Pick<ModelLimits, "contextWindow" | "contextSource" | "rateLimit">> =
-    provider === "ollama"
+    type === "ollama"
       ? fetchOllamaLimits(fetchFn, model, input.baseUrl, timeoutMs)
-      : provider === "openai-codex"
-        ? fetchCodexLimits(fetchFn, model, input.configDir, timeoutMs)
-      : providerByName(provider) !== undefined
-        ? fetchCompatLimits(fetchFn, provider, model, input.baseUrl, env, timeoutMs)
+      : type === OPENAI_CODEX_TYPE
+        ? fetchCodexLimits(fetchFn, model, input.configDir, timeoutMs, codexAccountOption(provider, type))
+      : compat !== undefined
+        ? fetchCompatLimits(fetchFn, compat, model, input.baseUrl, env, timeoutMs)
         : Promise.resolve({});
 
-  const capable = balanceCapableProvider(provider);
+  const capable = balanceCapableProvider(provider, input.configDir);
   const balancePromise: Promise<ProviderBalance | undefined> =
     capable === undefined
       ? Promise.resolve(undefined)

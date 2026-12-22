@@ -1,0 +1,91 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-performance",
+  "summary": "One major: every planned request re-hashes the whole acknowledged prefix twice on the main thread, and a chunked upload repeats that per chunk. Two minors (array copy per fitCount, whole-session re-serialization on every turn with no cheap unchanged check) and one info (forever-retry of failing entries). No blocker.",
+  "slices": ["slice-09"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/session/sync/upload-plan.ts",
+      "line": null,
+      "quote": "resultPrefixDigest: prefixDigestAt(archive.canonical, from + count),",
+      "problem": "Each call of `nextStep` re-folds the archive prefix digest from line 0 with a synchronous sha256 per line, and does so twice. `decideArchiveUpload` (canonical.ts) runs `prefixDigestAt(canonicalLines, seq)` to compare with the acknowledged digest, and `withLines` then runs `prefixDigestAt(archive.canonical, from + count)` for `resultPrefixDigest`. `extendPrefixDigest` also re-hashes the full canonical text of every line (`lineDigest(canonical)`) plus a second small sha256 each time. `UploadRun.converge` calls `nextStep` once per request, so a session sent in k chunks (and each stale-expectation round) repeats both full passes: about 2*k*N line hashes. Nothing caches the digest of the prefix already acknowledged, although the receipt of the previous step returns exactly that digest (`ack.prefixDigest`) and the digest after `from + count` lines can be folded forward from it.",
+      "impact": "All of it runs synchronously on the main thread of the interactive process (shell.ts and acp.ts start the sender in-process). Frequency: once per drain, which is queued 500 ms after every interactive turn in `auto` mode, so every turn pays at least the decide pass (N line hashes) plus the append pass (N + new lines), on top of the serializer's own `prefixDigest` pass. N goes up to the Hub default of 100,000 archive lines and the request cap is 8 MiB (contract.ts DEFAULT_MAX_ARCHIVE_LINES, DEFAULT_MAX_REQUEST_BYTES). First upload or a replace of a 100 MB session is about 13 chunks, so about 26 full-archive hash passes (~2.6 GB of sha256 input, seconds of a blocked event loop: typing, TUI render and ACP replies stall). Steady-state per turn on a 5-10 MB session is two to three extra full hash passes, tens of milliseconds blocked per turn. Reasoned counts, not a measurement.",
+      "suggested_fix": "Fold forward instead of re-folding: in `appendStep`, compute `resultPrefixDigest` by extending `ack.prefixDigest` with the canonical lines [seq, seq+count) (`extendPrefixDigest` is already exported), which makes each chunk cost its own size. Let `nextStep` take the already verified decision instead of calling `decideArchiveUpload` each step: verify the prefix once per `uploadSession` call (or only after a refresh/stale adoption), and after a receipt trust the receipt's counters because the request carried `resultPrefixDigest` the Hub verified. For `replaceStep` the chunk after the first is likewise an append from the acknowledged digest. Optionally cache the line digests next to `canonical` so a second pass does not re-hash the line text.",
+      "evidence": "canonical.ts: `decideArchiveUpload` -> `prefixDigestAt(canonicalLines, seq) !== acknowledged.prefixDigest`; `prefixDigestAt` loops `digest = extendPrefixDigest(digest, canonicalLines[index]!)` from EMPTY_PREFIX_DIGEST; `extendPrefixDigest` = `sha256Hex(`${prefix}\\n${lineDigest(canonical)}`)`. upload-plan.ts: `nextStep` -> `decideArchiveUpload(...)`, then `appendStep`/`replaceStep` -> `withLines` -> `prefixDigestAt(archive.canonical, from + count)`. uploader.ts: `converge` loop calls `nextStep` once per step. upload-serializer.ts also computes `prefixDigest(canonical)` once per `serializeSessionForUpload`. Callers enumerated with `keryx ctx rg` over src (non-test, non-hub): prefixDigestAt in upload-plan.ts and canonical.ts, prefixDigest in upload-serializer.ts; the tool's output was partial (11 of 16 matches shown), the three sites below are the ones read in the diff.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "degradation_class": "performance",
+      "class_scope": {
+        "sites": [
+          "src/session/sync/canonical.ts:decideArchiveUpload (prefixDigestAt(canonicalLines, seq))",
+          "src/session/sync/upload-plan.ts:withLines (prefixDigestAt(archive.canonical, from + count))",
+          "src/session/sync/upload-serializer.ts:serializeSessionForUpload (prefixDigest(canonical))"
+        ],
+        "enumeration_method": "keryx ctx rg for prefixDigestAt|prefixDigest\\(|decideArchiveUpload over src excluding tests and src/hub; read the three call sites in slice-09. The ripgrep summary was partial (11 of 16), the remaining matches were in files outside this change or in tests."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/session/sync/upload-plan.ts",
+      "line": null,
+      "quote": "for (const size of sizes.slice(from)) {",
+      "problem": "`fitCount` copies the tail of the size array on every call, and `appendStep` calls it twice per step (closing envelope, then partial envelope).",
+      "impact": "O(k*N) element copies for a k-chunk upload of N lines (N up to 100,000); small next to the hashing in F-001 but an avoidable allocation per step.",
+      "suggested_fix": "Iterate with an index from `from` instead of slicing: `for (let i = from; i < sizes.length; i += 1)`.",
+      "evidence": "upload-plan.ts `fitCount`: `for (const size of sizes.slice(from))`; `appendStep` calls `fitCount(material.archiveBytes, ack.seq, lineBudget(closing, ...))` and, when it does not fit, again with `partial`.",
+      "confidence": "high",
+      "reviewer": "review-performance"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/session/sync/uploader.ts",
+      "line": null,
+      "quote": "const upload = serializeSessionForUpload(env.sessionDir, env.git !== undefined ? { git: env.git } : undefined);",
+      "problem": "Every upload call, including the steady-state one after a single new turn, reads both session files whole, redacts every line to a fixed point, canonicalizes and hashes the whole archive and context, and `materialOf` runs `JSON.stringify` on every line for its byte size, before the first request. Only the new tail is sent, but the whole session is processed each time. There is no cheap 'nothing changed since the acknowledged state' exit before this work.",
+      "impact": "Per interactive turn in `auto` mode (one drain per turn burst, debounced 500 ms), CPU and sync file reads proportional to the whole session size on the main thread. Linear, and the design needs the digest check for correctness, so this is a cost to tune rather than a defect; no measurement is in the diff.",
+      "suggested_fix": "Compare the session files' size and mtime (or a digest of the raw files) with a value saved next to the acknowledged counters and return `synced` with no work when nothing changed; or keep the serialized upload and its canonical lines per session in memory between drains and re-serialize only when the files changed. Measure on a 10 MB session before and after.",
+      "evidence": "uploader.ts `runUpload` calls `serializeSessionForUpload` and `materialOf` on every call; upload-plan.ts `materialOf` maps `bytesOf` (JSON.stringify + Buffer.byteLength) over archive and context lines.",
+      "confidence": "medium",
+      "reviewer": "review-performance"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/session/sync/sender.ts",
+      "line": null,
+      "quote": "recordOutboxFailure(sessionDir, \"failing\", { code: outcome.code, message: outcome.message, nextAttemptAt: after(cappedDelayMs()) }, dataDir, nowIso);",
+      "problem": "A non-retryable failure and a `failing` or `blocked` entry stay in the outbox and are retried at the 15 minute cap indefinitely; each retry that gets past the settings read re-runs the full serialization of F-003. The cap bounds the rate (one attempt per entry per 15 min), so it is not a leak, and the outbox holds one small file per session.",
+      "impact": "Bounded background cost per stuck session; noted for completeness. Not an issue unless many sessions are stuck at once.",
+      "suggested_fix": "None required. Consider a longer cap or a stop for a failure class that cannot change without a person (the `blocked` reasons already tell the person what to do).",
+      "evidence": "sender.ts `recordOutcome` cases `blocked`, `failed` (non-retryable) and `unreadable` all set `nextAttemptAt: after(cappedDelayMs())`; `scheduleNext` re-arms the timer from the earliest `nextAttemptAt`.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "publication": "omit"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 2, "info": 1 }
+}
+```
+
+## Performance Review (wave 4, slice-09)
+
+Scope: src/session/sync/{canonical,hub-client,index,outbox,sender,sender.test-support,state,status,upload-plan,upload-serializer,uploader}.ts at head 9870d1f3f. I read the whole slice. No test or timing output was available (the round's tests had not finished), so every cost below is a reasoned count (calls x size), not a measurement.
+
+Summary: blocker 0 | major 1 | minor 2 | info 1
+
+- F-001 (major): prefix digest of the acknowledged archive is re-folded from line 0, twice, for each request of an upload; a chunked or per-turn upload hashes the archive about 2*k times on the main thread.
+- F-002 (minor): `fitCount` slices the size array per call.
+- F-003 (minor): whole-session re-serialization on every drain, no unchanged-session shortcut.
+- F-004 (info): stuck entries retry at the 15 minute cap forever; bounded.
+
+Clean areas checked: outbox storage (one small file per session, glob listing, entries removed on success; the `status.ts` `shown` map holds one small record per uploaded session in the process, bounded by session count); timers (all unref'd, cancelled in `abandon`, the lock heartbeat interval is cleared in `finally`, the deadline timer in `flush` is cancelled); the drain loop (one drain at a time, bindings cached per project path within a drain, uploads sequential); hub-client (no retries beyond the 2 bounded transport resends, 30 s timeout, response read once); no N+1 queries, no React or MobX code, no bundle imports in this slice.
+
+Not verified: the real size of typical sessions (no timing supplied), so the absolute stall in F-001 is an estimate; the ripgrep enumeration for F-001 was partial, the three sites named were read in the diff.

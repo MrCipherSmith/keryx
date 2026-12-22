@@ -1,0 +1,69 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "slices": ["slice-10"],
+  "summary": "Slice-10 is two things: the session sync notice subscription in src/tui/tui-shell.ts and the refreshed digests in output/hub-remote-sessions/native-command-coverage.json. Nothing in the slice is worse than the base branch: the only behavioural edit wraps `await done` in try/finally around a subscription that cannot throw, and `launchTuiAgentShell` keeps its signature. One finding, F-001, is a defect of the new notice feature (the base has no notices, so it is not a regression from base; filed here because the trace is complete and the test that should see it cannot). Not verified: the sha256 values in the coverage JSON were not recomputed (exec budget 0); tests were not run.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/tui/tui-shell.ts",
+      "line": null,
+      "quote": "const stopSessionSyncNotices = subscribeSessionSyncNotices(() => liveSession.dir, (line) => { if (!destroyed) io.onSystem?.(`${line}\\n`); });",
+      "problem": "The shell never prints the `Session sync: blocked|failing|stopped` line for the session it has open when that session's problem state was first reported to the process feed while the shell was not listening for it: before this subscription exists (it is made only after the startup picker and the held-session choice), or while another session was open. `noteSessionSyncOutcome` records the state in the process-wide `shown` map whether or not any listener took it, and drops every later outcome with the same state and reason, so the one notification is spent on nobody. Trigger: a session whose outbox entry is `blocked` (for example `token-missing` in a terminal without the token variable) from an earlier process and past its 15-minute `nextAttemptAt`; start `keryx shell`, pick that session in the startup picker (or start a new session and `/resume` it). The sender's start drain runs 1.5 s after start (`DEFAULT_START_DELAY_MS`), a missing token is refused without a request, the outcome is noted with no matching listener, and every later attempt returns the same state and reason. Outcome: the session is open, every turn stays unsent, and the shell says nothing for the life of the process. The mirror case also holds: a session noted `failing` while not open and opened later prints `Session sync: sent to the Hub` on recovery with no problem line before it. This is not a regression from the base branch (the base has no notices); it is the new feature not doing what the guide and the status test's own comment say.",
+      "impact": "A person working in a session whose history is not reaching the Hub is not told, in the surface whose purpose is to tell them; they learn it only from `keryx sessions list`. The agent server does not have the gap: it sends the current state when a session is loaded (`resend`).",
+      "suggested_fix": "When the shell subscribes, and each time it switches session (`applyOpened` in the TUI, the matching point in the readline REPL), read `sessionSyncStatus(dir)` once and print `sessionSyncStatusText(status)` when it is a notice state, the way `acpSessionSyncUpdates.resend` does. Then make the status test's `open = other.dir` step repeat the SAME reason instead of a new one, so it fails without the fix.",
+      "evidence": "consumer-trace, read not run. src/commands/shell.ts: `const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)({ onOutcome: sessionSyncOutcomeObserver() });` starts the sender before any surface. src/session/sync/sender.ts: `start()` calls `this.scheduleDrain(this.startDelayMs)` with `DEFAULT_START_DELAY_MS = 1_500`; `drainOnce` walks every outbox entry of the data directory and calls `this.report(session, attempt.outcome)`; a blocked result is recorded with `nextAttemptAt: after(cappedDelayMs())`, so an entry from an earlier day is due. src/session/sync/status.ts `noteSessionSyncOutcome`: `if (status.state === (last?.state ?? \"none\") && status.reason === last?.reason) return;` after `shown.set(...)` ran unconditionally on the first report; `subscribeSessionSyncNotices` filters with `if (change.sessionDir !== sessionDir()) return;`. src/tui/tui-shell.ts subscribes only at the quoted line, after `hostStatus.markReady()` and the initial prompt, and `applyOpened` (`liveSession = opened.handle;`) reads no status. Blind test: src/session/sync/status.test.ts, the step commented `Another session's failure is not this shell's to print, until the shell has that session open.` sets `open = other.dir` and then records a failure with a DIFFERENT code (`not-found` after `transport`), the one input that prints; with the same code `printed` stays at 4. Refute: searched for any read of the current status in the shells (`keryx ctx rg 'sessionSyncStatus\\(|sessionSyncStatusText\\(|sessionSyncStatusLine\\('` over src and apps, tests excluded): only status.ts itself, src/acp/session-sync-status.ts (`resend`) and src/commands/sessions.ts (the listing); no shell site. Refute: the guide (docs/docs/guides/team-hub-session-sync.md, `The states you will see`) says the shell prints when the open session `turns` failing, blocked or stopped, which a strict reading limits to a change while open; the test comment and the agent server's `resend` show the intent is wider, and the orphan recovery line is wrong under either reading. Not shown by a run: how long the TUI takes to reach the subscription without a picker; the picker and `/resume` paths do not depend on it.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "session-sync-notice-lost-before-subscribe-or-session-switch",
+      "location_class": "in-diff",
+      "degradation_class": "blind-test",
+      "evidence_kind": "consumer-trace",
+      "class_scope": {
+        "sites": [
+          "src/tui/tui-shell.ts: subscribeSessionSyncNotices(() => liveSession.dir, ...) (no initial read; applyOpened reads none)",
+          "src/commands/shell.ts: stopSessionSyncNotices = subscribeSessionSyncNotices(() => live?.dir, ...) (same shape, readline REPL)",
+          "src/acp/session-sync-status.ts: acpSessionSyncUpdates (already correct: resend() sends the current state on session load)",
+          "src/session/sync/status.test.ts: the `open = other.dir` step (cannot see the gap)"
+        ],
+        "enumeration_method": "keryx ctx rg 'subscribeSessionSyncNotices|subscribeSessionSyncStatus|noteSessionSyncOutcome|sessionSyncOutcomeObserver' over src and apps: three subscribers of the feed (two shells, the agent server), each read; chat-shell.ts has no subscriber."
+      }
+    }
+  ],
+  "follow_ups": [
+    "F-001 is a new-feature defect rather than a regression from base; if review-logic filed the same defect, merge on dedupe_key and keep one.",
+    "The sha256 and receiptDigest values in output/hub-remote-sessions/native-command-coverage.json were not recomputed; the inventory check in CI is what settles them."
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+One finding, a major; no blocker.
+
+- **F-001 (major, src/tui/tui-shell.ts, also src/commands/shell.ts):** a session that was reported blocked, failing or stopped before the shell subscribed, or while another session was open, never gets its `Session sync:` line once it is the open session, because the feed remembers the state as already shown. The status test hides it by changing the error code at the step that would expose it. It is a gap in the new feature, not a regression from the base branch.
+
+### Verified clean
+
+- `src/tui/tui-shell.ts`, `await done` → `try { await done; } finally { stopSessionSyncNotices(); }`: same resolution and rejection as on base; `subscribeSessionSyncNotices` only adds to a Set and cannot throw, so the surrounding `catch { return false; }` gains no new path; the listener is removed on every exit.
+- `launchTuiAgentShell` signature: unchanged by the slice; its caller `src/commands/shell.ts` (and `src/cli.ts` through it) receives the same result.
+- Printing path: the notice goes through `io.onSystem`, as the sibling notices in the same file do (`notice: (text) => io.onSystem?.(...)`), guarded by `destroyed`.
+- Work per trigger: one Set iteration and one string compare per upload outcome; nothing per keystroke or render.
+- `output/hub-remote-sessions/native-command-coverage.json`: only `sources/1/sha256` (the entry for `src/tui/tui-shell.ts`) on the 80 commands and the 269 receipt digests moved, no command, source path or receipt added or removed. `git log` over the base..head range shows the refresh commit d49f5c10c is the last one to touch `src/tui/tui-shell.ts`, `src/commands/shell.ts` or the inventory, so nothing edited the source after the pin. The digests themselves were not recomputed.
+
+### Coverage of the consumer list
+
+The consumer list in the brief is for the whole pull request under one cap (40 of 167; 127 not traced). Of the changed exports, slice-10 holds only `launchTuiAgentShell`; I traced its importer `src/commands/shell.ts` and the three subscribers of the status feed the new line consumes. The other listed consumers import `src/acp/protocol.ts`, `apps/desktop/src/session/reducer.ts`, `src/hub/connector.ts` and `src/hub/client-command.ts`, none of which slice-10 changes; they were not traced in this wave. `src/tui/chat-shell.ts` (in the not-traced list) was searched only for a feed subscriber: it has none.
+
+### Not done
+
+- No test, build or probe was run (read-only, exec budget 0). The round's test output was not available.
+- No acceptance criterion of the flow covers the shell notice; F-001 is measured against the user guide and the status test.
+
+Routing audit: graph_used: no (the consumer list came from the brief; no further graph query was needed for a two-file slice), wiki_used: not-relevant, ctx_used: yes, raw_rg_used: no.

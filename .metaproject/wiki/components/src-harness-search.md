@@ -14,80 +14,61 @@ Summary: "`src/harness/search` is the harness-side search layer. It defines the 
 
 ## Overview
 
-This module owns how the app finds and runs web search. It holds the registry of the six built-in providers (DuckDuckGo, SearXNG, Brave, Tavily, Exa and DeepSeek), the config-backed controller behind the `/search-provider` and `/search-connect` flows, and the shared types that describe providers and their normalized results. It does not render UI, parse command arguments or open sockets. The controller hands descriptors and states back to the surfaces that draw them, and all HTTP goes out through the web-harness transport it is given.
+This module owns how the app finds and runs web search. It holds the registry of the six built-in providers (DuckDuckGo, SearXNG, Brave, Tavily, Exa and DeepSeek), the controller that reads and writes search configuration and records the active provider, and the shared types for providers and their normalized results. It draws no UI and opens no sockets. The controller returns descriptors and states to the surfaces that draw them, and every HTTP request goes out through the sandboxed transport the module is given.
 
 It depends on `src/lib` for search configuration and credential storage, on `src/harness/web` for the sandboxed transport and the web worker runner, and on `src/commands/providers` for the chat-model API key DeepSeek's search borrows.
 
 ## How it works
 
-The module has four layers: contracts, a registry of provider adapters, a controller, and a composition root.
+The module has four layers: contracts, a registry of provider descriptors, a controller, and a composition root.
 
-- **Contracts (`types.ts`)**
-  - `SearchProviderDescriptor` is the uniform shape every provider exposes: id, display name, `local` or `remote` kind, form fields, credential schema, capabilities, and the `testConnection` and `search` methods.
-  - `SandboxedWebTransport` is the only network boundary. Adapters receive it as a dependency and must not call `fetch` or an SDK.
-  - `types.ts` has no internal imports.
+- **Contracts (`types.ts`).** `SearchProviderDescriptor` is the shape every provider exposes: its id, display name, `local` or `remote` kind, credential schema, and the methods that test a connection and run a search. `SearchProviderId` is the six-member union, and `DEFAULT_SEARCH_PROVIDER_ID` is `"duckduckgo"`. `SearchConnectionResult.reason` takes one of six values, including `insufficient-balance` for a paid API that accepts the key but has no credit. An optional `fetchPage` marks a provider that can retrieve a page itself.
 
-- **Registry (`registry.ts`)**
-  - `createSearchProviderRegistry(transport, resolveCredential)` builds the six descriptors once, in a fixed order. There is no runtime registration.
-  - `fetchPage` is an OPTIONAL descriptor capability: a provider that can retrieve a page itself exposes it (DeepSeek, whose Fetch API returns Markdown). Every other descriptor omits it, and that omission is what keeps `web_fetch` on the sandbox transport.
-  - Brave, Tavily and Exa share one `remote` helper that differs only in endpoint, credential injection (`header` or `json-body`) and result mapping. DeepSeek is hand-written: its credential crosses as `Authorization: Bearer <key>`, a non-2xx status has to name the fix (HTTP 402 means an empty balance, not a broken endpoint), and the model gets `summary` rather than the UI-length `snippet`.
-  - Each adapter normalizes its raw payload into `NormalizedSearchResult` and caps output at 10 results.
-  - The DuckDuckGo adapter treats an anomaly page as a refusal rather than an empty result set. It backs off, and when the ladder runs out it throws `RATE_LIMITED_SEARCH_ERROR` so the caller does not retry at once.
-  - `SearchProviderRegistry` exposes `get` and `testConfigured`. The free function `connectedProviderIds` reduces connection states to the IDs that are connected.
+- **Registry (`registry.ts`).** `createSearchProviderRegistry(transport, resolveCredential)` builds the six descriptors in a fixed order. `SearchProviderRegistry` exposes `get` and `descriptors`, and `connectedProviderIds` reduces connection states to the IDs that are connected. Adapters receive the sandboxed transport and do not call `fetch` themselves. Only DeepSeek defines `fetchPage`; it sends `Authorization: Bearer <key>` and reports HTTP 402 as an insufficient balance. The DuckDuckGo adapter caps results at `DUCKDUCKGO_MAX_RESULTS` (10). When its anomaly page persists after backoff, it throws `RATE_LIMITED_SEARCH_ERROR`, so the caller does not retry at once.
 
-- **Controller (`controller.ts`)**
-  - `SearchProviderController` reads and writes search configuration through `src/lib/search-config`, records which provider is active, and runs the `configure`, `test`, `select`, `search` and `fetchPage` operations.
-  - `fetchPage` validates the target's SYNTAX at the seam (`parsePublicHttpsUrl`), delegates to the active descriptor's optional `fetchPage`, and answers `no-fetch-provider` when there is none — a direction to the transport, not an error — or `provider-disconnected` when the operator selected a provider that is not connected. An ACTIVE provider that refuses a page never falls back; a provider that never answered (`retryable`) does.
-  - It returns descriptors and states rather than rendering them. Its own comment says it deliberately owns no terminal output.
-  - Selection is explicit. A non-default provider must be connected before it can be selected or used.
-  - `connect()` is the one "connect" operation (configure → test → activate); both argument paths and the TUI wizard call it, so the policy cannot drift between surfaces.
-  - A permanent refusal (402, rejected key, a permanent 4xx) is remembered for five minutes in a store shared by every controller in the process, keyed by config dir — `/search-provider` and the agent tools hold different instances. A successful `test`/`select`/`configure` clears it.
+- **Controller (`controller.ts`).** `SearchProviderController` stores search configuration, records the active provider, and provides `configure`, `test`, `select`, `search` and `fetchPage`. `connect()` runs configure, test and select as one operation, so the argument path and the wizard share one policy. `configurable()` lists all six descriptors. `selectable()` lists DuckDuckGo plus the providers whose stored status is connected. A permanent refusal caused by the account (`scope: "account"`, such as HTTP 402) is remembered for `REFUSAL_TTL_MS`, five minutes. The controller returns descriptors and states and writes no terminal output.
 
-- **Composition root (`default-controller.ts`)**
-  - `createDefaultSearchProviderController(configDir?)` builds a `SandboxedWebTransport` over the system web worker runner, resolves credentials with `searchCredentialResolver`, and returns the controller. The resolver prefers a credential saved for search and, for DeepSeek only, falls back to the chat-model API key from `src/commands/providers` — one account bills both.
-  - No adapter reads `process.env`.
+- **Composition root (`default-controller.ts`).** `createDefaultSearchProviderController(configDir?)` builds the sandboxed transport and the registry, then returns a controller. `searchCredentialResolver(configDir, env = process.env)` is the only function here that reads `process.env`. It checks the environment first and then the saved keys, both through `providerApiKey` from `src/commands/providers`. That module is the source of the chat-model key that DeepSeek's search also uses.
 
-- **Public entry point (`index.ts`)**
-  - Re-exports the registry, controller, default factory, `describeConnectionFailure`, the type surface and `DEFAULT_SEARCH_PROVIDER_ID`.
-  - The recommended import path for consumers.
+- **Public entry point (`index.ts`).** Re-exports `connectedProviderIds`, `createSearchProviderRegistry`, `SearchProviderRegistry`, `createDefaultSearchProviderController`, `searchCredentialResolver`, `DEFAULT_SEARCH_PROVIDER_ID` and `SearchRefusalError`. It is the import path for consumers.
 
 ## Key concepts
 
-- **Search provider descriptor**: The uniform object each provider exposes, so the controller and surfaces iterate descriptors instead of switching on provider IDs.
-- **Sandboxed transport**: `SandboxedWebTransport` and `SandboxedWebRequest`. A request carries a `capability` of `public-search` or `local-search`. Credentials are injected at this boundary as a header or JSON-body field (`CredentialInjection`), never in the URL or the environment.
-- **Provider kind**: `local` (SearXNG, reached on loopback) or `remote` (DuckDuckGo and the five hosted APIs).
-- **Normalized result**: `NormalizedSearchResult`, with title, canonical URL, snippet, optional publication date and provenance. It is the only result shape the module returns.
-- **Connection state and reason**: `SearchProviderConnectionState`, and the `SearchConnectionResult.reason` values `missing-credential`, `invalid-credential`, `transport-failed`, `incompatible-response`, `rate-limited` and `insufficient-balance` (a paid provider accepting the key and refusing for lack of credit).
-- **Provider page retrieval**: `ProviderPageResult`, returned by an optional `fetchPage` on a descriptor. `web_fetch` consumes it through the narrow `WebPageFetcher` seam, sanitizes the Markdown with the same `sanitizeWebContent` used for scraped HTML, and falls back to the transport on `no-fetch-provider`, on `provider-disconnected` (with a note) and on a `retryable` provider failure.
-- **Default provider**: DuckDuckGo, given by `DEFAULT_SEARCH_PROVIDER_ID`. It needs no credential and is used only when no provider is selected, never as a fallback after another provider fails.
+- **Search provider descriptor**: the object each provider exposes. The controller and the surfaces iterate descriptors instead of switching on provider IDs.
+- **Sandboxed transport**: a request carries a `capability` of `public-search` or `local-search`. The `local-search` capability is for loopback endpoints (SearXNG). Credentials are injected at the transport boundary as a header or a JSON-body field, never into the URL.
+- **Provider kind**: `local` or `remote`, as declared on the descriptor.
+- **Normalized result**: `NormalizedSearchResult`, the result shape adapters return.
+- **Connection state and reason**: `SearchProviderConnectionState` holds the stored status. Its reason is one of the six `SearchConnectionResult.reason` values, which include `missing-credential`, `invalid-credential`, `rate-limited` and `insufficient-balance` (a paid provider accepted the key and refused for lack of credit).
+- **Provider page retrieval**: `ProviderPageResult`, returned by a descriptor's optional `fetchPage`. Its Markdown is passed to the caller, which sanitizes it with `sanitizeWebContent` (see [src/harness/web](src-harness-web.md)). `no-fetch-provider` means the caller keeps its own transport path. `provider-disconnected` means the operator selected a provider that is not connected.
+- **Default provider**: DuckDuckGo, given by `DEFAULT_SEARCH_PROVIDER_ID`. It needs no credential and runs when no provider is selected. It is never a fallback after another provider fails.
 
 ## Main flows
 
 ### Wire default search behavior
 
-1. App code calls `createDefaultSearchProviderController(configDir?)`, which builds the sandboxed transport, the registry and the controller.
-2. The controller is passed into command handlers, tool implementations or UI flows that need search.
-3. `configurable()` lists all six descriptors. `selectable()` narrows them to DuckDuckGo plus any provider whose stored status is `connected`.
+1. Application code calls `createDefaultSearchProviderController(configDir?)`, which returns a controller over the sandboxed transport and the registry.
+2. The controller is passed to the command handlers, tools and UI flows that need search.
+3. `configurable()` lists all six descriptors. `selectable()` narrows them to DuckDuckGo plus any provider whose stored status is connected.
 
 ### Configure, test and select a provider
 
-1. `configure` stores a provider's fields and an optional credential, and marks the provider `disconnected`.
-2. `test` runs that descriptor's `testConnection` against the stored fields and records `connected` or `disconnected` with `lastTestedAt`.
-3. `select` makes a provider active only if it is connected. Selecting DuckDuckGo always succeeds and marks it connected.
+1. `configure` stores a provider's fields and an optional credential.
+2. `test` runs that descriptor's connection test against the stored fields and records the result.
+3. `select` makes a provider active only if it is connected. Selecting DuckDuckGo always succeeds.
 
 ### Coordinate a search
 
 1. A consumer calls `search(query, signal)` on the controller.
-2. With no active provider, or DuckDuckGo active, the controller runs DuckDuckGo. Otherwise it requires the active provider's stored status to be `connected`, or returns `provider-disconnected`.
-3. The adapter's `search` makes its request through the transport: DuckDuckGo with pacing and backoff, SearXNG on loopback, and the hosted APIs with the injected credential. A hosted adapter with no stored key refuses with reconnect wording, never an empty result set.
+2. With no active provider, or with DuckDuckGo active, the controller runs DuckDuckGo. Otherwise it requires the active provider's stored status to be connected, or returns `provider-disconnected`.
+3. The adapter makes its request through the transport. A hosted adapter with no stored key refuses with reconnect wording, not with an empty result set.
 4. If the adapter throws, the controller returns `search-failed` with the error message as `detail`. It does not try another provider.
 
 ### Fetch a page through the active provider
 
-1. `web_fetch` calls the active provider first (via `WebPageFetcher`, satisfied by `SearchProviderController`).
-2. With no provider page capability, the controller answers `no-fetch-provider` and the tool uses the sandbox transport exactly as before.
-3. An active provider that refuses (`fetch-failed`) is reported with its own detail; the tool does not retry through the transport.
-4. Provider Markdown is passed to `sanitizeWebContent` as `text/markdown`: injection scan, secret redaction and the untrusted banner all still apply.
+1. The caller calls `SearchProviderController.fetchPage`. It validates the URL with `parsePublicHttpsUrl`.
+2. If no provider is selected, or the selected provider has no `fetchPage`, the controller answers `no-fetch-provider`, and the caller keeps its own transport path.
+3. If the selected provider is not connected, the controller answers `provider-disconnected`.
+4. An active provider that refuses returns `fetch-failed` with its own detail and a `retryable` flag. The controller does not fall back to another provider.
 
 ## Notes for maintainers
 

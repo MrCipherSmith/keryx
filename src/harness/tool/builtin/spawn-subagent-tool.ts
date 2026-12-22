@@ -1,3 +1,14 @@
+import { DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../review/desk-run-options";
+import { DESK_REVIEW_HEAD } from "../../../review/autonomous-profile";
+import { reviewSourceTool } from "./read-review-source";
+import { applyPatchTool } from "./apply-patch-tool";
+import { shellExecTool } from "./shell-exec-tool";
+import { findLinkedProject, readLinkedProjects } from "../../../lib/linked-projects";
+import { resolveProjectRoot } from "../../../lib/contained-path";
+import { checkoutWithoutMetaproject, unboundCheckoutRefusal } from "../../../worktree/metaproject";
+import { assignedReviewerWave } from "../../../review/reviewer-activity";
+import { CONTEXT_FILE_DENYLIST, SUBAGENT_CONTEXT_FILES_MAX_BYTES, SUBAGENT_CONTEXT_FILES_MAX_COUNT } from "../../../lib/subagent-context";
+export { SUBAGENT_CONTEXT_FILES_MAX_BYTES } from "../../../lib/subagent-context";
 // Interactive `spawn_subagent` tool — wires MAE `spawnSubagent` into the shell agent.
 //
 // The model proposes a bounded child task. The host:
@@ -7,6 +18,7 @@
 //
 // Risk: `delegate` (agent driver requires approval when an approver is present).
 
+import { AGENT_CONDUCT_PROMPT_BLOCK } from "../../../lib/agent-conduct";
 import { callDiagnostics } from "../../../lib/call-diagnostics";
 import { tracePhase } from "../../../lib/phase-trace";
 import { createHash, randomUUID } from "node:crypto";
@@ -15,17 +27,20 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { InteractiveTool, InteractiveToolContext } from "./interactive-tools";
+import type { InteractiveTool, InteractiveToolContext, SubagentIdentity } from "./interactive-tools";
 import { builtinReadOnlyTools, confineToRoot } from "./interactive-tools";
 import { MAX_TIMER_DELAY_MS } from "./background-job-registry";
 import { makeKeryxRunner, builtinMetaprojectTools } from "./metaproject-tools";
+import { desktopReviewerDispatchRoute, pausedCapReason, preparedDesktopReviewer, ReviewerActivity, reviewerDeadline, type OperatorWaitSource, type ReviewerActivityEvent } from "./reviewer-activity";
+import type { AskReviewerContext } from "../../../review/desk-reviewer-question";
 import { reviewerCallerId, withOrchestratorLog } from "../../../review/orchestrator-log";
 import { slateWriteSeedTool } from "./slate-tool";
 import { createMetaprojectAdapter } from "../metaproject-adapter";
 import { RemainingBudgetLedger } from "../../child/ledger";
-import { DEFAULT_MAX_PASSES } from "../../../review/chunks-estimate";
-import { describeReviewWave, resolveReviewWave } from "../../../review/wave-key";
-import { type DispatchUsage, NO_TEXT_PLACEHOLDER, formatOtherUsageLine, formatRecordLine, isEmptyBody, splitUsage } from "../../../review/dispatch-usage";
+import { SUBAGENT_POOL_SPENT_MARKER } from "../../../lib/subagent-pool";
+import { REVIEW_TURN_MAX_WAVES } from "../../../review/wave-limits";
+import { describeReviewWave, resolveReviewWave, REVIEW_WAVE_MAX_CHILDREN } from "../../../review/wave-key";
+import { type DispatchUsage, type HostAssignmentReceipt, NO_TEXT_PLACEHOLDER, formatOtherUsageLine, formatRecordLine, isEmptyBody, splitUsage } from "../../../review/dispatch-usage";
 import { spawnSubagent, foldChildSummary } from "../../child/orchestrate";
 import type { SubagentContext } from "../../child/orchestrate";
 import type { HookRuntime } from "../../hooks";
@@ -40,7 +55,7 @@ import {
   type RunAgentTurnResult,
 } from "../../../commands/agent";
 import type { ShellHookContext } from "../../../commands/agent-hooks";
-import type { NormalizedRequest, ProviderDescription, ProviderPort } from "../../provider/types";
+import type { NormalizedRequest, NormalizedUsage, ProviderDescription, ProviderPort } from "../../provider/types";
 import {
   readSlate,
   renderAnchorsBlock,
@@ -62,7 +77,7 @@ import {
   type TierRankAgent,
   type TierRankCache,
 } from "../../../gdskills/model-tier";
-import { providerClass, resolveChildModel, type ChildModelRequest } from "../../child/model";
+import { providerClassIn, resolveChildModel, type ChildModelRequest } from "../../child/model";
 import { connectedPredicateFrom, type FlatPickerProvider } from "../../routing/table";
 import { canonicalExternalAgentId } from "../../external/registry";
 import { resolveExternalSetting } from "../../../lib/external-switch";
@@ -118,6 +133,8 @@ export type SpawnSubagentFleetEvent =
       task?: string;
       runtime?: "external";
       agentId?: string;
+      /** The host's id for the `spawn_subagent` call that started this child (`InteractiveToolContext.toolCallId`). */
+      parentToolCallId?: string;
     }
   | { kind: "log"; id: string; entry: { kind: "task" | "text" | "reasoning" | "tool" | "result" | "system"; text: string } };
 
@@ -167,6 +184,7 @@ export type SubagentCompletionStatus =
  * always derived from `status`: `false` only for `"Completed"`.
  */
 export interface StructuredSubagentResult {
+  usage?: NormalizedUsage;
   status: SubagentCompletionStatus;
   output: string;
   isError: boolean;
@@ -220,13 +238,6 @@ function parseIntEnvVar(env: Record<string, string | undefined>, key: string): n
   const n = Number.parseInt(raw.trim(), 10);
   return Number.isFinite(n) ? n : undefined;
 }
-
-/** Total bytes of `context_files` the host will inline into one child's task. */
-export const SUBAGENT_CONTEXT_FILES_MAX_BYTES = 400_000;
-const SUBAGENT_CONTEXT_FILES_MAX_COUNT = 40;
-/** Credential files and VCS internals are never copied into a child prompt. */
-const CONTEXT_FILE_DENYLIST =
-  /(^|\/)(\.env[^/]*|\.npmrc|\.netrc|id_[^/]*|[^/]*\.(pem|key|p12|pfx)|\.git(\/.*)?)$/i;
 
 /**
  * Read `context_files` under `root` and render them as fenced blocks appended
@@ -349,6 +360,7 @@ async function writeRecordFile(abs: string, text: string): Promise<string | unde
 /** What one dispatch leaves at `save_result_to`: its text (empty when it wrote none) and its usage, when measured. */
 export type DispatchRecord = {
   text: string;
+  assignment?: HostAssignmentReceipt | undefined;
   /** True only for a child that completed with text: its record replaces whatever is at the path. */
   final: boolean;
   usage?: DispatchUsage | undefined;
@@ -396,13 +408,13 @@ async function saveDispatchRecordNow(abs: string, record: DispatchRecord): Promi
   const existing = await readFile(abs, "utf8").catch(() => undefined);
   const prior = existing === undefined ? undefined : splitUsage(existing);
   const body = splitUsage(record.text).body.trim();
-  const ownLine = formatRecordLine(record.usage, { incomplete: !record.final });
+  const ownLine = formatRecordLine(record.usage, { incomplete: !record.final, assignment: record.final ? record.assignment : undefined });
   const priorHasReply = prior !== undefined && !isEmptyBody(prior.body);
   const priorComplete = priorHasReply && prior.incomplete !== true;
   if (prior !== undefined && priorHasReply && !record.final && (priorComplete || isEmptyBody(body))) {
     // The earlier reply stays the file's, under its own line; this dispatch joins the others.
     const others = [...(prior.others ?? []), record.usage].map(formatOtherUsageLine);
-    const priorLine = formatRecordLine(prior.usage, { incomplete: !priorComplete });
+    const priorLine = formatRecordLine(prior.usage, { incomplete: !priorComplete, assignment: prior.assignment });
     const before = await stat(abs).catch(() => undefined);
     const error = await writeRecordFile(abs, [prior.body, ...others, ...(priorLine === undefined ? [] : [priorLine])].join("\n"));
     if (error !== undefined) return { error };
@@ -458,15 +470,31 @@ export const SUBAGENT_TURN_MAX_CHILDREN = 32;
  * round), named by the dispatcher in `review_wave`; each wave counts its own 32, so a deep review is not stopped by
  * the turn's count.
  */
-export const SUBAGENT_WAVE_MAX_CHILDREN = 32;
+export const SUBAGENT_WAVE_MAX_CHILDREN = REVIEW_WAVE_MAX_CHILDREN;
 
-/** Waves one parent turn may open: the chunk plan's own pass bound, so waves x 32 stays finite. */
-export const SUBAGENT_TURN_MAX_WAVES = DEFAULT_MAX_PASSES;
+/** Native review waves one parent turn may open. */
+export const SUBAGENT_TURN_MAX_WAVES = REVIEW_TURN_MAX_WAVES;
+
+/**
+ * Each review wave reserves from its own runtime pool of the turn pool's size. A Desktop or automatic review runs every
+ * wave inside one turn, and with one shared pool its later waves were refused once the first ones had spent it (48
+ * refusals in 10 review sessions, 2026-11-17 … 2026-12-10). A wave name must resolve to a real pass of a real package,
+ * so the total stays bounded by the waves a package records.
+ */
+export const SUBAGENT_WAVE_RUNTIME_MS = DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS;
+
+/**
+ * The pool of a turn whose session runs in the `auto` permission mode: the operator chose a review that runs to its end
+ * without stops, so no child-count, wave-count or per-wave cap applies and one day of runtime is the only pool. The run's
+ * own time budget and the operator's cancel are the hard limits.
+ */
+export const AUTO_MODE_SUBAGENT_RUNTIME_MS = 24 * 60 * 60_000;
 
 const SUBAGENT_LEDGER_CAPS = {
   maxChildren: SUBAGENT_TURN_MAX_CHILDREN,
   maxScopeChildren: SUBAGENT_WAVE_MAX_CHILDREN,
   maxScopes: SUBAGENT_TURN_MAX_WAVES,
+  maxScopeRuntimeMs: SUBAGENT_WAVE_RUNTIME_MS,
 } as const;
 
 /** What to do next, appended to a refusal that came from a child-count cap. */
@@ -481,6 +509,39 @@ function childCapHint(reason: string, waveLabel: string | undefined): string {
     return ` (the turn cap is ${SUBAGENT_TURN_MAX_CHILDREN} children for calls outside a review wave. Next step: continue in a new turn, or pass review_wave so each chunk wave counts its own ${SUBAGENT_WAVE_MAX_CHILDREN}.)`;
   }
   return "";
+}
+
+/** Below this much runtime left in the turn's pool, no child is expected to finish useful work. */
+export const SUBAGENT_MIN_USEFUL_RUNTIME_MS = 60_000;
+
+/**
+ * What to do next, appended to a refusal from the turn's shared runtime pool. A model that is not told the pool
+ * refills only on the operator's next message retries with ever smaller timeouts, and a harness nudge drives it to
+ * retry again (session d386fd03: seven nudges against 6.7 s, then 0.7 s, of pool).
+ */
+export function runtimePoolHint(reason: string, running: number, waveLabel?: string): string {
+  const match = /child maxRuntimeMs \d+ exceeds parent remaining (-?\d+)/.exec(reason);
+  if (match === null) return "";
+  const left = Math.max(0, Number(match[1]));
+  if (waveLabel !== undefined) {
+    // A wave has its own pool: when it is spent the round is not over, the next wave starts with a full one.
+    const wavePool = `${SUBAGENT_WAVE_RUNTIME_MS / 60_000} min`;
+    if (left >= SUBAGENT_MIN_USEFUL_RUNTIME_MS) {
+      return ` (wave ${waveLabel}'s runtime pool of ${wavePool} has ${left} ms left: pass a timeout_ms of at most ${left}, or retry after its running children finish.)`;
+    }
+    return ` (wave ${waveLabel}'s runtime pool of ${wavePool} is spent, ${left} ms remain${running > 0 ? ` while ${running} child(ren) still run` : ""}. ` +
+      "Next step: wait for its running children, then run `keryx review next` and dispatch the review_wave it prints for each reviewer; another wave starts with a full pool.)";
+  }
+  const pool = `${DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS / 60_000} min`;
+  if (left >= SUBAGENT_MIN_USEFUL_RUNTIME_MS) {
+    return ` (the turn's subagent runtime pool of ${pool} has ${left} ms left: pass a timeout_ms of at most ${left}, or retry after running children finish and give back their unused time.)`;
+  }
+  if (running > 0) {
+    return ` (the turn's subagent runtime pool of ${pool} has ${left} ms left while ${running} child(ren) still run; a finished child gives back its unused time, so retry after they finish.)`;
+  }
+  return ` (${SUBAGENT_POOL_SPENT_MARKER}: its children share ${pool} of runtime, a finished child gives back only its unused time and a timed-out child gives back none; ${left} ms remain. ` +
+    "The pool refills only when the operator sends the next message: not on a harness nudge, and a smaller timeout will not give a child time to finish. " +
+    "Next step: stop dispatching, report which children are still missing, and end the turn.)";
 }
 
 /**
@@ -565,26 +626,35 @@ export async function invokeWithBackstop(
   input: Record<string, unknown>,
   ctx: InteractiveToolContext | undefined,
   capMs: number = resolveSubagentHardCapMs(input),
+  activity?: OperatorWaitSource,
+  /** Absolute cap on the time the backstop stays paused on operator waits; `resolveSubagentMaxPausedMs` otherwise. */
+  maxPausedMs?: number,
 ): Promise<StructuredSubagentResult> {
   if (capMs <= 0) return invoke(input, ctx);
   const cap = new AbortController();
   const composed = composeAbortSignals(ctx?.signal, cap.signal);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<"expired">((resolve) => {
-    timer = setTimeout(() => resolve("expired"), Math.min(capMs, MAX_TIMER_DELAY_MS));
-  });
+  const deadline = reviewerDeadline(capMs, activity, undefined, maxPausedMs === undefined ? {} : { maxPausedMs });
   tracePhase(`spawn backstop armed ${capMs}ms`);
   callDiagnostics.event("backstop.armed", `${capMs}ms`);
   const run = invoke(input, { ...ctx, signal: composed.signal });
   try {
-    const outcome = await Promise.race([run, expired]);
-    tracePhase(`spawn backstop ${outcome === "expired" ? "expired" : "settled"}`);
-    if (outcome === "expired") callDiagnostics.event("backstop.expired", `${capMs}ms`);
-    if (outcome !== "expired") return outcome;
+    const outcome = await Promise.race([run, deadline.expired]);
+    tracePhase(`spawn backstop ${outcome === "timeout" ? "expired" : "settled"}`);
+    if (outcome === "timeout") callDiagnostics.event("backstop.expired", `${capMs}ms`);
+    if (outcome !== "timeout") return outcome;
     cap.abort();
     void run.catch(() => {
       // abandoned call; its result is ignored once the backstop has answered
     });
+    if (deadline.cause() === "paused-cap") {
+      callDiagnostics.event("backstop.paused-cap", `${deadline.maxPausedMs}ms`);
+      return {
+        status: "Timeout",
+        output: `spawn_subagent was abandoned by the harness backstop: ${pausedCapReason(deadline.maxPausedMs)}. ` +
+          "Retry the pass on a smaller slice instead of waiting.",
+        isError: true,
+      };
+    }
     return {
       status: "Timeout",
       output:
@@ -594,7 +664,7 @@ export async function invokeWithBackstop(
       isError: true,
     };
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    deadline.dispose();
     composed.dispose();
   }
 }
@@ -679,7 +749,16 @@ export interface SpawnSubagentToolDeps {
   nativeOnly?: boolean;
   childTools?: (cwd: string) => InteractiveTool[];
   beforeAction?: NonNullable<AgentIO["beforeAction"]>;
+  observeExternal?: (reviewer: string, runtime: string) => (usage?: NormalizedUsage) => void;
+  askReviewerContext?: AskReviewerContext;
+  onReviewerActivity?: (event: ReviewerActivityEvent) => void;
+  observeProvider?: (port: ProviderPort, reviewer: string, provider: string, model: string, sessionId?: string) => ProviderPort;
   onNativeTurn?: (turn: Promise<RunAgentTurnResult>) => void;
+  /**
+   * Absolute cap on the time a child's deadline stays paused on operator waits, summed over every pause (flow 567,
+   * T7). `KERYX_SUBAGENT_MAX_PAUSED_MS` otherwise, else 60 min; `0` = no cap. A test seam.
+   */
+  maxPausedMs?: number;
   /**
    * The PARENT's working directory. Parent-scoped on purpose: the routing
    * config location (`routing.config.json`), the external-runtime settings
@@ -692,6 +771,20 @@ export interface SpawnSubagentToolDeps {
   cwd: string;
   /** Optional user-config directory override for isolated routing tests. */
   routingConfigDir?: string;
+  /** Host project whose approved routing and external provider policy govern an isolated Desktop checkout. */
+  routingProjectRoot?: string;
+  /** Immutable operator options supplied by the Desktop worker, never by tool input. */
+  deskOptions?: DeskReviewOptions;
+  /**
+   * The review a live session runs, as its host said when it sent the review's turn: `undefined` when the host started
+   * none, `options` when it sent launch settings with it. Read at each dispatch (a review opens after the session does),
+   * and never from tool input or from a file the agent writes.
+   */
+  getSessionReview?: () => { readonly options?: DeskReviewOptions } | undefined;
+  /** PAI-FKQQ3KWL96: parent session id so child memory calls record into the same active-review binding. */
+  getSessionId?: () => string | undefined;
+  /** Isolated Desktop workers dispatch only assignments from their active review plan. */
+  preparedReviewOnly?: boolean;
   /** Parent provider/model (inherited by child unless MAE resolves otherwise). */
   getParentModel: () => { providerId: string; modelId: string; baseUrl?: string };
   /** Build a ProviderPort for a resolved provider/model. */
@@ -710,7 +803,9 @@ export interface SpawnSubagentToolDeps {
    * one, so a caller holding a `detectProviders()` result must pass its `models`
    * through rather than mapping it down to bare names.
    */
-  getDetectedProviders: () => readonly FlatPickerProvider[];
+  getDetectedProviders: (options?: { forActiveRoute: true }) => readonly FlatPickerProvider[];
+  /** Refresh live availability when the host catalogue has aged out. */
+  refreshRoutingProviders?: () => Promise<void>;
   /**
    * Rank hints for tier resolution on the session's provider; the host supplies
    * the operator's `routing profile set --tier` pins here. Absent, the built-in
@@ -815,6 +910,27 @@ export interface SpawnSubagentToolDeps {
     readonly label: string;
   }) => Promise<StructuredSubagentResult>;
   /**
+   * keryx-external-child-channel §5.1: a MANAGED start — `runtime.kind:
+   * "external"` with `runtime.managed: true` and a `brief` instead of a free
+   * `task`. The host's channel validates, gates and starts the child, and
+   * answers without waiting for its first turn (D-03). Absent (every host but
+   * `keryx acp --profile shell`): a managed start is refused by name. A
+   * dispatch without `managed` never reaches this hook.
+   */
+  startManagedChild?: (request: {
+    readonly runtime: Record<string, unknown>;
+    readonly brief: unknown;
+    readonly workerId: string;
+    readonly parentToolCallId?: string;
+  }) => Promise<StructuredSubagentResult>;
+  /**
+   * keryx-external-child-channel D-11: why a managed start cannot run in the session as it is now (its permission
+   * mode is `ask`), or undefined. Read before the call's approval (`InteractiveTool.refuseBeforeApproval`), so the
+   * operator is not asked to approve a start that {@link startManagedChild} would then refuse. Never read for a
+   * dispatch without `managed`.
+   */
+  managedStartRefusal?: () => string | undefined;
+  /**
    * OPTIONAL lifecycle hook runtime (flow 306 / W6, task T6). Absent ⇒
    * byte-identical to today: neither `SubagentStart` nor `SubagentStop` ever
    * fires, for either the external (`deps.runExternal`) or native/internal
@@ -866,6 +982,12 @@ function readExternalRuntimeRequest(input: Record<string, unknown>): Record<stri
   return agent === block.agent ? block : { ...block, agent };
 }
 
+/** The dispatch's external runtime block when it asks for a MANAGED child (§5.1), else undefined. */
+function readManagedRuntimeRequest(input: Record<string, unknown>): Record<string, unknown> | undefined {
+  const block = readExternalRuntimeRequest(input);
+  return block !== undefined && block.managed === true ? block : undefined;
+}
+
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -903,6 +1025,7 @@ const execFileAsync = promisify(execFile);
 async function resolveSubagentCwd(
   rawCwd: string | undefined,
   parentCwd: string,
+  linkedRoots: readonly string[] = [],
 ): Promise<{ ok: true; cwd: string } | { ok: false; reason: string }> {
   if (rawCwd === undefined) {
     return { ok: true, cwd: parentCwd };
@@ -922,6 +1045,14 @@ async function resolveSubagentCwd(
   if (isSameOrDescendant(real, realRoot)) {
     return { ok: true, cwd: real };
   }
+  // A linked project of this one (`.metaproject/linked-projects.json`), or a folder inside it:
+  // the operator listed it, so it is as much this session's workspace as the root.
+  for (const linkedRoot of linkedRoots) {
+    const realLinked = await realpath(linkedRoot).catch(() => undefined);
+    if (realLinked !== undefined && isSameOrDescendant(real, realLinked)) {
+      return { ok: true, cwd: real };
+    }
+  }
   // Not inside the project root — the only other accepted shape is a verified
   // worktree of the SAME repository (or a directory inside one).
   for (const worktreeRoot of await verifiedWorktreeRoots(parentCwd)) {
@@ -933,7 +1064,7 @@ async function resolveSubagentCwd(
     ok: false,
     reason:
       `spawn_subagent refused cwd "${rawCwd}" (resolved: ${real}): it is neither the project root, ` +
-      "a descendant of it, nor a worktree of this repository",
+      "a descendant of it, a linked project, nor a worktree of this repository",
   };
 }
 
@@ -1068,6 +1199,39 @@ const childReadOnlyPolicy = shellChildReadOnlyProfile;
  * turns already spent. A caller that never invokes it keeps a single pool for
  * the tool instance's whole lifetime, same as before.
  */
+/**
+ * The operator pool that holds exactly the provider and model a reviewer call names, with that entry: the first pool in
+ * strong, middle, light order when several hold it. `undefined` for anything that is not an exact member.
+ */
+export function reviewPoolOf(
+  options: DeskReviewOptions, expected: unknown,
+): { tier: DeskReviewPool; pool: readonly DeskReviewModel[]; model: DeskReviewModel } | undefined {
+  if (!expected || typeof expected !== "object") return undefined;
+  const provider: unknown = Reflect.get(expected, "provider");
+  const model: unknown = Reflect.get(expected, "model");
+  if (typeof provider !== "string" || typeof model !== "string") return undefined;
+  for (const tier of DESK_REVIEW_POOLS) {
+    const pool = options.modelPools[tier];
+    const found = pool.find(candidate => candidate.provider === provider && candidate.model === model);
+    if (found !== undefined) return { tier, pool, model: found };
+  }
+  return undefined;
+}
+
+/**
+ * The operator pool a reviewer call reaches by its relative tier alone, with the pool's first model. A caller that
+ * follows a project copy of the review skill older than `expected_model` names only `model_tier`; without this the
+ * launch pools would be dropped without a word and every reviewer would run on the session model. `undefined` when the
+ * tier is missing or its pool is empty: an empty pool is the operator's "use the session's routing".
+ */
+export function reviewPoolOfTier(
+  options: DeskReviewOptions, tier: unknown,
+): { tier: DeskReviewPool; pool: readonly DeskReviewModel[]; model: DeskReviewModel } | undefined {
+  const name = tier === "deep" ? "strong" : tier === "standard" ? "middle" : tier === "light" ? "light" : undefined;
+  const model = name === undefined ? undefined : options.modelPools[name][0];
+  return name === undefined || model === undefined ? undefined : { tier: name, pool: options.modelPools[name], model };
+}
+
 export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubagentTool {
   const idSeq = deps.idSeq ?? (() => randomUUID());
   const clock = deps.clock ?? (() => new Date().toISOString());
@@ -1076,9 +1240,10 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
   const ledgerLimits = {
     maxRuntimeMs: DEFAULT_SUBAGENT_LEDGER_RUNTIME_MS,
   };
-  let ledger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+  let strictLedger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+  let autoLedger = new RemainingBudgetLedger({ maxRuntimeMs: AUTO_MODE_SUBAGENT_RUNTIME_MS });
   const routingBudgets = new Map<string, RoutingBudgetLedger>();
-  const emitFleetEvent = (event: SpawnSubagentFleetEvent): void => {
+  const emitHostFleetEvent = (event: SpawnSubagentFleetEvent): void => {
     try {
       deps.onFleetEvent?.(event);
     } catch {
@@ -1087,7 +1252,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
   };
   deps.onLedgerReady?.({
     resetBudget: () => {
-      ledger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+      strictLedger = new RemainingBudgetLedger(ledgerLimits, SUBAGENT_LEDGER_CAPS);
+      autoLedger = new RemainingBudgetLedger({ maxRuntimeMs: AUTO_MODE_SUBAGENT_RUNTIME_MS });
       routingBudgets.clear();
     },
   });
@@ -1098,7 +1264,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
   };
   let childSeq = 0; // only for human labels when the model omits one
 
-  const tool: SpawnSubagentTool = {
+  const tool = {
     definition: {
       name: "spawn_subagent",
       description:
@@ -1128,12 +1294,23 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         "block to delegate the child to an external vendor coding CLI instead of running it " +
         "in-process. Optional 'cwd' runs the child's tools against a different directory than " +
         "yours (e.g. a review worktree checked out at a PR head) — accepted only when it is your " +
-        "own project root, a descendant of it, or one of its git worktrees; a relative path " +
-        "resolves against your own cwd. Not supported for external (runtime.kind='external') children.",
+        "own project root, a descendant of it, one of its linked projects, or one of its git worktrees; a relative path " +
+        "resolves against your own cwd. Not supported for external (runtime.kind='external') children. " +
+        "Optional 'project' names one of this project's linked projects (see the system prompt): the child runs " +
+        "with that folder as its root. A 'general' child gets shell_exec and apply_patch and runs under YOUR " +
+        "permission mode and approvals — each of its mutating calls is gated exactly as yours would be; a " +
+        "'read_only' child never has shell or writes.",
       inputSchema: {
         type: "object",
         properties: {
           task: { type: "string" },
+          brief: {
+            type: "object",
+            description:
+              "Managed external child only (runtime.managed: true): the brief, a child-task document " +
+              "(contract_version '1.0.0', role, title, objective, acceptance_criteria [{id,text}], deliverable {kind}, reporting {checkpoint}, …). " +
+              "Pass any short text as 'task' alongside it.",
+          },
           mode: { type: "string", enum: ["read_only", "general"] },
           label: { type: "string" },
           timeout_ms: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
@@ -1154,6 +1331,12 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               "Working directory for the child's tools (relative paths resolve against your own cwd). " +
               "Must be your project root, a descendant of it, or one of its git worktrees; refused " +
               "otherwise. Unsupported when 'runtime.kind' is 'external'.",
+          },
+          project: {
+            type: "string",
+            description:
+              "Name of one of this project's linked projects (.metaproject/linked-projects.json): the child's root. " +
+              "Not combinable with 'cwd'; unsupported when 'runtime.kind' is 'external'.",
           },
           max_tool_calls: {
             type: "integer",
@@ -1224,7 +1407,15 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             enum: [...MODEL_TIERS],
             description:
               "Deprecated relative size (light|standard|deep). Accepted for compatibility but " +
-              "ignored: model routing chooses the child's model. Use model_class instead.",
+              "ignored: model routing chooses the child's model. Use model_class instead. " +
+              "One exception: a reviewer of a review the host started with model pools, sent without " +
+              "expected_model, runs on the pool of this tier.",
+          },
+          expected_model: {
+            type: "object",
+            description: "Require the model already authorized by routing to match this provider/model, or stop before running the child. Cannot override routing.",
+            properties: { provider: { type: "string" }, model: { type: "string" } },
+            required: ["provider", "model"], additionalProperties: false,
           },
           model_class: {
             type: "string",
@@ -1267,6 +1458,17 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               model: { type: ["string", "null"] },
               timeoutMs: { type: "number" },
               maxCostUnits: { type: "number" },
+              managed: {
+                type: "boolean",
+                description:
+                  "true starts a MANAGED child (claude-cli, antigravity-cli, grok-build): it takes 'brief' instead of 'task', " +
+                  "runs in its own worktree and branch, and answers later as child messages (child_list, child_send, child_wait, child_stop).",
+              },
+              prepare: {
+                type: "array",
+                items: { type: "string" },
+                description: "Managed only: extra worktree prepare steps, such as [\"deps\"] when the child must build or run tests.",
+              },
             },
             required: ["kind"],
             additionalProperties: false,
@@ -1277,7 +1479,30 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       },
       risk: "delegate",
     },
-    invoke: async (input, toolCtx): Promise<StructuredSubagentResult> => {
+    refuseBeforeApproval: (input): StructuredSubagentResult | undefined => {
+      if (readManagedRuntimeRequest(input) === undefined) return undefined;
+      const reason = deps.managedStartRefusal?.();
+      return reason === undefined ? undefined : { status: "Denied", isError: true, output: reason };
+    },
+    invoke: async (input, toolCtx, activity?: ReviewerActivity): Promise<StructuredSubagentResult> => {
+      // Every upsert of this dispatch names the call that spawned it, when the host gave one.
+      const parentToolCallId = toolCtx?.toolCallId;
+      const emitFleetEvent = (event: SpawnSubagentFleetEvent): void =>
+        emitHostFleetEvent(parentToolCallId === undefined || event.kind !== "upsert" ? event : { ...event, parentToolCallId });
+      // A managed child (keryx-external-child-channel §5.1) is the host channel's, not a spawn of this tool:
+      // no task, no admission ledger (the channel has its own `maxChildren`), and no terminal capability needed.
+      const managedRuntime = readManagedRuntimeRequest(input);
+      if (managedRuntime !== undefined) {
+        if (deps.startManagedChild === undefined) {
+          return { status: "Denied", isError: true, output: "external-runtime-not-authorized: managed children exist only in a keryx acp shell-profile session" };
+        }
+        return deps.startManagedChild({
+          runtime: managedRuntime,
+          brief: input.brief,
+          workerId: idSeq(),
+          ...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
+        });
+      }
       if (deps.nativeOnly === true && readExternalRuntimeRequest(input) !== undefined) return { status: "Denied", isError: true, output: "external-runtime-not-authorized: this host supports native children only" };
       const taskText = typeof input.task === "string" ? input.task.trim() : "";
       if (taskText.length === 0) {
@@ -1347,11 +1572,54 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           isError: true,
         };
       }
-      const cwdResolution = await resolveSubagentCwd(rawCwd, deps.cwd);
+      if (input.project !== undefined && (typeof input.project !== "string" || input.project.trim() === "")) {
+        return { status: "Error", output: "spawn_subagent project must be the name of a linked project", isError: true };
+      }
+      const linked = await readLinkedProjects(resolveProjectRoot(deps.cwd)).catch(() => ({ projects: [], warnings: [] }));
+      let linkedProject: { name: string; root: string } | undefined;
+      if (typeof input.project === "string") {
+        if (rawCwd !== undefined) {
+          return { status: "Error", output: "spawn_subagent takes 'project' or 'cwd', not both", isError: true };
+        }
+        if (isExternalRuntimeRequest) {
+          return { status: "Error", output: "spawn_subagent project is not supported for external (runtime.kind='external') children.", isError: true };
+        }
+        linkedProject = findLinkedProject(deps.cwd, linked.projects, input.project);
+        if (linkedProject === undefined) {
+          const names = linked.projects.map((project) => project.name);
+          return {
+            status: "Error",
+            output: `spawn_subagent: "${input.project}" is not a linked project of this one` +
+              (names.length > 0 ? ` (linked: ${names.join(", ")})` : " (it has none; add one with /ref add <folder>)"),
+            isError: true,
+          };
+        }
+      }
+      // Only a named `project` reaches a linked root: a raw `cwd` keeps the old boundary (root, descendant, worktree),
+      // so a path a model composes cannot land in an arbitrary linked folder.
+      const cwdResolution = await resolveSubagentCwd(linkedProject?.root ?? rawCwd, deps.cwd, linkedProject !== undefined ? [linkedProject.root] : []);
       if (!cwdResolution.ok) {
         return { status: "Error", output: cwdResolution.reason, isError: true };
       }
       const childCwd = cwdResolution.cwd;
+      // A child works by the project's Metaproject wherever it runs. A checkout made with a plain `git worktree add` in
+      // a project that does not track `.metaproject` has none: the child would be told to read rules, skills and
+      // schemas that are not there, and would answer from memory. Refused before anything is spent on it.
+      // Only a worktree of this repository: a linked project, a submodule or a vendored clone is another project, which
+      // may have no Metaproject of its own.
+      const unbound = linkedProject !== undefined ? undefined
+        : checkoutWithoutMetaproject(await realpath(resolveProjectRoot(deps.cwd)).catch(() => resolveProjectRoot(deps.cwd)), childCwd);
+      if (unbound !== undefined && (await verifiedWorktreeRoots(deps.cwd)).includes(unbound)) {
+        return { status: "Error", output: `spawn_subagent refused cwd "${rawCwd ?? childCwd}": ${unboundCheckoutRefusal(unbound)}`, isError: true };
+      }
+      // A general child runs under the PARENT's gate: the same permission mode, approver and plan
+      // posture the parent's own calls go through, read live from the call context. Without that
+      // context (a host that does not pass it), or with a host-built roster, it stays read-only.
+      const parentGate = toolCtx?.parentGate;
+      // Auto mode admits children against its own uncapped pool; every other mode keeps the counted caps.
+      const autoMode = parentGate?.permissionMode?.() === "auto";
+      const ledger = autoMode ? autoLedger : strictLedger;
+      const inheritsGate = mode === "general" && deps.childTools === undefined && parentGate?.requestApproval !== undefined;
       if (input.context_files !== undefined && isExternalRuntimeRequest) {
         return {
           status: "Error",
@@ -1383,7 +1651,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           kind: "native-preflight", runtime: "keryx", mode, cwd: childCwd,
           budget: { requestedRuntimeMs, reservationRuntimeMs, timeoutMs: operatorTimeoutMs,
             remainingRuntimeMs: ledger.remaining.maxRuntimeMs, childCount: ledger.childCount,
-            maxChildren: SUBAGENT_TURN_MAX_CHILDREN, canReserve: budget.ok,
+            maxChildren: autoMode ? null : SUBAGENT_TURN_MAX_CHILDREN, canReserve: budget.ok,
             ...(!budget.ok ? { reason: budget.reason } : {}) },
           limits: { maxRounds, advisoryToolCalls: advisoryToolCalls ?? null,
             hardToolCalls: configuredMaxToolCalls ?? null, summaryChars: MAX_CHILD_SUMMARY_CHARS },
@@ -1403,6 +1671,15 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             ? `${labelRaw.slice(0, 15)}…`
             : labelRaw
           : `sub-${childSeq}`;
+
+      // Unscoped usage-only observers predate Desktop plans and attribute saved results by filename.
+      const usageLabel = !activity && saveTarget.abs && path.basename(path.dirname(saveTarget.abs)) === "raw"
+        ? path.basename(saveTarget.abs, ".txt").replace(/-w[1-9]\d*$/, "") : "";
+      const fallbackReviewer = reviewerCallerId(usageLabel || labelRaw, workerId);
+      const measuredProvider = (provider: string, model: string, baseUrl?: string): ProviderPort => {
+        const port = deps.makeProvider(provider, model, baseUrl);
+        return deps.observeProvider?.(port, activity?.reviewer ?? fallbackReviewer, provider, model, activity?.sessionId) ?? port;
+      };
 
       // --- SubagentStart/SubagentStop helpers (flow 306 / W6, T6). No-ops
       // when `deps.hooks` is absent (D1: byte-identical). `fireSubagentStart`
@@ -1479,25 +1756,92 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // Inner paths retain ownership of reservation/slate cleanup.
       try {
       const parent = deps.getParentModel();
-      const detected = deps.getDetectedProviders();
       const session = { providerId: parent.providerId, modelId: parent.modelId };
-      // The candidate set for tier resolution: whatever runtime detection
-      // reported, passed through verbatim. No table of model ids exists on this
-      // path — a provider that reported no models simply contributes none, and
-      // its tiers resolve to the session model.
-      const catalog: readonly (DiscoveredProvider & FlatPickerProvider)[] = detected.map((p) => ({
-        ...p,
-        models: p.models ?? [],
-      }));
       let routingConfig: ReturnType<typeof loadRouting>;
       try {
-        routingConfig = loadRouting(deps.cwd, deps.routingConfigDir);
+        routingConfig = loadRouting(deps.routingProjectRoot ?? deps.cwd, deps.routingConfigDir);
       } catch (error) {
         // Malformed or unconvertible routing settings are surfaced, never routed around.
         emitFleetEvent({ kind: "upsert", id: workerId, label, status: "failed", detail: "routing-invalid", task });
         return { status: "Error", output: `spawn_subagent refused: routing settings are invalid: ${error instanceof Error ? error.message : String(error)}`, isError: true };
       }
-      const legacyTierMigrationNotice = input.model_tier !== undefined
+      const reviewWave =
+        input.review_wave === undefined ? undefined : await resolveReviewWave(deps.cwd, input.review_wave);
+      const waveKey = reviewWave?.ok === true ? reviewWave.key : undefined;
+      // The Desktop host supplies routingProjectRoot at launch. A model's expected_model
+      // and review_wave fields alone never select another routing category.
+      const desktopRoute = deps.routingProjectRoot !== undefined && waveKey !== undefined
+        ? await desktopReviewerDispatchRoute(deps.cwd, saveTarget.abs, input) : undefined;
+      const desktopReviewer = desktopRoute !== undefined;
+      // The run's model pools apply to a prepared assignment of its active review wave and to nothing else. A dispatch
+      // that names a review wave but is not one would run on the default subagent model, which the operator's pools did
+      // not choose: it is refused, with the reason, instead of silently using that model.
+      const launchedPools = deps.deskOptions?.modelPools;
+      if (!desktopReviewer && input.review_wave !== undefined && launchedPools !== undefined && Object.values(launchedPools).some((pool) => pool.length > 0)) {
+        emitFleetEvent({ kind: "upsert", id: workerId, label, status: "failed", detail: "pools-not-applied", task });
+        return {
+          status: "Denied",
+          isError: true,
+          output: "spawn_subagent denied: this review session has model pools, but this dispatch is not a prepared assignment of its active review wave, so the pools cannot be applied and it would run on the default subagent model instead. Prepare the assignment with `keryx review plan` / `keryx review next` and dispatch that, or tell the operator the pools cannot be applied.",
+        };
+      }
+      if (deps.preparedReviewOnly && !desktopReviewer) {
+        return { status: "Denied", isError: true, output: "The prepared reviewer assignment changed or its review wave is no longer active. Refresh the plan." };
+      }
+      // A review that runs as a turn in a live session has no host-prepared queue: what stands behind it is the host's
+      // word that it started a review in this session. With it, a native read-only reviewer of an active wave is the
+      // review pipeline's own dispatch and resolves the Review category, the one `keryx review tier` printed its model
+      // from; one that names an exact member of an operator pool runs on that model. The model's own fields still
+      // select nothing: with no review from the host this stays an ordinary subagent dispatch.
+      const sessionReview = desktopReviewer || waveKey === undefined || mode !== "read_only" || isExternalRuntimeRequest
+        ? undefined : deps.getSessionReview?.();
+      // No `expected_model` at all is what an older copy of the review skill sends: its `model_tier` then names the pool.
+      // A model the caller did name is never replaced by the tier.
+      const sessionPool = sessionReview?.options === undefined ? undefined
+        : input.expected_model === undefined ? reviewPoolOfTier(sessionReview.options, input.model_tier)
+        : reviewPoolOf(sessionReview.options, input.expected_model);
+      const reviewRoute = desktopReviewer || sessionReview !== undefined;
+      const reviewOptions = desktopReviewer ? deps.deskOptions : sessionPool === undefined ? undefined : sessionReview?.options;
+      const category = reviewRoute ? "review" : "subagents";
+      const assignment = routingConfig.categories[category];
+      let deskOverride: ModelRef | undefined;
+      let deskAlternatives: ModelRef[] = [];
+      if (sessionPool !== undefined) {
+        deskOverride = { providerId: sessionPool.model.provider, modelId: sessionPool.model.model };
+        deskAlternatives = sessionPool.pool.filter(candidate => candidate !== sessionPool.model)
+          .map(candidate => ({ providerId: candidate.provider, modelId: candidate.model }));
+      }
+      if (desktopReviewer) {
+        const expected = input.expected_model;
+        const options = deps.deskOptions;
+        if (options?.maxWaves !== undefined) {
+          const wave = typeof input.label === "string" && saveTarget.abs ? assignedReviewerWave(input.label, path.basename(saveTarget.abs)) : undefined;
+          if (!wave || wave > options.maxWaves) return { status: "Denied", isError: true, output: "This assignment exceeds the Desktop review wave limit." };
+        }
+        // A prepared assignment must use the coordinator's approved route or an exact
+        // member of the operator's per-run pools. Routing still verifies policy and live capability.
+        const provider = expected && typeof expected === "object" ? Reflect.get(expected, "provider") : undefined;
+        const model = expected && typeof expected === "object" ? Reflect.get(expected, "model") : undefined;
+        const candidateMatches = (candidate: { provider: string; model: string }) =>
+          candidate.provider === provider && candidate.model === model;
+        // A prepared tier identifies exactly one pool even when it shares a model with a different tier.
+        const pools = options && (desktopRoute?.tier
+          ? [options.modelPools[desktopRoute.tier]]
+          : Object.values(options.modelPools).filter(pool => pool.some(candidateMatches)));
+        const configured = pools?.[0]?.find(candidateMatches);
+        if (configured) {
+          deskOverride = { providerId: configured.provider, modelId: configured.model };
+          deskAlternatives = (pools?.[0] ?? []).filter(candidate => candidate !== configured &&
+            pools?.every(pool => pool.some(item => item.provider === candidate.provider && item.model === candidate.model)))
+            .map(candidate => ({ providerId: candidate.provider, modelId: candidate.model }));
+        } else if (!(options?.adaptive && assignment.mode === "auto" && typeof provider === "string" && typeof model === "string") &&
+            (provider !== session.providerId || model !== session.modelId ||
+              (assignment.mode !== "baseline" && (assignment.mode !== "model" || modelRefKey(assignment.target) !== modelRefKey(session))))) {
+          emitFleetEvent({ kind: "upsert", id: workerId, label, status: "failed", detail: "model-mismatch", task });
+          return { status: "Denied", isError: true, output: "spawn_subagent: the Desktop review plan no longer matches the host-authorized Review model. Start a new review to apply routing changes." };
+        }
+      }
+      const legacyTierMigrationNotice = input.model_tier !== undefined && !(sessionPool !== undefined && input.expected_model === undefined)
         ? `ignored model_tier ${String(input.model_tier)} because model routing chooses the child's model; migrate the caller to model_class`
         : undefined;
       if (input.model_class !== undefined && !isModelClass(input.model_class)) {
@@ -1523,6 +1867,11 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         };
       }
 
+      const maySwitchModel = deskOverride !== undefined || assignment.mode !== "baseline" || assignment.fallbackClass !== undefined;
+      if (!isExternalRuntimeRequest && maySwitchModel) await deps.refreshRoutingProviders?.();
+      const detected = deps.getDetectedProviders();
+      const catalog: readonly (DiscoveredProvider & FlatPickerProvider)[] = detected.map(p => ({ ...p, models: p.models ?? [] }));
+
       // The relative tier is never translated into an absolute class; an agent
       // class is a recommendation only and cannot populate RoutingRequest.userOverride.
       let categoryModelRequest: ChildModelRequest | undefined;
@@ -1543,7 +1892,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       if (!isExternalRuntimeRequest) {
         const observedAt = clock();
         const external = await resolveExternalSetting({
-          cwd: deps.cwd,
+          cwd: deps.routingProjectRoot ?? deps.cwd,
           ...(deps.routingConfigDir === undefined ? {} : { dir: deps.routingConfigDir }),
         });
         const { config: externalConfig } = loadExternalProvidersConfig(deps.routingConfigDir);
@@ -1555,7 +1904,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         const childAuthorized = (providerId: string, modelId: string): boolean => resolveChildModel(
           session,
           { kind: "explicit", providerId, modelId },
-          { allowedProviders, policy: childReadOnlyPolicy(), providerClass },
+          { allowedProviders, policy: childReadOnlyPolicy(), providerClass: providerClassIn(deps.routingConfigDir) },
         ).ok;
         const targetsByKey = new Map<string, ModelRef>();
         for (const provider of catalog) {
@@ -1580,7 +1929,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           parentAllowed: parentAllowed(target),
           cooldown: false,
         }));
-        const profiles = loadModelProfiles(deps.routingConfigDir);
+        const profiles = loadModelProfiles(deps.routingConfigDir, () => Date.parse(observedAt));
         let routingBudget = routingBudgets.get(routingConfig.configDigest);
         if (routingBudget === undefined) {
           routingBudget = new RoutingBudgetLedger({
@@ -1591,8 +1940,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         }
         let request: RoutingRequest = {
           requestId: `subagent:${workerId}:${randomUUID()}`,
-          category: "subagents",
-          origin: "subagent",
+          category,
+          origin: reviewRoute ? "review" : "subagent",
+          ...(deskOverride ? { userOverride: { mode: "model", target: deskOverride } } : {}),
           baseline: session,
           requirements: {
             capabilities: ["tools"],
@@ -1603,7 +1953,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             ? { recommendation: { modelClass: input.model_class, source: "agent" } }
             : {}),
         };
-        if (routingConfig.categories.subagents.mode === "auto" && request.recommendation === undefined) {
+        if (!deskOverride && assignment.mode === "auto" && request.recommendation === undefined) {
           const env = envWithSavedApiKeys(process.env, deps.routingConfigDir);
           const classified = await runProductionRoutingClassification({
             task,
@@ -1624,7 +1974,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               externalAllowed: externalPolicyAllowed,
               classifierAllowed: (providerId, modelId) => policyConnected(providerId, modelId)
                 && childAuthorized(providerId, modelId),
-              providerFactory: (providerId, modelId, options) => deps.makeProvider(providerId, modelId, options.baseUrl),
+              providerFactory: (providerId, modelId, options) => measuredProvider(providerId, modelId, options.baseUrl),
               ...(deps.routingConfigDir === undefined ? {} : { userConfigDir: deps.routingConfigDir }),
             },
           });
@@ -1660,8 +2010,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             observedLatencyMs: () => null,
           },
         });
-        routingReceipt = resolveRoutingForRuntime({
-          request,
+        const route = (routedRequest: RoutingRequest) => resolveRoutingForRuntime({
+          request: routedRequest,
           snapshot,
           config: routingConfig,
           journal: {
@@ -1670,6 +2020,23 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             kind: "dispatch",
           },
         });
+        const unavailable = (receipt: RoutingDecisionReceipt) => receipt.decision.status === "blocked" &&
+          ["candidate-unverified", "context-insufficient", "model-unavailable", "credentials-missing"].includes(receipt.decision.reason);
+        routingReceipt = route(request);
+        for (const candidate of deskAlternatives) {
+          if (!unavailable(routingReceipt)) break;
+          routingReceipt = route({ ...request, requestId: `subagent:${workerId}:${randomUUID()}`,
+            userOverride: { mode: "model", target: candidate } });
+        }
+        if (reviewRoute && deskOverride && reviewOptions?.adaptive && unavailable(routingReceipt)) {
+          const { userOverride: _override, ...fallbackRequest } = request;
+          const fallback = route({ ...fallbackRequest, requestId: `subagent:${workerId}:${randomUUID()}` });
+          if (fallback.decision.status === "selected") {
+            routingReceipt = fallback;
+            emitFleetEvent({ kind: "log", id: workerId,
+              entry: { kind: "system", text: "Selected review tier unavailable. Using the project's authorized Review route." } });
+          }
+        }
         const decision = routingReceipt.decision;
         if (decision.status !== "selected") {
           const reason = decision.status === "blocked" ? decision.reason : decision.status;
@@ -1681,7 +2048,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           });
           return {
             status: "Denied",
-            output: `spawn_subagent denied by routing: ${reason} (decision ${decision.decisionId})`,
+            output: `spawn_subagent denied by routing: ${reason} (decision ${decision.decisionId})${sessionPool === undefined ? ""
+              // Fixed launch settings: the operator asked for this pool and nothing else, so no other model stands in for it.
+              : `. The review's ${sessionPool.tier} pool (${sessionPool.pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use, and the launch settings are not adaptive. Report it to the operator: this is not yours to route around.`}`,
             isError: true,
           };
         }
@@ -1703,7 +2072,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           receipt: routingReceipt,
           selectionTimeoutMs: routingConfig.execution.selectionTimeoutMs,
           beforeIo: async (target, _decisionId, context) => {
-            const currentDetected = deps.getDetectedProviders();
+            const currentDetected = deps.getDetectedProviders({ forActiveRoute: true });
             const currentCredentialedProviders = new Set(currentDetected.map((entry) => entry.name));
             const currentProvider = currentDetected.find((entry) => entry.name === target.providerId);
             const currentEnv = envWithSavedApiKeys(process.env, deps.routingConfigDir);
@@ -1715,7 +2084,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             currentCredentialedProviders.add(target.providerId);
 
             const currentExternal = await resolveExternalSetting({
-              cwd: deps.cwd,
+              cwd: deps.routingProjectRoot ?? deps.cwd,
               ...(deps.routingConfigDir === undefined ? {} : { dir: deps.routingConfigDir }),
             });
             const { config: currentExternalConfig } = loadExternalProvidersConfig(deps.routingConfigDir);
@@ -1726,14 +2095,15 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             const currentChildAuthorized = resolveChildModel(
               session,
               { kind: "explicit", providerId: target.providerId, modelId: target.modelId },
-              { allowedProviders: currentCredentialedProviders, policy: childReadOnlyPolicy(), providerClass },
+              { allowedProviders: currentCredentialedProviders, policy: childReadOnlyPolicy(), providerClass: providerClassIn(deps.routingConfigDir) },
             ).ok;
             if (!currentChildAuthorized) return { ok: false, reason: "policy-denied" };
 
             const authenticatedSession = modelRefKey(target) === modelRefKey(session);
             const dispatchProfile = profiles[profileKey(target.providerId, target.modelId)];
             if (!authenticatedSession) {
-              const explicitlyUnavailable = currentProvider?.offline === true
+              const explicitlyUnavailable = (deps.refreshRoutingProviders !== undefined && currentProvider === undefined)
+                || (currentProvider?.offline === true && !currentProvider.profileOnly)
                 || currentProvider?.listUnavailable !== undefined
                 || (currentProvider?.models !== undefined && !currentProvider.models.includes(target.modelId));
               if (explicitlyUnavailable || selectedAvailability !== "available") {
@@ -1764,9 +2134,6 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       const rankHints = deps.getRankHints?.(session.providerId) ?? TIER_RANK_HINTS;
       const tierMap = buildTierMap(session, catalog, rankHints);
 
-      const reviewWave =
-        input.review_wave === undefined ? undefined : await resolveReviewWave(deps.cwd, input.review_wave);
-      const waveKey = reviewWave?.ok === true ? reviewWave.key : undefined;
       const ctx: SubagentContext = {
         ...(waveKey !== undefined ? { childScope: waveKey } : {}),
         parentRunId,
@@ -1776,11 +2143,14 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         canonicalContractVersion: "1.0.0",
         parentModel: session,
         parentPolicy: parentShellPolicy(),
+        providerClass: providerClassIn(deps.routingConfigDir),
         ledger,
         detected: detected.length > 0 ? detected : [{ name: parent.providerId }],
         config: {
           maxTreeDepth: 2,
-          maxChildren: SUBAGENT_TURN_MAX_CHILDREN,
+          // Auto mode counts no children (its ledger is uncapped; unset would mean orchestrate's default 16); the depth
+          // cap stays in every mode.
+          maxChildren: autoMode ? Number.MAX_SAFE_INTEGER : SUBAGENT_TURN_MAX_CHILDREN,
           // The producer `resolveChildModel` has always consumed and nothing
           // built. Total over the tier vocabulary by construction, so a
           // `{kind:"tier"}` request can never hit that resolver's fail-closed
@@ -1788,19 +2158,31 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           tiers: tierMap,
         },
       };
+      let expectedModel: { providerId: string; modelId: string } | undefined;
+      if (input.expected_model !== undefined) {
+        const expected = input.expected_model;
+        if (!expected || typeof expected !== "object" || !("provider" in expected) || typeof expected.provider !== "string"
+          || !("model" in expected) || typeof expected.model !== "string" || (externalRuntime !== undefined && deps.runExternal !== undefined)) {
+          emitFleetEvent({ kind: "upsert", id: workerId, label, status: "failed", detail: "model-mismatch", task });
+          return { status: "Denied", isError: true, output: "spawn_subagent: the review plan requires an exact native provider and model." };
+        }
+        expectedModel = deskOverride && routingReceipt?.decision.status === "selected"
+          ? routingReceipt.decision.selection : { providerId: expected.provider, modelId: expected.model };
+      }
       const attemptId = idSeq();
       const branchId = idSeq();
       const reservationId = idSeq();
       const artifactHash = sha256(task);
       const spawned = spawnSubagent(
         {
+          ...(expectedModel ? { expectedModel } : {}),
           attempt: { attemptId, number: childSeq },
           branchId,
           budgetRequest: {
             reservationId,
             maxRuntimeMs: reservationRuntimeMs,
           },
-          policyRequest: childReadOnlyPolicy(),
+          policyRequest: inheritsGate ? parentShellPolicy() : childReadOnlyPolicy(),
           durableResultArtifact: {
             artifactId: idSeq(),
             kind: "final-report",
@@ -1825,7 +2207,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           kind: "upsert",
           label,
           status: "failed",
-          detail: "denied",
+          detail: spawned.kind ?? "denied",
           task,
         });
         return {
@@ -1833,7 +2215,13 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           output: `spawn_subagent denied by MAE: ${spawned.reason}${childCapHint(
             spawned.reason,
             waveKey === undefined ? undefined : describeReviewWave(waveKey),
-          )}`,
+          )}${runtimePoolHint(spawned.reason, ledger.outstandingCount,
+            waveKey === undefined ? undefined : describeReviewWave(waveKey))}${spawned.kind === "model-mismatch" && !desktopReviewer
+            // No host-prepared plan stands behind this call: the caller wrote expected_model itself, so nothing was
+            // "saved" for the operator to restore. Name the one step that makes the two agree.
+            ? " This call named expected_model itself; no host-prepared assignment stands behind it. The session's routing chooses the reviewer model: " +
+              "run `keryx review tier` without --session-provider/--session-model and pass the provider and model it prints, or leave expected_model out. This is not a routing fault to hand to the operator."
+            : ""}`,
           isError: true,
         };
       }
@@ -1842,6 +2230,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         provider: parent.providerId,
         model: parent.modelId,
       };
+      await activity?.start(deps.cwd, saveTarget.abs);
       const routingRecord = routingReceipt?.decision.status === "selected"
         ? `routing ${routingReceipt.decision.decisionId} → ${runModel.provider}/${runModel.model} ` +
           `[${routingReceipt.decision.assignmentSource}/${routingReceipt.decision.recommendationSource}]`
@@ -1858,7 +2247,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         id: workerId,
         label,
         status: "running",
-        detail: mode === "read_only" ? "read-only" : "general",
+        // Where it runs, when that is a linked project, and whether it holds the parent's gate.
+        detail: `${mode === "read_only" ? "read-only" : inheritsGate ? "general · parent permissions" : "general"}${linkedProject !== undefined ? ` · in ${linkedProject.name}` : ""}`,
         model: `${runModel.provider}/${runModel.model}`,
         task,
         ...externalMark,
@@ -1894,7 +2284,10 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           };
         }
         try {
+          const finishUsage = deps.observeExternal?.(activity?.reviewer ?? fallbackReviewer, externalAgentId ?? "external");
           const external = await deps.runExternal({ runtime: externalRuntime, task, mode, workerId, label });
+          if (external.status === "Completed") activity?.observeResult(external.output);
+          finishUsage?.(external.usage);
           emitFleetEvent({
             kind: "upsert",
             id: workerId,
@@ -1965,20 +2358,27 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // Flow 454: a child's memory calls are recorded under its own id, and its keryx subprocesses carry
       // `KERYX_REVIEW_CALLER` — the child has no shell, so that runner is its whole "command environment".
       const reviewCaller = reviewerCallerId(labelRaw, workerId);
+      const logBind = {
+        cwd,
+        caller: reviewCaller,
+        ...(deps.getSessionId === undefined ? {} : { getSessionId: deps.getSessionId }),
+      };
       const buildTools = (): InteractiveTool[] => deps.childTools !== undefined ? deps.childTools(cwd) :
         mode === "read_only"
           ? [
               ...builtinReadOnlyTools(cwd),
               ...builtinMetaprojectTools(cwd, makeKeryxRunner(cwd, undefined, reviewCaller), createMetaprojectAdapter(cwd)).map((tool) =>
-                withOrchestratorLog(tool, { cwd, caller: reviewCaller }),
+                withOrchestratorLog(tool, logBind),
               ),
             ]
           : [
-              // v1 general: still no shell_exec (parent owns mutations)
               ...builtinReadOnlyTools(cwd),
               ...builtinMetaprojectTools(cwd, makeKeryxRunner(cwd, undefined, reviewCaller), createMetaprojectAdapter(cwd)).map((tool) =>
-                withOrchestratorLog(tool, { cwd, caller: reviewCaller }),
+                withOrchestratorLog(tool, logBind),
               ),
+              // General with the parent's gate: the mutating tools, each call approved as the parent's
+              // would be. Without the gate, general stays read-only (the parent owns mutations).
+              ...(inheritsGate ? [shellExecTool(cwd), applyPatchTool(cwd)] : []),
             ];
       // `deps.childTools` may refuse (native-runtime rejects a cwd other than its own),
       // and by here the reservation is taken and SubagentStart has fired: give both back
@@ -1986,6 +2386,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       let tools: InteractiveTool[];
       try {
         tools = buildTools();
+        const head = process.env[DESK_REVIEW_HEAD];
+        if (desktopReviewer && head && cwd === deps.cwd) tools = [...tools, reviewSourceTool(cwd, head)];
       } catch (cause) {
         emitFleetEvent({ kind: "upsert", id: workerId, label, status: "failed", detail: "tools-unavailable", task });
         await fireSubagentStop("Error").catch(() => {
@@ -2103,7 +2505,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       let provider: ProviderPort;
       try {
         const providerBaseUrl = runModel.provider === parent.providerId ? parent.baseUrl : undefined;
-        provider = deps.makeProvider(runModel.provider, runModel.model, providerBaseUrl);
+        provider = measuredProvider(runModel.provider, runModel.model, providerBaseUrl);
         if (routingExecutionBudget !== undefined) {
           const decisionId = routingExecutionBudget.receipt.decision.decisionId;
           const routingTarget = routingExecutionBudget.target;
@@ -2194,7 +2596,11 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               const childRunId = idSeq();
               return { runtime: deps.hooks!.forChild({ sessionId: workerId, runId: childRunId }), sessionId: workerId, runId: childRunId };
             })();
+      const askContext = deps.askReviewerContext;
       const childDeps: AgentDeps = {
+        ...(activity && askContext ? {
+          requestReviewerContext: (reply: string) => activity.requestContext(reply, askContext, composed.signal),
+        } : {}),
         provider,
         providerId: runModel.provider,
         modelId: runModel.model,
@@ -2219,7 +2625,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           "spending rounds probing the same dead end. When a tool result says your budget is nearly " +
           "spent, stop exploring and return your result. If a limit is reached you get one final round " +
           "in which the only tool is submit_result — use it to hand back a partial result. " +
-          "End with a short factual summary the parent can use.",
+          "End with a short factual summary the parent can use.\n\n" +
+          AGENT_CONDUCT_PROMPT_BLOCK,
         idSeq: () => idSeq(),
         // Flow 347 T17: the child's OWN control-nudge nonce, never the parent's —
         // a child that echoes its nudges back cannot hand the parent a marker
@@ -2228,10 +2635,50 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         maxRounds,
         ...(configuredMaxToolCalls === undefined ? {} : { maxToolCalls: configuredMaxToolCalls }),
         subagentBudget: advisoryToolCalls === undefined ? {} : { advisoryToolCalls },
+        // A child under the parent's gate meets the parent's publish-lease floor for `git push`.
+        ...(inheritsGate && parentGate?.busLeases !== undefined ? { busLeases: parentGate.busLeases } : {}),
       };
 
       let assistant = "";
       let closed = false;
+      // Approvals the child is waiting on: the deadline stops while the operator decides.
+      const approvalWaitListeners = new Set<(waiting: boolean) => void>();
+      let pendingApprovals = 0;
+      const approvalWaits = {
+        onWait(listener: (waiting: boolean) => void) {
+          approvalWaitListeners.add(listener);
+          return () => { approvalWaitListeners.delete(listener); };
+        },
+      };
+      const parentRoot = path.resolve(deps.cwd);
+      const parentApprove = inheritsGate ? parentGate?.requestApproval : undefined;
+      /**
+       * The parent's approver, guarded for a child: an approval asked after the child was abandoned
+       * (deadline, abort) is refused unseen, and one answered after that is ignored; a call in another
+       * folder than the parent's root carries `foreignRoot`, so no rule granted for the parent's
+       * project answers it and the answer is never remembered.
+       *
+       * An approval is handed back as the parent's approver gave it: an "allow always" answer is
+       * `{approved: true, fingerprint}`, which the child's own gate (`isApprovalFor`) accepts only for
+       * THIS call's fingerprint, exactly as the parent's gate does for the parent's calls. Collapsing it
+       * to `=== true` refused every "allow always" a person gave a child's call.
+       */
+      const childApprove: NonNullable<AgentIO["requestApproval"]> = async (tool, preview, meta) => {
+        if (parentApprove === undefined || closed || composed.signal.aborted) return false;
+        const foreign = path.resolve(cwd) !== parentRoot;
+        const childMeta = meta === undefined ? undefined : { ...meta, subagent: true as const, subagentId: workerId, ...(foreign ? { foreignRoot: path.resolve(cwd) } : {}) };
+        pendingApprovals += 1;
+        if (pendingApprovals === 1) for (const listener of approvalWaitListeners) listener(true);
+        try {
+          const answer = await parentApprove(tool, preview, childMeta);
+          if (closed || composed.signal.aborted) return false;
+          // A request withdrawn unanswered keeps that mark, so the child is not told a person refused it.
+          return answer === true || (typeof answer === "object" && answer !== null && (answer.approved === true || answer.unanswered !== undefined)) ? answer : false;
+        } finally {
+          pendingApprovals -= 1;
+          if (pendingApprovals === 0) for (const listener of approvalWaitListeners) listener(false);
+        }
+      };
       // Flow 460 (H): the child's token use, summed over its provider requests; written into `save_result_to` as a
       // `KERYX_USAGE` line so `review ledger build` can state the round's spend. Unknown (no line) when nothing reported.
       const childUsage = { tokens_in: 0, tokens_out: 0, known: false };
@@ -2242,7 +2689,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       /** Save this dispatch's record at `save_result_to` (saveDispatchRecord), when the parent asked for one. */
       const saveRecord = async (text: string, options: { final: boolean; partial?: boolean }): Promise<DispatchRecordSave | undefined> => {
         if (saveTarget.abs === undefined) return undefined;
-        const saved = await saveDispatchRecord(saveTarget.abs, { text, final: options.final, usage: measuredUsage(options) });
+        const saved = await saveDispatchRecord(saveTarget.abs, { text, final: options.final, usage: measuredUsage(options),
+          ...(desktopRoute?.assignmentKey && { assignment: { key: desktopRoute.assignmentKey, model: `${runModel.provider}/${runModel.model}` } }) });
         recordSaved = true;
         return saved;
       };
@@ -2255,6 +2703,20 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // for its own deadline-vs-caller-cancellation signal (`lib/abort-compose.ts`).
       const internalAbort = new AbortController();
       const composed = composeAbortSignals(toolCtx?.signal, internalAbort.signal);
+      // A model can attempt any tool name. Only names actually registered by the host enter the session log.
+      const publicToolName = (name: string): string =>
+        /^[a-z][a-z0-9_]{0,63}$/.test(name) && tools.some(tool => tool.definition.name === name) ? name : "unknown_tool";
+      // A host that audits its gate (the assistant chat's shell audit) hears every call of a child under that gate, even
+      // one an abandoned child still makes: what ran is recorded whether or not the parent still listens to the child.
+      const observer = inheritsGate ? parentGate?.observeTool : undefined;
+      const observed: SubagentIdentity = { id: workerId, label, mode, cwd: path.resolve(cwd), ...(parentToolCallId !== undefined ? { spawnToolCallId: parentToolCallId } : {}) };
+      const observe = (report: () => void): void => {
+        try {
+          report();
+        } catch {
+          // The observer only listens: its failure never reaches the child.
+        }
+      };
       const io: AgentIO = {
         ...(deps.beforeAction === undefined ? {} : { beforeAction: deps.beforeAction }),
         write: (s) => {
@@ -2276,6 +2738,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           if (closed) {
             return;
           }
+          activity?.message(text);
           emitFleetEvent({ kind: "log", id: workerId, entry: { kind: "text", text } });
         },
         onReasoning: (text) => {
@@ -2284,10 +2747,12 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           }
           emitFleetEvent({ kind: "log", id: workerId, entry: { kind: "reasoning", text } });
         },
-        onToolCall: (name) => {
+        onToolCall: (name, input) => {
+          if (observer !== undefined) observe(() => observer.onToolCall(name, input, observed));
           if (closed) {
             return;
           }
+          activity?.toolStart(publicToolName(name), input);
           emitFleetEvent({
             kind: "upsert",
             id: workerId,
@@ -2299,10 +2764,12 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           });
           emitFleetEvent({ kind: "log", id: workerId, entry: { kind: "tool", text: name } });
         },
-        onToolResult: (name, result) => {
+        onToolResult: (name, result, hostTool) => {
+          if (observer !== undefined) observe(() => observer.onToolResult(name, result, observed));
           if (closed) {
             return;
           }
+          activity?.record({ activity: "tool_end", tool: hostTool ?? publicToolName(name), ok: !result.isError });
           const preview = result.output.trim().slice(0, 400);
           emitFleetEvent({
             kind: "log",
@@ -2324,7 +2791,23 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         // deny, and this approver refuses unconditionally. Removing any one of
         // the three turns a model-chosen field into a privilege escalation.
         // Pinned by spawn-subagent-isolation.test.ts.
-        requestApproval: async () => false,
+        //
+        // The one exception is a `general` child under the parent's gate (`inheritsGate`): the parent's
+        // own approver, permission mode and plan posture answer its calls, so it can do nothing the
+        // parent could not, and a `general` spawn is itself never auto-approved in `ask` mode.
+        ...(inheritsGate && parentGate !== undefined
+          ? {
+              requestApproval: childApprove,
+              ...(parentGate.permissionMode !== undefined ? { permissionMode: parentGate.permissionMode } : {}),
+              ...(parentGate.readOnly !== undefined ? { readOnly: parentGate.readOnly } : {}),
+              ...(parentGate.onAutoApproved !== undefined
+                ? { onAutoApproved: (tool: string, input: string, meta: Parameters<NonNullable<AgentIO["onAutoApproved"]>>[2]) =>
+                    parentGate.onAutoApproved!(tool, input, { ...meta, subagent: true, subagentId: workerId }) }
+                : {}),
+              // The parent's `/rewind` checkpoint sees the child's writes too.
+              ...(parentGate.beforeMutation !== undefined ? { beforeMutation: parentGate.beforeMutation } : {}),
+            }
+          : { requestApproval: async () => false }),
       };
 
       // Wall-clock deadline. Until now `maxRuntimeMs` was ledger ACCOUNTING
@@ -2339,7 +2822,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       const releaseBudget = (): void => {
         if (childBudgetFinalized) return;
         ledger.release(spawned.reservation.reservationId, {
-          maxRuntimeMs: Math.round(performance.now() - startedAt),
+          maxRuntimeMs: Math.max(0, Math.round(performance.now() - startedAt - (activity?.operatorWaitMs ?? 0))),
         });
         childBudgetFinalized = true;
       };
@@ -2559,11 +3042,22 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           `## Subagent task (${mode})\n` +
           `${task}${attached.text}\n\n` +
           `Project root: ${childCwd}\n` +
+          (linkedProject !== undefined
+            ? `This is "${linkedProject.name}", a linked project of ${deps.cwd}. Its own CLAUDE.md, AGENTS.md and .metaproject/index.md, when present, are the rules for work here: read them first.\n`
+            : "") +
+          (inheritsGate
+            ? "You have shell_exec and apply_patch; each mutating call is approved exactly as the parent's own calls are.\n"
+            : "") +
           `Round budget: ${maxRounds} rounds — plan which tools to try before spending them; prefer a ` +
           "direct, targeted lookup (exact file path, exact symbol) over a broad/guessed one, and fall " +
           "back to a different tool rather than repeating a failed call.\n\n" +
           "Return a concise summary of findings and any recommended next steps for the parent agent.";
-        const turn = runAgentTurn(io, childDeps, history, userLine, { signal: composed.signal });
+        // A parent that already read untrusted content hands the child a tainted session: its
+        // mutating calls are asked as untrusted-origin calls, as the parent's own would be.
+        const turn = runAgentTurn(io, childDeps, history, userLine, {
+          signal: composed.signal,
+          ...(inheritsGate && toolCtx?.untrustedContentSeen === true ? { untrustedPrompt: true } : {}),
+        });
         deps.onNativeTurn?.(turn);
         // D2b (flow 171, Phase D): the child's OWN `finishReason` (D2a,
         // `commands/agent.ts`) is only meaningful once `turn` has actually
@@ -2574,15 +3068,12 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         // or any `io.on*` callback.
         let turnResult: RunAgentTurnResult | undefined;
         if (deadlineMs > 0) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const expired = new Promise<"timeout">((resolve) => {
-            timer = setTimeout(() => resolve("timeout"), Math.min(deadlineMs, MAX_TIMER_DELAY_MS));
-          });
+          const deadline = reviewerDeadline(deadlineMs, activity, approvalWaits, deps.maxPausedMs === undefined ? {} : { maxPausedMs: deps.maxPausedMs });
           let outcome: "done" | "timeout";
           try {
-            outcome = await Promise.race([turn.then(() => "done" as const), expired]);
+            outcome = await Promise.race([turn.then(() => "done" as const), deadline.expired]);
           } finally {
-            if (timer !== undefined) clearTimeout(timer);
+            deadline.dispose();
           }
           if (outcome === "timeout") {
             closed = true;
@@ -2606,11 +3097,13 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             // partial, because the request in flight at the deadline had not reported its tokens yet.
             const partialSaved = await saveRecord(partial, { final: false, partial: true });
             const partialSaveNote = recordSaveNote(partialSaved, partial.length > 0 ? "partial result" : "empty result", String(input.save_result_to), { quietWhenSaved: partial.length === 0 });
+            const stoppedBy = deadline.cause() === "paused-cap"
+              ? `was stopped and abandoned: ${pausedCapReason(deadline.maxPausedMs)}`
+              : `timed out after ${deadlineMs}ms and was abandoned (tighten or disable with ${ENV_SUBAGENT_TIMEOUT_MS})`;
             return {
               status: "Timeout",
               output:
-                `subagent ${label} (${workerId}) timed out after ${deadlineMs}ms and was abandoned ` +
-                `(tighten or disable with ${ENV_SUBAGENT_TIMEOUT_MS})` +
+                `subagent ${label} (${workerId}) ${stoppedBy}` +
                 (foldedPartial.length > 0 ? `\n--- partial output ---\n${boundSummary(foldedPartial)}` : "") +
                 partialSaveNote,
               isError: true,
@@ -2723,7 +3216,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           (legacyTierMigrationNotice === undefined ? "" : `migration: ${legacyTierMigrationNotice}\n`);
         // Only a completed child with text is final: a stopped one, or one with no text, never replaces a complete result.
         const saveNote = recordSaveNote(await saveRecord(producedNoText ? "" : childText, { final: status === "Completed" && !producedNoText }), "full result", String(input.save_result_to));
+        if (turnResult?.submittedResult) activity?.submissionSummary(turnResult.submittedResult.summary);
         if (status === "Completed") {
+          activity?.observeResult(childText);
           return { status, isError, output: `${header}--- summary ---\n${boundSummary(folded.text)}${saveNote}` };
         }
         const statusLine = formatStoppedStatusLine(status, turnResult);
@@ -2786,6 +3281,31 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         throw cause;
       }
     },
-  };
-  return { ...tool, invoke: (input, toolCtx) => invokeWithBackstop(tool.invoke, input, toolCtx) };
+  } satisfies SpawnSubagentTool;
+  const definition = deps.preparedReviewOnly ? {
+    ...tool.definition,
+    description: "Run a prepared reviewer. Pass only the save_result_to path from an entry in the active Desktop review queue as assignment.",
+    inputSchema: {
+      type: "object" as const, properties: { assignment: { type: "string" } }, required: ["assignment"], additionalProperties: false,
+    },
+  } : tool.definition;
+  return { ...tool, definition, async invoke(input, toolCtx) {
+    if (deps.preparedReviewOnly) {
+      const prepared = await preparedDesktopReviewer(deps.cwd, input);
+      if (!prepared) return { status: "Denied", isError: true, output: "Choose one assignment from the active Desktop reviewer queue. Pass only its save_result_to path." };
+      input = prepared;
+    }
+    if (!deps.onReviewerActivity) return invokeWithBackstop(tool.invoke, input, toolCtx);
+    const activity = new ReviewerActivity(deps.onReviewerActivity, clock);
+    const unsubscribe = toolCtx?.onReviewerWait ? activity.onWait(toolCtx.onReviewerWait) : undefined;
+    let result: StructuredSubagentResult | undefined;
+    try {
+      result = await invokeWithBackstop((args, ctx) => tool.invoke(args, ctx, activity), input, toolCtx, resolveSubagentHardCapMs(input), activity);
+      return result;
+    } finally {
+      // The backstop can settle before an abandoned child. Close exactly once at the host boundary.
+      unsubscribe?.();
+      activity.finish(result, toolCtx?.signal?.aborted === true);
+    }
+  } };
 }

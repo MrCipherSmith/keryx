@@ -1,0 +1,248 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "532",
+  "dispatch_id": "532-T14",
+  "status": "DONE_WITH_CONCERNS",
+  "summary": "All ten items of the brief are done; none was rejected. Behaviour items 1-5 each have a test that was red on the committed code and is green now; items 8 and 10 add assertions, each proved by applying the mutant by hand (9 mutants of the mutation pass, all killed now). The whole web suite passes (65 files, 590 tests), lint is clean, the bundle was rebuilt and its check exits 0. One concern for the orchestrator: item 5 gives the library its own sentence for a lost connection, and step 17 of apps/hub-web/tests/mobile-pwa.e2e.mjs (line 773, the other worker's file, not touched) still expects the shared sentence C.errors[\"network-error\"] in the library's offline text, so that browser assertion will fail until it reads Lib.errors[\"network-error\"]. The browser test was not run in this task.",
+  "summary_markdown": null,
+  "items": [
+    {
+      "item": 1,
+      "title": "A confirmed change wins over an older read",
+      "change": "hooks.ts: sessionChanged and sessionDeleted write through one function, confirmed(), which cancels the in-flight read of that session key (client.cancelQueries) and then writes. Chosen over invalidating after the write: the confirmation is the Hub's newest word on the session, a cancel costs no request and leaves no window, and an extra read after every change would add nothing. The query library sets its revert state to a manual write, so the cancelled read reverts to the confirmed value.",
+      "test": "session-library.case.tsx: 'a confirmed visibility change is not undone by an older re-read that answers after it' (first change lost in transit, its re-read held, second change confirmed, held read released with the old value; the test waits until the late body was read and no session read is running).",
+      "red": "On the committed hooks.ts: AssertionError expected 'false' to be 'true' at pressed(\"Only me\") after the late answer; the page showed Project again. The first version of the test passed for a wrong reason (it asserted before the late answer was processed) and was tightened before the fix.",
+      "green": "Passes with the fix. Removing the cancelQueries line by hand (mutant N1) fails this test again."
+    },
+    {
+      "item": 2,
+      "title": "A session refused with 404 leaves the page and the cache",
+      "change": "hooks.ts: useSyncedSession keeps a 'refused' state. A 404 of the session read, or of an archive read handed in through refuse(), empties data at once, calls the new cache.sessionRefused (removes the session query and the archive query, filters the row out of the cached list pages) and disables the query until Retry, because a removed query that stays enabled is built and read again on every render. A failure in transit or a 5xx keeps what is shown. session-view.tsx uses read.retry and passes read.refuse to the transcript; transcript.tsx reports an archive 404 through onMissing and renders nothing once it has one.",
+      "test": "session-library-transcript.case.tsx: 'a session the Hub stops sharing leaves the page and the cache when its re-read answers 404', 'an archive read answered 404 drops the session the same way, without asking for the session again', 'after a 404, Retry reads again and shows the session once the Hub shares it', 'a re-read that fails in transit or with a 5xx keeps the session and its lines on the page'. session-library-storage.case.tsx: 'after the Hub answers 404 for an open session, nothing of it is kept: not on the page, not in the query cache, not in a browser store' (getQueryData of the session and archive keys undefined, list pages without the row, no marked value in any query data, in the page text or in a browser store; it first asserts the cache does hold every marked value before the refusal). session-library.case.tsx: the not-found case of the visibility refusals (owner's controls leave too).",
+      "red": "On the committed code 4 tests failed: the two 404 cases in the transcript file (the title heading and the lines stayed; the archive case showed 'More of the transcript could not be loaded'), the storage case (session data still in the cache) and the not-found visibility case (the missing notice never replaced the session).",
+      "green": "All pass. The Retry case and the 5xx/transit case passed before the fix as well: they are guards against overreach, not red-first tests. Mutants N2-N5 and N8 (each removal skipped, the archive 404 not handed over, every error treated as missing) are killed."
+    },
+    {
+      "item": 3,
+      "title": "Focus returns to the opened row on the browser's Back",
+      "change": "view.tsx: the row to focus is taken from the location, not from the page's Back button: a render-time comparison of the open session id with the one last shown records the session that was left, whichever way it was left, and clears the deleted-session notice when a session opens. list.tsx takes focusRow and deletedTitle and derives the focus target from them (the ListFocus type is gone). No shared file was changed; navigation.ts is untouched.",
+      "test": "session-library.case.tsx: 'leaving an open session through the location, as the browser's Back does, returns focus to that row too' (harness) and 'the browser's Back from an open session returns to the list with focus on the row that was open' (the real App with window.history.back()).",
+      "red": "Both failed on the committed code: document.activeElement was the body, not the row (the shell test checked by swapping the committed view files in and back).",
+      "green": "Both pass. Mutant N7 (no row recorded on leaving) fails four tests."
+    },
+    {
+      "item": 4,
+      "title": "A focus request for a row that is not loaded does not fire later",
+      "change": "hooks.ts: a request of useFocusAfterRender lives for the one render it asked for; if the element is not on the page then, it is dropped. list.tsx asks when the list comes back and once more when its first page is on the page, so going back before the list has loaded still focuses the row.",
+      "test": "session-library.case.tsx: 'going back from a session whose row is not loaded takes focus nowhere when that row arrives later' and 'going back before the list has loaded focuses the row once the first page brings it'.",
+      "red": "First test failed on the committed code: after 'Show more' brought the row, focus had jumped from the 'Show more' button to that row. The second passed before (it pins the behaviour the fix must keep).",
+      "green": "Both pass. Mutant N6 (request kept until the element appears) fails the first."
+    },
+    {
+      "item": 5,
+      "title": "UI minors",
+      "change": "session-library.css: fold summaries show a marker (summary::before, a different glyph on details[open], kept out of the accessible name where the alt syntax is supported) with the 44 px touch height unchanged; the visibility chip is --hub-ink on --hub-subtle; a new .session-library-label. owner-controls.tsx: the visibilityLabel text is visible above the two buttons and names the group through aria-labelledby (aria-label removed). library.en.ts and library.ru.ts: errors['network-error'] = 'The Hub could not be reached. Check the connection and try again.' / 'Нет связи с Hub. Проверьте соединение и повторите попытку.' The wording says 'try again', not 'press Retry', because the same sentence stands beside the owner's two actions, where there is no Retry button.",
+      "test": "session-library.case.tsx: stylesheet cases 'a fold shows whether it is open or closed, and keeps its touch height' and 'the visibility chip is ink on the subtle surface...'; the label assertions in 'only the owner is offered the visibility control and delete'; the full offline sentence in 'opened offline, the list shows the connection error...' with the absence of the old 'Retry an unchanged operation' text; 'network-error' added to the list of refusals with their own message; 'a lost connection reads as a connection problem in both languages'.",
+      "red": "Six tests failed on the committed code: both stylesheet cases, the label assertions, the offline sentence, and the two catalog cases.",
+      "green": "All pass. The owner actions still show 'did not confirm the request, so the result is unknown' after a lost reply (existing tests, unchanged and green). No existing test matched the old sentence literally, so none needed a rewrite."
+    },
+    {
+      "item": 6,
+      "title": "Query keys documented",
+      "change": "Key shape unchanged. CONTRACTS.md and the ATTEMPT_OFFLINE comment in hooks.ts now say that the library keys do not start with [scopeKey, projectId], so the project-wide re-read of useRemoteEvents on reconnection does not reach them, that networkMode 'always' separately turns off the query library's own re-read, and that the library reads again only through Retry, the header Refresh or a remount. CONTRACTS.md also states the 404 rule of item 2.",
+      "test": "Documentation only.",
+      "red": "not applicable",
+      "green": "not applicable"
+    },
+    {
+      "item": 7,
+      "title": "Dedupe comment",
+      "change": "listedSessions comment: the Hub's keyset cursor does not repeat a row; the filter protects the list from a duplicate key. Test retitled to 'a row repeated on a later page does not give the list a duplicate key: one row per session, where it first appeared'.",
+      "test": "Retitle only.",
+      "red": "not applicable",
+      "green": "passes"
+    },
+    {
+      "item": 8,
+      "title": "Test tightenings",
+      "change": "A positive wait that the list request was sent before unmount. 'The controls are absent while the session is loading' gates only the session read and waits for it. The visibility refusal loop is four cases: not-owner keeps the intercept form; session-deleted puts a tombstone into the fake Hub and asserts the deleted state after the re-read; not-found removes the session from the fake Hub and asserts the page after the re-read; project-scope-denied uses a new fake Hub field 'refusal' (every route answers the refusal) and asserts the refusal on the re-read with the session kept. The 5xx visibility case and the delete loop assert the 'result unknown' sentence for 5xx and its absence for the 4xx deletes. The hand-written archive key is libraryKeys.archive. tombstoneOf: one case per broken field (eight shapes) plus a well-formed control. The duplicate 'a deleted session whose tombstone cannot be read...' is removed. data-access.case.tsx: Russian checks for the shared token wording of syncedProject and the host wording of syncedHost.",
+      "test": "See change.",
+      "red": "These tighten tests of correct code; their proof is the mutants of item 10, not a red run. Exception: the not-found case was red before item 2.",
+      "green": "All pass."
+    },
+    {
+      "item": 9,
+      "title": "formatDate caches its formatter",
+      "change": "i18n/format.ts: one Intl.DateTimeFormat per locale in a module map (the options are constant). No test expectation changed.",
+      "test": "No new test: the output is unchanged and the existing date assertions pass.",
+      "red": "not applicable",
+      "green": "whole suite green"
+    },
+    {
+      "item": 10,
+      "title": "Surviving mutants",
+      "change": "No production line changed for these. Each mutant was applied by hand, the three files of the mutation pass were run, and the line was restored (verified byte for byte).",
+      "mutants": [
+        {
+          "mutant": "M4 / M-06 api.ts tombstoneOf: deleted/deletedAt check removed",
+          "result": "killed",
+          "by": "the 'does not say deleted' and 'time is not text' tombstone cases"
+        },
+        {
+          "mutant": "M5 / M-07 api.ts tombstoneOf: deletedBy check removed",
+          "result": "killed",
+          "by": "the 'unknown cause' tombstone case"
+        },
+        {
+          "mutant": "M6 / M-05 api.ts tombstoneOf: id/projectId/ownerId check removed",
+          "result": "killed",
+          "by": "the 'id is not text', 'without a project' and 'without an owner' cases"
+        },
+        {
+          "mutant": "M-08 api.ts readSession: any 410 shown as deleted",
+          "result": "killed",
+          "by": "'a 410 that is not the deleted answer is a failed load, not the deleted state'"
+        },
+        {
+          "mutant": "M7 api.ts isDefiniteRefusal: < 500 bound removed",
+          "result": "killed",
+          "by": "'a visibility change the Hub failed to answer (5xx) says the result is unknown' and the hub-busy delete case"
+        },
+        {
+          "mutant": "M-09 hooks.ts archive getNextPageParam: progress check removed",
+          "result": "killed",
+          "by": "'an archive page that reports more but moves nowhere does not offer more lines'"
+        },
+        {
+          "mutant": "M-12 transcript.tsx: failed next page shown as failed first read",
+          "result": "killed",
+          "by": "'a failed archive page keeps the lines already shown...' (no whole-transcript error and no Retry)"
+        },
+        {
+          "mutant": "M13 hooks.ts useFocusAfterRender: within guard removed",
+          "result": "killed",
+          "by": "'a confirmation that lands after the person moved to another control does not pull focus back'"
+        },
+        {
+          "mutant": "M-03 navigation.ts:101: !next.projectId half removed",
+          "result": "killed",
+          "by": "navigation.case.tsx 'a synced session id is never put into the address without a project, even on the library tab'. navigation.ts was mutated for the run and restored; git shows it unmodified."
+        }
+      ],
+      "own_mutants": "Nine mutants of the code written in this task were tried the same way; eight were killed (N1-N8). The ninth showed that a condition in list.tsx was redundant, and the condition was removed."
+    }
+  ],
+  "changed_files": [
+    {
+      "path": "apps/hub-web/src/features/session-library/hooks.ts",
+      "change": "confirmed() cancels the in-flight read before a confirmed write; useSyncedSession with the refused state, retry and refuse; cache.sessionRefused; a focus request lives one render; comments of items 6 and 7"
+    },
+    {
+      "path": "apps/hub-web/src/features/session-library/view.tsx",
+      "change": "The row to focus follows the location"
+    },
+    {
+      "path": "apps/hub-web/src/features/session-library/list.tsx",
+      "change": "focusRow prop instead of initialFocus; focus asked on return and when the first page is shown"
+    },
+    {
+      "path": "apps/hub-web/src/features/session-library/session-view.tsx",
+      "change": "read.retry; onMissing passed to the transcript"
+    },
+    {
+      "path": "apps/hub-web/src/features/session-library/transcript.tsx",
+      "change": "An archive 404 is reported through onMissing and nothing is rendered after it"
+    },
+    {
+      "path": "apps/hub-web/src/features/session-library/owner-controls.tsx",
+      "change": "Visible label, aria-labelledby"
+    },
+    {
+      "path": "apps/hub-web/src/features/session-library/session-library.css",
+      "change": "Fold marker, chip colour, label style"
+    },
+    {
+      "path": "apps/hub-web/src/i18n/library.en.ts",
+      "change": "errors['network-error']"
+    },
+    {
+      "path": "apps/hub-web/src/i18n/library.ru.ts",
+      "change": "errors['network-error']"
+    },
+    {
+      "path": "apps/hub-web/src/i18n/format.ts",
+      "change": "Formatter cached per locale"
+    },
+    {
+      "path": "apps/hub-web/CONTRACTS.md",
+      "change": "Session library paragraph: keys and re-reads, the 404 rule"
+    },
+    {
+      "path": "apps/hub-web/tests/session-library.case.tsx",
+      "change": "Items 1, 3, 4, 5, 7, 8, 10; two application-shell cases (browser Back, focus after a delete)"
+    },
+    {
+      "path": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "change": "Items 2, 8, 10"
+    },
+    {
+      "path": "apps/hub-web/tests/session-library-storage.case.tsx",
+      "change": "Item 2: nothing kept after a 404"
+    },
+    {
+      "path": "apps/hub-web/tests/session-library-support.tsx",
+      "change": "fakeHub.refusal"
+    },
+    {
+      "path": "apps/hub-web/tests/navigation.case.tsx",
+      "change": "Item 10, M-03"
+    },
+    {
+      "path": "apps/hub-web/tests/data-access.case.tsx",
+      "change": "Item 8: Russian checks"
+    },
+    {
+      "path": "src/hub/web-assets.generated.ts",
+      "change": "Rebuilt with bun run build:hub-web; bun scripts/build-hub-web.ts --check exits 0 (input 38bcdbf2e933...65d031)"
+    }
+  ],
+  "rejected_findings": [],
+  "findings": [
+    {
+      "id": "T14-C1",
+      "reviewer": "task-implementer",
+      "severity": "major",
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "line": 773,
+      "problem": "Step 17 of the browser test asserts that the library's offline text includes C.errors[\"network-error\"], the shared sentence. After item 5 the library shows its own sentence, Lib.errors[\"network-error\"].",
+      "impact": "The browser run fails at that assertion until the test reads the library's sentence. Derived from the test source; the browser test was not run here.",
+      "suggested_fix": "In mobile-pwa.e2e.mjs line 773 use Lib.errors[\"network-error\"] in both places of the expression. The file belongs to the other worker and was not opened for writing.",
+      "evidence": "keryx ctx rg 'network-error' apps/hub-web/tests/mobile-pwa.e2e.mjs at 05:04 UTC: line 773 still reads libraryOfflineText.includes(C.errors[\"network-error\"]). Line 536 is about the application outside the library and stays correct.",
+      "confidence": "high"
+    }
+  ],
+  "questions": [],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "retries": 0,
+    "tests_passing": 590,
+    "tests_failing": 0,
+    "red_run": "New tests against the committed production code: 13 failed, 105 passed over five files, plus the stale-read test of item 1 red after it was tightened (14 red in all). Reasons per item are in 'items'.",
+    "green_run": "bun run --cwd apps/hub-web test: 65 files, 590 tests passed (565 before this task). bun run --cwd apps/hub-web lint: no finding. tsc --noEmit in apps/hub-web: only the base error src/review/board-badges.ts(62,5) TS2698, as before. bun run build:hub-web exit 0; bun scripts/build-hub-web.ts --check exit 0.",
+    "not_verified": [
+      "No browser run: mobile-pwa.e2e.mjs and browser-support.mjs were not run, so the fold marker, the visible label, the chip colour and the 44 px heights were not seen or measured in a browser, in either theme. The stylesheet is checked on its parsed rules only",
+      "The chip contrast is the reviewer's computed figure for --hub-ink on --hub-subtle (11.55:1 in the light theme); it was not recomputed or measured here, and the dark theme pair was not checked",
+      "The fold marker uses the two-value 'content' form to keep the glyph out of the accessible name; no screen reader was used, and a browser without that syntax falls back to the plain glyph, which may be read aloud",
+      "Item 1's delete leg: the cancel is in the shared write, but only the visibility leg has a test; the verifier found the delete leg not reachable through the page",
+      "Item 3 with a real browser history: the shell test uses jsdom's window.history.back()",
+      "The redundancy of the one-render focus request with other callers of useFocusAfterRender is covered by the existing focus tests of the owner controls, not by a test of its own"
+    ],
+    "notes": [
+      "After a 404 the Retry button reads the session again; while that read is out the 'not found' notice stays and Retry is disabled, as for any other failed read",
+      "A 404 removes the row from the cached list without reading the list again; the next visit of the list reads it as before",
+      "session-library.case.tsx gained 'a delete in the application returns to the list and moves focus to its announcement'. It passed on the committed code too: it pins that the restructured focus code kept that behaviour in the real shell"
+    ]
+  },
+  "timestamp_utc": "2026-12-08T05:05:40Z"
+}

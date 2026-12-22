@@ -32,7 +32,21 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { cardSafe, HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
 import { cardPressFields, FINDING_DISPOSITION_STATES, type FindingDispositionState } from "../review/types";
-import { githubAdapter, githubPostReview, githubPrFiles } from "../flow/service";
+import { githubAdapter, githubPrFiles } from "../flow/service";
+import { githubFindPublished, githubPostPullReview, githubReviewedHeadInPull } from "../review/session-publish-github";
+import { projectGithubEnvironment } from "../review/project-github-env";
+import { withGithubEnv } from "../lib/github-env-scope";
+
+/**
+ * Run a card's GitHub work with the project's selected GitHub account. The agent session's own process keeps whichever
+ * account `gh` has active globally, so a card that reads or posts for the project runs inside the project's account; a
+ * project with no selection runs as before, and a selected account whose token cannot be read is an error, never a
+ * silent switch to another account.
+ */
+async function asProject<T>(projectRoot: string, work: () => Promise<T>): Promise<T> {
+  return withGithubEnv(await projectGithubEnvironment(projectRoot), work);
+}
+import { laterRoundOf, registerSessionPackageForProject, sessionPublication, type SessionAttemptRecord } from "../review/session-attempt";
 import { placeReviewPath } from "../lib/review-path-flags";
 import { DEFAULT_BLAST_RADIUS_MAX_FILES } from "../review/blast-radius";
 import { readChunkPlan } from "../review/chunks";
@@ -42,9 +56,11 @@ import { computeCoverage, readCoverageWaiver, recordCoverageWaiver } from "../re
 import { evidenceLevelLine } from "../review/evidence-level";
 import { writeFileAtomic } from "../lib/fs";
 import { checkDispositions, resolveReviewPackagePath, type FindingDispositionRecord } from "../review/managed";
-import { publishReview, reviewEvent, type PostResult, type ReviewEvent } from "../review/publish";
+import { publishReview, reviewEvent, type HeadInPull, type PostResult, type ReviewEvent } from "../review/publish";
 import { computeReadiness, PREMISE_DECISIONS_NOT_WAIVABLE, READINESS_ITEMS, readinessItemId, readinessLine, waiveReadiness, type ReadinessOptions } from "../review/readiness";
 import type { PrLookup } from "../review/complete-head-gate";
+import { defaultGitRunner } from "../review/git-base";
+import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import type { OperatorApplyResult, OperatorCardResult, OperatorConfirmSpec } from "./operator-confirm-tools";
 import { operatorDecisionSubject, reviewersLeftOut } from "../review/coverage";
 import { readOperatorDecisions, recordOperatorDecision, type OperatorDecisionKind, type OperatorDecisionSubject } from "../review/operator-decisions";
@@ -56,7 +72,11 @@ import type { CommentsReplyRun } from "./review";
 export interface ReviewConfirmSeams {
   prLookup?: PrLookup;
   prFiles?: (ref: string) => Promise<string[] | null>;
-  postReview?: (ref: string, event: ReviewEvent, body: string) => Promise<PostResult>;
+  postReview?: (ref: string, event: ReviewEvent, body: string, commitId?: string) => Promise<PostResult>;
+  findPublished?: (ref: string, marker: string) => Promise<string | undefined | null>;
+  reviewedHeadInPull?: (ref: string, reviewed: string, current: string) => Promise<HeadInPull>;
+  /** Flow 521: registers a session package as a Desktop Attempt before it is shown and posted. Off unless set. */
+  registerSession?: (packageDir: string, projectRoot: string) => Promise<SessionAttemptRecord | undefined>;
   replyPass?: (args: string[], dryRun: boolean) => Promise<CommentsReplyRun>;
 }
 
@@ -78,10 +98,14 @@ function shownBody(text: string): { lines: string[] } | { refusal: string } {
   return { lines: lines.map((line) => `  ${line}`) };
 }
 
-async function trackerPrLookup(ref: string): Promise<Awaited<ReturnType<PrLookup>>> {
-  if (!(await githubAdapter.detect())) return null;
-  return githubAdapter.prStatus(ref);
-}
+/**
+ * The pull request as the tracker reports it; when the tracker has no answer, its head alone from
+ * `git ls-remote origin refs/pull/<n>/head`, so a moved head is still seen before a round completes or publishes.
+ */
+const trackerPrLookup: PrLookup = withGitHeadFallback(
+  async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+  (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
+);
 
 const packageSchema = { type: "string", description: "The review package: its directory or its review id." } as const;
 
@@ -114,6 +138,7 @@ type ChunksPrepared = { dir: string; planKey: string; answer: "yes" | "no" };
 function chunksAnswerSpec(): OperatorConfirmSpec<ChunksPrepared> {
   return {
     name: "review_chunks_answer",
+    autoModeGrant: true,
     description:
       "Record the operator's answer to the chunk-run question: a blast-radius chunk run needs more review passes than the ceiling allows. " +
       "Pass the review package and the answer you are asking for (yes lifts the ceiling for this plan, no stops the run). Same effect as `keryx review chunks estimate --answer`.",
@@ -182,7 +207,14 @@ type PublishPrepared = { dir: string; body: string; ref: string; event: ReviewEv
 
 function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrepared> {
   const readiness = (): ReadinessOptions => ({ prLookup: seams.prLookup ?? trackerPrLookup, prFiles: seams.prFiles ?? githubPrFiles });
-  const post = (): ((ref: string, event: ReviewEvent, body: string) => Promise<PostResult>) => seams.postReview ?? githubPostReview;
+  const post = (): ((ref: string, event: ReviewEvent, body: string, commitId?: string) => Promise<PostResult>) => seams.postReview ?? githubPostPullReview;
+  const attemptOf = (dir: string, projectRoot: string, warn: (text: string) => void = () => undefined) => sessionPublication(dir,
+    seams.registerSession && ((packageDir) => seams.registerSession!(packageDir, projectRoot)), warn);
+  // The same acceptance as `keryx review publish`: a superseded round and a commit the PR no longer holds are refused.
+  const acceptance = (publication: { id: string } | undefined) => ({
+    ...(publication !== undefined && { laterRound: async () => laterRoundOf(publication.id) }),
+    reviewedHeadInPull: seams.reviewedHeadInPull ?? ((ref: string, reviewed: string, current: string) => githubReviewedHeadInPull(ref, reviewed, current)),
+  });
   return {
     name: "review_publish",
     description:
@@ -205,18 +237,24 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
         const event = reviewEvent(typeof input["event"] === "string" ? input["event"] : undefined);
         const partialAsked = input["partial"] === true;
         const dir = await resolvePackage(ref, ctx.projectRoot);
+        // A registration that failed is said on the card: the review then publishes with the package's own receipt.
+        const warnings: string[] = [];
+        const publication = await attemptOf(dir, ctx.projectRoot, (text) => warnings.push(text));
         let target = "";
-        // A dry run of the real function: it checks readiness, builds the body and asks `confirm`, which declines.
-        const result = await publishReview(dir, {
+        // A dry run of the real function: it checks readiness, builds the body and asks `confirm`, which declines. Its
+        // readiness reads the pull request, so it runs with the project's account too.
+        const result = await asProject(ctx.projectRoot, () => publishReview(dir, {
           event,
           partial: partialAsked,
           readiness: readiness(),
+          publication,
+          ...acceptance(publication),
           post: async () => ({ ok: false, detail: "dry run" }),
           confirm: async (_body, targetRef) => {
             target = targetRef;
             return false;
           },
-        });
+        }));
         const shownReview = shownBody(result.body);
         if ("refusal" in shownReview) return { refusal: `The review body ${shownReview.refusal}` };
         const bodyLines = shownReview.lines;
@@ -230,6 +268,7 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
             result.partial ? `partial: yes — readiness is failing: ${cardSafe(failing.join(", "))}` : "partial: no — the readiness checklist passes",
             `body: ${result.body.length} characters, ${bodyLines.length} lines, shown whole:`,
             ...bodyLines,
+            ...warnings.map((text) => `warning: ${cardSafe(text)}`),
             "yes: the review is posted to GitHub and cannot be taken back from here",
           ],
           subject: `${cardSafe(target)} (package ${name})`,
@@ -239,14 +278,20 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
         return failed(error);
       }
     },
-    async apply(_input, _ctx, confirmation, prepared): Promise<OperatorApplyResult> {
+    async apply(_input, ctx, confirmation, prepared): Promise<OperatorApplyResult> {
       if (prepared === undefined) return { output: "review_publish: nothing prepared for this card", isError: true };
       let changed = false;
-      const result = await publishReview(prepared.dir, {
+      const result = await asProject(ctx.projectRoot, async () => publishReview(prepared.dir, {
         event: prepared.event,
         partial: prepared.partial,
         readiness: readiness(),
+        // The Attempt registered when the card was built: the body shown carries its marker.
+        ...await (async () => {
+          const publication = await sessionPublication(prepared.dir, undefined, () => undefined);
+          return { publication, ...acceptance(publication) };
+        })(),
         post: post(),
+        findPublished: seams.findPublished ?? githubFindPublished,
         now: () => new Date(confirmation.at),
         confirmedVia: confirmation.confirmedVia,
         ...cardPressFields(confirmation),
@@ -256,7 +301,7 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
           changed = body !== prepared.body || targetRef !== prepared.ref;
           return !changed;
         },
-      });
+      }));
       if (!result.posted) {
         return { output: changed ? "The review body or target changed after the card was shown; nothing was posted. Ask again." : "review not published", isError: true };
       }
@@ -268,11 +313,29 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
 // ---------------------------------------------------------------------------------------------------------------------
 // 3. review_waive_coverage
 
-type CoveragePrepared = { dir: string; files: string[] };
+/**
+ * What Auto mode may accept unreviewed on its own: a few files or mutants, never a hole in the review. Past these the
+ * operator is asked. Decided by the owner on 2026-12-22, after Auto mode had waived 871, 269 and 141 files in three rounds.
+ */
+export const AUTO_MODE_MAX_UNREVIEWED_FILES = 20;
+export const AUTO_MODE_MAX_UNREVIEWED_SHARE = 0.2;
+export const AUTO_MODE_MAX_UNRUN_MUTANTS = 10;
+
+/** Who a record says decided: Auto mode is never called the operator. */
+const decidedBy = (via: string | undefined, at: string): string => via === "auto-mode" ? `by Auto mode (auto-mode, ${at}; no person confirmed it)` : `by the operator (${via ?? "unknown"}, ${at})`;
+
+type CoveragePrepared = { dir: string; files: string[]; inScope: number };
 
 function waiveCoverageSpec(): OperatorConfirmSpec<CoveragePrepared> {
   return {
     name: "review_waive_coverage",
+    autoModeGrant: true,
+    autoModeLimit: (prepared) => {
+      if (prepared === undefined) return "the uncovered files could not be read";
+      const { files, inScope } = prepared;
+      return files.length <= AUTO_MODE_MAX_UNREVIEWED_FILES && files.length <= inScope * AUTO_MODE_MAX_UNREVIEWED_SHARE ? undefined
+        : `${files.length} of ${inScope} in-scope files are unreviewed; it accepts at most ${AUTO_MODE_MAX_UNREVIEWED_FILES} and ${AUTO_MODE_MAX_UNREVIEWED_SHARE * 100}%`;
+    },
     description:
       "Accept that the in-scope files no review slice or chunk covered stay unreviewed, so `keryx review complete` passes its coverage gate. Pass the review package. " +
       "Same effect as `keryx review complete --waive-coverage`: records the waiver (the operator's yes, the time, the files); call review_complete afterwards to close the review.",
@@ -295,7 +358,7 @@ function waiveCoverageSpec(): OperatorConfirmSpec<CoveragePrepared> {
             "yes: review complete will pass its coverage gate, and the package records that these files were not reviewed",
           ],
           subject: `package ${name}`,
-          prepared: { dir, files },
+          prepared: { dir, files, inScope: report.counts.inScope },
         };
       } catch (error) {
         return failed(error);
@@ -309,7 +372,7 @@ function waiveCoverageSpec(): OperatorConfirmSpec<CoveragePrepared> {
       }
       const waiver = await recordCoverageWaiver(prepared.dir, confirmation.quote, new Date(confirmation.at), confirmation.confirmedVia, cardPressFields(confirmation));
       if (waiver === undefined) return { output: "No coverage waiver was recorded: the package holds no dispatch record or nothing is uncovered.", isError: true };
-      return { output: `coverage waived by the operator (${waiver.confirmedVia ?? "unknown"}, ${waiver.time}): ${waiver.files.length} file(s) not reviewed. Call review_complete to close the review.` };
+      return { output: `coverage waived ${decidedBy(waiver.confirmedVia, waiver.time)}: ${waiver.files.length} file(s) not reviewed. Call review_complete to close the review.` };
     },
   };
 }
@@ -322,6 +385,7 @@ type ReadinessPrepared = { dir: string; item: string; evidence: string };
 function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<ReadinessPrepared> {
   const readiness = (): ReadinessOptions => ({ prLookup: seams.prLookup ?? trackerPrLookup, prFiles: seams.prFiles ?? githubPrFiles });
   return {
+    // No `autoModeGrant`: a failing readiness item says the review itself is not whole, so only a person accepts it.
     name: "review_waive_readiness",
     description:
       "Accept one failing item of the review readiness checklist as it is, so the review can complete or be published as a partial review. Pass the review package and the item (its number or id). " +
@@ -346,8 +410,14 @@ function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<Read
         const report = await computeReadiness(dir, readiness());
         const item = report.items.find((entry) => entry.id === id);
         if (item === undefined) return { refusal: `"${selector}" is not a readiness item.` };
-        if (item.status === "pass") return { refusal: `Readiness item ${item.number} ${item.id} passes: there is nothing to waive.` };
-        if (item.status === "waived") return { refusal: `Readiness item ${item.number} ${item.id} is already waived.` };
+        // A model that retried this card on an item that already passes spent a round each time (5 such refusals in two
+        // review sessions): the refusal names the step that follows instead.
+        const failing = report.items.filter((entry) => entry.status !== "pass" && entry.status !== "waived").map((entry) => entry.id);
+        const next = failing.length === 0
+          ? " Every readiness item passes or is waived: call review_complete now."
+          : ` Still failing: ${failing.join(", ")}; repair or waive those, then call review_complete.`;
+        if (item.status === "pass") return { refusal: `Readiness item ${item.number} ${item.id} passes: there is nothing to waive.${next}` };
+        if (item.status === "waived") return { refusal: `Readiness item ${item.number} ${item.id} is already waived.${next}` };
         const name = label(dir, ctx.projectRoot);
         return {
           title: `Accept failing readiness item ${item.number} (${item.id}) of ${name} as it is?`,
@@ -371,7 +441,7 @@ function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<Read
         return { output: "The readiness item changed after the card was shown; nothing was recorded. Ask again.", isError: true };
       }
       const added = await waiveReadiness(prepared.dir, [prepared.item], confirmation.quote, { ...readiness(), now: new Date(confirmation.at), confirmedVia: confirmation.confirmedVia, ...cardPressFields(confirmation) });
-      return { output: `readiness item waived by the operator (${confirmation.confirmedVia}, ${confirmation.at}): ${added.map((waiver) => waiver.item).join(", ")}. Call review_complete to close the review.` };
+      return { output: `readiness item waived ${decidedBy(confirmation.confirmedVia, confirmation.at)}: ${added.map((waiver) => waiver.item).join(", ")}. Call review_complete to close the review.` };
     },
   };
 }
@@ -393,6 +463,15 @@ function decisionSpec(kind: OperatorDecisionKind): OperatorConfirmSpec<DecisionP
   const mutation = kind === "mutation-waiver";
   return {
     name: mutation ? "review_waive_mutation" : "review_override_reviewers",
+    // Leaving out a required reviewer is the operator's: it is the readiness item `reviewers` by another name.
+    ...(mutation ? {
+      autoModeGrant: true,
+      autoModeLimit: (prepared: DecisionPrepared | undefined) => {
+        const unrun = prepared?.subject.items.length;
+        return unrun !== undefined && unrun <= AUTO_MODE_MAX_UNRUN_MUTANTS ? undefined
+          : `${unrun ?? "an unknown number of"} proposed mutants are unrun; it accepts at most ${AUTO_MODE_MAX_UNRUN_MUTANTS}`;
+      },
+    } : {}),
     description: mutation
       ? "Record the operator's waiver of the mutation pass: the proposed mutants stay unrun and the review records `Not run: mutation pass`. Pass the review package and the reason. " +
         "Same effect as `keryx review waive-mutation` at a terminal. A mutationWaiver quote you write into the dispatch is not accepted on its own."
@@ -462,7 +541,7 @@ function decisionSpec(kind: OperatorDecisionKind): OperatorConfirmSpec<DecisionP
         return { output: "The head, the unrun mutants or the reviewer set changed after the card was shown; nothing was recorded. Ask again.", isError: true };
       }
       await recordOperatorDecision(prepared.dir, { kind, quote: confirmation.quote, reason: prepared.reason, confirmedVia: confirmation.confirmedVia, ...cardPressFields(confirmation), at: confirmation.at, subject: prepared.subject });
-      return { output: `${mutation ? "mutation pass waived" : "reviewer-set override recorded"} by the operator (${confirmation.confirmedVia}, ${confirmation.at}) in operator-decisions.json` };
+      return { output: `${mutation ? "mutation pass waived" : "reviewer-set override recorded"} ${decidedBy(confirmation.confirmedVia, confirmation.at)} in operator-decisions.json` };
     },
   };
 }
@@ -510,11 +589,11 @@ function replySpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<ReplyPrepared
       required: ["repo", "pr", "sha"],
       additionalProperties: false,
     },
-    async buildCard(input): Promise<OperatorCardResult<ReplyPrepared>> {
+    async buildCard(input, ctx): Promise<OperatorCardResult<ReplyPrepared>> {
       const argv = replyArgv(input);
       if (!Array.isArray(argv)) return argv;
       try {
-        const dry = await pass([...argv], true);
+        const dry = await asProject(ctx.projectRoot, () => pass([...argv], true));
         const requests = dry.result.requests;
         if (requests.length === 0) return { refusal: "The reply pass has nothing to post." };
         const bodies: string[] = [];
@@ -533,11 +612,11 @@ function replySpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<ReplyPrepared
         return failed(error);
       }
     },
-    async apply(_input, _ctx, confirmation, prepared): Promise<OperatorApplyResult> {
+    async apply(_input, ctx, confirmation, prepared): Promise<OperatorApplyResult> {
       if (prepared === undefined) return { output: "review_comments_reply: nothing prepared for this card", isError: true };
-      const again = await pass([...prepared.argv], true);
+      const again = await asProject(ctx.projectRoot, () => pass([...prepared.argv], true));
       if (JSON.stringify(again.result.requests) !== prepared.requests) return { output: "The replies changed after the card was shown; nothing was posted. Ask again.", isError: true };
-      const posted = await pass([...prepared.argv], false);
+      const posted = await asProject(ctx.projectRoot, () => pass([...prepared.argv], false));
       return { output: `posted ${posted.result.posted.length} reply(ies) (${confirmation.confirmedVia}, ${confirmation.at}); skipped ${posted.result.skipped.length}` };
     },
   };
@@ -551,6 +630,7 @@ type PlanPrepared = { dir: string; planKey: string };
 function confirmPlanSpec(): OperatorConfirmSpec<PlanPrepared> {
   return {
     name: "review_confirm_plan",
+    autoModeGrant: true,
     description:
       "Confirm a review plan over the threshold: the operator sees the dispatches and minutes `keryx review estimate` computes and says yes before any wave runs. Pass the review package. " +
       "Same effect as `keryx review confirm-plan` at a terminal; records plan-confirmation.json for exactly this plan.",
@@ -595,11 +675,14 @@ function confirmPlanSpec(): OperatorConfirmSpec<PlanPrepared> {
 // 9. review_decide_premise (flow 459)
 
 /** `digest` is the shown finding's (see `HeldFinding.digest`): apply records only while the finding still reads the same. */
-type PremisePrepared = { dir: string; finding: string; answer: "uphold" | "dismiss"; reason: string; digest: string };
+type PremisePrepared = { dir: string; finding: string; severity: string; answer: "uphold" | "dismiss"; reason: string; digest: string };
 
 function decidePremiseSpec(): OperatorConfirmSpec<PremisePrepared> {
   return {
     name: "review_decide_premise",
+    autoModeGrant: true,
+    autoModeLimit: (prepared) => prepared !== undefined && (prepared.answer === "uphold" || ["minor", "info"].includes(prepared.severity)) ? undefined
+      : `dismissing a ${prepared?.severity ?? "held"} finding needs a person; it may uphold one, or dismiss a minor one`,
     description:
       "Record the operator's answer to a finding the premise judge held (verdict challenged or owner-decision): uphold keeps it at its original severity, dismiss records it dismissed-incorrect with the reason as evidence. " +
       "Pass the review package, the finding (its global_id or id), the answer you are asking for and the reason. Same effect as `keryx review decide-premise` at a terminal. A held finding never goes to a fixer before this is answered.",
@@ -642,7 +725,7 @@ function decidePremiseSpec(): OperatorConfirmSpec<PremisePrepared> {
               : "yes: the finding is recorded dismissed-incorrect with your reason as the evidence",
           ],
           subject: `package ${name}, finding ${cardSafe(found.key)}`,
-          prepared: { dir, finding: found.key, answer, reason, digest: found.digest },
+          prepared: { dir, finding: found.key, severity: found.severity, answer, reason, digest: found.digest },
         };
       } catch (error) {
         return failed(error);
@@ -662,7 +745,7 @@ function decidePremiseSpec(): OperatorConfirmSpec<PremisePrepared> {
         { finding: again.finding, answer: prepared.answer, reason: prepared.reason, quote: confirmation.quote, at: confirmation.at, confirmedVia: confirmation.confirmedVia, ...cardPressFields(confirmation) },
         { cwd: ctx.projectRoot, warn: (line) => warnings.push(`warning: ${line}`) },
       );
-      return { output: [`premise question on ${prepared.finding} answered ${prepared.answer} by the operator (${confirmation.confirmedVia}, ${confirmation.at}) in operator-decisions.json and findings.json`, ...warnings].join("\n") };
+      return { output: [`premise question on ${prepared.finding} answered ${prepared.answer} ${decidedBy(confirmation.confirmedVia, confirmation.at)} in operator-decisions.json and findings.json`, ...warnings].join("\n") };
     },
   };
 }
@@ -752,7 +835,7 @@ async function completionFacts(dir: string): Promise<CompletionFacts> {
     }
     coverage = undefined;
   }
-  if (coverage !== undefined) waivers.push(`waiver: coverage, ${coverage.files.length} file(s) not reviewed: "${quoteWhole(coverage.operatorQuote)}"`);
+  if (coverage !== undefined) waivers.push(`waiver: coverage, ${coverage.files.length} file(s) not reviewed: "${quoteWhole(coverage.operatorQuote)}"${coverage.confirmedVia === "auto-mode" ? " (auto-mode)" : ""}`);
   for (const decision of await readOperatorDecisions(dir)) {
     const items = decision.subject?.items ?? [];
     const what = decision.kind === "mutation-waiver" ? "mutation pass not run" : "reviewer override, left out";
@@ -777,6 +860,7 @@ const factsDigest = (facts: CompletionFacts): string => createHash("sha256").upd
 function completeSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<CompletePrepared> {
   return {
     name: "review_complete",
+    autoModeGrant: true,
     description:
       "Close a review round: the operator sees the reviewed head SHA, the report's evidence level and every waiver the package carries (readiness, coverage, mutation, reviewer override), and says yes before the round is closed. " +
       "Pass the review package; the round closes against the head the package recorded. Same gates and same effect as `keryx review complete` at a terminal; " +
@@ -866,6 +950,14 @@ async function runCompletionGates(projectRoot: string, prepared: CompletePrepare
   } catch (error) {
     gateError = error;
   }
+  // Flow 521: like `keryx review complete` at a terminal, a closed PR round becomes an Attempt of its Desktop Review.
+  if (done !== undefined && seams.registerSession !== undefined) {
+    try {
+      await seams.registerSession(prepared.dir, projectRoot);
+    } catch (error) {
+      done.warnings.push(`not registered as a Desktop review attempt: ${errorText(error)}`);
+    }
+  }
   const closed = done !== undefined || (await completionFacts(prepared.dir).catch(() => undefined))?.status === "closed";
   return { done, gateError, closed };
 }
@@ -912,5 +1004,7 @@ export function buildReviewConfirmSpecs(seams: ReviewConfirmSeams = {}): readonl
 }
 
 export function reviewConfirmSpecs(): readonly OperatorConfirmSpec[] {
-  return buildReviewConfirmSpecs();
+  return buildReviewConfirmSpecs({
+    registerSession: (packageDir, projectRoot) => registerSessionPackageForProject(projectRoot, packageDir, { prLookup: trackerPrLookup, prFiles: githubPrFiles }),
+  });
 }

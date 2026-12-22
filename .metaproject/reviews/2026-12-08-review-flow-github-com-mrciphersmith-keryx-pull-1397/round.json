@@ -1,0 +1,733 @@
+{
+  "v": 1,
+  "round": 1,
+  "source": "none",
+  "sourcesTried": [
+    {
+      "source": "local-package",
+      "result": "none",
+      "detail": "no package for this target in this checkout"
+    },
+    {
+      "source": "git-history",
+      "result": "none",
+      "detail": "no committed package for this target in the last 200 package commits of the local branches and origin/docs/hub-session-sync (180 days)"
+    },
+    {
+      "source": "github-block",
+      "result": "none",
+      "detail": "no keryx round block in our own comments"
+    },
+    {
+      "source": "github-comments",
+      "result": "none",
+      "detail": "no comments from others"
+    },
+    {
+      "source": "flow",
+      "result": "not-consulted",
+      "detail": "the package is not bound to a flow"
+    }
+  ],
+  "previous": null,
+  "mode": "first",
+  "range": {
+    "base": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d",
+    "head": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba"
+  },
+  "fixHunks": [],
+  "newHunks": [
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md",
+      "startLine": 1,
+      "endLine": 25
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+      "startLine": 1,
+      "endLine": 89
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/description.md",
+      "startLine": 1,
+      "endLine": 43
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+      "startLine": 1,
+      "endLine": 79
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T12.json",
+      "startLine": 1,
+      "endLine": 81
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T13.json",
+      "startLine": 1,
+      "endLine": 81
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T5.json",
+      "startLine": 1,
+      "endLine": 79
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T6.json",
+      "startLine": 1,
+      "endLine": 97
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T7.json",
+      "startLine": 1,
+      "endLine": 80
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T9.json",
+      "startLine": 1,
+      "endLine": 81
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/flow.json",
+      "startLine": 1,
+      "endLine": 492
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md",
+      "startLine": 1,
+      "endLine": 92
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+      "startLine": 1,
+      "endLine": 78
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T10.implement.json",
+      "startLine": 1,
+      "endLine": 94
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T12.implement.json",
+      "startLine": 1,
+      "endLine": 130
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T13.implement.json",
+      "startLine": 1,
+      "endLine": 130
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T5.test.json",
+      "startLine": 1,
+      "endLine": 80
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T6.implement.json",
+      "startLine": 1,
+      "endLine": 132
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T7.implement.json",
+      "startLine": 1,
+      "endLine": 132
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T9.test.json",
+      "startLine": 1,
+      "endLine": 81
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T10.json",
+      "startLine": 1,
+      "endLine": 30
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T12.json",
+      "startLine": 1,
+      "endLine": 17
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T13.json",
+      "startLine": 1,
+      "endLine": 85
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+      "startLine": 1,
+      "endLine": 116
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json",
+      "startLine": 1,
+      "endLine": 112
+    },
+    {
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/tasks.md",
+      "startLine": 1,
+      "endLine": 31
+    },
+    {
+      "file": "apps/hub-web/CONTRACTS.md",
+      "startLine": 19,
+      "endLine": 20
+    },
+    {
+      "file": "apps/hub-web/README.md",
+      "startLine": 42,
+      "endLine": 44
+    },
+    {
+      "file": "apps/hub-web/README.md",
+      "startLine": 57,
+      "endLine": 68
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "startLine": 7,
+      "endLine": 8
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "startLine": 118,
+      "endLine": 118
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "startLine": 121,
+      "endLine": 122
+    },
+    {
+      "file": "apps/hub-web/src/api/client.ts",
+      "startLine": 127,
+      "endLine": 127
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "startLine": 33,
+      "endLine": 33
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "startLine": 135,
+      "endLine": 139
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "startLine": 197,
+      "endLine": 197
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "startLine": 371,
+      "endLine": 371
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "startLine": 413,
+      "endLine": 415
+    },
+    {
+      "file": "apps/hub-web/src/app/App.tsx",
+      "startLine": 477,
+      "endLine": 477
+    },
+    {
+      "file": "apps/hub-web/src/app/data-access.tsx",
+      "startLine": 7,
+      "endLine": 10
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 12,
+      "endLine": 12
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 25,
+      "endLine": 26
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 41,
+      "endLine": 41
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 55,
+      "endLine": 57
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 69,
+      "endLine": 69
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 90,
+      "endLine": 90
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 101,
+      "endLine": 101
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 116,
+      "endLine": 116
+    },
+    {
+      "file": "apps/hub-web/src/app/navigation.ts",
+      "startLine": 134,
+      "endLine": 134
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "startLine": 1,
+      "endLine": 98
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/facts.tsx",
+      "startLine": 1,
+      "endLine": 26
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "startLine": 1,
+      "endLine": 155
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/list.tsx",
+      "startLine": 1,
+      "endLine": 94
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/owner-controls.tsx",
+      "startLine": 1,
+      "endLine": 195
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/session-library.css",
+      "startLine": 1,
+      "endLine": 209
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/session-view.tsx",
+      "startLine": 1,
+      "endLine": 84
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/transcript-model.ts",
+      "startLine": 1,
+      "endLine": 87
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+      "startLine": 1,
+      "endLine": 160
+    },
+    {
+      "file": "apps/hub-web/src/features/session-library/view.tsx",
+      "startLine": 1,
+      "endLine": 45
+    },
+    {
+      "file": "apps/hub-web/src/i18n/common.en.ts",
+      "startLine": 6,
+      "endLine": 6
+    },
+    {
+      "file": "apps/hub-web/src/i18n/common.en.ts",
+      "startLine": 15,
+      "endLine": 15
+    },
+    {
+      "file": "apps/hub-web/src/i18n/common.en.ts",
+      "startLine": 17,
+      "endLine": 20
+    },
+    {
+      "file": "apps/hub-web/src/i18n/common.ru.ts",
+      "startLine": 6,
+      "endLine": 6
+    },
+    {
+      "file": "apps/hub-web/src/i18n/common.ru.ts",
+      "startLine": 15,
+      "endLine": 15
+    },
+    {
+      "file": "apps/hub-web/src/i18n/common.ru.ts",
+      "startLine": 17,
+      "endLine": 20
+    },
+    {
+      "file": "apps/hub-web/src/i18n/index.ts",
+      "startLine": 17,
+      "endLine": 18
+    },
+    {
+      "file": "apps/hub-web/src/i18n/index.ts",
+      "startLine": 39,
+      "endLine": 39
+    },
+    {
+      "file": "apps/hub-web/src/i18n/index.ts",
+      "startLine": 49,
+      "endLine": 49
+    },
+    {
+      "file": "apps/hub-web/src/i18n/library.en.ts",
+      "startLine": 1,
+      "endLine": 96
+    },
+    {
+      "file": "apps/hub-web/src/i18n/library.ru.ts",
+      "startLine": 1,
+      "endLine": 96
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 7,
+      "endLine": 7
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 9,
+      "endLine": 10
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 12,
+      "endLine": 12
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 71,
+      "endLine": 72
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 74,
+      "endLine": 74
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 77,
+      "endLine": 79
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 94,
+      "endLine": 94
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 105,
+      "endLine": 105
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 114,
+      "endLine": 114
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 170,
+      "endLine": 171
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 174,
+      "endLine": 176
+    },
+    {
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "startLine": 218,
+      "endLine": 434
+    },
+    {
+      "file": "apps/hub-web/tests/client.case.ts",
+      "startLine": 28,
+      "endLine": 40
+    },
+    {
+      "file": "apps/hub-web/tests/data-access.case.tsx",
+      "startLine": 79,
+      "endLine": 115
+    },
+    {
+      "file": "apps/hub-web/tests/localization.case.ts",
+      "startLine": 7,
+      "endLine": 7
+    },
+    {
+      "file": "apps/hub-web/tests/localization.case.ts",
+      "startLine": 9,
+      "endLine": 9
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 8,
+      "endLine": 9
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 24,
+      "endLine": 25
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 27,
+      "endLine": 27
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 31,
+      "endLine": 31
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 34,
+      "endLine": 34
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 39,
+      "endLine": 39
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 42,
+      "endLine": 42
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 49,
+      "endLine": 52
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 83,
+      "endLine": 89
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 99,
+      "endLine": 100
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 119,
+      "endLine": 123
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 128,
+      "endLine": 128
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 130,
+      "endLine": 130
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 133,
+      "endLine": 134
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 138,
+      "endLine": 138
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 140,
+      "endLine": 150
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 171,
+      "endLine": 173
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 179,
+      "endLine": 182
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 185,
+      "endLine": 186
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 219,
+      "endLine": 219
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 224,
+      "endLine": 224
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 503,
+      "endLine": 503
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 516,
+      "endLine": 516
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 518,
+      "endLine": 518
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 550,
+      "endLine": 788
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 797,
+      "endLine": 799
+    },
+    {
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "startLine": 812,
+      "endLine": 814
+    },
+    {
+      "file": "apps/hub-web/tests/navigation.case.tsx",
+      "startLine": 3,
+      "endLine": 3
+    },
+    {
+      "file": "apps/hub-web/tests/navigation.case.tsx",
+      "startLine": 30,
+      "endLine": 85
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-storage.case.tsx",
+      "startLine": 1,
+      "endLine": 96
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-support.tsx",
+      "startLine": 1,
+      "endLine": 221
+    },
+    {
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "startLine": 1,
+      "endLine": 440
+    },
+    {
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "startLine": 1,
+      "endLine": 785
+    },
+    {
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "startLine": 16,
+      "endLine": 19
+    },
+    {
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "startLine": 107,
+      "endLine": 112
+    },
+    {
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "startLine": 114,
+      "endLine": 156
+    },
+    {
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "startLine": 244,
+      "endLine": 248
+    },
+    {
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "startLine": 295,
+      "endLine": 301
+    },
+    {
+      "file": "docs/docs/guides/team-hub-session-sync.md",
+      "startLine": 304,
+      "endLine": 305
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/README.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/README.md",
+      "startLine": 6,
+      "endLine": 6
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/implementation-plan.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/implementation-plan.md",
+      "startLine": 11,
+      "endLine": 17
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/specification.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/specification.md",
+      "startLine": 347,
+      "endLine": 349
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/specification.md",
+      "startLine": 353,
+      "endLine": 355
+    },
+    {
+      "file": "docs/requirements/hub-session-sync/specification.md",
+      "startLine": 396,
+      "endLine": 463
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "startLine": 7,
+      "endLine": 8
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "startLine": 13,
+      "endLine": 17
+    },
+    {
+      "file": "src/hub/data-access-statement.test.ts",
+      "startLine": 85,
+      "endLine": 187
+    },
+    {
+      "file": "src/hub/session-sync/web-library.http.test.ts",
+      "startLine": 1,
+      "endLine": 306
+    },
+    {
+      "file": "src/hub/web-assets.generated.ts",
+      "startLine": 2,
+      "endLine": 4
+    }
+  ],
+  "carried": [],
+  "mergeBase": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d"
+}

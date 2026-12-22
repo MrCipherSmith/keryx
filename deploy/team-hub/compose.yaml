@@ -12,6 +12,16 @@ services:
       KERYX_HUB_AGENT_TOKEN: ${KERYX_HUB_AGENT_TOKEN:?Generate a separate agent token in .env}
       KERYX_HUB_REVIEWER_TOKEN: ${KERYX_HUB_REVIEWER_TOKEN:-}
       KERYX_HUB_PUBLIC_ORIGIN: ${KERYX_HUB_PUBLIC_ORIGIN:-}
+      # Notifications to signed-in people's devices; they need an https public origin.
+      KERYX_HUB_PUSH_ENABLED: ${KERYX_HUB_PUSH_ENABLED:-true}
+      KERYX_HUB_PUSH_PRESENCE_SECONDS: ${KERYX_HUB_PUSH_PRESENCE_SECONDS:-60}
+      KERYX_HUB_PUSH_ENDPOINT_HOSTS: ${KERYX_HUB_PUSH_ENDPOINT_HOSTS:-}
+      # Size limits of synced sessions. No value here on purpose: a key without one is passed to the
+      # container only when .env sets it, and the Hub refuses to start on an empty value.
+      KERYX_HUB_SESSION_SYNC_MAX_REQUEST_BYTES:
+      KERYX_HUB_SESSION_SYNC_MAX_LINE_BYTES:
+      KERYX_HUB_SESSION_SYNC_MAX_ARCHIVE_LINES:
+      KERYX_HUB_SESSION_SYNC_MAX_OWNER_BYTES:
     volumes:
       - hub-data:/data
     security_opt:

@@ -63,6 +63,17 @@ export function resolveCallerSession(input: ResolveCallerSessionInput = {}): Cal
 }
 
 /**
+ * The two variables that name a session to the commands it runs, for a host that binds them per child process
+ * instead of publishing them in its own environment (the ACP server holds several sessions, each on its own model).
+ * Empty when either half is missing: half a session is a session that never existed.
+ */
+export function callerSessionEnv(session: { readonly providerId: string; readonly modelId: string }): Record<string, string> {
+  const provider = session.providerId.trim();
+  const model = session.modelId.trim();
+  return provider === "" || model === "" ? {} : { [ENV_SESSION_PROVIDER]: provider, [ENV_SESSION_MODEL]: model };
+}
+
+/**
  * Publish the session keryx shell is running on, so a command it runs knows it.
  *
  * `shell_exec` builds each command's environment from this process's, so a

@@ -1,0 +1,86 @@
+{
+  "task_id": "task-7",
+  "task_name": "Fix round 1 for flow 537: the PR 1491 review findings (17 items: stylesheet, ui.tsx, Tabs.tsx, gallery and docs, tests)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Stylesheet: the three Dialog size rules match the dialog and its body as children of the sized overlay (a default Dialog nested in a sized one keeps its look), the full dialog sets max-height: 100% like wide, and .tabstrip has min-height: 33px. ui.tsx: Dialog props are a union so width with size wide or full is a compile error; FOCUSABLE leaves tabindex=-1 out of every alternative; the wide JSDoc says as tall as its content up to the window less a margin. Tabs.tsx: the reveal effect is keyed on a content signature (JSON of id, count, disabled, icon and string label per tab) instead of the array identity, the key handler reveals the tab it just focused (revealChosen generalised to revealTab), a click focuses the tab with preventScroll, and the tabPanelProps JSDoc says a panel without focusable content needs tabIndex 0 from the caller. Gallery and docs: the Tabs note covers idBase and tabPanelProps, a value matching no tab, and the static page; two new rows (value null, chosen and disabled); a fourth Dialog stage (wide, short) next to wide, long; the Dialog note is reworded; DESIGN.md rewords the Dialog and Sheet rows and adds a Dialog or Sheet bullet. Tests (written, not run): Dialog.dom.test.tsx, Tabs.dom.test.tsx and kit.gallery.test.tsx carry the new assertions of items 1 to 17.",
+  "files_modified": [
+    "apps/desktop/src/styles/components.css",
+    "apps/desktop/src/components/ui.tsx",
+    "apps/desktop/src/components/Tabs.tsx",
+    "apps/desktop/src/components/kit.gallery.tsx",
+    "apps/desktop/DESIGN.md",
+    "apps/desktop/src/components/Dialog.dom.test.tsx",
+    "apps/desktop/src/components/Tabs.dom.test.tsx",
+    "apps/desktop/src/components/kit.gallery.test.tsx"
+  ],
+  "files_created": [],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not applicable: apps/desktop has no lint script; tsc --noEmit is its static check",
+  "type_check_result": "pass: cd apps/desktop && bunx tsc --noEmit exit 0, no output (run after the last edit; it also checks the two @ts-expect-error lines that pin width as a type error with a sized dialog)",
+  "test_result": "skipped: bun test is forbidden by the project rule (CI is the signal), so the changed and new tests were written but never run, red or green",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all 17 brief items implemented; the tests that pin them are unproven here (not run); frozen AC1 to AC12 are untouched and the diff stays inside AC11's paths",
+  "skill_drift": "none (no project skill covers apps/desktop)",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "followed",
+      "summary": "Read the brief, the five reviewer replies and every file before writing; each finding got a test or an assertion written beside its fix; scope held to the 17 items, and what lies outside them (the not-fixed list, other stylesheets) was left alone. Red and green runs were not executed (project rule)."
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "followed",
+      "summary": "Strict TypeScript, no any and no non-null assertions (test helpers throw a contextual Error for a missing tab or element), type-only imports, a discriminated union for the Dialog size and width instead of a runtime check, relative imports and named exports."
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "followed",
+      "summary": "Tests stay colocated and keep one test per behaviour; the new ones are written for each finding (nested selectors, focus trap, signature, reveal on focus, click focus, Home and End, className, preventScroll), no sleeps or wall clock, nothing skipped or weakened. The only mocks are boundaries (ResizeObserver, layout geometry, scrollIntoView, the focus() recorder, console.error)."
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "followed",
+      "summary": "No catch blocks added; the try/finally in the gallery test only restores console.error and lets a failure propagate; helpers fail loudly naming what is missing; the tabs signature and the index helpers return values the callers check (-1 for no enabled tab is checked before use)."
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "followed",
+      "summary": "Small single-purpose helpers (revealTab, revealChosen, tabsSignature, withConsoleErrors), no function over the length threshold, no boolean flag parameter or four-plus positional parameters; the key handler stays one job (move focus, show it, report the choice) and the CSS reader is not duplicated again."
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read",
+      "summary": "Promoted by the Dialog.dom.test.tsx content. Its rules concern parallel awaits, timeouts on external calls, bounded fan-out and blocking the serving thread; the new tests await one act() per step in order (each depends on the last), call nothing external, fan out nothing, and wait on no timer, so no rule applies."
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The focus-trap wrap tests of another test file lean on the same missing happy-dom offsetParent that Dialog.dom.test.tsx now documents in a comment (a happy-dom that answered null for unlaid-out elements would empty the trap's list and turn them red).",
+      "where": "apps/desktop/src/reviews/ReviewsView.dom.test.tsx:581"
+    },
+    {
+      "what": "SettingsView and NodeDetailsPanel each hand-write a tab row with its own roving tabindex (tabindex=-1 on the unchosen button tabs), next to the legacy .tab rows of FlowDetail and ProvidersDialog; they are the migration targets for Tabs, and the ones that would meet the focus trap if their hosts ever moved into a Dialog.",
+      "where": "apps/desktop/src/shell/SettingsView.tsx:225, apps/desktop/src/metaproject/NodeDetailsPanel.tsx:385"
+    }
+  ],
+  "assumptions": [
+    "happy-dom's selector parser takes the chained :not() of the new FOCUSABLE (button:not([disabled]):not([tabindex=\"-1\"]) and details > summary:first-of-type:not([tabindex=\"-1\"])); checked with a one-off probe against the real Dialog and Tabs, not with bun test.",
+    "HTMLElement.prototype.focus is the one focus() the tab buttons use (HTMLButtonElement defines none in happy-dom 21.0.4), so the recorder in Tabs.dom.test.tsx sees every call.",
+    "React 18.3.1 reports a keyless list in a freshly created custom element (kit-gallery-control) once per process through console.error, which is what the positive control in kit.gallery.test.tsx relies on; the one-off probe printed that warning for it."
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/dev/kit.tsx",
+      "reason": "no item of the brief reaches it; the .kit-stage rule is unchanged"
+    }
+  ],
+  "notes": "NOT RUN: bun test (project rule), so the new and changed tests are unrun and unproven; no browser look at the wide/full/nested layout or the tab row in a column host (min-height 33px is from the reviewer's measurement). RAN: cd apps/desktop && bunx tsc --noEmit exit 0; bun run dev/kit.tsx --out <scratchpad file> exit 0 with stderr empty (0 bytes). One-off probes in the scratchpad, outside the repo and not the test suite: (a) the gallery test's own setup and inputs (control render first, then the gallery, console.error collected): 9 tablists, 8 aria-selected=true (the row with value null has none), the chosen-and-disabled tab present, frames default, wide long, wide short, full, 4 dialogs and 4 aria-modal, no gallery warning, the control keyless list reported a React key warning; (b) the real Dialog with the real Tabs under happy-dom, for the default, wide and full sizes: focus opens on the chosen tab, Shift+Tab on it wraps to the footer button, Tab on the footer button wraps to the chosen tab; a tabindex=-1 button, input, select, textarea, link and summary placed before a real input is neither where focus opens nor the first control of the trap; on a real nested DOM the child selector matches the sized dialog and not the nested default one, while the descendant form matches both. ITEM 5 ENUMERATION (tabindex -1 controls that can sit inside a Dialog or Sheet; `keryx ctx rg -i \"tabindex.{0,40}-1\"` over src and dev, non-test, plus `.tabIndex =` and setAttribute(\"tabindex\")): 22 hits in 15 files. Not reached by any FOCUSABLE alternative anyway (div, h1, h3, li, aside, section or heading, only the [tabindex] alternative that already excluded -1): the Dialog and Sheet roots (ui.tsx), ChromeView root, UserMessage, ReviewPanel li, Markdown div, ReviewRuns h3, IssuesBoard h1, TerminalRunCard status div, MetaprojectTree treeitem li rows, OpenSpecView li and the heading.tabIndex assignments in OpenSpecView and MetaprojectView. Reached by an alternative (button, input, textarea, a[href], summary) and now excluded: SettingsView palette swatches and settings tabs (buttons), NodeDetailsPanel tab buttons, the MetaprojectTree Retry Button, the OpenSpecView summary, the ChromeView hidden textarea, the PR links of prLinks.ts (a[href] with tabindex -1) and Tabs itself. None of those hosts is rendered inside a Dialog or a Sheet: SettingsView and MetaprojectView (tree, details panel, OpenSpec) are App views (App.tsx 151, 232, 1085), ChromeView sits in BrowserPanel in the side panel, and the PR links come only from SessionView to Transcript (App.tsx 1022), whose own Dialogs are leaves; so nothing relied on being trapped, and Sheet, which shares useFocusTrap, is unaffected. No test in the repo mentions a tabindex -1 control inside a Dialog. SUGGESTED_FIX DIVERGED: LY-001 - the reviewer also suggested a nested-dialog case in the gallery; not added (item 11 does not list it), the nesting is pinned by a test on a real nested DOM instead. architecture F-001 - the signature is the JSON encoding of [id, count, disabled, icon, string label] per tab rather than a joined string with a separator, which cannot run an id or a label into its neighbour; countLabel (screen-reader text, no width) is not in it, as the brief lists the fields. architecture F-006 - a Dialog tone danger row was suggested; not added (not in item 11). testing F-001 - as suggested, one render in beforeAll shared by every test plus a positive control; the control is a custom element of its own name (kit-gallery-control) so another test file cannot have spent React's once-per-process key warning for it. frontend F-001 and logic F-001 - the first of the two suggested fixes (:not([tabindex=\"-1\"]) on every alternative) was taken, not data-autofocus. testing F-006 and logic F-005 - the Tabs token test now also checks pixel sizes against the kit box's own list (1px, 2px, -2px, 32px, 33px) instead of only renaming. CHOICES THE BRIEF DOES NOT DECIDE (none is a product behaviour; flagged for the operator): (1) the gallery stage labels are 'wide, long' (the old 'wide', renamed) and 'wide, short', not 'wide, short body', because .kit-label is 76px wide and a longer label wraps; (2) a click on the already-chosen tab also focuses it (focus before the chosen check), not only a click on another tab; (3) the Tabs content signature ignores countLabel and a label that is not a string, as item 7 lists; (4) plan.md's state x event column 'tabs set changes' now means 'the signature changes' and is left for the orchestrator to reword, as the brief says."
+}

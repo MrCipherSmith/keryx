@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DISPLAY_ID_FORM, displayIdHasHash } from "./display-id";
+import { rawFindingKey } from "./finding-key";
 import { coverageErrors, skipLine, type ReviewMode, type ReviewerSkip } from "./coverage";
 import { coverageGateErrors } from "./coverage-complete";
 import { dispatchErrors } from "./dispatch";
@@ -7,9 +8,10 @@ import { layersUsedFrom } from "./layers-usage";
 import { INGEST_SCREENED_FILE, type IngestScreened, packageCoverageErrors, researchErrors } from "./research";
 import { describeUnusableResult, holdsResultList, lenientReviewResult } from "./result-parse";
 import { needsContextQuestions, readSliceIds, scopeFingerprint, sliceReadingNotes, type RetryState } from "./retry-plan";
+import { reviewerStatus } from "./reviewer-status";
 import { type SliceManifest, packWavesByKind, waveBytesOf } from "./slice";
-import { ALWAYS_ROLE, DEEP_ROLES, ROLES_RUN_WITHOUT_SLICES, ROUTABLE_ROLES, isRoutedManifest } from "./slice-routing";
-import { requiredSlices, sliceGraph, summarizeWaves } from "./waves";
+import { ALWAYS_ROLE, DEEP_ROLES, ROLES_RUN_WITHOUT_SLICES, isRoutedManifest } from "./slice-routing";
+import { hasSliceRoleRouting, requiredSlices, sliceGraph, summarizeWaves } from "./waves";
 import { fixSliceCoverage, priorDispositionsOf } from "./round-split";
 import { type DispatchUsage, type RunUsage, type UsageTotals, isEmptyRecord, splitUsage, usageFrom, usageTotals } from "./dispatch-usage";
 
@@ -374,7 +376,7 @@ export function parseReviewResult(reply: string): ParsedResult | undefined {
   // A host's `KERYX_USAGE` line (flow 460) is not part of the reviewer's reply.
   const raw = splitUsage(reply).body;
   const labelled = labelledFence(raw);
-  if (labelled !== undefined) return labelled.result ?? lenientReviewResult(raw.slice(labelled.at));
+  if (labelled !== undefined) return labelled.result ?? lenientReviewResult(raw.slice(labelled.at)) ?? statusLineResult(raw);
   const marked = afterMarker(raw)?.result;
   if (marked !== undefined) return marked;
   // A reply that looks cut off gives no result, whatever complete list or object stands before the cut: the lost part may
@@ -386,7 +388,55 @@ export function parseReviewResult(reply: string): ParsedResult | undefined {
   if (holdsResultList(raw)) return lenientReviewResult(raw);
   const strict = scannedResult(raw);
   if (strict !== undefined) return strict;
-  return lenientReviewResult(raw);
+  return lenientReviewResult(raw) ?? statusLineResult(raw);
+}
+
+/** The statuses a reviewer result may carry (reviewer-finding.schema.json). */
+const RESULT_STATUSES = ["DONE_WITH_CONCERNS", "DONE", "NEEDS_CONTEXT", "BLOCKED"] as const;
+
+/** A `STATUS: <value>` line at the start of a line, after at most a quote, list, heading or emphasis prefix. */
+const STATUS_LINE = new RegExp(`(?<![^\\n])[ \\t>*_#-]*STATUS[*_]*:[*_ \\t]*(${RESULT_STATUSES.join("|")})\\b`, "g");
+
+/** Reviewer-shaped but for the status: a reviewer name or a findings array, and no `status` of its own. */
+function lacksOnlyStatus(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const object = value as Record<string, unknown>;
+  return object.status === undefined && (typeof object.reviewer === "string" || Array.isArray(object.findings));
+}
+
+/**
+ * The last resort: a reviewer that put its status on the `STATUS:` line the reviewer skills' Output Contract asks for and
+ * left it out of the result object. The object is read as the strict rules would choose it (the last ```REVIEW_RESULT
+ * fence, else the object after the last marker, else the last top-level reviewer-shaped object, fenced first) and given
+ * that line's status. Only a status the schema knows counts, only one value (two different `STATUS:` lines give none),
+ * and only for an object with a reviewer name or a findings array and no status of its own.
+ */
+function statusLineResult(raw: string): ParsedResult | undefined {
+  const inFence = fenceTester(raw);
+  const statuses = new Set([...raw.matchAll(STATUS_LINE)].filter((line) => !inFence(line.index!)).map((line) => line[1]!));
+  if (statuses.size !== 1) return undefined;
+  const status = [...statuses][0]!;
+  const withStatus = (value: Record<string, unknown>): ParsedResult => ({ ...value, status }) as ParsedResult;
+
+  const labelled = [...raw.matchAll(/```REVIEW_RESULT[ \t]*\r?\n([\s\S]*?)```/gi)];
+  if (labelled.length > 0) {
+    const parsed = tryParse(labelled[labelled.length - 1]![1]!);
+    return lacksOnlyStatus(parsed) ? withStatus(parsed) : undefined;
+  }
+  const markers = [...raw.matchAll(MARKER)].filter((marker) => !inFence(marker.index!)).slice(-MAX_MARKERS);
+  for (let at = markers.length - 1; at >= 0; at -= 1) {
+    const start = markers[at]!.index! + markers[at]![0].length;
+    const { end } = objectEnd(raw, start);
+    if (end === undefined) continue;
+    const parsed = tryParse(raw.slice(start, end + 1));
+    if (lacksOnlyStatus(parsed)) return withStatus(parsed);
+  }
+  const { found, truncated } = topLevelObjects(raw);
+  if (truncated) return undefined;
+  const shaped = found.filter(({ value }) => lacksOnlyStatus(value));
+  const fenced = shaped.filter(({ start }) => inFence(start));
+  const chosen = (fenced.length > 0 ? fenced : shaped).at(-1)?.value;
+  return lacksOnlyStatus(chosen) ? withStatus(chosen) : undefined;
 }
 
 /** Why `parseReviewResult` found nothing in a reply, naming what is missing (reviewer, status, slices, findings). */
@@ -479,7 +529,7 @@ export function buildLedger(input: LedgerInputs): LedgerResult {
     const result = raw.result!;
     const open = needsContextQuestions(result.needs_context).length > 0;
     const stamped = (result as { scopeFingerprint?: unknown }).scopeFingerprint;
-    if (!FINISHED.has(String(result.status ?? "").toUpperCase()) || open || (typeof stamped === "string" && stamped !== fingerprintNow)) continue;
+    if (!FINISHED.has(reviewerStatus(result.status)) || open || (typeof stamped === "string" && stamped !== fingerprintNow)) continue;
     const mine = dispositionsBy.get(result.reviewer!) ?? new Map<string, string>();
     for (const [id, disposition] of priorDispositionsOf(result)) mine.set(id, disposition);
     dispositionsBy.set(result.reviewer!, mine);
@@ -528,7 +578,7 @@ export function buildLedger(input: LedgerInputs): LedgerResult {
       continue;
     }
     const result = latest.result!;
-    const status = String(result.status ?? "").toUpperCase();
+    const status = reviewerStatus(result.status);
     const asked = needsContextQuestions(result.needs_context);
     const unreadable = unreadableInputClaim(result);
     const finished = FINISHED.has(status) && asked.length === 0 && unreadable === undefined;
@@ -642,7 +692,7 @@ export function buildLedger(input: LedgerInputs): LedgerResult {
       const fid = finding && typeof finding.id === "string" ? finding.id : undefined;
       if (fid === undefined) continue;
       if (displayIdHasHash(fid)) gaps.push({ reviewer, detail: `${raw.name}: finding id "${fid}" holds "#"; ingest refuses it`, next: `have ${reviewer} re-emit its result with ids that hold no "#" (${DISPLAY_ID_FORM})` });
-      const id = `${raw.name.replace(/^raw\//, "").replace(/\.txt$/, "")}:${fid}`;
+      const id = rawFindingKey(raw.name.replace(/^raw\//, "").replace(/\.txt$/, ""), fid);
       derived.add(id);
       const base = { id, source: raw.name, question: `Is ${reviewer} finding ${fid} (${String(finding.problem ?? finding.title ?? "").slice(0, 100)}) real, and where is it reported?` };
       const given = input.dispositions.find((d) => d.id === id);
@@ -712,7 +762,7 @@ function runUsage(mine: readonly RawFile[]): RunUsage | "unknown" {
 
 /** A routable role that slice routing gave no slice, in a routed manifest; the regression reviewer always runs (scope B). */
 function routedOut(manifest: SliceManifest, reviewer: string): boolean {
-  return isRoutedManifest(manifest) && ROUTABLE_ROLES.has(reviewer) && !ROLES_RUN_WITHOUT_SLICES.has(reviewer) && requiredSlices(manifest, reviewer).length === 0;
+  return isRoutedManifest(manifest) && hasSliceRoleRouting(manifest, reviewer) && !ROLES_RUN_WITHOUT_SLICES.has(reviewer) && requiredSlices(manifest, reviewer).length === 0;
 }
 
 function routingHash(manifest: SliceManifest): string {

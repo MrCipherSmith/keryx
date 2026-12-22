@@ -1,0 +1,22 @@
+{
+ "contract_version": "1.0.0",
+ "role": "implementer",
+ "title": "Add an omega line to notes.txt",
+ "objective": "notes.txt in the repository root ends with a line that reads exactly omega. Create the file if it is missing. Change nothing else.",
+ "acceptance_criteria": [
+  {
+   "id": "AC1",
+   "text": "notes.txt exists in the repository root and its last line is exactly omega."
+  },
+  {
+   "id": "AC2",
+   "text": "README.md is unchanged."
+  }
+ ],
+ "deliverable": {
+  "kind": "report"
+ },
+ "reporting": {
+  "checkpoint": "per_criterion"
+ }
+}

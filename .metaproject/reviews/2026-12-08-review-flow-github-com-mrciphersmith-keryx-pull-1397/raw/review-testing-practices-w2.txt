@@ -1,0 +1,116 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-testing-practices",
+  "summary": "Slice-04 read in full (browser-support.mjs, client.case.ts, data-access.case.tsx, localization.case.ts, mobile-pwa.e2e.mjs, navigation.case.tsx, session-library-storage.case.tsx, session-library-support.tsx, session-library-transcript.case.tsx). No blocker and no major. One minor: step 17 of the browser script does not assert that the list request came after Retry, although it measures exactly that. Three info. The mutation pass was NOT run: this dispatch is read-only with exec_budget_s 0, so 0 gates were mutated and 12 are listed in mutant_candidates for the main session; no mutation result is reported or predicted as a finding. Checked and found sound: the fakeHub fixture against its producer (list default 100 and maximum 500 as src/hub/session-sync/contract.ts lines 116-117; archive reply fields as ArchiveResponse, contract.ts lines 303-309; a repeated owner delete answers 200 with the tombstone, as authorization.ts line 64 and http.ts lines 416-417; 410 `session-deleted` with the tombstone, http.ts lines 198-199); mocking is at the fetch boundary with the real components, hooks and query client; vitest.config.ts sets restoreMocks, so the fetch, console and navigator spies do not leak between tests; the storage case has positive artifacts (four hub.count assertions) before its absence assertions; no sleep or fixed delay is added, the new browser steps wait through `until` and locator waits. Not verified: `.metaproject/rules/stacks/playwright/playwright-testing.mdc`, which the skill names, does not exist in this checkout (rules/stacks holds only ts-js-node), so the browser script was judged by tdd-workflow.mdc and the skill's own checklist only; `touchSizeOfStylesheet` was not compared against styles.css; src/hub tests and tests/session-library.case.tsx are outside this slice.",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+      "line": null,
+      "quote": "expect(\"back online, Retry was pressed and the list was asked for again\", !!pressedAt && listRequests.length > 0, cell.measured.library.backOnline);",
+      "problem": "Step 17 is titled `Retry loads the list once online`, and the script computes the number that would show it (`requestsAfterRetry: pressedAt ? listRequests.filter((at) => at >= pressedAt - 50).length : 0`) but only stores it in the evidence. The assertion is `listRequests.length > 0`: any list request after the connection returned satisfies it, including one the page made by itself before Retry was pressed. The comment two lines above says this can happen (`The page may read the list again by itself once it is back online, which takes Retry away before it is pressed`), which is the opposite of what hooks.ts states for `networkMode: \"always\"` (`the query library also does not read again by itself when the connection returns: Retry does`) and of the decision in the pull request description.",
+      "impact": "The code behaves correctly today and the unit case pins it (tests/session-library.case.tsx, `opened offline, the list shows the connection error with Retry…`, which counts list reads 1, 2, 3). The cost is to the browser evidence: if a later change makes the list re-read on reconnect, step 17 still passes whenever the click lands before the button unmounts, and the pull request line `Retry loads it once online` is then reported from a run that did not show it. The stale comment also tells the next reader that a self-read is expected.",
+      "suggested_fix": "Assert what the step names: `!!pressedAt && cell.measured.library.backOnline.requestsAfterRetry > 0`, and add a second `expect` that no list request precedes the press (`listRequests.every((at) => at >= pressedAt - 50)`), so a self-read on reconnect fails the step. Replace the comment with the decision (the library does not read again by itself; Retry does).",
+      "evidence": "apps/hub-web/tests/mobile-pwa.e2e.mjs step 17 at the head: the `view.on(\"request\", …)` listener is attached after the offline part, so `listRequests` holds every list request made once the listener exists, whoever started it. `requestsAfterRetry` appears once in apps/hub-web (`keryx ctx rg \"requestsAfterRetry|read again by itself\" apps/hub-web docs/requirements/hub-session-sync`: one match in the script, in the assignment, and one in hooks.ts line 18). Read, not run: no browser run was allowed in this dispatch.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "e2e-step17-retry-request-not-asserted",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "line": null,
+      "quote": "[\"a tombstone of the wrong shape\", { tombstone: { id: \"s-dead\", deleted: false, deletedAt: 5 } }],",
+      "problem": "The one `wrong shape` fixture breaks every check of `tombstoneOf` at once (apps/hub-web/src/features/session-library/api.ts lines 58-60): `projectId` and `ownerId` are missing, `deleted` is false, `deletedAt` is a number and `deletedBy` is absent. No fixture breaks exactly one of them, so no single check is separated from the ones beside it. Not run: this is read from the fixture and the function, and the five matching mutants are in mutant_candidates (M-05 to M-08).",
+      "impact": "None on behaviour. If the mutants survive, a later edit that drops one check (for example accepts any `deletedBy`) goes unnoticed, and the page would print a tombstone of a shape the contract does not have.",
+      "suggested_fix": "Start from a valid tombstone and make the loop one case per broken field: `deleted: false`, `deletedAt: 5`, `deletedBy: \"admin\"`, no `ownerId`, no `projectId`, each expecting the plain `This session was deleted from the Hub.` sentence.",
+      "evidence": "api.ts lines 54-62 read at the head; the fixture line quoted. The two positive cases (`owner`, `retention`) carry a complete tombstone, so they do not separate the checks either. What would settle it: `keryx review mutate` on M-05 to M-08 against tests/session-library-transcript.case.tsx.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "tombstone-shape-fixture-breaks-all-checks",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "line": null,
+      "quote": "await act(() => page.client.resetQueries({ queryKey: [1, \"synced-session-archive\", \"p1\", \"s-open\"] }));",
+      "problem": "The test reaches the state through the query client with a hand-written copy of `libraryKeys.archive(scopeKey, projectId, sessionId)` (api.ts lines 31-32) and the `scopeKey: 1` of `mountLibrary`. Its comment calls this `The transcript's own reload`, but the component's reload (hooks.ts lines 68-71) also invalidates the session record and is reached on the page only through `Reload the transcript`.",
+      "impact": "No loss of signal: a changed key makes `resetQueries` match nothing and the test then fails on the missing error text. The cost is a second place that knows the key layout.",
+      "suggested_fix": "Import `libraryKeys` from `../src/features/session-library/api` and pass `libraryKeys.archive(1, \"p1\", \"s-open\")`, or drive it through the page: bump the generation, load the next page, go offline and press `Reload the transcript`.",
+      "evidence": "hooks.ts lines 55-73 and api.ts lines 27-33 read at the head; session-library-support.tsx `scopeKey: 1`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "transcript-test-hardcoded-query-key",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "apps/hub-web/tests/data-access.case.tsx",
+      "line": null,
+      "quote": "expect(ru.statements.syncedProject).toMatch(/агент/);",
+      "problem": "The content checks of the four synced-history sentences are uneven between the languages. English pins the shared access token and the agent in `syncedProject` and the Hub host in `syncedHost`; Russian pins only the agent in `syncedProject` and has no check of `syncedHost` at all.",
+      "impact": "None today. A later edit of the Russian text that drops the shared-token reader or the host sentence's meaning still passes, while AC7 asks the application to state both; the key-parity test only proves the key exists and is not empty.",
+      "suggested_fix": "Add the two missing Russian checks beside the existing ones: the shared-token wording in `ru.statements.syncedProject` and the host wording in `ru.statements.syncedHost`.",
+      "evidence": "The test `the synced history sentences say what is stored, who reads private and project sessions, and the host` in the slice: five English content assertions on the synced sentences, three Russian ones. The Russian catalog text itself was not read; the claim is about the assertions only.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "data-access-ru-statement-checks-uneven",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    }
+  ],
+  "mutant_candidates": [
+    { "id": "M-01", "file": "apps/hub-web/src/app/navigation.ts", "anchor": "const syncedSessionId = candidate === \"library\" && projectId", "replacement": "const syncedSessionId = projectId", "kind": "behavior" },
+    { "id": "M-02", "file": "apps/hub-web/src/app/navigation.ts", "anchor": "const syncedSessionId = candidate === \"library\" && projectId", "replacement": "const syncedSessionId = candidate === \"library\"", "kind": "behavior" },
+    { "id": "M-03", "file": "apps/hub-web/src/app/navigation.ts", "anchor": "if (next.tab !== \"library\" || !next.projectId) next.syncedSessionId = undefined;", "replacement": "if (next.tab !== \"library\") next.syncedSessionId = undefined;", "kind": "behavior" },
+    { "id": "M-04", "file": "apps/hub-web/src/app/navigation.ts", "anchor": "    next.syncedSessionId = patch.syncedSessionId;", "replacement": "", "kind": "behavior" },
+    { "id": "M-05", "file": "apps/hub-web/src/features/session-library/api.ts", "anchor": "if (typeof id !== \"string\" || typeof projectId !== \"string\" || typeof ownerId !== \"string\") return null;", "replacement": "", "kind": "behavior" },
+    { "id": "M-06", "file": "apps/hub-web/src/features/session-library/api.ts", "anchor": "if (deleted !== true || typeof deletedAt !== \"string\") return null;", "replacement": "", "kind": "behavior" },
+    { "id": "M-07", "file": "apps/hub-web/src/features/session-library/api.ts", "anchor": "if (deletedBy !== \"owner\" && deletedBy !== \"retention\") return null;", "replacement": "", "kind": "behavior" },
+    { "id": "M-08", "file": "apps/hub-web/src/features/session-library/api.ts", "anchor": "if (error instanceof ApiError && error.status === 410 && error.code === \"session-deleted\")", "replacement": "if (error instanceof ApiError && error.status === 410)", "kind": "behavior" },
+    { "id": "M-09", "file": "apps/hub-web/src/features/session-library/hooks.ts", "anchor": "getNextPageParam: (last) => (last.hasMore && last.nextSeq > last.fromSeq ? last.nextSeq : undefined),", "replacement": "getNextPageParam: (last) => (last.hasMore ? last.nextSeq : undefined),", "kind": "behavior" },
+    { "id": "M-10", "file": "apps/hub-web/src/features/session-library/hooks.ts", "anchor": "const ATTEMPT_OFFLINE = { networkMode: \"always\" } as const;", "replacement": "const ATTEMPT_OFFLINE = {} as const;", "kind": "behavior" },
+    { "id": "M-11", "file": "apps/hub-web/src/features/session-library/transcript.tsx", "anchor": "const current = pages?.filter((page) => page.generation === pages[0]?.generation);", "replacement": "const current = pages;", "kind": "behavior" },
+    { "id": "M-12", "file": "apps/hub-web/src/features/session-library/transcript.tsx", "anchor": "const firstError = useStickyError(query.isFetchNextPageError ? null : query.error, query.isSuccess);", "replacement": "const firstError = useStickyError(query.error, query.isSuccess);", "kind": "behavior" }
+  ],
+  "follow_ups": [
+    "Run mutant_candidates M-01 to M-12 with `keryx review mutate` (nearest suites: tests/navigation.case.tsx for M-01 to M-04, tests/session-library-transcript.case.tsx for M-05 to M-09, M-11, M-12, tests/session-library.case.tsx and tests/session-library-transcript.case.tsx for M-10). None was run in this dispatch. The list covers only the source files this reviewer read (navigation.ts, api.ts, hooks.ts, transcript.tsx lines 85-160); gates in client.ts, transcript-model.ts, owner-controls.tsx, list.tsx, session-view.tsx and view.tsx are not listed."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 3 }
+}
+```
+
+## Summary
+
+Slice-04 holds the tests of the web application and the browser script. They are built on the right seam: real components, hooks and query client, with only `fetch` replaced, and the in-memory Hub answers as the real routes do (checked against `contract.ts`, `authorization.ts` and `http.ts`).
+
+**Mutation pass: not run.** The dispatch is read-only with no execution budget. 0 gates mutated, 12 listed as `mutant_candidates`, and the list covers only the four source files I read. No mutation result is claimed anywhere in this report.
+
+| # | Severity | Where | What |
+|---|---|---|---|
+| F-001 | minor | `tests/mobile-pwa.e2e.mjs`, step 17 | The step measures `requestsAfterRetry` but asserts only `listRequests.length > 0`, so a self-read on reconnect also passes; the comment beside it contradicts the stated decision |
+| F-002 | info | `tests/session-library-transcript.case.tsx` | The one wrong-shape tombstone breaks every check of `tombstoneOf` at once; no check is separated (read, not run) |
+| F-003 | info | `tests/session-library-transcript.case.tsx` | A hand-written copy of the archive query key instead of `libraryKeys.archive` |
+| F-004 | info | `tests/data-access.case.tsx` | Russian sentences are checked for less than the English ones (no shared token, no host) |
+
+Not verified:
+- The Playwright rule the skill names does not exist in this checkout, so the browser script was judged without it.
+- `touchSizeOfStylesheet` was not compared against `styles.css`.
+- The Russian catalog text was not read; F-004 is about the assertions only.
+- Nothing was executed: no test, no mutant, no browser run.
+
+Routing audit: graph_used: no (the payload's `layers` block was enough); wiki_used: no (not-relevant, test review); ctx_used: yes (`keryx ctx rg`, `keryx ctx read`); raw_rg_used: no.

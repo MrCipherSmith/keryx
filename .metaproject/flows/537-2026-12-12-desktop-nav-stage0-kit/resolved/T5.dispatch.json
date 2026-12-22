@@ -1,0 +1,53 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "537",
+  "dispatch_id": "537-T5",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Implement Dialog size wide/full, the Tabs and Dialog gallery sections, the gallery stage CSS and the DESIGN.md update",
+    "description": "In apps/desktop (Keryx Desktop, React 18 + TypeScript) the `Tabs` kit component already exists (src/components/Tabs.tsx, its .tabstrip block in src/styles/components.css, written by the previous task; read it, do not change it unless it does not type-check against how the gallery uses it — if so report NEEDS_CONTEXT). Your task, in four parts, all fixed in the flow's plan.md ('Dialog sizes', 'Gallery and docs') — implement exactly that: (1) `Dialog` in src/components/ui.tsx gets `size?: \"default\" | \"wide\" | \"full\"` (JSDoc'd; `default` stays byte-for-byte today's dialog; `wide`/`full` put `data-size` on the overlay, set no inline width, and ignore `width`), and its CSS goes in the overlays block of src/styles/components.css: wide = overlay padding var(--sp-6), dialog width min(1120px, 100%), max-height 100%; full = overlay padding var(--sp-5), dialog width 100% and height 100%, body flex 1 / min-height 0; both give the overlay one `minmax(0, 1fr)` grid row. No other stylesheet is edited for it. (2) src/components/kit.gallery.tsx: a `Tabs` section (chosen first/middle/last, with icon, with counts and a countLabel, with a disabled tab, a 240px-wide row with more tabs than fit — it overflows without wrapping) and a `Dialog` section (default, wide, full — each drawn by the real `Dialog` inside a `<div className=\"kit-stage\">` frame; give the wide dialog a body taller than the frame so its scrolling shows, and the full dialog a simple filled body to show it fills the frame). Fix the file's header comment: Dialog is now drawn (framed); Sheet, Menu and Toasts still are not. Notes in the sections say what the props do, in the voice of the existing sections. (3) dev/kit.tsx `GALLERY_CSS` gets a `.kit-stage` rule (relative, fixed height about 420px, `contain: layout paint` so the fixed overlay lays out inside the frame, a border and `--bg-canvas` background, tokens only where a token exists). (4) apps/desktop/DESIGN.md: a `Tabs` row in the kit table (file, what it is, props in the table's voice); the `Dialog` row names `size` default, wide, full; the 'Not yet in the kit' tabs row now concerns segmented switches only (say that the existing tab rows in five files are not moved to `Tabs` by this work, keep the dated count as it is); a 'Choosing' bullet on Tabs versus a segmented switch. Tests, written first (red) then green: src/components/Dialog.dom.test.tsx (AC6: markup/aria/focus/Esc/backdrop in happy-dom with the registerDom + dynamic import pattern of src/components/Menu.dom.test.tsx; AC7: reads src/styles/components.css as text and asserts the size rules) and src/components/kit.gallery.test.tsx (AC8: `renderToStaticMarkup(createElement(KitGallery))` contains `role=\"tablist\"`, `aria-selected=\"true\"`, `data-size=\"wide\"`, `data-size=\"full\"`, and spying on console.error during the render shows no React warning). Do NOT run bun test (project rule: CI is the test signal). Run `cd apps/desktop && bunx tsc --noEmit` and, from apps/desktop, `bun run dev/kit.tsx --out <a file in the scratchpad>` to confirm the gallery renders without a warning; report both results. Do not commit.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC6: `Dialog size=\"wide\"` and `size=\"full\"`: the overlay carries `data-size` with the value and the dialog has no inline `width`; the default `Dialog` still has `width: 460px` (or the `width` prop) inline and no `data-size`; the dialog keeps `role=\"dialog\"`, `aria-modal`, `aria-labelledby`, the focus trap and the Esc layer, and a mouse press on the backdrop still does not close it [verify: exec `cd apps/desktop && bun test src/components/Dialog.dom.test.tsx`]",
+    "AC7: The CSS of the two sizes matches the specification: `.overlay[data-size=\"wide\"]` pads `var(--sp-6)` and its dialog is `width: min(1120px, 100%)` with `max-height: 100%`; `.overlay[data-size=\"full\"]` pads `var(--sp-5)` and its dialog is `width: 100%` and `height: 100%`; both give the overlay one `minmax(0, 1fr)` grid row, and the size rules sit in `styles/components.css` only (spec §7.7, §7.8; DESIGN.md rule 2) [verify: exec `cd apps/desktop && bun test src/components/Dialog.dom.test.tsx`]",
+    "AC8: `kit.gallery.tsx` has a `Tabs` section and a `Dialog` section; rendered to static markup it contains `role=\"tablist\"`, `aria-selected=\"true\"`, `data-size=\"wide\"` and `data-size=\"full\"`, and the page `bun run dev/kit.tsx --out <file>` is written without a React warning on the console [verify: exec `cd apps/desktop && bun test src/components/kit.gallery.test.tsx`]",
+    "AC10: `DESIGN.md` lists `Tabs` in the kit table with its file, what it is and its props, names `size` on the `Dialog` row, no longer lists tabs in \"Not yet in the kit\" (segmented switches stay there), and the \"Adding to the kit\" rule is followed: a component, one CSS block, a table entry, a gallery section [verify: judged]"
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/resolved/T5.implement.json", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "apps/desktop/DESIGN.md",
+    "apps/desktop/src/components/ui.tsx",
+    "apps/desktop/src/components/Tabs.tsx",
+    "apps/desktop/src/components/Tabs.dom.test.tsx",
+    "apps/desktop/src/components/kit.gallery.tsx",
+    "apps/desktop/src/components/Menu.dom.test.tsx",
+    "apps/desktop/src/test/dom.ts",
+    "apps/desktop/dev/kit.tsx",
+    "apps/desktop/src/styles/components.css",
+    "apps/desktop/src/styles/tokens.css"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/resolved/T5.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/nav-stage0-kit-572457. Before the first write run `cd /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/nav-stage0-kit-572457 && pwd && git branch --show-current`; run every git command as `git -C /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/nav-stage0-kit-572457`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Project rule: do not run test suites (`bun test`) — CI is the test signal. `cd apps/desktop && bunx tsc --noEmit` and `bun run dev/kit.tsx --out <scratchpad file>` are allowed and expected. Read code with `keryx ctx read`/`keryx ctx rg`, never bare cat/grep/rg.",
+    "Search: any text/symbol search over project code goes through `keryx ctx rg`; do not dispatch further subagents.",
+    "Do not change the legacy `.tab`/`.tabs`/`.tab-count`/`.segmented`/`side-switch` rules or any screen; do not add a header-actions slot or any other prop to Dialog beyond `size`."
+  ],
+  "allowed_actions": ["read", "write", "run-command", "git"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-12T08:30:00Z", "created_by": "flow-orchestrator" }
+}

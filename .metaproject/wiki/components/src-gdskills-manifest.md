@@ -10,36 +10,37 @@ Status: accepted
 
 ## Overview
 
-This module owns the install manifest model for bundled skills and rules. It loads `src/gdskills/bundled/install-manifest.json`, validates it against the agent-platform install-manifest schema, and turns a profile plus `--with`/`--without` flags and optional stack detection into a deterministic install plan. It then writes the planned files and keeps a per-target record of what it wrote in `.metaproject/data/skills/install-state/<target>.json`. According to the code graph, `src/commands` consumes it.
+This module owns the install manifest model for bundled skills and rules. It loads `src/gdskills/bundled/install-manifest.json`, validates it, and turns a profile plus `--with` and `--without` flags into a deterministic install plan. It writes the planned files and keeps a per-target record of what it wrote in `.metaproject/data/skills/install-state/<target>.json`. `doctor.ts` and `uninstall.ts` use that record to check and remove what was installed.
 
 ## How it works
 
 The module has three layers, one per stage of an install, plus a state file.
 
-`manifest.ts` holds the types (`InstallManifest`, `ManifestProfile`, `ManifestComponent`, `ManifestModule`, `HarnessId`), schema validation (`parseInstallManifest`, `loadBundledManifest`), and path resolution. `defaultBundledSourceRoot` handles both the source tree and the flat packaged `dist/cli.js` layout, so the manifest is found in either.
+`manifest.ts` holds the types (`InstallManifest`, `ManifestProfile`, `ManifestComponent`, `ManifestModule`, `HarnessId`), manifest validation (`validateInstallManifest`, `parseInstallManifest`, `loadBundledManifest`), and path resolution. `defaultBundledSourceRoot` finds the bundled tree whether the code runs from the source tree or from the flat packaged `dist/cli.js` layout.
 
-`plan.ts` is selection and lookup, and it does not write anything. `planInstall` checks the target against `SUPPORTED_TARGETS` (`claude` and `keryx-shell`), then calls `selectModules` to resolve profile to components to modules, including the dependency closure and `--with`/`--without`. Each selected module's glob paths are mapped to destinations by `destinationFor`, a per-target table. Problems are collected into `InstallPlan.errors` rather than thrown, and `ok` is false when any exist. `destinationRootsForTarget` exposes the same roots to other code, so the orphan scan cannot drift from what install writes.
+`plan.ts` does selection and lookup and writes nothing. `planInstall` accepts only the targets in `SUPPORTED_TARGETS` (`claude` and `keryx-shell`). It resolves a profile to components and modules, including `--with` and `--without`, and resolves each module's `paths` with `resolveGlobs` in `glob.ts`, a hand-rolled resolver that supports `*` and `**`. `destinationFor` maps each source to its destination, and `installedSha256` (`content.ts`) hashes the bytes as they will be written. Problems are collected into `InstallPlan.errors`. Two sources that write the same destination are a collision, and a `hook-runtime` module is an error in the plan.
 
-`apply.ts` executes a plan. `applyInstall` refuses a plan with errors or an unreadable prior state. It checks every recorded path with `resolveContainedPath` before using it. An existing file that is unrecorded or whose hash has drifted is skipped unless `force` is set. Writes go through `writeContained`, and `writeSkillsInstallState` then records the result.
+`apply.ts` executes a plan. `applyInstall` refuses a plan that has errors, and it refuses when the prior install state is unreadable. It checks recorded paths with `resolveContainedPath`. An existing file that is unrecorded, or whose hash has drifted, is skipped unless `force` is set. Written files go through `writeContained` with `installedContent` applied, and `writeSkillsInstallState` then records the result.
 
-`state.ts` owns the install-state file. `readSkillsInstallState` returns only schema-valid state. `skillsInstallStateIsUnreadable` tells a corrupt file apart from one that does not exist yet. `resolveContainedPath` rejects absolute paths, `..` segments, backslashes, paths outside the destination roots, and any path that goes through a symlink. `writeSkillsInstallState` upserts module records and removes the file when none are left.
-
-`index.ts` is a barrel that re-exports all of these, plus the `doctor` and `uninstall` modules.
+`state.ts` owns the state file. `skillsInstallStatePath` builds its path, `readSkillsInstallState` returns only schema-valid state, and `skillsInstallStateIsUnreadable` tells a corrupt file apart from one that does not exist yet. `resolveContainedPath` rejects absolute paths, `..` segments, backslashes, paths outside the destination roots, and paths that pass through a symlink. `index.ts` re-exports these, along with `doctor` and `uninstall`.
 
 ## Key concepts
 
-- **Profile** (`ManifestProfile`): a named selection of `modules` and `components`, such as `full` or a per-stack profile. A profile with `stackDetectionAware` gates its components by detection markers.
-- **Component** (`ManifestComponent`): a family-tagged group of modules, with optional `detectionMarkers`. Components are how stack packs get pulled in.
-- **Module** (`ManifestModule`): a unit of content with a `kind`, `paths`, `targets`, `dependencies`, `defaultInstall`, `cost` and `stability`. Only `rule` and `skill` modules have an install destination in v1. A `hook-runtime` module always fails a plan.
-- **defaultInstall**: profile-listed modules always install. A component-sourced module installs only when `defaultInstall` is true, when it was named by `--with`, or when another selected module depends on it.
-- **Harness target** (`HarnessId`): the harness a plan is for. `HARNESS_IDS` is the runtime mirror of the schema enum, and the plan accepts only `SUPPORTED_TARGETS`.
-- **Install state** (`InstallState`, `InstalledModuleRecord`): the per-target record of `installedModules`, with `writtenPaths`, a sha256 per path, and the profile. It is the basis for drift detection and for what doctor and uninstall may touch.
+- **Profile** (`ManifestProfile`): a named selection of `modules` and `components`. A profile with `stackDetectionAware` gates its components by stack detection.
+- **Component** (`ManifestComponent`): a family-tagged group of modules, with optional `detectionMarkers`.
+- **Module** (`ManifestModule`): a unit of content with a `kind`, `paths`, `targets`, `dependencies`, `defaultInstall`, `cost` and `stability`. The `kind` is one of `rule`, `skill`, `agent-ref`, `hook-runtime`, `schema` or `doc`.
+- **defaultInstall**: a module listed directly in the profile always installs. A module that comes from a component installs only when `defaultInstall` is true, when it, or its component, was named by `--with`, or when another selected module depends on it.
+- **Harness target** (`HarnessId`): the harness a plan is for. The plan accepts only `SUPPORTED_TARGETS`.
+- **Install state** (`InstallState`, `InstalledModuleRecord`): the per-target record of installed modules, with each written path and its sha256. Drift detection and the doctor and uninstall checks rely on it.
+- **Doctor status** (`DoctorStatus`): each recorded entry is reported as `ok`, `drifted`, `missing` or `orphaned`.
 
 ## Main flows
 
-1. **Plan.** `loadBundledManifest()` returns the validated manifest. `planInstall({ manifest, profileId, with, without, target, stack, repoRoot })` checks the target, then runs `selectModules`. Each `--with` and `--without` id must change the resulting plan, or the plan fails. Glob paths are resolved, each source goes through `destinationFor`, and each file is hashed. A collision check rejects two sources that write the same destination. The result is an `InstallPlan`.
-2. **Apply.** `applyInstall(plan, destRoot, { sourceRoot })` first refuses a plan with errors, a corrupt prior state, or a recorded path that fails `resolveContainedPath`. For each planned file it skips an existing file that is unrecorded or drifted, unless `force` is set. Otherwise it writes the file and hashes it. It then calls `writeSkillsInstallState` with the module records.
-3. **State read.** `readSkillsInstallState` and `skillsInstallStateIsUnreadable` read `<target>.json` through the schema check. A missing file means nothing is recorded yet, which is normal. A corrupt file is reported as a problem. Apply, and the doctor and uninstall code the state comments name, rely on this distinction.
+1. **Plan.** `loadBundledManifest()` returns the validated manifest. `planInstall({ manifest, profileId, with, without, target, stack, repoRoot })` checks the target and selects modules. Each module's `paths` are resolved to files by `resolveGlobs`, each source is mapped by `destinationFor`, and each file is hashed with `installedSha256`. A collision check rejects two sources with the same destination. The result is an `InstallPlan`, and `ok` is false when it has errors.
+
+2. **Apply.** `applyInstall(plan, destRoot, { sourceRoot })` refuses a plan with errors, a corrupt prior state, or a recorded path that fails `resolveContainedPath`. For each planned file, an existing file that is unrecorded or drifted is skipped unless `force` is set. Otherwise the file is written with `installedContent` applied, and `writeSkillsInstallState` records the module.
+
+3. **State read.** `readSkillsInstallState` and `skillsInstallStateIsUnreadable` read `<target>.json` through the schema check. A missing file means nothing is recorded yet, which is normal. A corrupt file is reported as a problem, and apply relies on that difference.
 
 ---
 

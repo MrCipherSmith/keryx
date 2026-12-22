@@ -1,0 +1,99 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-ui-ux",
+  "summary": "The only UI surface in slice-03 is a read-only sync label in the desktop title bar (SessionSyncStatus plus two CSS rules). No blocker or major. Three minor findings (reason and remedy reachable only through a title tooltip; chatty polite live region on quiet states; label does not name the Team Hub beside a second Hub control) and one info (contrast unmeasured). Code mode only: no URL or screenshots supplied, so nothing was measured on a render.",
+  "findings": [
+    {
+      "id": "UX-001",
+      "severity": "minor",
+      "problem": "The reason and the remedy for a problem state (failing, blocked, stopped) live only in the native title attribute of a non-focusable span. The visible text is just 'Sync failing' / 'Sync blocked' / 'Sync stopped'. keryx's one-line message carries 'what to do', and the guide's blocked and stopped states each need a person to act (set a token, ask an administrator, run keryx sessions sync <id>).",
+      "impact": "Keyboard, touch and many screen-reader users cannot reach a title tooltip, so they see that sync is blocked but never why or what to do. The desktop has no control for sync and no banner (the Team Hub share failure does get a HubShareNotice banner), so the remedy is effectively hidden. In manual mode 'Sync pending' also never says that keryx sessions sync must be run. Nielsen #9 (error recovery) and #10 (help).",
+      "suggested_fix": "Surface the message for retrying/failing/blocked/stopped where it can be read without hover: an inline-banner with tone-warn like HubShareNotice (dismissible, role=status), or make the label a focusable button/popover that shows sessionSyncTitle(sync). For pending in manual mode, name the command in the text.",
+      "evidence": "SessionSyncStatus renders <span ... role=\"status\" title={sessionSyncTitle(sync)}> with no tabIndex or other route to the text; sessionSyncTitle returns sync.message ?? sync.reason for problem states. WCAG 2.2 AA floor: information in a hover-only tooltip (1.4.13 / 2.1.1 intent); under the rule's table this is an 'other WCAG floor miss', minor because the state itself is visible as text and the primary task (chat) is unaffected. Unverified on a render.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/session/SessionSyncStatus.tsx",
+      "line": null,
+      "quote": "title={sessionSyncTitle(sync)}",
+      "location_class": "in-diff",
+      "dedupe_key": "ux:session-sync-remedy-tooltip-only"
+    },
+    {
+      "id": "UX-002",
+      "severity": "minor",
+      "problem": "The status span is role=\"status\" (a polite live region) for every state, including the routine ones. A normal auto-mode turn moves the label pending to synced, so the reducer changes the text on every completed turn.",
+      "impact": "A screen-reader user hears 'Sync pending' then 'Synced' after each turn, competing with the agent's own output; the quiet states are not something a person has to act on. Nielsen #8 (minimalism). The element also mounts with its text already in place, so the first announcement is unreliable either way.",
+      "suggested_fix": "Keep role=\"status\" (or aria-live=\"polite\") only for retrying, failing, blocked and stopped; render pending and synced as plain text. Or give the region a stable container that is always mounted and changes text only on a problem.",
+      "evidence": "SessionSyncStatus applies role=\"status\" unconditionally; the test 'it is a status and no control' asserts role=\"status\" on every non-none state (STATES.length - 1). The sibling HubShareControl uses the same pattern, so this is consistent but repeats the same noise. Not verified with a screen reader.",
+      "confidence": "low",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/session/SessionSyncStatus.tsx",
+      "line": null,
+      "quote": "role=\"status\" title={sessionSyncTitle(sync)}",
+      "location_class": "in-diff",
+      "dedupe_key": "ux:session-sync-live-region-quiet-states"
+    },
+    {
+      "id": "UX-003",
+      "severity": "minor",
+      "problem": "The visible label does not name what is being synced or where: 'Synced', 'Sync pending', 'Sync failing'. It sits directly after the Team Hub share control, whose own state word reads 'Off' / shared. The title bar can read 'Off  Synced', two unrelated Hub features side by side, and only the hover tooltip says the sync is a copy of history to the Team Hub.",
+      "impact": "A person who has not read the guide cannot tell that 'Off' (live share) and 'Synced' (history copy) are different mechanisms, or that 'Synced' while sharing is Off is not a contradiction. Nielsen #2 (match the real world) and #4 (consistency of terms: the share is 'Team Hub', the sync is not).",
+      "suggested_fix": "Put the destination in the visible text, for example 'Hub sync pending', 'Hub synced', 'Hub sync failing', or add a small icon and aria-label that names the Team Hub. Keep the label in step with sessionSyncLabel and the tests that pin it.",
+      "evidence": "SESSION_SYNC_LABEL values carry no 'Hub' or 'Team Hub'; the title-bar test asserts previousElementSibling is .hub-share, so the two are adjacent by design. Visual adjacency is inferred from the code and the DOM test, not from a render.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/session/sessionSync.ts",
+      "line": null,
+      "quote": "pending: \"Sync pending\",",
+      "location_class": "in-diff",
+      "dedupe_key": "ux:session-sync-label-names-no-hub"
+    },
+    {
+      "id": "UX-004",
+      "severity": "info",
+      "problem": "Unverified: the 12px-class text (--fs-sm) in --fg-subtle and --warn on the title-bar background was not measured. The slice does not show the token values, and no render was supplied.",
+      "impact": "If either pair is under 4.5:1 the state, which is conveyed by text, is hard to read for low-vision users. Failing/blocked/stopped differ from retrying only by the --warn colour, but the text also differs, so this is not a color-only signal.",
+      "suggested_fix": "Compute the --fg-subtle on titlebar and --warn on titlebar pairs in both themes from the theme tokens (or measure on a render). The neighbouring .hub-share-state uses the same tokens, so one check settles both.",
+      "evidence": "Cannot be settled from the diff: styles.css reuses var(--fg-subtle) and var(--warn) already used by .hub-share-state / .hub-share.is-lost, with no values shown. Filed as info per the unmeasured-claim rule.",
+      "confidence": "low",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/styles.css",
+      "line": null,
+      "quote": ".session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "dedupe_key": "ux:session-sync-contrast-unmeasured"
+    }
+  ],
+  "stats": {
+    "blocker": { "count": 0 },
+    "major": { "count": 0 },
+    "minor": { "count": 3 },
+    "info": { "count": 1 }
+  },
+  "slices": ["slice-03"]
+}
+```
+
+## Summary
+
+Verdict: no blocker or major. The UI change in this slice is small: a read-only sync state label in the desktop title bar (`SessionSyncStatus.tsx`, `sessionSync.ts`, two CSS rules, reducer wiring) plus docs and flow records.
+
+Context: product Keryx desktop app; audience developers using sessions with a Team Hub; primary task is the conversation, with sync state as a secondary indicator; surface type is an app screen (marketing rows of the slop table do not apply). Mode: code only.
+
+Scores: slop score not applicable to a one-label change (0 tells counted); WCAG 2.2 AA floor not fully checked (contrast unmeasured, see UX-004); viewports not run.
+
+Top changes:
+1. UX-001: show keryx's reason and remedy without hover (banner like HubShareNotice, or a focusable popover).
+2. UX-003: name the Team Hub in the visible label so it is not confused with the adjacent share switch.
+3. UX-002: keep the live region for problem states only.
+
+What works: the state is carried by text, colour only repeats it; the element is read-only and states that plainly; nothing is drawn for a remote host, an old keryx or a session never queued; the reducer shows no stale state after a lost connection; unknown states are ignored, so a newer keryx cannot break the bar.
+
+Checks not run: contrast of --fg-subtle and --warn (token values not in the slice, no render); focus and Tab order in the title bar; behaviour at 1440/768/390 px and in dark theme (overflow of the nowrap label is review-layout's); screen-reader announcement; reduced motion (no motion added). A render of the desktop title bar with a failing and a synced session at the narrow width would close these.
+
+Out of scope here, not reviewed for UX: the flow resolved-input JSON files (no secret or personal data seen), CLI and guide docs (read for the user-facing sync wording only; the guide's state table is consistent with the desktop labels).

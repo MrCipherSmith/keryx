@@ -922,6 +922,8 @@ test("shellCommand wires web_search into the agent TUI tool set", async () => {
     "review_complete",
     "review_confirm_plan",
     "review_decide_premise",
+    // Flow 567: the whole review wave in one call, through spawn_subagent.
+    "review_dispatch",
     "review_override_reviewers",
     "review_publish",
     "review_waive_coverage",
@@ -1313,9 +1315,15 @@ describe("SLATE-5 — shell.ts runAgentRepl close-trigger wiring (source-text au
     // reset lands between the close call and this reassignment).
     const newBlock = replBody.slice(newBlockStart, newBlockStart + 1300);
     const closeIndex = newBlock.indexOf(closeCall);
-    const reassignIndex = newBlock.indexOf("slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };");
+    // The fresh ref is made where `/new` and `/sessions` both adopt the opened session, which `/new` calls
+    // after the close.
+    const adoptIndex = newBlock.indexOf("await adoptSwitchedSession(opened,");
     expect(closeIndex).toBeGreaterThanOrEqual(0);
-    expect(reassignIndex).toBeGreaterThan(closeIndex);
+    expect(adoptIndex).toBeGreaterThan(closeIndex);
+    const adoptStart = replBody.indexOf("const adoptSwitchedSession = async (");
+    const adoptBody = replBody.slice(adoptStart, replBody.indexOf("const releaseLease = ", adoptStart));
+    expect(adoptStart).toBeGreaterThanOrEqual(0);
+    expect(adoptBody).toContain("slateSession = { dir: live.dir, cwd: sessionCwd, opened: false };");
   });
 
   test("the initial SlateSessionRef is constructed from the opened session (undefined when sessions are off)", () => {
@@ -1394,7 +1402,7 @@ describe("flow 163 AC8 — shell.ts's REPL never triggers the wrap-up composer (
 // PINNED SHAPE (task-implementer builds exactly this):
 //   1. `import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";`
 //      added to this file's imports.
-//   2. `const jobRegistry = createJobRegistry({ cwd: agentCwd });` declared in
+//   2. `const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: sessionCatalogueEnv });` declared in
 //      the `if (agentMode) {` branch, alongside `slateSessionBox` (same
 //      session-scoped-closure idiom, same declaration neighborhood) —
 //      BEFORE the readline `tools: buildInteractiveAgentTools({...})` call.
@@ -1438,7 +1446,7 @@ describe("flow 173 AC7 — shellCommand's readline jobRegistry session-scope wir
 
   test("a session-scoped jobRegistry is declared in the readline agent-mode branch before buildInteractiveAgentTools is called", () => {
     expect(agentModeBranchEndAc7).toBeGreaterThan(agentModeBranchStartAc7);
-    const jobRegistryIndex = agentModeBranchAc7.indexOf("const jobRegistry = createJobRegistry({ cwd: agentCwd });");
+    const jobRegistryIndex = agentModeBranchAc7.indexOf("const jobRegistry = createJobRegistry({ cwd: agentCwd, childEnv: sessionCatalogueEnv });");
     const toolsCallIndex = agentModeBranchAc7.indexOf("tools: buildInteractiveAgentTools({");
     expect(jobRegistryIndex).toBeGreaterThanOrEqual(0);
     expect(toolsCallIndex).toBeGreaterThan(jobRegistryIndex);
@@ -1501,7 +1509,7 @@ describe("flow 173 AC7 — shell.ts TUI makeAgentDeps jobRegistry session-scope 
     // the invariant this test guards (declared once, outside makeAgentDeps)
     // is unaffected, so the assertion targets the stable prefix rather than
     // the exact full call.
-    expect(tuiPreamble).toContain("const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob });");
+    expect(tuiPreamble).toContain("const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob, childEnv: sessionCatalogueEnv });");
   });
 
   test("the TUI buildInteractiveAgentTools call (inside makeAgentDeps) threads the outer jobRegistry through", () => {

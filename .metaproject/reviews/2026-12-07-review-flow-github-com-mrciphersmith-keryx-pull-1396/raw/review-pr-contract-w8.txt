@@ -1,0 +1,47 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "summary": "Slice 08 is src/session/sync/uploader.test.ts. The PR body has no checklist boxes, so the rows are its claims. The test file is in the diff, so the tests claims hold. One minor disagreement: AC labels in the test file use a numbering that conflicts with specification section 11 and with the PR body's own AC table.",
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "src/session/sync/uploader.test.ts",
+      "line": null,
+      "quote": "// ── Limits (AC8) ──",
+      "problem": "The PR body maps acceptance criteria to tests using specification section 11 numbering ('AC-15 | uploader.test.ts, upload-plan.test.ts', 'AC-27 | ... uploader.test.ts ...', 'AC-14 | uploader.test.ts ...'). The section headers of uploader.test.ts use a different numbering: 'Limits (AC8)', 'Deletion (AC7)', 'Sync disabled by the administrator (AC9)', 'Chunked uploads (AC14)', 'Tokens (AC13)'. In specification.md section 11, AC-8 is restore on a second installation, AC-7 is no credential in stored Hub rows, AC-9 is native adapter replay cases, AC-14 is delete and retention with a tombstone, AC-13 is shared or agent principals cannot create a session. Size limits are AC-15, deletion is AC-14, administrator-disabled sync is AC-27. Only 'Lost replies and stale expectations (AC4)' agrees with the specification. The same stale labels appear in sync-integration.test.ts and sender.test.ts (for example 'manual ... (AC9)' where the spec says AC-27).",
+      "impact": "A reader tracing an acceptance criterion from the PR table or the specification to its test, or from a test header back to the specification, lands on the wrong criterion. Code is unaffected.",
+      "suggested_fix": "Relabel the headers and test names to specification section 11 numbers (limits AC-15, deletion AC-14, disabled sync AC-27, tokens AC-13/AC-33, chunked and resume AC-3/AC-4), or state in the test file which numbering it uses.",
+      "evidence": "uploader.test.ts headers 'Limits (AC8)', 'Deletion (AC7)', 'Sync disabled by the administrator (AC9)' versus docs/requirements/hub-session-sync/specification.md lines 572, 575, 579, 597, 600, 602; keryx ctx rg 'AC ?-?(8|13|14|9)' over src/session/sync and src/hub/session-sync found 18 matches in 3 files, 5 in uploader.test.ts.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-contract:ac-label-numbering",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "PC-002",
+      "severity": "info",
+      "file": "src/session/sync/uploader.test.ts",
+      "line": null,
+      "quote": null,
+      "problem": "Unverified rows: the PR body's CI list shows most checks pending, so no claim that depends on CI can be settled from this slice. The body's 'Not verified' statement (only the in-process Hub was used) matches slice 08, where every test uses createSyncHarness.",
+      "impact": "None; recorded so the claim rows are accounted for.",
+      "suggested_fix": "None.",
+      "evidence": "pr-context.md CI and Not verified sections; slice-08 header comment 'No Hub answer is invented'.",
+      "confidence": "medium",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": null,
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "slices": ["slice-08"],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+Summary: the PR body has no checklist boxes, so its claims were worked as rows. The claim that uploader.test.ts covers AC-4, AC-5, AC-14, AC-15 and AC-27 holds in substance: the file is in the diff and tests append dedupe, stale-counter convergence, replace, deletion, limits and administrator-disabled sync. The one disagreement is the AC numbering in the test headers (PC-001, minor). The whole slice (1383 lines) was read. Documentation outside the diff was not in the scope of this slice.

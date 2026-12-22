@@ -1,0 +1,34 @@
+---
+extends: common
+description: "NestJS DTO standard shared by code writers and reviewers, with the severities reviewers use: every input is a validated DTO class, validators match the type, nested and query values are transformed, Swagger decorators match optionality. Use when writing or reviewing NestJS controllers and DTOs."
+alwaysApply: false
+stack_requires: "nestjs"
+paths: ["**/*dto*.ts", "**/dto/**/*.ts"]
+metadata:
+  origin: authored
+---
+
+# NestJS DTOs
+
+Canon applies: the NestJS validation and OpenAPI guides, class-validator and class-transformer documentation. This rule holds only this project's decisions.
+
+## Rules
+
+1. **Every controller input is a DTO class** (body, query, and params beyond a single `Parse*Pipe`); an inline type or interface is not validated. `ValidationPipe` runs globally with `whitelist`, `forbidNonWhitelisted` and `transform`.
+2. **Validators match the declared type and the contract.** A required field has `@ApiProperty()` and no `@IsOptional()`; an optional field has `@ApiPropertyOptional()` and `@IsOptional()`.
+3. **Nested objects and arrays of objects** have `@ValidateNested()` and `@Type(() => Dto)`; arrays have `@IsArray()`.
+4. **Query and path numbers and booleans** have `@Type(() => Number)` (or an explicit `@Transform`): they arrive as strings.
+5. **Decorator descriptions are in English.**
+
+---
+
+## Review severities (shared with reviewers)
+
+`review-backend` rates these patterns by this table. Change a row here, never in a reviewer.
+
+| Signal | A finding when | Default | Not a finding |
+|---|---|---|---|
+| Controller input with no DTO class (Rule 1) | a caller controls it | `blocker` with an attack vector stated (input, entry point, impact); `major` with a named malformed input and its wrong outcome; else `info` | input validated by a pipe at the boundary |
+| Validator that contradicts the type or the contract, `@IsOptional()` on a required field, nested object without `@ValidateNested`/`@Type`, query number without `@Type` (Rules 2-4) | a named input passes wrongly or a valid input is rejected | `major` | — |
+| Swagger decorator missing or not matching optionality (Rule 2) | always | `minor` | — |
+| Non-English description (Rule 5) | always | `minor` | — |

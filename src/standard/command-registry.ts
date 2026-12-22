@@ -74,6 +74,43 @@ export interface CommandDescriptor {
  * `(module, command)` so output is deterministic regardless of insertion order.
  */
 export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
+  {
+    module: "issues",
+    command: "issues list",
+    summary: "Read one page of GitHub issues for a connected account.",
+    intent: ["мои тикеты GitHub", "list my GitHub issues"],
+    args: [
+      { name: "login", type: "string", required: true, desc: "connected GitHub account" },
+      { name: "request", type: "string", required: true, desc: "JSON object with source, state, filters and optional cursor" },
+      { name: "json", type: "bool", required: true, desc: "return the structured issue page" },
+    ],
+    json: true,
+    read: true,
+  },
+  {
+    module: "gdgraph",
+    command: "metaproject-explorer",
+    summary: "Read the current project graph and wiki for Desktop.",
+    intent: ["explore project knowledge"],
+    args: [{ name: "request", type: "string", required: true, desc: "JSON explorer request" }],
+    json: true,
+    read: true,
+  },
+  {
+    module: "openspec", command: "openspec list", summary: "List OpenSpec entries in the current checkout.",
+    intent: ["list OpenSpec requirements", "list OpenSpec changes"],
+    args: [{ name: "kind", type: "enum", required: true, values: ["spec", "change", "archive"], desc: "collection" }, { name: "cursor", type: "string", desc: "page cursor" }, { name: "json", type: "bool", desc: "structured output" }], json: true, read: true,
+  },
+  {
+    module: "openspec", command: "openspec show", summary: "Read an OpenSpec entry and source evidence.",
+    intent: ["show OpenSpec requirement"],
+    args: [{ name: "<path>", type: "path", required: true, desc: "entry path" }, { name: "artifact", type: "path", desc: "contained artifact" }, { name: "section", type: "string", desc: "section identifier" }, { name: "json", type: "bool", desc: "structured output" }], json: true, read: true,
+  },
+  {
+    module: "openspec", command: "openspec search", summary: "Search OpenSpec entries and sections.",
+    intent: ["search OpenSpec"],
+    args: [{ name: "<query>", type: "string", required: true, desc: "search query" }, { name: "scope", type: "enum", values: ["all", "spec", "change", "archive"], desc: "collection scope" }, { name: "cursor", type: "string", desc: "page cursor" }, { name: "json", type: "bool", desc: "structured output" }], json: true, read: true,
+  },
   // ---- gdgraph ----------------------------------------------------------
   {
     module: "gdgraph",
@@ -1668,6 +1705,43 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
   },
   {
     module: "core",
+    command: "ref list",
+    summary: "List this project's linked projects (sibling repositories it organises) with a summary of each.",
+    intent: ["связанные проекты", "linked projects", "ref list", "какие репозитории подключены", "list refs"],
+    args: [{ name: "json", type: "bool", required: false, desc: "the list with summaries, as Desktop reads it" }],
+    json: true,
+    read: true,
+  },
+  {
+    module: "core",
+    command: "ref add",
+    summary: "Link a folder (usually a sibling repository) to this project.",
+    intent: ["добавь связанный проект", "add ref", "link repository", "подключи репозиторий"],
+    args: [
+      { name: "<folder>", type: "path", required: true, desc: "the folder to link, absolute or relative to the project root" },
+      { name: "name", type: "string", required: false, desc: "the name the agent uses for it (default: the folder name)" },
+      { name: "note", type: "string", required: false, desc: "a one-line summary that replaces the one read from its README" },
+      { name: "json", type: "bool", required: false, desc: "the resulting list" },
+    ],
+    json: true,
+    read: false,
+    sideEffects: ["writes .metaproject/linked-projects.json"],
+  },
+  {
+    module: "core",
+    command: "ref remove",
+    summary: "Unlink a linked project; the folder itself is not touched.",
+    intent: ["убери связанный проект", "remove ref", "unlink repository"],
+    args: [
+      { name: "<name|folder>", type: "string", required: true, desc: "the linked project's name or folder" },
+      { name: "json", type: "bool", required: false, desc: "the resulting list" },
+    ],
+    json: true,
+    read: false,
+    sideEffects: ["writes .metaproject/linked-projects.json"],
+  },
+  {
+    module: "core",
     command: "modules status",
     summary: "Which Metaproject modules are enabled for this project.",
     intent: ["какие модули включены", "module status", "list modules", "статус модулей"],
@@ -1714,7 +1788,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
     summary: "Authorization method, expiry and refreshability for one provider. Never prints a token.",
     intent: ["keryx auth status", "oauth grant expiry"],
     args: [
-      { name: "<provider>", type: "string", required: true, desc: "provider id (grok, openai, github-copilot)" },
+      { name: "<provider>", type: "string", required: true, desc: "provider or account id (grok, openai-codex, openai-codex-2, github-copilot)" },
       { name: "json", type: "bool", required: false, desc: "status without secrets" },
     ],
     json: true,
@@ -1723,17 +1797,24 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
   {
     module: "providers",
     command: "auth login",
-    summary: "Authorize a sanctioned subscription via device-code (SuperGrok, ChatGPT Plus/Pro, Copilot).",
+    summary: "Authorize a sanctioned subscription via device-code (SuperGrok, ChatGPT Plus/Pro, Copilot); --new signs in another account of that type.",
     intent: ["keryx auth login", "подключить SuperGrok", "login grok oauth"],
-    args: [{ name: "<provider>", type: "string", required: true, desc: "grok, openai, or github-copilot" }],
-    sideEffects: ["writes an OAuth grant to user-global auth.json (0600)"],
+    args: [
+      { name: "<provider>", type: "string", required: true, desc: "grok, openai-codex, github-copilot, or an account id (openai-codex-2)" },
+      { name: "new", type: "bool", required: false, desc: "create another account of that type (<type>-<n>) and sign it in; a failed login leaves no account" },
+      { name: "name", type: "string", required: false, desc: "with --new: the new account's display name (default: its id)" },
+    ],
+    sideEffects: [
+      "writes an OAuth grant to user-global auth.json (0600)",
+      "with --new: adds an account record to user-global auth.json, removed again when the login fails",
+    ],
   },
   {
     module: "providers",
     command: "auth logout",
-    summary: "Discard a stored OAuth grant.",
+    summary: "Discard a stored OAuth grant (of one account, when given an account id).",
     intent: ["keryx auth logout", "отозвать grok oauth"],
-    args: [{ name: "<provider>", type: "string", required: true, desc: "provider id" }],
+    args: [{ name: "<provider>", type: "string", required: true, desc: "provider or account id" }],
     sideEffects: ["deletes the OAuth grant from user-global auth.json"],
   },
   // ---- providers --------------------------------------------------------
@@ -1744,7 +1825,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
   {
     module: "providers",
     command: "providers list",
-    summary: "Providers this operator has configured, and the model family of each.",
+    summary: "Providers this operator has configured, and the model family of each; further accounts show their name and type.",
     intent: ["какие провайдеры настроены", "list providers", "configured providers", "провайдеры"],
     args: [{ name: "json", type: "bool", required: false, desc: "structured provider/family list" }],
     json: true,
@@ -1823,8 +1904,18 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
       { name: "price-out", type: "string", required: false, desc: "USD per million output tokens" },
       { name: "context", type: "string", required: false, desc: "context length, in tokens" },
       { name: "priority", type: "string", required: false, desc: "tie-break priority (higher wins)" },
+      { name: "api", type: "enum", required: false, values: ["chat-completions", "responses", "anthropic-messages", "gemini", "ollama"], desc: "the API the model is called through" },
+      { name: "max-output", type: "number", required: false, desc: "largest output, in tokens" },
+      { name: "compact-at", type: "number", required: false, desc: "share of the window at which compaction starts, (0, 1]" },
+      { name: "effort-default", type: "enum", required: false, values: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], desc: "the model's own default reasoning effort" },
+      { name: "effort-levels", type: "string", required: false, desc: "comma-separated effort levels the model accepts; \"none\" for no effort control" },
+      { name: "cache-mode", type: "enum", required: false, values: ["auto-prefix", "key", "breakpoints", "none"], desc: "how the provider caches a prompt prefix" },
+      { name: "cache-read-ratio", type: "number", required: false, desc: "cached / uncached input price, (0, 1]" },
+      { name: "cache-write-ratio", type: "number", required: false, desc: "cache write price multiple" },
+      { name: "quirk", type: "string", required: false, desc: "max-tokens-field=max_tokens|max_completion_tokens, temperature=true|false, rejects-unknown-fields=true|false, requires-tool-replay=true|false or thinking-bound-to-prefix=true|false" },
+      { name: "capability", type: "string", required: false, desc: "any profile field as <path>=<json>, e.g. reasoning.wire={\"kind\":\"field\",\"path\":\"reasoning_effort\"}" },
     ],
-    sideEffects: ["writes the chosen field (source: \"operator\") to the per-user model-profile store"],
+    sideEffects: ["writes the chosen fields (source: \"operator\") to the per-user model-profile store"],
   },
   // ---- routing stats (flow 341) --------------------------------------------
   // Real measured task cost per (provider, model, category) — n, median
@@ -1838,6 +1929,38 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
     args: [{ name: "json", type: "bool", required: false, desc: "structured per-key stats list" }],
     json: true,
     read: true,
+  },
+  // ---- model (ADR-0001 model profiles, flow P5) -----------------------------
+  // One model's capability profile. `show` reads disk only; `probe` sends about
+  // a dozen short requests to an OpenAI-compatible provider and stores what it
+  // measured. It spends real tokens and never runs on its own.
+  {
+    module: "model",
+    command: "model show",
+    summary: "One model's resolved capability profile: API, window, effort, cache, price and quirks, each with its source.",
+    intent: ["профиль модели", "что keryx знает о модели", "model capability profile", "keryx model show"],
+    args: [
+      { name: "<provider>/<model>", type: "string", required: true, desc: "the model to show" },
+      { name: "json", type: "bool", required: false, desc: "the resolved profile as JSON" },
+    ],
+    json: true,
+    read: true,
+  },
+  {
+    module: "model",
+    command: "model probe",
+    summary: "Measure an OpenAI-compatible model on the wire (effort values, cache reads, unknown-field handling, Responses availability) and store the results with source \"measured\".",
+    intent: ["проверить модель", "измерить возможности модели", "probe a model", "keryx model probe"],
+    args: [
+      { name: "<provider>/<model>", type: "string", required: true, desc: "the model to probe" },
+      { name: "json", type: "bool", required: false, desc: "the probe report as JSON" },
+      { name: "no-save", type: "bool", required: false, desc: "measure and report, store nothing" },
+    ],
+    json: true,
+    sideEffects: [
+      "sends about a dozen short requests to the provider, spending real tokens",
+      "writes the measured fields (source: \"measured\") to the per-user model-profile store unless --no-save",
+    ],
   },
   // ---- external (flow 346) -------------------------------------------------
   // The EXTERNAL switch: block/allow sending private work (code, diffs, CI

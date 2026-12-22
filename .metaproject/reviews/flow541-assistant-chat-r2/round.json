@@ -1,0 +1,2223 @@
+{
+  "v": 1,
+  "round": 2,
+  "source": "local-package",
+  "sourcesTried": [
+    {
+      "source": "local-package",
+      "result": "found",
+      "detail": "forced by --prior flow541-assistant-chat-r1; not trusted flow541-assistant-chat-r1: no completion evidence (status draft; no published.json, no ledger with scopeReviewed); chosen flow541-assistant-chat-r1 (no trusted previous round; flow541-assistant-chat-r1 is not trusted (no completion evidence (status draft; no published.json, no ledger with scopeReviewed)), so this is a full review with its findings as context only)"
+    },
+    {
+      "source": "git-history",
+      "result": "not-consulted",
+      "detail": "--prior given"
+    },
+    {
+      "source": "github-block",
+      "result": "not-consulted",
+      "detail": "--prior given"
+    },
+    {
+      "source": "github-comments",
+      "result": "not-consulted",
+      "detail": "--prior given"
+    },
+    {
+      "source": "flow",
+      "result": "not-consulted",
+      "detail": "--prior given"
+    }
+  ],
+  "previous": {
+    "reviewId": "flow541-assistant-chat-r1",
+    "reviewedHead": "170188e4238fa16bfd3d4846eac451d056da0d2f",
+    "packagePath": ".metaproject/reviews/flow541-assistant-chat-r1"
+  },
+  "mode": "fallback-first",
+  "range": {
+    "base": "2fb767a16c6c571836fd94727429693900f66730",
+    "head": "77c422b46"
+  },
+  "fixHunks": [],
+  "newHunks": [
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "startLine": 1,
+      "endLine": 31
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "startLine": 1,
+      "endLine": 112
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/description.md",
+      "startLine": 1,
+      "endLine": 41
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T10.json",
+      "startLine": 1,
+      "endLine": 82
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T11.json",
+      "startLine": 1,
+      "endLine": 82
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T12.json",
+      "startLine": 1,
+      "endLine": 80
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T15.json",
+      "startLine": 1,
+      "endLine": 84
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T15.result.json",
+      "startLine": 1,
+      "endLine": 103
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T16.json",
+      "startLine": 1,
+      "endLine": 82
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T16.result.json",
+      "startLine": 1,
+      "endLine": 133
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T17.json",
+      "startLine": 1,
+      "endLine": 79
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T17.result.json",
+      "startLine": 1,
+      "endLine": 75
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T18.json",
+      "startLine": 1,
+      "endLine": 77
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T18.result.json",
+      "startLine": 1,
+      "endLine": 102
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T5.json",
+      "startLine": 1,
+      "endLine": 67
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T6.json",
+      "startLine": 1,
+      "endLine": 74
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T7.json",
+      "startLine": 1,
+      "endLine": 77
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T8.json",
+      "startLine": 1,
+      "endLine": 80
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T9.json",
+      "startLine": 1,
+      "endLine": 78
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/flow.json",
+      "startLine": 1,
+      "endLine": 554
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md",
+      "startLine": 1,
+      "endLine": 153
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "startLine": 1,
+      "endLine": 76
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T10.implement.json",
+      "startLine": 1,
+      "endLine": 135
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T11.implement.json",
+      "startLine": 1,
+      "endLine": 134
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T12.implement.json",
+      "startLine": 1,
+      "endLine": 131
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T15.implement.json",
+      "startLine": 1,
+      "endLine": 140
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T16.implement.json",
+      "startLine": 1,
+      "endLine": 137
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T17.implement.json",
+      "startLine": 1,
+      "endLine": 137
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T18.implement.json",
+      "startLine": 1,
+      "endLine": 135
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T6.implement.json",
+      "startLine": 1,
+      "endLine": 132
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T7.implement.json",
+      "startLine": 1,
+      "endLine": 132
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T8.implement.json",
+      "startLine": 1,
+      "endLine": 134
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T9.implement.json",
+      "startLine": 1,
+      "endLine": 134
+    },
+    {
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/tasks.md",
+      "startLine": 1,
+      "endLine": 21
+    },
+    {
+      "file": "apps/desktop/README.md",
+      "startLine": 104,
+      "endLine": 111
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 11,
+      "endLine": 14
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 17,
+      "endLine": 21
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 568,
+      "endLine": 945
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 1095,
+      "endLine": 1115
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 1328,
+      "endLine": 1330
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 1352,
+      "endLine": 1358
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/assistant.rs",
+      "startLine": 1,
+      "endLine": 12
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/assistant.rs",
+      "startLine": 14,
+      "endLine": 21
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/assistant.rs",
+      "startLine": 56,
+      "endLine": 408
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "startLine": 1,
+      "endLine": 1144
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 131,
+      "endLine": 161
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 285,
+      "endLine": 285
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 297,
+      "endLine": 297
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 311,
+      "endLine": 311
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 443,
+      "endLine": 443
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 484,
+      "endLine": 484
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 491,
+      "endLine": 581
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 584,
+      "endLine": 584
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 588,
+      "endLine": 588
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 602,
+      "endLine": 605
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 609,
+      "endLine": 613
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 616,
+      "endLine": 620
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "startLine": 866,
+      "endLine": 939
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/lib.rs",
+      "startLine": 28,
+      "endLine": 28
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/lib.rs",
+      "startLine": 63,
+      "endLine": 63
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/lib.rs",
+      "startLine": 153,
+      "endLine": 160
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 270,
+      "endLine": 274
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 654,
+      "endLine": 655
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 1006,
+      "endLine": 1006
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 1010,
+      "endLine": 1017
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 1022,
+      "endLine": 1069
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 1091,
+      "endLine": 1091
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 1103,
+      "endLine": 1103
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "startLine": 1436,
+      "endLine": 1462
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 22,
+      "endLine": 22
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 24,
+      "endLine": 25
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 97,
+      "endLine": 97
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 113,
+      "endLine": 114
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 160,
+      "endLine": 166
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 169,
+      "endLine": 169
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 275,
+      "endLine": 278
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 983,
+      "endLine": 983
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 1067,
+      "endLine": 1070
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 1073,
+      "endLine": 1073
+    },
+    {
+      "file": "apps/desktop/src/acp/client.test.ts",
+      "startLine": 103,
+      "endLine": 124
+    },
+    {
+      "file": "apps/desktop/src/acp/client.ts",
+      "startLine": 29,
+      "endLine": 34
+    },
+    {
+      "file": "apps/desktop/src/acp/client.ts",
+      "startLine": 49,
+      "endLine": 53
+    },
+    {
+      "file": "apps/desktop/src/acp/client.ts",
+      "startLine": 57,
+      "endLine": 57
+    },
+    {
+      "file": "apps/desktop/src/acp/client.ts",
+      "startLine": 62,
+      "endLine": 63
+    },
+    {
+      "file": "apps/desktop/src/acp/client.ts",
+      "startLine": 129,
+      "endLine": 129
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+      "startLine": 1,
+      "endLine": 593
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantChat.tsx",
+      "startLine": 1,
+      "endLine": 129
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+      "startLine": 9,
+      "endLine": 9
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+      "startLine": 28,
+      "endLine": 28
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+      "startLine": 59,
+      "endLine": 60
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+      "startLine": 173,
+      "endLine": 173
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+      "startLine": 178,
+      "endLine": 194
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantStatus.tsx",
+      "startLine": 1,
+      "endLine": 166
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 1,
+      "endLine": 2
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 4,
+      "endLine": 7
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 9,
+      "endLine": 16
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 20,
+      "endLine": 23
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 25,
+      "endLine": 28
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 30,
+      "endLine": 33
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 35,
+      "endLine": 35
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 37,
+      "endLine": 42
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 44,
+      "endLine": 46
+    },
+    {
+      "file": "apps/desktop/src/assistant/assistantChatModel.test.ts",
+      "startLine": 1,
+      "endLine": 45
+    },
+    {
+      "file": "apps/desktop/src/assistant/assistantChatModel.ts",
+      "startLine": 1,
+      "endLine": 116
+    },
+    {
+      "file": "apps/desktop/src/assistant/sendToProject.test.ts",
+      "startLine": 1,
+      "endLine": 241
+    },
+    {
+      "file": "apps/desktop/src/assistant/sendToProject.ts",
+      "startLine": 1,
+      "endLine": 130
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+      "startLine": 1,
+      "endLine": 523
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+      "startLine": 1,
+      "endLine": 132
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+      "startLine": 1,
+      "endLine": 137
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+      "startLine": 1,
+      "endLine": 125
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "startLine": 1,
+      "endLine": 213
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/SettingsField.tsx",
+      "startLine": 1,
+      "endLine": 45
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "startLine": 1,
+      "endLine": 253
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/api.ts",
+      "startLine": 1,
+      "endLine": 65
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/rightsDraft.test.ts",
+      "startLine": 1,
+      "endLine": 89
+    },
+    {
+      "file": "apps/desktop/src/assistant/settings/rightsDraft.ts",
+      "startLine": 1,
+      "endLine": 109
+    },
+    {
+      "file": "apps/desktop/src/assistant/useAssistantAttention.ts",
+      "startLine": 1,
+      "endLine": 40
+    },
+    {
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "startLine": 1,
+      "endLine": 568
+    },
+    {
+      "file": "apps/desktop/src/assistant/useAssistantDeliveries.dom.test.tsx",
+      "startLine": 1,
+      "endLine": 11
+    },
+    {
+      "file": "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+      "startLine": 1,
+      "endLine": 89
+    },
+    {
+      "file": "apps/desktop/src/main.tsx",
+      "startLine": 19,
+      "endLine": 19
+    },
+    {
+      "file": "apps/desktop/src/platform/assistant.test.ts",
+      "startLine": 1,
+      "endLine": 10
+    },
+    {
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "startLine": 1,
+      "endLine": 3
+    },
+    {
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "startLine": 28,
+      "endLine": 29
+    },
+    {
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "startLine": 36,
+      "endLine": 262
+    },
+    {
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "startLine": 636,
+      "endLine": 638
+    },
+    {
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "startLine": 644,
+      "endLine": 645
+    },
+    {
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "startLine": 1422,
+      "endLine": 1424
+    },
+    {
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "startLine": 1431,
+      "endLine": 1431
+    },
+    {
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "startLine": 1579,
+      "endLine": 1597
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 14,
+      "endLine": 14
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 84,
+      "endLine": 85
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 325,
+      "endLine": 325
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 328,
+      "endLine": 333
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 336,
+      "endLine": 338
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 374,
+      "endLine": 376
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 378,
+      "endLine": 378
+    },
+    {
+      "file": "apps/desktop/src/shell/CommandPalette.dom.test.tsx",
+      "startLine": 1,
+      "endLine": 36
+    },
+    {
+      "file": "apps/desktop/src/shell/CommandPalette.tsx",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "apps/desktop/src/shell/CommandPalette.tsx",
+      "startLine": 11,
+      "endLine": 12
+    },
+    {
+      "file": "apps/desktop/src/shell/CommandPalette.tsx",
+      "startLine": 110,
+      "endLine": 110
+    },
+    {
+      "file": "apps/desktop/src/shell/ProjectNavigation.dom.test.tsx",
+      "startLine": 161,
+      "endLine": 163
+    },
+    {
+      "file": "apps/desktop/src/shell/ProjectNavigation.dom.test.tsx",
+      "startLine": 171,
+      "endLine": 199
+    },
+    {
+      "file": "apps/desktop/src/shell/SettingsView.dom.test.tsx",
+      "startLine": 5,
+      "endLine": 7
+    },
+    {
+      "file": "apps/desktop/src/shell/SettingsView.tsx",
+      "startLine": 48,
+      "endLine": 48
+    },
+    {
+      "file": "apps/desktop/src/shell/SettingsView.tsx",
+      "startLine": 92,
+      "endLine": 93
+    },
+    {
+      "file": "apps/desktop/src/shell/SettingsView.tsx",
+      "startLine": 105,
+      "endLine": 105
+    },
+    {
+      "file": "apps/desktop/src/shell/SettingsView.tsx",
+      "startLine": 438,
+      "endLine": 442
+    },
+    {
+      "file": "apps/desktop/src/shell/Welcome.tsx",
+      "startLine": 16,
+      "endLine": 16
+    },
+    {
+      "file": "apps/desktop/src/shell/Welcome.tsx",
+      "startLine": 18,
+      "endLine": 19
+    },
+    {
+      "file": "apps/desktop/src/shell/Welcome.tsx",
+      "startLine": 164,
+      "endLine": 173
+    },
+    {
+      "file": "apps/desktop/src/shell/paletteNav.test.ts",
+      "startLine": 75,
+      "endLine": 75
+    },
+    {
+      "file": "apps/desktop/src/shell/paletteNav.test.ts",
+      "startLine": 77,
+      "endLine": 77
+    },
+    {
+      "file": "apps/desktop/src/shell/paletteNav.ts",
+      "startLine": 59,
+      "endLine": 59
+    },
+    {
+      "file": "apps/desktop/src/styles.css",
+      "startLine": 127,
+      "endLine": 128
+    },
+    {
+      "file": "apps/desktop/src/styles.css",
+      "startLine": 738,
+      "endLine": 738
+    },
+    {
+      "file": "apps/desktop/src/styles/assistant.css",
+      "startLine": 1,
+      "endLine": 31
+    },
+    {
+      "file": "apps/desktop/src/test/app-fix-findings.fixture.tsx",
+      "startLine": 90,
+      "endLine": 91
+    },
+    {
+      "file": "apps/desktop/src/test/app-navigation.fixture.tsx",
+      "startLine": 253,
+      "endLine": 254
+    },
+    {
+      "file": "apps/desktop/src/test/app-work-row.fixture.tsx",
+      "startLine": 105,
+      "endLine": 106
+    },
+    {
+      "file": "apps/desktop/src/test/assistant-platform.fixture.tsx",
+      "startLine": 1,
+      "endLine": 94
+    },
+    {
+      "file": "apps/desktop/src/test/reviews-account-error.fixture.tsx",
+      "startLine": 53,
+      "endLine": 54
+    },
+    {
+      "file": "apps/desktop/src/test/settings-view.fixture.tsx",
+      "startLine": 10,
+      "endLine": 22
+    },
+    {
+      "file": "apps/desktop/src/test/settings-view.fixture.tsx",
+      "startLine": 25,
+      "endLine": 33
+    },
+    {
+      "file": "apps/desktop/src/test/settings-view.fixture.tsx",
+      "startLine": 97,
+      "endLine": 97
+    },
+    {
+      "file": "apps/desktop/src/test/settings-view.fixture.tsx",
+      "startLine": 183,
+      "endLine": 227
+    },
+    {
+      "file": "apps/desktop/src/test/ssh-project.fixture.tsx",
+      "startLine": 149,
+      "endLine": 150
+    },
+    {
+      "file": "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+      "startLine": 22,
+      "endLine": 23
+    },
+    {
+      "file": "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+      "startLine": 37,
+      "endLine": 37
+    },
+    {
+      "file": "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+      "startLine": 77,
+      "endLine": 77
+    },
+    {
+      "file": "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+      "startLine": 856,
+      "endLine": 896
+    },
+    {
+      "file": "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+      "startLine": 910,
+      "endLine": 910
+    },
+    {
+      "file": "apps/desktop/src/test/welcome.fixture.tsx",
+      "startLine": 79,
+      "endLine": 90
+    },
+    {
+      "file": "apps/desktop/src/test/window-title.fixture.tsx",
+      "startLine": 75,
+      "endLine": 76
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 467,
+      "endLine": 467
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 586,
+      "endLine": 619
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3391,
+      "endLine": 3396
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3403,
+      "endLine": 3403
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3408,
+      "endLine": 3413
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3415,
+      "endLine": 3415
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3418,
+      "endLine": 3421
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3423,
+      "endLine": 3424
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3426,
+      "endLine": 3433
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3436,
+      "endLine": 3437
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 4,
+      "endLine": 4
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 10,
+      "endLine": 10
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 16,
+      "endLine": 18
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 27,
+      "endLine": 28
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 32,
+      "endLine": 35
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 46,
+      "endLine": 47
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 4,
+      "endLine": 4
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 41,
+      "endLine": 41
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 43,
+      "endLine": 50
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 85,
+      "endLine": 86
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 88,
+      "endLine": 94
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 108,
+      "endLine": 129
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 4,
+      "endLine": 4
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 14,
+      "endLine": 15
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 21,
+      "endLine": 21
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 101,
+      "endLine": 101
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 107,
+      "endLine": 109
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 111,
+      "endLine": 124
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 127,
+      "endLine": 156
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 162,
+      "endLine": 162
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 167,
+      "endLine": 167
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 175,
+      "endLine": 175
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 185,
+      "endLine": 187
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 192,
+      "endLine": 193
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 4,
+      "endLine": 4
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 8,
+      "endLine": 13
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 27,
+      "endLine": 34
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 79,
+      "endLine": 79
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 90,
+      "endLine": 90
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 92,
+      "endLine": 92
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 127,
+      "endLine": 127
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 130,
+      "endLine": 216
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 224,
+      "endLine": 225
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 228,
+      "endLine": 228
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 237,
+      "endLine": 237
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 239,
+      "endLine": 239
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 251,
+      "endLine": 256
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 272,
+      "endLine": 279
+    },
+    {
+      "file": "docs/requirements/roadmap.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/roadmap.md",
+      "startLine": 16,
+      "endLine": 16
+    },
+    {
+      "file": "docs/requirements/roadmap.md",
+      "startLine": 816,
+      "endLine": 816
+    },
+    {
+      "file": "src/acp/agent-io.ts",
+      "startLine": 116,
+      "endLine": 119
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 26,
+      "endLine": 35
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 44,
+      "endLine": 45
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 48,
+      "endLine": 48
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 52,
+      "endLine": 57
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 66,
+      "endLine": 77
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 134,
+      "endLine": 134
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 137,
+      "endLine": 149
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 160,
+      "endLine": 161
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 163,
+      "endLine": 163
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 166,
+      "endLine": 166
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 179,
+      "endLine": 179
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 191,
+      "endLine": 191
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 200,
+      "endLine": 200
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 213,
+      "endLine": 213
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 239,
+      "endLine": 239
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 254,
+      "endLine": 254
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 289,
+      "endLine": 290
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 293,
+      "endLine": 293
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 304,
+      "endLine": 305
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 309,
+      "endLine": 309
+    },
+    {
+      "file": "src/acp/assistant-profile.test.ts",
+      "startLine": 1,
+      "endLine": 187
+    },
+    {
+      "file": "src/acp/assistant-project-refresh.ts",
+      "startLine": 1,
+      "endLine": 76
+    },
+    {
+      "file": "src/acp/assistant-tools.test.ts",
+      "startLine": 1,
+      "endLine": 562
+    },
+    {
+      "file": "src/acp/assistant-tools.ts",
+      "startLine": 1,
+      "endLine": 286
+    },
+    {
+      "file": "src/acp/assistant-workspace.ts",
+      "startLine": 1,
+      "endLine": 42
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 1,
+      "endLine": 1
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 5,
+      "endLine": 8
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 18,
+      "endLine": 18
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 20,
+      "endLine": 20
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 36,
+      "endLine": 43
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 169,
+      "endLine": 178
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 193,
+      "endLine": 196
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 198,
+      "endLine": 202
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 273,
+      "endLine": 274
+    },
+    {
+      "file": "src/acp/profile.ts",
+      "startLine": 276,
+      "endLine": 276
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 21,
+      "endLine": 21
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 169,
+      "endLine": 169
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 175,
+      "endLine": 179
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 319,
+      "endLine": 320
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 323,
+      "endLine": 336
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 476,
+      "endLine": 478
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 485,
+      "endLine": 485
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 488,
+      "endLine": 492
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 497,
+      "endLine": 499
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 985,
+      "endLine": 985
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 1044,
+      "endLine": 1081
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 2488,
+      "endLine": 2488
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 3720,
+      "endLine": 3720
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 3753,
+      "endLine": 3753
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 4114,
+      "endLine": 4114
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 45,
+      "endLine": 48
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 107,
+      "endLine": 111
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 127,
+      "endLine": 132
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 134,
+      "endLine": 134
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 178,
+      "endLine": 181
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 193,
+      "endLine": 193
+    },
+    {
+      "file": "src/acp/shell-profile.test.ts",
+      "startLine": 474,
+      "endLine": 474
+    },
+    {
+      "file": "src/acp/shell-profile.test.ts",
+      "startLine": 535,
+      "endLine": 535
+    },
+    {
+      "file": "src/acp/shell-roster.ts",
+      "startLine": 34,
+      "endLine": 35
+    },
+    {
+      "file": "src/acp/shell-roster.ts",
+      "startLine": 55,
+      "endLine": 55
+    },
+    {
+      "file": "src/acp/shell-roster.ts",
+      "startLine": 78,
+      "endLine": 82
+    },
+    {
+      "file": "src/acp/shell-roster.ts",
+      "startLine": 160,
+      "endLine": 160
+    },
+    {
+      "file": "src/acp/telegram-approval.ts",
+      "startLine": 6,
+      "endLine": 6
+    },
+    {
+      "file": "src/acp/telegram-approval.ts",
+      "startLine": 52,
+      "endLine": 54
+    },
+    {
+      "file": "src/assistant/answer-provider.ts",
+      "startLine": 26,
+      "endLine": 26
+    },
+    {
+      "file": "src/assistant/answer-provider.ts",
+      "startLine": 32,
+      "endLine": 32
+    },
+    {
+      "file": "src/assistant/answer-provider.ts",
+      "startLine": 74,
+      "endLine": 77
+    },
+    {
+      "file": "src/assistant/answer-provider.ts",
+      "startLine": 79,
+      "endLine": 79
+    },
+    {
+      "file": "src/assistant/answer-provider.ts",
+      "startLine": 203,
+      "endLine": 204
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 29,
+      "endLine": 40
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 47,
+      "endLine": 48
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 57,
+      "endLine": 57
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 63,
+      "endLine": 65
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 74,
+      "endLine": 74
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 78,
+      "endLine": 81
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 104,
+      "endLine": 108
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 119,
+      "endLine": 120
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 135,
+      "endLine": 139
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 170,
+      "endLine": 181
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 183,
+      "endLine": 188
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 196,
+      "endLine": 198
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 200,
+      "endLine": 268
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 270,
+      "endLine": 270
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 343,
+      "endLine": 350
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 359,
+      "endLine": 359
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 416,
+      "endLine": 416
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 455,
+      "endLine": 455
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 460,
+      "endLine": 460
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 461,
+      "endLine": 461
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 465,
+      "endLine": 465
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 468,
+      "endLine": 468
+    },
+    {
+      "file": "src/assistant/chat-relay.test.ts",
+      "startLine": 1,
+      "endLine": 547
+    },
+    {
+      "file": "src/assistant/classifier.ts",
+      "startLine": 24,
+      "endLine": 24
+    },
+    {
+      "file": "src/assistant/classifier.ts",
+      "startLine": 61,
+      "endLine": 62
+    },
+    {
+      "file": "src/assistant/classifier.ts",
+      "startLine": 88,
+      "endLine": 88
+    },
+    {
+      "file": "src/assistant/config-write.ts",
+      "startLine": 1,
+      "endLine": 117
+    },
+    {
+      "file": "src/assistant/config.ts",
+      "startLine": 11,
+      "endLine": 14
+    },
+    {
+      "file": "src/assistant/config.ts",
+      "startLine": 30,
+      "endLine": 30
+    },
+    {
+      "file": "src/assistant/config.ts",
+      "startLine": 34,
+      "endLine": 57
+    },
+    {
+      "file": "src/assistant/config.ts",
+      "startLine": 88,
+      "endLine": 88
+    },
+    {
+      "file": "src/assistant/config.ts",
+      "startLine": 149,
+      "endLine": 160
+    },
+    {
+      "file": "src/assistant/display.test.ts",
+      "startLine": 34,
+      "endLine": 34
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 6,
+      "endLine": 7
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 12,
+      "endLine": 12
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 14,
+      "endLine": 14
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 47,
+      "endLine": 56
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 95,
+      "endLine": 100
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 108,
+      "endLine": 109
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 132,
+      "endLine": 132
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 46,
+      "endLine": 50
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 52,
+      "endLine": 52
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 65,
+      "endLine": 66
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 224,
+      "endLine": 242
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 245,
+      "endLine": 247
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 273,
+      "endLine": 276
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 288,
+      "endLine": 315
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 368,
+      "endLine": 369
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 519,
+      "endLine": 521
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 593,
+      "endLine": 597
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 643,
+      "endLine": 643
+    },
+    {
+      "file": "src/assistant/paths.ts",
+      "startLine": 18,
+      "endLine": 18
+    },
+    {
+      "file": "src/assistant/paths.ts",
+      "startLine": 75,
+      "endLine": 76
+    },
+    {
+      "file": "src/assistant/paths.ts",
+      "startLine": 86,
+      "endLine": 89
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 31,
+      "endLine": 31
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 34,
+      "endLine": 34
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 205,
+      "endLine": 206
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 209,
+      "endLine": 209
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 214,
+      "endLine": 228
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 232,
+      "endLine": 232
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 245,
+      "endLine": 255
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 259,
+      "endLine": 266
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 285,
+      "endLine": 285
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 305,
+      "endLine": 306
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 315,
+      "endLine": 315
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 321,
+      "endLine": 356
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 389,
+      "endLine": 406
+    },
+    {
+      "file": "src/assistant/rights-write.test.ts",
+      "startLine": 1,
+      "endLine": 255
+    },
+    {
+      "file": "src/assistant/rights-write.ts",
+      "startLine": 1,
+      "endLine": 106
+    },
+    {
+      "file": "src/assistant/rights.ts",
+      "startLine": 15,
+      "endLine": 17
+    },
+    {
+      "file": "src/assistant/rights.ts",
+      "startLine": 40,
+      "endLine": 41
+    },
+    {
+      "file": "src/assistant/rights.ts",
+      "startLine": 85,
+      "endLine": 85
+    },
+    {
+      "file": "src/assistant/rights.ts",
+      "startLine": 90,
+      "endLine": 95
+    },
+    {
+      "file": "src/assistant/store.ts",
+      "startLine": 27,
+      "endLine": 27
+    },
+    {
+      "file": "src/assistant/store.ts",
+      "startLine": 64,
+      "endLine": 64
+    },
+    {
+      "file": "src/assistant/telegram-config.ts",
+      "startLine": 24,
+      "endLine": 26
+    },
+    {
+      "file": "src/assistant/telegram-config.ts",
+      "startLine": 191,
+      "endLine": 191
+    },
+    {
+      "file": "src/assistant/telegram-config.ts",
+      "startLine": 194,
+      "endLine": 200
+    },
+    {
+      "file": "src/assistant/telegram-live-fake.test.ts",
+      "startLine": 12,
+      "endLine": 14
+    },
+    {
+      "file": "src/assistant/telegram-live-fake.test.ts",
+      "startLine": 20,
+      "endLine": 20
+    },
+    {
+      "file": "src/assistant/telegram-live-fake.test.ts",
+      "startLine": 149,
+      "endLine": 203
+    },
+    {
+      "file": "src/assistant/types.ts",
+      "startLine": 44,
+      "endLine": 69
+    },
+    {
+      "file": "src/assistant/types.ts",
+      "startLine": 92,
+      "endLine": 93
+    },
+    {
+      "file": "src/assistant/types.ts",
+      "startLine": 151,
+      "endLine": 159
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "startLine": 456,
+      "endLine": 460
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "startLine": 573,
+      "endLine": 573
+    },
+    {
+      "file": "src/cli.test.ts",
+      "startLine": 293,
+      "endLine": 300
+    },
+    {
+      "file": "src/commands/acp.test.ts",
+      "startLine": 23,
+      "endLine": 23
+    },
+    {
+      "file": "src/commands/acp.test.ts",
+      "startLine": 25,
+      "endLine": 25
+    },
+    {
+      "file": "src/commands/acp.test.ts",
+      "startLine": 420,
+      "endLine": 469
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 13,
+      "endLine": 13
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 17,
+      "endLine": 18
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 40,
+      "endLine": 40
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 99,
+      "endLine": 99
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 110,
+      "endLine": 146
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 150,
+      "endLine": 154
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 266,
+      "endLine": 266
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 268,
+      "endLine": 269
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 282,
+      "endLine": 284
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 512,
+      "endLine": 512
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 521,
+      "endLine": 521
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 561,
+      "endLine": 561
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 607,
+      "endLine": 609
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 615,
+      "endLine": 615
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 690,
+      "endLine": 696
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 702,
+      "endLine": 702
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 6750,
+      "endLine": 6756
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 6,
+      "endLine": 6
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 13,
+      "endLine": 14
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 67,
+      "endLine": 67
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 74,
+      "endLine": 88
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 92,
+      "endLine": 94
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 124,
+      "endLine": 125
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 139,
+      "endLine": 139
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 143,
+      "endLine": 176
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 291,
+      "endLine": 291
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 296,
+      "endLine": 311
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 340,
+      "endLine": 672
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 8,
+      "endLine": 10
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 16,
+      "endLine": 21
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 27,
+      "endLine": 27
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 29,
+      "endLine": 33
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 50,
+      "endLine": 51
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 193,
+      "endLine": 200
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 239,
+      "endLine": 491
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 528,
+      "endLine": 529
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 552,
+      "endLine": 557
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 565,
+      "endLine": 566
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 576,
+      "endLine": 589
+    },
+    {
+      "file": "src/harness/tool/builtin/interactive-tools.ts",
+      "startLine": 135,
+      "endLine": 136
+    },
+    {
+      "file": "src/lib/config-dir.ts",
+      "startLine": 479,
+      "endLine": 508
+    },
+    {
+      "file": "src/lib/group-subcommands.ts",
+      "startLine": 279,
+      "endLine": 279
+    },
+    {
+      "file": "src/lib/keryx-home.ts",
+      "startLine": 33,
+      "endLine": 43
+    },
+    {
+      "file": "src/session/paths.ts",
+      "startLine": 16,
+      "endLine": 26
+    },
+    {
+      "file": "src/session/paths.ts",
+      "startLine": 30,
+      "endLine": 30
+    },
+    {
+      "file": "src/session/paths.ts",
+      "startLine": 33,
+      "endLine": 33
+    }
+  ],
+  "carried": [],
+  "mergeBase": "2fb767a16c6c571836fd94727429693900f66730",
+  "modeReason": "no trusted previous round; flow541-assistant-chat-r1 is not trusted (no completion evidence (status draft; no published.json, no ledger with scopeReviewed)), so this is a full review with its findings as context only"
+}

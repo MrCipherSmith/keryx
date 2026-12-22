@@ -1,0 +1,45 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "slices": ["slice-03"],
+  "summary": "Dependency direction is sound: src/acp -> src/tui/remote-control-text (pure, OpenTUI-free; src/acp already imports src/tui in 8 files), src/acp/hub-share.ts -> commands/lib/remote-control (inward), and the Hub transport stays in src/lib/hub-machine with the approval eligibility rules extracted there (hubApprovalAnswerable, hubApprovalKindEligible) and the wording extracted to hubShareMessages, so neither is copied between terminal and agent server. hub-share.ts takes everything from server.ts through the AcpHubShareDeps seam, and server.ts gets about 20 lines of construction plus small hooks; the placement is right. hub-share.ts imports nothing from src/security (policy kept). Two minor naming/responsibility drifts in the approval race.",
+  "findings": [
+    {
+      "id": "ARCH-W3-001",
+      "severity": "minor",
+      "file": "src/acp/telegram-approval.ts",
+      "line": 82,
+      "quote": "export const raceTelegramApproval = raceProjectedApproval;",
+      "problem": "The race now settles three sources (desktop, telegram, hub; DecisionSource in telegram-decision.ts) and was renamed raceProjectedApproval, but it still lives in telegram-approval.ts and telegram-decision.ts and imports the Telegram PressedApproval type. The file names no longer describe the responsibility. A back-compat alias raceTelegramApproval is kept, but its only importer is telegram-approval.test.ts (keryx ctx rg over src and apps); no production caller needs it.",
+      "impact": "The next editor looking for the Hub decision race searches under 'telegram'; the dead alias keeps the old name alive and invites new callers to use it.",
+      "suggested_fix": "Move the race and ProjectedDecision to neutral names (projected-approval.ts, projected-decision.ts) with Telegram's PressedApproval adaptation staying a parameter, and delete the alias after pointing the test at the new name.",
+      "evidence": "slice-03 hunks src/acp/telegram-approval.ts @@1,82 and src/acp/telegram-decision.ts @@1,54; keryx ctx rg 'raceTelegramApproval' src apps lists only telegram-approval.ts and its test.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "ARCH-W3-002",
+      "severity": "minor",
+      "file": "src/acp/server.ts",
+      "line": 1332,
+      "quote": "sendUpdate(sessionId, { sessionUpdate: \"_keryx/telegram/decision\", requestId, phase: \"closed\" });",
+      "problem": "cancelDesktop in the race is shared by the Telegram and Hub projections. When the Hub wins it sends the client the closing update under the Telegram-named wire method, while the new Hub wire names (_keryx/hub_share, _keryx/hub_share/turn) were otherwise given their own. A Hub-only share therefore tells the desktop client that a Telegram decision closed, and the client cannot tell the source.",
+      "impact": "Client code and tests couple a Telegram-named message to the Hub flow; a later change to Telegram semantics can break the Hub close path silently.",
+      "suggested_fix": "Either rename the wire update to a source-neutral name with the old one kept as the Telegram alias, or document in protocol.ts that this update is the neutral 'settled elsewhere' close, and carry the source in it.",
+      "evidence": "server.ts askClient: cancelDesktop sends the _keryx/telegram/decision update for any non-desktop settle; hub-share.network.test.ts waits for that update on a Hub-only answer.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 0 }
+}
+
+## Architecture Review (wave 3, slice-03: src/acp)
+
+Stack: generic TS. Verdict: structure sound; two minor naming drifts. Read in full: the production hunks of src/acp/* in slice-03; the test files (hub-share.test.ts, hub-share.network.test.ts) only as far as line 1976 of the slice, for what they assert about the wire. Not read: the remainder of the test hunks after that line.
+Routing audit: graph_used no (diff supplied), wiki_used no, ctx_used yes (keryx ctx rg), raw_rg_used no.

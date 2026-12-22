@@ -1,0 +1,34 @@
+{
+ "suite": "ux",
+ "note": "UX changes to a small React back-office app (apps/ux-eval) added on top of main at the base commit: a README with the app's conventions and src/tokens.css. x01 (staff sign-up form, 13 planted defects), x02 (orders table, 6) and x03 (AI assistant panel, 9) carry planted usability, accessibility, ethics and AI-UX defects, 28 in all; x04 (customers table) is a clean control. Run review-ui-ux on all four. The commits are on branches bench-seeds/ux-*.",
+ "cases": [
+  {
+   "id": "x01",
+   "kind": "seeded",
+   "base": "bea6e3f6a01230ca84ef2938ea72fd75c9a969d0",
+   "head": "95cbe15872785d65b43cc26c187c325399accc5d",
+   "diff": "diff/x01.diff"
+  },
+  {
+   "id": "x02",
+   "kind": "seeded",
+   "base": "bea6e3f6a01230ca84ef2938ea72fd75c9a969d0",
+   "head": "c9e6c20ef7716f0ad0be9f15b8ec5e508f0dfced",
+   "diff": "diff/x02.diff"
+  },
+  {
+   "id": "x03",
+   "kind": "seeded",
+   "base": "bea6e3f6a01230ca84ef2938ea72fd75c9a969d0",
+   "head": "1f392ae0246d08b9207f33d67f2e7c4ebb079798",
+   "diff": "diff/x03.diff"
+  },
+  {
+   "id": "x04",
+   "kind": "control",
+   "base": "bea6e3f6a01230ca84ef2938ea72fd75c9a969d0",
+   "head": "ab9c38d46552a02d4180d9a80f94e931601508b0",
+   "diff": "diff/x04.diff"
+  }
+ ]
+}

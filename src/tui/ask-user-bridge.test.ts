@@ -140,6 +140,32 @@ test("a followed recommendation asks nothing more", async () => {
   expect(questions).toEqual(["Pick"]);
 });
 
+/** Pin the drawn arm: one arm gets the whole weight in `.metaproject/decisions.config.json`. */
+async function pinArm(arm: "A" | "B" | "C" | "D"): Promise<void> {
+  const arms = { A: 0, B: 0, C: 0, D: 0, [arm]: 1 };
+  await writeFile(path.join(root, ".metaproject", "decisions.config.json"), JSON.stringify({ arms }), "utf8");
+}
+
+test("Flow 562: the host receives the journal's preselected flag unchanged: arm A marks the recommended option, B, C and D mark none", async () => {
+  for (const arm of ["A", "B", "C", "D"] as const) {
+    await pinArm(arm);
+    const seen: Array<Array<{ id: string; preselected: boolean | undefined }>> = [];
+    setAskUserHost(async (request) => {
+      seen.push(request.options.map((option) => ({ id: option.id, preselected: option.preselected })));
+      return "a";
+    });
+    expect(await journaledAskUser(root)({ question: `Pick ${arm}`, options: OPTIONS })).toBe("a");
+    expect(seen).toHaveLength(1);
+    // The full flag per option: `false` (nothing highlighted) is not the same as a dropped flag (`undefined`).
+    // Some arms reorder the options, so compare by id, not by position.
+    expect([...(seen[0] ?? [])].sort((x, y) => x.id.localeCompare(y.id))).toEqual(
+      arm === "A"
+        ? [{ id: "a", preselected: true }, { id: "b", preselected: false }]
+        : [{ id: "a", preselected: false }, { id: "b", preselected: false }],
+    );
+  }
+});
+
 /** Pin the repository salt to one that puts the first decision in (or out of) the reason subsample. */
 async function pinSalt(inSample: boolean): Promise<void> {
   for (let i = 0; i < 1000; i += 1) {
@@ -169,10 +195,19 @@ test("F-005: with the subsample switch unset, a followed recommendation in the s
   await withSubsampleOn(async () => {
     await pinSalt(true);
     const questions: string[] = [];
-    setAskUserHost(async (request) => (questions.push(request.question), questions.length === 1 ? "a" : "least risk"));
+    const dialogs: Array<{ id: string; step: string } | undefined> = [];
+    setAskUserHost(async (request, dialog) => {
+      dialogs.push(dialog);
+      questions.push(request.question);
+      return questions.length === 1 ? "a" : "least risk";
+    });
     expect(await journaledAskUser(root)({ question: "Pick", options: OPTIONS })).toBe("a");
     expect(questions).toHaveLength(2);
     expect(questions[1]).toContain("Why this choice?");
+    const questionDialog = dialogs[0];
+    if (!questionDialog) throw new Error("Missing question dialog");
+    expect(questionDialog.step).toBe("question");
+    expect(dialogs[1]).toEqual({ id: questionDialog.id, step: "reason" });
     const lines = (await readFile(path.join(root, ".metaproject", "data", "decisions", "journal.jsonl"), "utf8")).trim().split("\n");
     expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({ kind: "open", reasonRequested: true, reasonPrompt: true });
     expect(JSON.parse(lines[lines.length - 1] ?? "{}")).toMatchObject({ kind: "reason", reason: "least risk" });

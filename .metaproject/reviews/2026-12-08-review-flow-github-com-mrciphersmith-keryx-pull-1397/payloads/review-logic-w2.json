@@ -1,0 +1,230 @@
+{
+ "review_context": {
+  "request": {
+   "raw": "Review the full diff of pull request 1397 (hub session sync, phase P4b: session library and visibility control in the Hub web application).",
+   "flags": [],
+   "mode": "diff",
+   "range": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d..f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba"
+  },
+  "git": {
+   "repo": "MrCipherSmith/keryx",
+   "branch": "feat-/hss-p4b-session-library-16e68e",
+   "base": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d",
+   "head": "f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba",
+   "merge_base": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d"
+  },
+  "pr": {
+   "number": 1397,
+   "url": "https://github.com/MrCipherSmith/keryx/pull/1397",
+   "title": "feat(hub-web): session library and visibility control (hub session sync P4b)",
+   "state": "open",
+   "body": "## What this is\n\nPhase P4b of `docs/requirements/hub-session-sync/implementation-plan.md`: the session library and visibility control in the Hub web application. Covers AC-31, AC-32 and the rest of AC-26.\n\nA signed-in person opens the **Session library** tab of a project and sees the sessions stored on the Hub that they may see: their own, and those shared with the project. They can open one and read its transcript, and for their own sessions change who can see it or delete it.\n\nThe Hub stores sessions and never runs them; the library is read-only, with no composer.\n\n## What changed\n\n- **Web application** \u2014 new feature `apps/hub-web/src/features/session-library/` (list, session page, read-only transcript, owner controls), a `library` tab after `sessions`, English and Russian texts.\n- **API client** \u2014 `ApiError` keeps the error object of a refused reply, so a deleted session is shown from the one `410` reply.\n- **Data access panel** \u2014 four sentences on who can read synced history, the short form of AC-26.\n- **Hub** \u2014 no production change. The library reads the P1 routes as they are. One new test file, `src/hub/session-sync/web-library.http.test.ts`, proves the browser path.\n- **Bundle** \u2014 `src/hub/web-assets.generated.ts` rebuilt. No allowlist change was needed: the packaging script takes the whole `src/hub/session-sync` directory.\n- **Documentation** \u2014 `apps/hub-web/README.md`, `CONTRACTS.md`, the session sync guide, and the requirements package (specification section 7.2, delivery state of P4b).\n- **Flow package** \u2014 `.metaproject/flows/532-2026-12-08-hss-p4b-session-library/`.\n\n## Verified\n\n- **Private by default, server-side** \u2014 `web-library.http.test.ts` (9 tests): a second person, a shared sign-in and an agent can neither list nor read a private session, its archive or its context; only the owner can change visibility or delete; a stored session stays readable after its live share ends (AC-32).\n- **Web tests** \u2014 whole suite 65 files, 565 tests pass; lint clean; `bun scripts/build-hub-web.ts --check` passes.\n- **Hub tests** \u2014 `src/hub/session-sync`, the statement pins, the service worker and the packaging scripts: 645 tests, 0 fail, 1 skip.\n- **Browser run** \u2014 `apps/hub-web/tests/mobile-pwa.e2e.mjs`, Chrome, against a real Hub process, at 375 px and 320 px (English), 375 px (Russian) and desktop. Steps 1\u201317 pass in all four cells:\n  - list, open, transcript paging, visibility change through the confirmation, delete, another person's session without controls;\n  - no horizontal scroll; every control at least 44 px high in the phone cells;\n  - no cache entry under `/hub/`, no session data in any browser store;\n  - opened offline, the library shows the connection error with Retry, and Retry loads it once online.\n\n## Not verified\n\n- No real phone, no browser other than Chrome, no real identity provider.\n- Offline in the browser covers the list only. An open session, a transcript page, a visibility change and a delete while offline are covered by unit tests only.\n- A list longer than 50 sessions (\"Show more\") and a shared-token sign-in were not exercised in the browser.\n- The Hub-side statement pins and two of the new Hub tests were not mutation-checked.\n- `check:hub-web` typecheck still fails on `src/review/board-badges.ts`, which this change does not touch.\n\n## Decisions taken where the specification was silent\n\n- **Who sees the tab** \u2014 every principal with access to the project; the Hub decides which sessions each one gets.\n- **Address** \u2014 `?project=<id>&view=library&synced=<hubSessionId>`.\n- **Paging** \u2014 list pages of 50 and archive pages of 200, each with \"Show more\".\n- **Owner controls** \u2014 \"Only me\" / \"Project\"; sharing and deleting ask for confirmation, making private again does not.\n- **Deleted or invisible session** \u2014 `410` shows a \"deleted\" state with the tombstone facts; `404` shows \"not found or not shared with you\" without saying which.\n- **Lost reply to a change** \u2014 a `5xx` or a network failure is shown as \"result unknown\" and the session and list are read again; a `4xx` is a refusal.\n- **Offline** \u2014 the library's reads are attempted even when the browser reports offline, so they fail visibly. After the connection returns the person presses Retry; the library does not read again by itself.\n- **Transcript** \u2014 assistant text is Markdown with `http` and `https` links only; other roles are plain text; tool calls and results are folded.\n- **Nothing kept in the browser** \u2014 no session data in localStorage, sessionStorage, IndexedDB or the Cache API.\n- **AC-32** \u2014 satisfied by the library reading Hub storage independently of live shares. There is no link from a live shell to its stored copy, because the live shell summary carries no session id.\n\n## Open\n\n- The `keryx hub status` sentence of AC-26 is not delivered here; it lives in `src/commands`, outside this phase's paths.\n- Other views of the web application very likely have the same \"loading forever\" first read when offline. Inferred from the query client defaults, not observed, and not changed here.\n- The `syncedStored` sentence names history and context; the stored record also holds title, machine label, project path and git state.\n"
+  },
+  "scope": {
+   "mode": "diff",
+   "files": [
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/description.md",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T10.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T12.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T13.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T5.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T6.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T7.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/dispatch/T9.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/flow.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T10.implement.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T12.implement.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T13.implement.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T5.test.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T6.implement.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T7.implement.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T9.test.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T10.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T12.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T13.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T9.json",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/tasks.md",
+    "apps/hub-web/CONTRACTS.md",
+    "apps/hub-web/README.md",
+    "apps/hub-web/src/api/client.ts",
+    "apps/hub-web/src/app/App.tsx",
+    "apps/hub-web/src/app/data-access.tsx",
+    "apps/hub-web/src/app/navigation.ts",
+    "apps/hub-web/src/features/session-library/api.ts",
+    "apps/hub-web/src/features/session-library/facts.tsx",
+    "apps/hub-web/src/features/session-library/hooks.ts",
+    "apps/hub-web/src/features/session-library/list.tsx",
+    "apps/hub-web/src/features/session-library/owner-controls.tsx",
+    "apps/hub-web/src/features/session-library/session-library.css",
+    "apps/hub-web/src/features/session-library/session-view.tsx",
+    "apps/hub-web/src/features/session-library/transcript-model.ts",
+    "apps/hub-web/src/features/session-library/transcript.tsx",
+    "apps/hub-web/src/features/session-library/view.tsx",
+    "apps/hub-web/src/i18n/common.en.ts",
+    "apps/hub-web/src/i18n/common.ru.ts",
+    "apps/hub-web/src/i18n/index.ts",
+    "apps/hub-web/src/i18n/library.en.ts",
+    "apps/hub-web/src/i18n/library.ru.ts",
+    "apps/hub-web/tests/browser-support.mjs",
+    "apps/hub-web/tests/client.case.ts",
+    "apps/hub-web/tests/data-access.case.tsx",
+    "apps/hub-web/tests/localization.case.ts",
+    "apps/hub-web/tests/mobile-pwa.e2e.mjs",
+    "apps/hub-web/tests/navigation.case.tsx",
+    "apps/hub-web/tests/session-library-storage.case.tsx",
+    "apps/hub-web/tests/session-library-support.tsx",
+    "apps/hub-web/tests/session-library-transcript.case.tsx",
+    "apps/hub-web/tests/session-library.case.tsx",
+    "docs/docs/guides/team-hub-session-sync.md",
+    "docs/requirements/hub-session-sync/README.md",
+    "docs/requirements/hub-session-sync/implementation-plan.md",
+    "docs/requirements/hub-session-sync/specification.md",
+    "src/hub/data-access-statement.test.ts",
+    "src/hub/session-sync/web-library.http.test.ts"
+   ],
+   "changed_lines": 6806,
+   "risk_areas": [
+    "auth/permissions: who may list, read, share or delete a stored session",
+    "client-side mirror of server visibility rules",
+    "browser storage of session content (must be none)",
+    "offline behaviour of the web application"
+   ]
+  },
+  "requirements": {
+   "issue_url": null,
+   "task_docs": [
+    "docs/requirements/hub-session-sync/specification.md",
+    "docs/requirements/hub-session-sync/prd.md",
+    "docs/requirements/hub-session-sync/implementation-plan.md",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+    ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md"
+   ],
+   "acceptance_criteria": [
+    "- Criteria lines use the exact format `- ACn: <criterion>`.",
+    "- Every criterion ends with [verify: exec `<command>`],",
+    "- After `flow freeze` this file is checksum-protected: any edit outside",
+    "- Completion requires every ACn to be confirmed via",
+    "- AC1: A principal sees in the session library of a project exactly the synced sessions the Hub lists for them (own and `project`-visible), each with title, owner, visibility, origin machine and synced time, and can load further pages while the Hub reports more. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx`]",
+    "- AC2: Opening a listed session shows its transcript from the Hub archive, read-only: no composer and no control that changes history; tool calls, tool results, withheld output, compaction summaries and a line of unknown shape are each shown, and further archive pages load on request. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx`]",
+    "- AC3: Only the owner is offered the visibility control and delete; changing visibility and deleting call the Hub routes, show the new state in the open session and in the list, and a session the page shows to a non-owner has neither control. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx`]",
+    "- AC4: Failure scenarios of the library are visible and lose nothing already shown: first load failed with retry, next page failed with the loaded rows kept, a session that is missing or not shared (404), a deleted session opened by its owner (410 with the deletion time and cause), a refused visibility change or delete with the previous state kept, and a reply lost in transit followed by a re-read. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx tests/session-library-transcript.case.tsx` \u00b7 sensitive: failure-scenario]",
+    "- AC5: Private by default is enforced by the Hub on the path the web client uses (session cookie, Hub origin, the client's request headers): another signed-in person cannot list, read, read the archive or context of, change the visibility of, or delete a private session, and gets the same answer as for a session that does not exist; after the owner shares it the other person can read it and still cannot change or delete it; after it is made private again they cannot read it. [verify: exec `bun test src/hub/session-sync/web-library.http.test.ts`]",
+    "- AC6: A synced session whose live share has ended, and whose live shell is no longer in the Hub's live list, is still listed and its archive is still readable through the library routes. [verify: exec `bun test src/hub/session-sync/web-library.http.test.ts`]",
+    "- AC7: The web application states who can read synced history: the data access panel and the library page say that it is stored without application-level encryption, that a private session is read only by its owner, that a project-visible one is read by everyone who can open the project including shared tokens and agents, and that whoever runs the Hub can read all of it; the Hub-side test pins each of these facts against the routes. [verify: exec `bun run --cwd apps/hub-web test -- tests/data-access.case.tsx && bun test src/hub/data-access-statement.test.ts`]",
+    "- AC8: The library writes nothing of a session to `localStorage`, `sessionStorage`, IndexedDB or the Cache API, and the service worker still answers no request under `/hub/`. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library-storage.case.tsx && bun test src/hub/web-pwa.test.ts`]",
+    "- AC9: At 375 px and 320 px width the library list, an open transcript, the visibility control and delete with its confirmation are usable: no horizontal scroll of the page, and every control of the library is at least the touch size P4a set. [verify: judged]",
+    "- AC10: English and Russian catalogs hold the same keys for every new text, and the generated web bundle in `src/hub/web-assets.generated.ts` matches the sources. [verify: exec `bun run --cwd apps/hub-web test -- tests/localization.case.ts && bun scripts/build-hub-web.ts --check`]"
+   ]
+  },
+  "rules": [
+   ".metaproject/rules/process/agent-conduct.mdc",
+   "apps/hub-web/CONTRACTS.md",
+   "apps/hub-web/README.md",
+   "CLAUDE.md"
+  ],
+  "cross_repo": [],
+  "memory": {
+   "query": "hub web session library synced sessions visibility",
+   "status_filter": "accepted",
+   "entries": [],
+   "searched": true
+  },
+  "routing": {
+   "selected_reviewers": [
+    "review-architecture",
+    "review-degradation",
+    "review-frontend",
+    "review-highload",
+    "review-layout",
+    "review-logic",
+    "review-performance",
+    "review-regression",
+    "review-security-code",
+    "review-testing-practices",
+    "review-ui-ux"
+   ],
+   "skipped_reviewers": [],
+   "reasons": {
+    "review-architecture": "selected by `keryx review required --depth auto` for this scope",
+    "review-degradation": "selected by `keryx review required --depth auto` for this scope",
+    "review-frontend": "selected by `keryx review required --depth auto` for this scope",
+    "review-highload": "selected by `keryx review required --depth auto` for this scope",
+    "review-layout": "selected by `keryx review required --depth auto` for this scope",
+    "review-logic": "selected by `keryx review required --depth auto` for this scope",
+    "review-performance": "selected by `keryx review required --depth auto` for this scope",
+    "review-regression": "selected by `keryx review required --depth auto` for this scope",
+    "review-security-code": "selected by `keryx review required --depth auto` for this scope",
+    "review-testing-practices": "selected by `keryx review required --depth auto` for this scope",
+    "review-ui-ux": "selected by `keryx review required --depth auto` for this scope"
+   }
+  },
+  "token_policy": {
+   "context_mode": "light",
+   "budget": {
+    "per_reviewer_slice_bytes": 150000
+   },
+   "omissions": [
+    "src/hub/web-assets.generated.ts (generated)"
+   ],
+   "model_plan": {
+    "detector_ran": true,
+    "strategy": "adaptive",
+    "current_model": "claude-opus-5-5"
+   }
+  }
+ },
+ "reviewer": "review-logic",
+ "conduct": "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+ "skill_path": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e/.metaproject/skills/gdskills/review/review-logic/SKILL.md",
+ "scope_mode": "diff",
+ "slices": [
+  "slice-02"
+ ],
+ "model": {
+  "tier": "standard",
+  "tier_reasons": [
+   "base:standard",
+   "resolve:ranking-refused"
+  ],
+  "provider": "anthropic",
+  "model": "claude-opus-5-5",
+  "tier_resolution": "session-fallback",
+  "model_discovery": {
+   "provider": "anthropic",
+   "candidates": [],
+   "ranked": [],
+   "session_rank": null,
+   "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+  },
+  "routed": true
+ },
+ "budget": {
+  "max_prompt_tokens": null,
+  "max_findings": 15
+ },
+ "branch": "feat-/hss-p4b-session-library-16e68e",
+ "base_sha": "f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d",
+ "pr_context": "/Users/Goodea/goodea/keryx/.claude/worktrees/hss-p4b-session-library-16e68e/.metaproject/reviews/2026-12-08-review-flow-github-com-mrciphersmith-keryx-pull-1397/pr-context.md",
+ "round": 1,
+ "is_fix_round": false,
+ "allowed_tools": "read-only",
+ "exec_budget_s": 0,
+ "known_findings": [],
+ "layers": {
+  "version": 1,
+  "files": [],
+  "affected": {
+   "depth": 1,
+   "files": []
+  },
+  "truncated": []
+ },
+ "metaproject": {
+  "memory": []
+ }
+}

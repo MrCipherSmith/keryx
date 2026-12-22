@@ -1,0 +1,117 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-ui-ux",
+  "summary": "Session library of the Hub web application (app screen; audience: a signed-in project member on a phone or desktop; primary task: find a synced session, read its transcript, and as owner decide who can read it or delete the Hub copy). Mode: code plus the supplied render (layout-measurements.json and the screenshots it names, Chrome, 375x812 and 320x568 English, 375x812 Russian, 1366 desktop). No blocker or major. The WCAG floor holds on what was measured: every library control is at least 44 px high in the three phone cells (smallestHeight 44 on every library screen) and at least 25 px on desktop (floor 24), focus rings exist for the two custom controls, loading, empty, error and retry states exist for the list, the session and the transcript, sharing and deleting ask first and the safe button takes focus, results are announced through status regions, and no motion was added. Four minor findings: the folded tool calls and outputs show no sign that they open; the visibility choice has no visible label; a failed read shows a sentence written for writes; the visibility chip is 4.35:1 against a 4.5:1 floor in the light theme. Two info findings on wording and avatar consistency. Slop score 0 (T1 0, T2 0, T3 0) on the changed surface, band 'deliberately neutral'; the back arrow is a conventional back control, not the appended-arrow tell, and typography rows do not apply to app screens. apps/hub-web/DESIGN.md was read: it speaks of chat pages (transcript gets the largest area, 44 px Back on narrow screens, existing tokens) and the library does not drift from it. Dropped after reading siblings (shared law 4): the filled danger button at rest (acceptance/canonical.tsx, personal-tokens.tsx and live-shells.tsx do the same) and aria-pressed button groups for a one-of-two choice (workflow.tsx, theme.tsx, App.tsx do the same). Overflow and reflow were left to review-layout. Checks not run: a keyboard Tab walk and a screen-reader pass on the render (focus order after 'Show more lines' and after opening a session were read in code only); the dark theme on the render (contrast there is computed from the token pairs: lowest library pair is accent on accent-soft 5.37:1); viewports 768 and 1440 (the supplied render has 320, 375 and 1366); browsers other than Chrome (the missing fold marker was seen in Chrome only); pinch zoom; reduced-motion emulation (no transition or animation is added by the diff); the shared-token notice, the empty list, the 404 and 410 states and a list longer than 50 on the render (read in code only). The screenshots were read from the scratchpad path that layout-measurements.json names, outside the worktree, read-only. Routing audit: graph_used no (the payload's layers and one slice covered the surface), wiki_used not-relevant, ctx_used yes (keryx ctx rg for siblings and tokens), raw_rg_used no.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "UX-001",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/session-library.css",
+      "line": null,
+      "quote": ".session-library-fold > summary {\n  display: flex;",
+      "problem": "Criterion: Nielsen #6 (recognition), Nielsen #4 (consistency). The fold summary is set to display: flex, which takes away the disclosure triangle a summary draws as a list item, and nothing replaces it. A folded tool call, tool output or unknown line is a bordered box with muted 12 px text and no sign that it opens; open and closed look the same apart from the content below.",
+      "impact": "A reader of a transcript does not see that 'Output' or 'Tool call: read_file' can be opened, least of all on a phone where there is no pointer cursor. On desktop the closed folds read as empty, disabled fields. Tool calls and results are most of an agent session, so most of the stored history stays unread unless the reader guesses.",
+      "suggested_fix": "Keep the 44 px touch height and add a visible indicator: a chevron in summary::before that turns on details[open], or keep display: list-item and centre the text with padding instead of flex. Check it in the three phone cells and on desktop.",
+      "evidence": "Screenshots of the supplied run: en-375-step12-library-session-opened-screen.png (closed 'Tool call: read_file', no marker), en-375-step12-library-transcript-folds-open-screen.png (open folds, no marker), en-desktop-step12-library-transcript-screen.png (three closed folds that read as empty fields). Code: the rule quoted is the only rule for the summary besides focus and min-height; no ::before, ::after or ::marker rule exists in session-library.css. Seen in Chrome only.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "session-library-fold-no-disclosure-marker",
+      "class_scope": {
+        "sites": [
+          "apps/hub-web/src/features/session-library/transcript.tsx Fold (unknown line)",
+          "apps/hub-web/src/features/session-library/transcript.tsx Fold (tool output)",
+          "apps/hub-web/src/features/session-library/transcript.tsx Fold (tool call)"
+        ],
+        "enumeration_method": "keryx ctx rg '<summary|<details' over apps/hub-web/src: the library has one details element, in the Fold component of transcript.tsx, with three call sites in renderEntry; the other details of the application keep the default marker or style the summary as a button and are not touched by this diff."
+      }
+    },
+    {
+      "id": "UX-002",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/owner-controls.tsx",
+      "line": null,
+      "quote": "<div role=\"group\" aria-label={t(\"visibilityLabel\")} className=\"session-library-choice\">",
+      "problem": "Criterion: WCAG 3.3.2 Labels or Instructions, Nielsen #2. The question the two buttons answer, 'Who can read this session', exists only as aria-label. On screen the panel 'Owner's controls' shows two buttons, 'Only me' and 'Project', with no label. 'Project' alone does not say that it shares the session; it reads as a link to the project.",
+      "impact": "The control that decides who can read a private session is the one control on the page whose purpose a sighted person has to guess. The confirmation that follows explains it, so nothing is shared by mistake, but the person learns what the button does only by pressing it.",
+      "suggested_fix": "Show the label: render t('visibilityLabel') as visible text above the buttons and point the group at it with aria-labelledby, so the visible and the accessible name are the same text.",
+      "evidence": "Screenshots en-375-step12-library-session-opened-screen.png and en-desktop-step12-library-transcript-screen.png: under 'Owner's controls' there are only 'Only me', 'Project' and 'Delete from the Hub'. The sibling groups that use aria-label alone (workflow.tsx 'boardLabel' with List/Board, theme and language switches) have self-describing options; 'Project' is not one.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "session-library-visibility-choice-no-visible-label"
+    },
+    {
+      "id": "UX-003",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "line": null,
+      "quote": "return errorMessage(error);",
+      "problem": "Criterion: Nielsen #9 (error recovery in plain language), State: error. The library has its own sentences for refusals but none for a lost connection, so a failed read falls through to the shared 'network-error' text, which is written for a write: 'Connection interrupted. Retry an unchanged operation to reconcile its result.' The pull request makes the offline read fail visibly on purpose, so this is the sentence a person on a phone without signal gets.",
+      "impact": "Opening the library offline shows 'The sessions could not be loaded. Connection interrupted. Retry an unchanged operation to reconcile its result. (network-error)'. Nothing was changed and there is nothing to reconcile; the person needs to hear that there is no connection and that Retry reads again. The same sentence follows a failed session read, transcript read and 'Show more'.",
+      "suggested_fix": "Add 'network-error' to the errors map of library.en.ts and library.ru.ts with a read-side sentence, for example 'No connection to the Hub. Check the connection and press Retry.' libraryErrorMessage already prefers the library's own sentence. For the two owner actions the existing 'uncertain' sentence already covers the unknown result.",
+      "evidence": "Screenshot en-375-step17-library-offline-screen.png shows the text quoted above. library.en.ts errors holds not-found, session-deleted, not-owner, project-scope-denied, invalid-request, agent-read-only, agent-scope-denied, hub-busy, hub-stopping, internal-error and no network-error; common.en.ts errors['network-error'] is the sentence shown.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "session-library-offline-read-uses-write-error-sentence"
+    },
+    {
+      "id": "UX-004",
+      "severity": "minor",
+      "file": "apps/hub-web/src/features/session-library/session-library.css",
+      "line": null,
+      "quote": "  background: var(--hub-subtle);\n  font-size: 11px;\n  font-weight: 600;\n  color: var(--hub-muted);",
+      "problem": "Criterion: WCAG 1.4.3 Contrast (Minimum). The visibility chip ('Private', 'Shared with the project') is --hub-muted on --hub-subtle at 11 px, weight 600: #61756b on #edf2ef is 4.35:1 in the light theme, under the 4.5:1 floor for text of that size.",
+      "impact": "The one word that says who can read a session is the lowest-contrast text of the row and of the open session, at the smallest size of the page. Rated minor, not major: it is metadata beside the title, not the primary text, and it misses the floor by 0.15.",
+      "suggested_fix": "Use the pair the shared StatusBadge uses for a neutral state, slate-600 on slate-100 (#52675c on #edf2ef, 5.37:1), or --hub-ink on --hub-subtle (11.55:1). The dark theme pair already passes (6.35:1).",
+      "evidence": "Computed from the tokens in apps/hub-web/src/styles.css :root: --hub-muted #61756b, --hub-subtle #edf2ef, ratio 4.35:1 against 4.5:1. Other library pairs computed and passing in light and dark: muted on canvas 4.56 / 8.19, muted on surface 4.92 / 7.28, accent on accent-soft 6.33 / 5.37 ('Yours' badge and the pressed choice), danger on surface 6.80 / 7.84. Not measured on the render.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "session-library-visibility-chip-contrast"
+    },
+    {
+      "id": "UX-005",
+      "severity": "info",
+      "file": "apps/hub-web/src/i18n/library.ru.ts",
+      "line": null,
+      "quote": "private: \"Приватная\",",
+      "problem": "Criterion: Nielsen #4 (consistency), polish. The same two states carry several names in the texts this change adds. English: the chip says 'Private' and the button under it 'Only me'; the chip says 'Shared with the project', the button 'Project', the access sentence 'a project session', the data access panel 'visible to the project'. Russian: the library says 'Приватная' and 'Приватную сессию', the data access panel of the same change says 'Личную синхронизированную сессию' and 'в том числе личные'.",
+      "impact": "A person who reads the data access panel and then the library meets two words for one state and has to work out that they are the same. No behaviour is wrong.",
+      "suggested_fix": "Pick one word per state in each language and use it in the chip, the choice, the confirmation, the access sentence and the four synced* statements of common.en.ts and common.ru.ts.",
+      "evidence": "library.en.ts visibilityShown and visibilityChoice; library.ru.ts visibilityShown.private 'Приватная' and access 'Приватную сессию'; common.ru.ts dataAccess.statements.syncedPrivate 'Личную синхронизированную сессию', syncedHost 'в том числе личные'. Screenshot en-375-step12-library-session-opened-screen.png shows 'Private' directly above the pressed 'Only me'.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "session-library-visibility-terms-differ"
+    },
+    {
+      "id": "UX-006",
+      "severity": "info",
+      "file": "apps/hub-web/src/features/session-library/transcript.tsx",
+      "line": null,
+      "quote": "user: { mark: \"U\", tone: \"human\" },",
+      "problem": "Criterion: Nielsen #4 (consistency), polish. The stored transcript marks the person 'U' and the assistant 'A'; the live transcripts of the same application, whose styles this one reuses, mark them 'H' and 'K' (features/remote/live-shells.tsx, features/remote/sessions.tsx). The marks are Latin letters in the Russian interface too; they are hidden from assistive technology and the role is named in text beside them, so nothing is lost.",
+      "impact": "The same conversation looks slightly different live and stored. Cosmetic.",
+      "suggested_fix": "Use the marks of the live transcript, or leave as is if the difference is meant to tell a stored copy from a live session.",
+      "evidence": "keryx ctx rg 'session-avatar' over apps/hub-web/src: live-shells.tsx renders message.role === \"assistant\" ? \"K\" : \"H\", sessions.tsx renders \"H\"; transcript.tsx renders U, A, S, T and ?.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "session-library-avatar-marks-differ-from-live"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 4, "info": 2 }
+}
+```
+
+## Summary
+
+- Verdict: no blocker or major from this lens. Four minor, two info.
+- Context: app screen; a project member, often on a phone; task is to find a stored session, read it, and as owner set who reads it or delete it. Mode: code and the supplied Chrome render (320, 375, 375 Russian, 1366).
+- Scores: slop 0 (T1 0, T2 0, T3 0). WCAG 2.2 AA floor: one miss, the visibility chip at 4.35:1 (UX-004). Targets pass: 44 px in the phone cells, 25 px or more on desktop.
+- Top 3 changes: give the folds a visible open/closed indicator (UX-001); show the label of the visibility choice (UX-002); give a lost connection its own read-side sentence (UX-003).
+- What works: confirmation before sharing and deleting with focus on Cancel; status regions for results; a sticky error with Retry on every read; 'result unknown' after a lost reply; private-again without a confirmation; no composer anywhere.
+- Checks not run: keyboard and screen-reader pass on the render; dark theme on the render; 768 and 1440 widths; browsers other than Chrome; pinch zoom; reduced-motion emulation; shared-token, empty, 404, 410 and long-list states on the render.
+- The screenshots were read from the scratchpad path named in layout-measurements.json, outside the worktree, read-only.

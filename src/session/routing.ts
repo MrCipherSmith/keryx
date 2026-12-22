@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { canonicalDigest, type Control } from "../remote-control/protocol";
+import { admitsConfiguration, candidateReady, candidatesPublish } from "../remote-control/level-admission";
 
 export interface SessionRoutingOptions {
   config: Control["SessionConfig"];
@@ -9,16 +10,13 @@ export interface SessionRoutingOptions {
   fatalClassificationError?: (cause: unknown) => boolean;
 }
 export function createSessionRouting(options: SessionRoutingOptions) {
-  const available = (id: string, config: Control["SessionConfig"]) => options.availability.candidates.find((candidate) =>
-    candidate.candidateId === id && candidate.available && candidate.reason === "none" && candidate.reasoningEfforts.includes(config.reasoningEffort));
+  // The admission rule lives in src/remote-control/level-admission.ts, shared with the Hub and the Hub panel.
+  const available = (id: string, config: Control["SessionConfig"]) => candidateReady(options.availability.candidates, id)
+    && candidatesPublish(options.availability.candidates, [id], config.reasoningEffort);
   return {
     availability: () => structuredClone(options.availability),
     validate(config: Control["SessionConfig"]): boolean {
-      return config.policyDigest === options.availability.policyDigest && config.capabilityDigest === options.availability.capabilityDigest
-        && options.availability.profileIds.includes(config.routing.profileId)
-        && available(config.baselineCandidateId, config) !== undefined
-        && config.routing.candidateIds.every((id) => available(id, config) !== undefined)
-        && config.routing.candidateIds.includes(config.routing.fallbackCandidateId);
+      return admitsConfiguration(options.availability, config);
     },
     async select(text: string, config: Control["SessionConfig"], signal?: AbortSignal): Promise<Control["ConfigSnapshot"]> {
       const pinned = structuredClone(config);
@@ -30,7 +28,7 @@ export function createSessionRouting(options: SessionRoutingOptions) {
         try {
           const classified = await options.classify?.(text, pinned, signal);
           const selected = typeof classified === "string" ? classified : classified?.candidateId;
-          if (selected !== undefined && (selected === pinned.baselineCandidateId || pinned.routing.candidateIds.includes(selected)) && available(selected, pinned) !== undefined) {
+          if (selected !== undefined && (selected === pinned.baselineCandidateId || pinned.routing.candidateIds.includes(selected)) && available(selected, pinned)) {
             effectiveCandidateId = selected;
             // A receipt for the configured onFailure assignment still reports that the classifier failed.
             if (typeof classified === "object" && classified.classifierFallback === true) { routingDecision = "classifier-fallback"; fallbackReason = "classifier-failed"; }

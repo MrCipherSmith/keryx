@@ -257,11 +257,16 @@ export const KNOWN_ROUTING_GAPS: readonly RoutingGap[] = [
  * collision that no longer exists: 285/288 -> 286/288. The two misses left are
  * `reviewer-skill-creator` and `review-pr-contract`. Nothing regressed.
  *
+ * Flow 514 adds three first-place OpenSpec reader prompts: 286/288 -> 289/291.
+ *
+ * `ux-guidelines` adds five positives, all ranking first, and moves no existing
+ * case: 289/291 -> 294/296.
+ *
  * Raise `RANK1_FIRST` (and `RANK1_TOTAL` if the corpus grew) when routing
  * improves; never lower either without saying which cases regressed.
  */
-export const RANK1_FIRST = 286;
-export const RANK1_TOTAL = 288;
+export const RANK1_FIRST = 294;
+export const RANK1_TOTAL = 296;
 
 /**
  * Human-readable form of the ratchet above, derived rather than pinned
@@ -698,6 +703,21 @@ export const ROUTING_CORPUS: readonly RoutingCase[] = [
     ],
   },
   {
+    skill: "ux-guidelines",
+    positives: [
+      "what is the best practice for inline validation timing",
+      "research-backed rules for designing an ai chat assistant",
+      "which ux guidelines apply to a checkout form",
+      "nngroup advice on hamburger menus",
+      "как правильно сделать пагинацию или бесконечную прокрутку",
+    ],
+    negatives: [
+      { prompt: "проверь юзабилити формы регистрации", owner: "review-ui-ux" },
+      { prompt: "pick a design direction for the pricing page", owner: "ui-direction" },
+      { prompt: "build this page from DESIGN.md with every state and real content", owner: "ui-craft" },
+    ],
+  },
+  {
     skill: "review-layout",
     positives: [
       "layout review of this grid",
@@ -840,6 +860,18 @@ export const ROUTING_CORPUS: readonly RoutingCase[] = [
     negatives: [
       { prompt: "security audit", owner: "security-audit" },
       { prompt: "security review of the auth changes", owner: "review-security-code" },
+    ],
+  },
+  {
+    skill: "openspec-read",
+    positives: [
+      "In OpenSpec, which requirements are current for this capability?",
+      "Show me the old requirement in the OpenSpec archive",
+      "Покажи, какое требование сейчас действует в OpenSpec",
+    ],
+    negatives: [
+      { prompt: "review my code", owner: "review-orchestrator" },
+      { prompt: "создай фло на эту задачу", owner: "flow-orchestrator" },
     ],
   },
   {

@@ -7,6 +7,7 @@ import { timingSafeEqual } from "node:crypto";
 import { scheduleContentCanonical, type AgentTaskAction, type TriggerEntry } from "./config";
 import { grantedToolSpec } from "./granted-tools";
 import { verifyGrantedBinary, type VerifiedFile } from "./granted-binary";
+import { verifyGate } from "./gate";
 import type { DispatchRefusalCode } from "./record";
 import { configDirInsideProjectReason, readScheduleKey, scheduleMac } from "./schedule-key";
 import { readScheduleStore } from "./store";
@@ -76,7 +77,7 @@ async function signatureProblem(projectRoot: string, entry: TriggerEntry, key: B
   const claimed = typeof confirmedHash === "string" && /^[0-9a-f]{64}$/.test(confirmedHash) ? Buffer.from(confirmedHash, "hex") : Buffer.alloc(0);
   if (claimed.length !== actual.length || !timingSafeEqual(claimed, actual) || confirmedHash !== entry.confirmedHash) {
     return (
-      `schedule "${entry.name}" changed after the operator confirmed it (prompt, cadence, runner or grants) — ` +
+      `schedule "${entry.name}" changed after the operator confirmed it (prompt, cadence, runner, grants or gate) — ` +
       "refusing to run content nobody confirmed. Remove it and create it again with `keryx schedule add`."
     );
   }
@@ -85,8 +86,8 @@ async function signatureProblem(projectRoot: string, entry: TriggerEntry, key: B
 
 /**
  * Flow 295 (L1): the whole verification a stored schedule must pass before it may run
- * or be resumed: this machine's key, the MAC over the confirmed content, and every
- * granted binary's pin.
+ * or be resumed: this machine's key, the MAC over the confirmed content, every
+ * granted binary's pin and (flow 562) the gate's program and pinned argument files.
  */
 export async function verifyStoredSchedule(
   projectRoot: string,
@@ -98,5 +99,9 @@ export async function verifyStoredSchedule(
   if (entry.action.kind !== "agent-task") return { ok: true };
   const binaries = await verifyGrantedBinaries(projectRoot, entry.action, pathEnv);
   if (!binaries.ok) return { ok: false, code: "grants-changed", reason: binaries.reason };
+  if (entry.action.gate !== undefined) {
+    const gate = await verifyGate(entry.action.gate, projectRoot, pathEnv);
+    if (!gate.ok) return { ok: false, code: "grants-changed", reason: gate.reason };
+  }
   return { ok: true };
 }

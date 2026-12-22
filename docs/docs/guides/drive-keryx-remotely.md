@@ -128,6 +128,14 @@ the reason is printed underneath it — read that line rather than retrying.
 
 ## Remote control from Telegram
 
+### Share a Desktop session
+
+The [illustrated Desktop Telegram guide](desktop-telegram.md) walks through
+starting the local service, pairing a bot, sharing a session and rotating the
+token from Desktop.
+
+### Share a terminal session
+
 `/remote-control` in a running `keryx shell` mirrors that session into its own
 topic of a Telegram supergroup. A line you send in the topic runs in the shell as
 if you had typed it there (it shows as `tg ❯` in the transcript, and `[tg]` in the
@@ -188,7 +196,8 @@ The shell does this for you; the files are the same. All three inputs are needed
 `remote/`.
 
 1. **A separate bot.** Make a new bot with BotFather, not one you already use for
-   something else. Put its token on one line in `remote/bot-token` and run
+   something else. The assistant's bot (Settings → Assistant) is refused here, and
+   this bot is refused there; both may join the same group. Put its token on one line in `remote/bot-token` and run
    `chmod 600` on it. A token file readable by anyone else, or one that does not
    look like a token, is refused, and the message names the file, never the token.
 2. **The allowlist.** `remote/config.json` holds the Telegram user ids whose
@@ -642,6 +651,10 @@ goodbye: `serve` announces the silence in the topic and, after the orphan window
 window cancels that. A resumed session (`keryx shell --continue`) gets a new topic;
 `/history` copies the last messages into it. Only **Disconnect** in `/channels` deletes
 topics.
+
+When the session's history is also stored on a Team Hub, the topic's status notes end
+with an **Open on the Hub** link to it, and a note announces the link when it appears outside such a note;
+see [Team Hub session sync](team-hub-session-sync.md).
 
 In the full-screen shell, the `/remote-control` modal has a **Commands** tab with
 the recent commands from the topic, including refused ones and confirmations nobody

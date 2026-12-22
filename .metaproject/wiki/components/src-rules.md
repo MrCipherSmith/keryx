@@ -20,84 +20,52 @@ VerifiedScope: sha256:2552a5951a909889b9a7cd736670e8118d71da2dc70317294cabb399ab
 
 ## Overview
 
-`src/rules` synchronizes project root agent entrypoints with the `.metaproject/` workspace. It performs two core functions:
+`src/rules` keeps the root agent entrypoints (`CLAUDE.md`, `AGENTS.md`, their local variants and the Claude settings file) in step with `.metaproject/`. It writes the managed `<!-- keryx:index -->` pointer into each entrypoint and mirrors each team entrypoint as an imported rule. It can also split an entrypoint into rules, skills and kept root content, which is called distilling. For export it renders the canonical rules library into a `<!-- keryx:rules -->` block.
 
-1. **Sync** — Discovers entrypoint files (`AGENTS.md`, `CLAUDE.md`), injects a managed metaproject reference block, and mirrors content as imported rules.
-2. **Distill** — Parses entrypoints into typed sections (rules, skills, root content) for focused reuse.
+## How it works
 
-This module is consumed exclusively by `src/commands`, which exposes its capabilities through the `keryx rules` CLI family.
+The module works in four layers.
 
-## Architecture
-
-The module contains two files that build on each other:
-
-### `agent-entrypoints.ts` — Bootstrap layer
-
-Handles file discovery and sync operations:
-
-- **`findAgentEntrypoints`** — Scans the project root for candidate files (`AGENTS.md`, `CLAUDE.md`, and manifest-provided extras), deduplicates by resolved real path to handle symlinks.
-- **`ensureDefaultAgentEntrypoints`** — Scaffolds missing defaults when requested.
-- **`ensureMetaprojectReference`** — Injects or updates the managed `<!-- keryx:index -->…<!-- /keryx:index -->` block in each entrypoint.
-- **`syncAgentRules`** — Drives the full sync loop: for each entrypoint, ensures the managed block, renders content as an imported rule, and writes to `.metaproject/rules/<slug>.md` idempotently.
-- **`renderProjectRulesSkillReadme`** — Keeps `.metaproject/skills/project-rules/README.md` in sync.
-
-### `distill.ts` — Extraction layer
-
-Builds on the bootstrap layer to classify and extract sections:
-
-- **`distillAgentEntrypoints`** — Calls sync first, then reads each entrypoint, strips the managed block, and classifies remaining sections.
-- **`splitMarkdownSections`** — Splits content by headings up to level 3.
-- **`classifySection`** — Scores sections against keyword sets (project, skill, root) to determine disposition.
-- **`writeDistilledRule/Skill`** — Writes extracted content to structured files with YAML front matter.
-- **`writeDistilledIndex`** — Generates `.metaproject/rules/entrypoints/index.md` with tabular summaries.
+- **Target model.** `entrypoint-targets.ts` decides where a managed block or Claude hook goes. Each root entry has a runtime (`claude` or `codex`) and a scope (`shared` or `local`). Shared files are `CLAUDE.md` and `AGENTS.md`. Local files are `CLAUDE.local.md` and `AGENTS.override.md`. The settings file is `.claude/settings.json` or `.claude/settings.local.json`. `sharedEntrypointTargets` and `defaultEntrypointTargets` build the two presets. `entrypoint-migration.ts` settles the scope of a legacy entry from git `HEAD`.
+- **Sync.** `syncAgentRules` in `agent-entrypoints.ts` builds the import list from the team targets only, so per-developer local files never reach tracked rules. It finds or scaffolds the entrypoints and validates every existing one before writing anything. Then it calls `writeEntrypointBlocks` in `entrypoint-writers.ts` and writes one imported rule per source under `.metaproject/rules/`. Writes go through `writeTextIfChanged` or `writeTextIfMissing`, so unchanged files are left alone.
+- **Managed markers.** `managed-index-block.ts` owns the `<!-- keryx:index -->` block, with `stripManagedIndexBlock` and `hasManagedIndexBlock`. `marker-matching.ts` ignores marker lines inside fenced code, so a marker quoted in an example is not treated as a block. `entrypoint-inspection.ts` reports misplaced content and stray rules blocks.
+- **Distill and export.** `distillAgentEntrypoints` in `distill.ts` runs sync, strips the index block and any `keryx:rules` or `keryx:instructions` block, and splits the body by heading. It classifies each section as `rule`, `skill` or `root`, and writes the rules and skills. `export-render.ts` (`collectCanonicalRules`, `renderRulesBlockBody`) writes one index line per canonical rule into the `keryx:rules` block. It never copies a rule's body.
 
 ## Key concepts
 
-| Concept | Description |
-|---------|-------------|
-| **Agent entrypoint** | Root-level Markdown file (`AGENTS.md`, `CLAUDE.md`, or manifest-declared) that an agent framework reads as top-level instructions. |
-| **Managed block** | `<!-- keryx:index -->…<!-- /keryx:index -->` region containing the metaproject bootstrap instruction. Updated in-place across re-runs without affecting surrounding content. |
-| **Imported rule** | Full entrypoint content wrapped and stored at `.metaproject/rules/<slug>.md` with `high` priority for stable referencing. |
-| **Distilled rule** | `DistilledEntry` with `kind: "rule"` — a heading and body extracted to `.metaproject/rules/entrypoints/<slug>.md`. |
-| **Distilled skill** | `DistilledEntry` with `kind: "skill"` — a workflow section written as `SKILL.md` to `.metaproject/project-skills/entrypoints/`. |
-| **Root section** | `kind: "root"` — personal, global, or safety content that remains in the entrypoint after distillation. |
-| **Idempotent write** | `writeTextIfChanged` / `writeTextIfMissing` skip writes when content is unchanged, keeping watchers and git diffs clean. |
+- **Agent entrypoint**: a root Markdown file an agent runtime reads as top-level instructions.
+- **Root entry and scope**: a `RootEntrypointEntry` with a runtime, a path and a `shared` or `local` scope. A local Codex entry is an override built from a team file by `renderCodexOverride` in `codex-override.ts`.
+- **Managed index block**: the `<!-- keryx:index -->` ... `<!-- /keryx:index -->` region with the pointer to `.metaproject/index.md`. `replaceManagedBlock` and `insertMetaprojectBlockNearTop` write it.
+- **Managed rules block**: the `<!-- keryx:rules -->` ... `<!-- /keryx:rules -->` region, filled by `export-render.ts`.
+- **Imported rule**: one team entrypoint copied to `.metaproject/rules/<ruleFileNameFor(source)>`, with priority `high`.
+- **Distilled rule**: a `rule` section written to `.metaproject/rules/entrypoints/<slug>.md`.
+- **Distilled skill**: a `skill` section written to `.metaproject/project-skills/entrypoints/<slug>/SKILL.md`.
+- **Root section**: a section classified as `root`. It stays in the entrypoint when `rewriteEntrypoint` rewrites the file.
+- **Idempotent write**: `writeTextIfChanged` and `writeTextIfMissing` skip the write when the content is unchanged.
 
 ## Main flows
 
-### Flow 1 — Bootstrap sync (`keryx rules sync`)
+### Flow 1: Sync (`syncAgentRules`)
 
-```
-findAgentEntrypoints → ensureDefaultAgentEntrypoints → ensureMetaprojectReference → renderImportedAgentRules → writeTextIfChanged
-```
+1. Build the import candidates from the team targets and the manifest sources, and find them in the project root.
+2. Scaffold missing defaults unless `createDefault` is false.
+3. Check every existing source for unsafe links and stray marker text. A failure stops the sync before any file is written.
+4. Create `.metaproject/rules` and `.metaproject/skills/project-rules`, with writes contained against the project root.
+5. Write the managed blocks into the root entrypoints, then write one imported rule per source.
 
-1. Scan project root against candidate set; deduplicate by real path.
-2. Scaffold `AGENTS.md` / `CLAUDE.md` if absent.
-3. For each entrypoint, inject or update the managed block (write only if changed).
-4. Render content as imported rule wrapper; write to `.metaproject/rules/<slug>.md`.
-5. Regenerate `.metaproject/skills/project-rules/README.md`; return `SyncedAgentRule[]`.
+### Flow 2: Distill (`distillAgentEntrypoints`)
 
-### Flow 2 — Entrypoint distillation (`keryx rules distill`)
+1. Run sync first.
+2. Strip the index block and the other managed blocks, then split the body at headings.
+3. Classify each section as `rule`, `skill` or `root`.
+4. Write rules to `.metaproject/rules/entrypoints/<slug>.md` and skills to `.metaproject/project-skills/entrypoints/<slug>/SKILL.md`.
+5. Rewrite the entrypoint so it keeps the `root` sections and a fresh managed block. Then write `.metaproject/rules/entrypoints/index.md`.
 
-```
-distillAgentEntrypoints → syncAgentRules → stripManagedBlock → splitMarkdownSections → classifySection → writeDistilled* → rewriteEntrypoint
-```
+### Flow 3: Managed block upsert (`ensureMetaprojectReference`)
 
-1. Run full sync first (reuses Flow 1).
-2. Strip managed block; split entrypoint by H1–H3 headings.
-3. Classify each section: project-specific → rule, workflow-like → skill, personal/global/safety → root.
-4. Write rules to `.metaproject/rules/entrypoints/<slug>.md` with YAML front matter.
-5. Write skills to `.metaproject/project-skills/entrypoints/<slug>/SKILL.md` with skill schema.
-6. Rewrite entrypoint containing only kept sections plus fresh managed block.
-7. Emit `.metaproject/rules/entrypoints/index.md` with three tables.
-
-### Flow 3 — Managed block upsert (`ensureMetaprojectReference`)
-
-Handles both initial injection and subsequent updates:
-
-- If `<!-- keryx:index -->` exists: `replaceManagedBlock` splices updated content between markers.
-- If absent: `insertMetaprojectBlockNearTop` skips YAML front matter and the first heading, then inserts.
-- Called during sync and after every distillation rewrite.
+- If `<!-- keryx:index -->` exists, `replaceManagedBlock` replaces the text between the markers.
+- If it is absent, `insertMetaprojectBlockNearTop` places the block after any YAML front matter and the first heading.
+- `ensureMetaprojectReference` is exported from `agent-entrypoints.ts`, and `distill.ts` imports it.
 
 ---
 

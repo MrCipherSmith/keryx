@@ -1,0 +1,69 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-testing-practices",
+  "status": "DONE",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/sessionSync.test.ts",
+      "quote": "expect(shownView(said(blocked, \"s1\", { state: \"blocked\", reason: \"token-rejected\" })).sessionSync?.reason).toBe(\"token-rejected\");",
+      "problem": "sameSessionSync compares state, reason and message. The test pins the state and the reason comparisons only. No fixture sends the same state and reason with a different message, so the `a.message === b.message` clause is unpinned. This is a mutant_candidate (drop that clause); it was not run (exec_budget_s 0), so this is a reading, not a mutation result.",
+      "why_it_matters": "keryx's one-line message carries the what-to-do text the tooltip shows. If the comparison stops looking at it, an updated message for an unchanged state and reason is dropped and the tooltip goes stale. Nothing in the suite would fail.",
+      "suggested_fix": "Add to the test 'an unchanged report ... a new reason in the same state does': said(blocked, 's1', { state: 'blocked', reason: 'token-missing', message: 'new' }) must not be the same object, and shownView(...).sessionSync?.message must be 'new'."
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/panels/SideTabs.dom.test.tsx",
+      "quote": "expect(status?.previousElementSibling).toBe(document.querySelector(\".hub-share\"));",
+      "problem": "The adjacency assertion compares two lookups that can both be null. This test never asserts that .hub-share exists, and it also passes if the status span were the first child with the share control not drawn. The test claims 'beside the Team Hub switch' but only proves it when the share control is present.",
+      "why_it_matters": "A positive artifact is missing, so the title-bar order claim can pass without the share control rendered. Here the claim holds because HubShareControl draws a span.hub-share for the HUB extension, but the test does not say so.",
+      "suggested_fix": "Assert `expect(document.querySelector('.hub-share')).not.toBeNull()` before the sibling check, or compare against the element: `expect(status?.previousElementSibling?.classList.contains('hub-share')).toBe(true)`."
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/sessionSync.test.ts",
+      "quote": "expect(css).toContain(\".session-sync-state { font-size: var(--fs-sm); color: var(--fg-subtle); white-space: nowrap; }\");",
+      "problem": "The stylesheet test asserts the exact source text of two CSS rules, whitespace included. It pins formatting of the file, not what the user sees: reordering declarations, a shorthand, or adding a declaration fails it while the rendering is unchanged, and a changed token colour with identical text still passes. This is a change-detector on a source string.",
+      "why_it_matters": "It fails on harmless edits, so it costs maintenance, and it gives no signal on the rendered colour or on whether the class reaches the element. A broken rule that kept the same text would pass.",
+      "suggested_fix": "Prefer asserting that the selectors exist (regex on `.session-sync-state.is-failing` and its siblings) and that the warn colour is set by them, or drop the test and rely on the existing token lint. If kept, loosen it to the selectors and the `var(--warn)` token."
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "apps/desktop/src/session/SessionView.tsx",
+      "quote": "{visible && !host && ready ? <SessionSyncStatus s={s} /> : null}",
+      "problem": "The gate has three terms. The DOM test drives `host` (remote) and the extension, but no fixture hides the indicator by `visible: false` or by a not-ready session, so those two terms are unpinned. This is a mutant_candidate (delete `visible &&`, delete `ready`); not run. The sibling HubShareControl line has the same gate, so this is shared with the existing switch.",
+      "why_it_matters": "Low: the cost is an unprotected next edit to the gate, and the same gap exists for the neighbouring control.",
+      "suggested_fix": "Optional: one mount with visible=false and one with a session that is not ready, each asserting no .session-sync-state."
+    }
+  ],
+  "mutant_candidates": [
+    {"id": "M-01", "file": "apps/desktop/src/session/sessionSync.ts", "anchor": "a.reason === b.reason && a.message === b.message", "replacement": "a.reason === b.reason", "kind": "behavior"},
+    {"id": "M-02", "file": "apps/desktop/src/session/sessionSync.ts", "anchor": "a !== undefined && a.state === b.state", "replacement": "a !== undefined", "kind": "behavior"},
+    {"id": "M-03", "file": "apps/desktop/src/session/reducer.ts", "anchor": "if (!d.held || !sync || sameSessionSync(d.sessionSync, sync)) return false;", "replacement": "if (!sync || sameSessionSync(d.sessionSync, sync)) return false;", "kind": "behavior"},
+    {"id": "M-04", "file": "apps/desktop/src/session/reducer.ts", "anchor": "hubShare: undefined, sessionSync: undefined,", "replacement": "hubShare: undefined,", "kind": "behavior"},
+    {"id": "M-05", "file": "apps/desktop/src/session/reducer.ts", "anchor": "...(c?.sessionSync ? { sessionSync: c.sessionSync } : {}),", "replacement": "", "kind": "behavior"},
+    {"id": "M-06", "file": "apps/desktop/src/session/SessionSyncStatus.tsx", "anchor": "sync.state === \"none\" ||", "replacement": "", "kind": "behavior"},
+    {"id": "M-07", "file": "apps/desktop/src/session/SessionSyncStatus.tsx", "anchor": "!supportsSessionSync(s.extensions)", "replacement": "false", "kind": "behavior"},
+    {"id": "M-08", "file": "apps/desktop/src/session/SessionView.tsx", "anchor": "{visible && !host && ready ? <SessionSyncStatus s={s} /> : null}", "replacement": "{ready ? <SessionSyncStatus s={s} /> : null}", "kind": "behavior"},
+    {"id": "M-09", "file": "apps/desktop/src/session/sessionSync.ts", "anchor": "const PROBLEMS: ReadonlySet<SessionSyncState> = new Set<SessionSyncState>([\"retrying\", \"failing\", \"blocked\", \"stopped\"]);", "replacement": "const PROBLEMS: ReadonlySet<SessionSyncState> = new Set<SessionSyncState>([\"failing\", \"blocked\", \"stopped\"]);", "kind": "behavior"}
+  ]
+}
+```
+
+## Summary
+
+Mutation pass: not run. The payload allows read-only tools and exec_budget_s is 0, so no mutant was executed. No result is claimed. Nine mutants are listed as mutant_candidates for the main session to run (M-01 to M-09), none reached by me. From reading the suite: M-01 and M-08 (visible and ready terms) look unpinned, see F-001 and F-004. M-02 to M-07 and M-09 appear to have a failing fixture each (state change, held gate, release clearing, shownView copy, none state, extension gate, retrying as a problem). That is a reading, not a result.
+
+Scope of this slice: the tests are `apps/desktop/src/session/sessionSync.test.ts` (new), the added case in `apps/desktop/src/panels/SideTabs.dom.test.tsx`, and the machine-written flow records under `.metaproject/flows/531-*/resolved/`. The rest is docs, CSS and production code, read as context for the tests.
+
+Findings: 0 blocker, 0 major, 3 minor (F-001, F-002, F-003), 1 info (F-004). The suite is well tiered (pure reader/label tests, reducer tests, static markup, one DOM case), mocks no network, and has positive artifacts before its negative assertions. The reducer tests drive the real reducer. The "not held" case in the reconnect test is paired with a loaded-again case that proves the path runs. Flow JSON records: nothing found that is a defect of a gate input, a secret or personal data.
+
+Not verified: the round's test run had not finished at the time of the brief, so no pass/fail output was available. The two producer files on the keryx side (src/acp/protocol.ts `KERYX_SESSION_SYNC_UPDATE`) were not opened; the state list in sessionSync.ts is taken as written, so fixture shapes were not compared to the producer.

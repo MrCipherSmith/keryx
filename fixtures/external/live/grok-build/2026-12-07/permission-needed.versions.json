@@ -1,0 +1,17 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<prompt>",
+    "--output-format",
+    "stream-json",
+    "-s",
+    "<uuid>"
+  ],
+  "prompt": "Create a file named note.txt containing the single line hi. Then run the shell command: ls. Report what happened in one sentence.",
+  "notes": "Default permission mode, no rules. The edit is cancelled, the run stops at once with NO result line, exit 0, and stderr names the action that needed approval."
+}

@@ -173,7 +173,7 @@ export type FlowGates = {
  * this AC checksum. It does not say who ran that step (see TM-03).
  */
 export type SignatureConfirmation = {
-  mechanism: "terminal-token" | "tui-card-token" | "remote-card-token";
+  mechanism: "terminal-token" | "tui-card-token" | "remote-card-token" | "desktop-card-token";
   /** A prefix of the stored hash, for correlation. Never the token. */
   tokenRef: string;
   mintedAt: string;
@@ -419,7 +419,7 @@ export type GateOutcome = {
 
 export type CompletionException = import("./completion-exceptions").CompletionExceptionSelection & {
   operatorWords: string;
-  confirmedVia: "host-question" | "terminal" | "shell-card";
+  confirmedVia: "host-question" | "terminal" | "shell-card" | "desktop-card";
   hostQuestion?: import("../review/types").HostQuestion;
   at: string;
 };
@@ -481,6 +481,7 @@ export type FlowInitInput = {
   cwd: string;
   title?: string | undefined;
   issue?: string | undefined;
+  separateIssueFlow?: boolean;
   slug?: string | undefined;
   /** The branch this flow is told to land on. See `FlowState.baseBranch`. */
   baseBranch?: string | undefined;
@@ -509,6 +510,7 @@ export type FlowInitResult = {
   flow: FlowState;
   dir: string;
   contextNotes: string[];
+  existingCwd?: string;
   /** Why the requested origin was not recorded (missing evidence, invalid kind). Absent when it was recorded or none was asked for. */
   originNote?: string | undefined;
 };

@@ -1,0 +1,99 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "534",
+  "dispatch_id": "534-T8",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Replay cases per provider adapter and plain-text conversion of restored tool rounds",
+    "description": "Specification section 5.5 and AC-9 (decision D-15). A restored session has no `reasoning` on any line: neither visible reasoning text nor the provider replay data. For every native provider adapter a test must fix which of three cases applies to a tool-bearing restored history: (1) the provider needs no replay data, (2) it tolerates missing replay data, (3) it rejects a tool-bearing history whose earlier assistant tool-call turns lack replay data — then the earlier tool rounds are given to that provider as plain text. The design is fixed in plan.md section 'Reasoning without replay (AC-9)'; context.md section 'Provider adapters' lists what was read from the adapters (re-check it in the code, it was not run). Task T6 added the line flag `restored?: true` on `NormalizedMessage`, set on every line of a restored session and kept by the store. Finish line: (1) `ProviderDescription` (src/harness/provider/types.ts) gains `requiresToolReplay?: true` with a doc comment saying what it means; `OpenAiCompatEngine.describe()` sets it exactly when its grant has `reasoning.replay === \"deepseek\"`; no other adapter sets it. (2) src/session/restored-history.ts exports `simplifyRestoredToolRounds(messages, { requiresToolReplay })`: when the flag is false or absent it returns the SAME array (reference equality, no copy); when true it returns a new array in which every assistant line that has `restored: true` and tool calls, together with the tool-result lines that answer those calls, is replaced by ONE assistant text line: the assistant line's own text, then one record per call with the tool name, its arguments (bounded: reuse `argDigest` from src/session/prune.ts, or the same bounding rule, and say which) and the result text of that call (bounded to a stated length with a visible truncation mark; an error result is labelled as an error; a result that is missing is labelled as missing; a line with `outputWithheld` says the full output stayed on the origin machine). Lines without `restored: true` — every round made after the restore, the round in progress included — are returned untouched and stay structured. A restored tool-result line whose assistant line is absent from the window (compaction or pruning cut it) is converted to a plain user-side text record rather than left as an orphan structured result; state the rule you chose. The input array and its objects are never mutated. The converted line carries `restored: true` and no `toolCalls`. (3) The three request build sites of src/commands/agent.ts (search `messages: [...history]`) pass the history through the helper using the provider's description; the edit at each site is one call; if a small shared local function in agent.ts keeps the three sites identical, add it. The persisted context and archive are NOT changed by this: prove it. (4) src/harness/provider/restore-replay-cases.ts exports the table `RESTORE_REPLAY_CASES`: for each of anthropic, openai, openai-codex, gemini, ollama, compatible engine without a replay setting, compatible engine with replay `minimax`, compatible engine with replay `deepseek` — the case (`no-replay-needed` | `tolerates-missing-replay` | `requires-replay`) and one sentence of basis. (5) Tests first and seen red. src/harness/provider/restore-replay-cases.test.ts: build ONE restored tool-bearing history by running real uploaded lines through `toRestoredMessages` or whatever src/session/sync/restore-lines.ts exports (user, assistant with two tool calls, two tool results one of them an error, assistant text, then a new user turn; plus, after it, a round made after the restore without the flag: assistant with a tool call and its result). For EACH adapter in the table construct the real adapter with a stubbed fetch (pattern: src/harness/provider/compat/openai-compat-replay.test.ts lines 28-59; anthropic/openai/gemini tests show their SSE shapes), send a request with tools, drain the stream and assert on the parsed outgoing body: for the first two cases the body carries the structured tool calls and tool results of the restored rounds, carries no replay field (name the fields per adapter: thinking blocks, reasoning items / encrypted content, thought signatures, reasoning_content, reasoning_details) and the stubbed endpoint's answer is received as a completed turn; assert `describe().requiresToolReplay` is absent. For replay `deepseek`: the stub is a deterministic endpoint that answers HTTP 400 when any assistant message with `tool_calls` lacks a non-empty `reasoning_content` while the request carries tools, and a normal SSE answer otherwise (this encodes the documented remote rule quoted in the adapter's comment; say so in the test); assert (a) `describe().requiresToolReplay === true`, (b) the unconverted restored history is refused by it, (c) the same history after `simplifyRestoredToolRounds` is accepted, the body has no assistant `tool_calls` for the restored rounds, the plain-text records name each call and carry each result, and (d) the round made after the restore — given replay data as a native turn would have — is still sent as structured `tool_calls` with its `reasoning_content`. A test asserts the table has exactly one entry per adapter the registry can build (derive the list from `makeProvider`'s branches or state why it cannot be derived and pin it by name). src/session/restored-history.test.ts: the reference-equality fast path, no mutation, the mixed history, orphan result, withheld output, error result, bounds, and that passing the result of a load-then-persist round trip through the store (`createSession`, `persistHistory`, `loadContext`) keeps the lines structured on disk after the helper ran on a copy. A behaviour test for the agent call sites: find the existing agent-turn test helpers (src/commands/agent.test-helpers.ts and scripted providers in src/commands/agent.test.ts) and add a test in a NEW file src/commands/agent.restored-history.test.ts that runs one turn with a scripted provider whose description has `requiresToolReplay: true` over a restored history and asserts the request the provider received has the restored rounds as text while the history array handed to the turn still has them structured; and the same with a provider without the flag receives them structured. If the turn runner cannot be driven that way without a large harness, say so plainly and leave the call sites as not covered by a behaviour test rather than writing a test that only reads source text.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC2: (spec AC-9) For each native provider adapter (anthropic, openai, openai-codex, gemini, ollama, the compatible engine without a replay setting, with replay `minimax` and with replay `deepseek`) a test sends a request built from a restored tool-bearing history through the adapter to a deterministic endpoint and records which case of specification section 5.5 applies; for the adapters of the first two cases the request carries the structured tool calls and results and no replay field; for the mode that requires replay data the deterministic endpoint refuses a tool-bearing request whose earlier assistant tool-call turns lack replay data, the unconverted history is refused by it, and the same history passed through the restore conversion is accepted, carries the earlier tool rounds as plain text naming each call and its result, and leaves tool rounds made after the restore structured; the stored context and archive of the restored session keep the structured lines. [verify: exec `bun test src/harness/provider/restore-replay-cases.test.ts src/session/restored-history.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/tasks.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T8.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "docs/requirements/hub-session-sync/specification.md",
+    "src/harness/provider/types.ts",
+    "src/harness/provider/make-provider.ts",
+    "src/harness/provider/compat/openai-compat-provider.ts",
+    "src/harness/provider/compat/openai-compat-replay.test.ts",
+    "src/harness/provider/anthropic/anthropic-provider.ts",
+    "src/harness/provider/openai/openai-provider.ts",
+    "src/harness/provider/openai-codex/openai-codex-provider.ts",
+    "src/harness/provider/gemini/gemini-provider.ts",
+    "src/harness/provider/ollama/ollama-provider.ts",
+    "src/harness/provider/tool-call-linking.ts",
+    "src/session/prune.ts",
+    "src/session/sync/restore-lines.ts",
+    "src/commands/agent.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/resolved/T8.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail/git show in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
+    "Tests first: write the failing tests for the listed criteria before the implementation, run them, and report the red run (command and the failing assertion) in the result. A test may be named as proof of a criterion only when it exercises that criterion; say plainly which part of a criterion no test of yours covers.",
+    "Do not add a test that reads src/commands/shell.ts or src/tui/tui-shell.ts as source text (src/shell-source-audits.test.ts keeps an exact inventory). Put logic in a module and test its behaviour.",
+    "Nothing under src/hub may import src/session, src/commands, src/tui or src/acp. Nothing under src/acp may import src/hub directly; it may import src/session/sync.",
+    "Run the targeted tests named below and `bun run typecheck` before reporting; do not run the whole suite. Another lane may be editing other files in this checkout at the same time: a typecheck error in a file you did not touch is reported, not fixed.",
+    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people, absolute paths holding a home directory name, or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings. A token value never appears in output, a log, an error message or a file.",
+    "Touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it. Leave `.metaproject/data/**` alone.",
+    "Where the requirements and plan.md are silent, take the conservative option that is easiest to reverse and list it under `decisions` in your result; do not ask the operator.",
+    "Files you may change: src/harness/provider/types.ts (the one description field), src/harness/provider/compat/openai-compat-provider.ts (`describe()` only), src/session/restored-history.ts (new), src/session/restored-history.test.ts (new), src/harness/provider/restore-replay-cases.ts (new), src/harness/provider/restore-replay-cases.test.ts (new), src/commands/agent.ts (the three request build sites and at most one small local function), src/commands/agent.restored-history.test.ts (new). Do not change how any adapter serializes messages.",
+    "Targeted tests: bun test src/harness/provider/restore-replay-cases.test.ts src/session/restored-history.test.ts src/commands/agent.restored-history.test.ts src/harness/provider/compat src/harness/provider/make-provider.test.ts src/lib/import-policy.live.test.ts",
+    "src/commands/agent.ts is a very large file: read only the regions you need (the three request build sites and what feeds them) with offset and limit; do not read it whole.",
+    "No real provider endpoint is called. The table states what each adapter sends and what a deterministic endpoint accepts; whether a real endpoint accepts it is not verified — say so in your result.",
+    "Check the import policy before adding an import from src/session into src/harness or the reverse (src/lib/import-zones.ts, src/lib/import-policy.live.test.ts): put the table where the policy allows both the adapters and the restore lines to be imported by its test, and keep src/session/restored-history.ts free of imports the policy forbids. Run the import-policy test.",
+    "Two other workers run at the same time: one edits src/session/sync/upload-plan.ts and upload-serializer.ts; one edits src/commands/sessions*.ts and docs/docs/cli-reference.md. Stay out of those files."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/534-2026-12-08-hub-session-sync-p3-restore-list-pull-sh/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-08T07:16:01.920Z",
+    "created_by": "flow-orchestrator"
+  }
+}

@@ -1,0 +1,74 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "No blocker, major or minor performance finding in slice-04. Three info notes: per-row sync reads in `sessions list`, the static import chain of `sessions.ts` into the sync sender, and the bounded exit flush.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/commands/sessions.ts",
+      "line": null,
+      "quote": "sync: sessionSyncStatus(sessionDir(cwd, s.id))",
+      "problem": "`keryx sessions list` now reads two more small files per session (the sync state and the outbox entry) through `sessionSyncStatus`, one pair per row, with no batching.",
+      "impact": "Linear in the number of sessions of the project, the same order as `listSessions`, which already reads one summary per session. Both readers return absent on an unusable file and never throw. No measurement was supplied; at a few hundred sessions this is a few hundred tiny reads on a one-shot command, not a hot path.",
+      "suggested_fix": "None needed. If a project with thousands of sessions makes the listing slow, read the outbox once with `listOutboxEntries` and look rows up in a map, as `queuedTargets` in sessions-sync.ts already does for the other command.",
+      "evidence": "src/session/sync/status.ts `sessionSyncStatus` calls `readSessionSyncState` and `readOutboxEntry` (one `readConfigFile` each); the call sits inside the `listSessions(cwd).map(...)` of the `list` branch.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "dedupe_key": "perf-sessions-list-sync-reads",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/commands/sessions.ts",
+      "line": null,
+      "quote": "import { sessionsCommand } from \"./sessions-sync\";",
+      "problem": "`sessions.ts` imports `sessions-sync.ts` at the top, and that pulls `session/sync/sender` (which imports `hub/connector`) into every `keryx sessions list|fork|export|path` start, although only `sessions sync` uses it.",
+      "impact": "Command start cost for the other sessions subcommands, unmeasured. Only a problem if `hub/connector` is heavy at load; if the CLI already loads the sessions command lazily, it costs nothing for other commands.",
+      "suggested_fix": "If a startup measurement shows a cost, load it where it is used: `const { sessionsSyncCommand } = await import(\"./sessions-sync\")` inside the `sync` branch.",
+      "evidence": "src/session/sync/sender.ts line 25: `import { HubConnector, readSessionSyncMode, type SessionSyncMode } from \"../../hub/connector\";`. No before/after timing in the payload.",
+      "confidence": "low",
+      "reviewer": "review-performance",
+      "dedupe_key": "perf-sessions-eager-sync-import",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS);",
+      "problem": "Every exit of `keryx shell` (full-screen, readline, signal) and of `keryx acp` now waits up to 3 s for session history to reach the Hub. On the fall-through from the full-screen shell to readline the flush runs twice, once in each `finally`.",
+      "impact": "Worst case adds 3 s to process exit when an upload is in flight and the Hub is slow; zero when nothing is queued, assuming the sender's `flush` returns at once on an idle sender (the sender is outside this slice). The bound is constant, named and covered by tests, and the second flush on fall-through is bounded by the same deadline. A design choice of hub-session-sync 5.2, not a defect.",
+      "suggested_fix": "None needed. Only if exit latency is reported: lower the constant, or skip the flush when the outbox is empty.",
+      "evidence": "SESSION_SYNC_EXIT_FLUSH_MS = 3_000 in src/commands/shell.ts and src/commands/acp.ts; the call sites sit in the `finally` of the TUI branch, the readline `finally`, `preserveThenFlushSessionSync` and the acp `finally`.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "dedupe_key": "perf-exit-flush-bound",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 3 },
+  "slices": ["slice-04"]
+}
+```
+
+## Performance Review
+
+### Scope
+PR 1396, head 9870d1f3f. Slice read in full: slice-04 (2948 lines: ACP profile and server wiring, `session-sync-status.ts`, `sessions-sync.ts`, `sessions.ts`, `shell.ts`, `acp.ts`, and their tests). Tests were not run (read-only brief). Outside the slice I read `src/session/sync/status.ts` and the outbox readers for context; `sender.ts` and `uploader.ts` were not read in full, so the flush-on-idle behaviour in F-003 rests on the brief's description.
+
+### Summary
+- blocker: 0 | major: 0 | minor: 0 | info: 3
+
+### Clean areas checked
+- ACP status feed: the listener runs per status change, not per frame. `sessionIdOf` is `registry.ids().find(...)` over the sessions one connection holds, which the idle cap bounds. The subscription is released in `close()` in the connection's `finally`, and a test pins the listener count back to 0.
+- Memory: the status feed's `shown` map holds one small record per session this process uploaded, a bounded set. No unbounded array or timer was added in this slice.
+- `sessions sync` without an id: it lists the sessions once and the outbox once, then builds a title map and filters entries. That is O(n) with no nested scan. Uploads run one after another by design (session lock and the Hub's answer decide the next request).
+- Synchronous I/O: nothing is added on a keystroke or render path. Shell notices go through `agentIo.onSystem` only when a status change arrives.
+- N+1, indexes, pagination, bundle imports, re-renders: no database, UI framework or list endpoint in this slice.

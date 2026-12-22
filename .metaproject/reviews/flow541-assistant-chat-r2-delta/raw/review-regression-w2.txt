@@ -1,0 +1,29 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Wave 2, slice-02 (Desktop tests and fixtures, cli-reference and requirements docs, src/acp assistant-project-refresh / assistant-tools / server, src/assistant answer-provider / callbacks / config / config-write / display / escalation / paths / process / types, cli-registry and their tests). Question asked: does the fix delta break a behaviour that already worked in the code that depends on these files? No break at major or above was found. Walked: (1) `AssistantConfig.chat` is a new required field: every producer goes through `defaultAssistantConfig`/`parseAssistantConfig`, and `config-write` keeps the document as read (it adds `chat` only when a `chat.*` key is set), so an existing config.json loads and saves as before. (2) `deadlineMs` reader in callbacks.ts: the sweep now reads the escalation record before the expiry test; the posted-row set it acts on is the same, and a record without `deadlineMs` (written before the delta) is judged by the live value. `readEscalation` refuses only malformed values of the three new optional fields. (3) Relay probe (`assistantRelayAvailable`, consumer src/acp/assistant-leg.ts:139): now true only when the running process wrote `telegram-state.json` with its own pid and `active`; the writer (process.ts runAssistant) and the reader share `assistantTelegramStatePath(dir)`. (4) `buildStatusView` gains `chatId` and the text a `Telegram chat:` line; consumers (src/tui/assistant-command.ts, Desktop AssistantStatus.tsx, AssistantSettings api) read it optionally; this output change is an accepted behaviour. (5) assistant-tools: `refuseBeforeApproval` reads the registry as recorded (accepted T16 deviation); `projects_list` and `invoke` use the bounded refresh with the same `.metaproject`-is-a-directory rule as `listProjects` (project-registry.ts:581-597); the shared `listProjects` and its other callers (serve, session feed, governance, intake, issue-checkouts, projects command) are untouched. (6) server.ts adds the optional `assistantProjectRefresh` seam only; the test helpers in the radius pass nothing new. Observations deliberately not filed (below major, so outside scope B): a detached assistant started by a build older than this delta never writes `telegram-state.json`, so the relay stays unavailable (the chat card alone decides, fail-safe) until that process is restarted; `sessions_list` still reads the registry through the unbounded shared helper, as the operator decision for F-027 keeps it. Claimed round-1 closures in this slice, checked at head from this lens: F-001, F-002, F-004, F-013, F-014, F-015, F-016, F-017, F-027: closed. Coverage limits: the blast-radius set holds 40 files and the cap dropped 14 (among them src/commands/shell.ts, src/tui/tui-shell.ts and src/acp/shell-command-runners.ts via display.ts, and src/cli.ts / src/commands/help.ts via acp.ts); I opened shell.ts and project-registry.ts by hand where a path needed them. The docs and the flow dispatch files are not graph nodes (recorded unresolved): for them the radius could not answer, and the doc/code agreement is left to scope A. The daemon's `telegram-state.json` handoff is a file edge the graph does not carry; it was checked by reading writer and reader. Not run: no test or live Telegram call (read-only lane).",
+  "slices": [
+    { "id": "slice-02", "status": "DONE", "coverage": "read in full (2542 lines); process.ts, server.ts, assistant-tools.ts, project-registry.ts and config-write.ts opened at head" }
+  ],
+  "findings": [],
+  "prior_dispositions": [
+    { "id": "F-001", "disposition": "closed" },
+    { "id": "F-002", "disposition": "closed" },
+    { "id": "F-004", "disposition": "closed" },
+    { "id": "F-013", "disposition": "closed" },
+    { "id": "F-014", "disposition": "closed" },
+    { "id": "F-015", "disposition": "closed" },
+    { "id": "F-016", "disposition": "closed" },
+    { "id": "F-017", "disposition": "closed" },
+    { "id": "F-027", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+Summary: no regression at major or above in slice-02. The cap dropped 14 files from the blast radius, and the docs and dispatch files are outside the code graph (unresolved, not clean). Two observations below major are named in the summary and not filed. Dispositions are given only for the round-1 findings whose fixes fall in this slice.

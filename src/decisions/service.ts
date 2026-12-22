@@ -10,7 +10,7 @@ import { readJournal } from "./store";
 export { CANCEL_ANSWER, journalAsk } from "./ask";
 export { DECISION_SOURCES, WORK_DECISION_SOURCES } from "./sources";
 export type { DecisionSource } from "./sources";
-export type { AskAnswer, AskFn, AskOption, AskRequest, JournalAskDeps } from "./ask";
+export type { AskAnswer, AskFn, AskOption, AskRequest, DecisionDialog, JournalAskHost, JournalAskDeps } from "./ask";
 export * from "./arms";
 export { BLIND_PROBABILITY, DEFAULT_IRREVERSIBLE, isIrreversible, loadDecisionsConfig } from "./blind";
 export { answerDecision, openDecision, recordReason } from "./journal";

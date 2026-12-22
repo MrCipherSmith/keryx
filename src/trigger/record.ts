@@ -93,6 +93,12 @@ export const TRIGGER_RUN_OUTCOME_KINDS = [
   "dispatch-refused",
   "reserved",
   "reservation-resolved",
+  // Flow 562 (AC7): an `agent-task` whose gate found no work — no model turn was started.
+  "skipped-no-work",
+  // Flow 562 (AC8): the gate failed on a network or credential error — nothing was started.
+  "gate-unreachable",
+  // Flow 562 (AC8): the gate failed, and its once-per-interval fallback run was already used.
+  "gate-failed",
 ] as const;
 export type TriggerRunOutcomeKind = (typeof TRIGGER_RUN_OUTCOME_KINDS)[number];
 
@@ -177,10 +183,72 @@ export interface TriggerAgentTaskRecord {
   readonly reportPath?: string;
   readonly grantedCalls?: readonly GrantedCallRecord[];
   readonly denials?: readonly UnattendedDenial[];
-  readonly permissionMode?: "ask" | "trust";
+  readonly permissionMode?: "ask" | "trust" | "auto";
   readonly network?: "off" | "full" | "allowlist";
   /** Flow 301: every proxy allow/deny decision this run made (empty unless `network === "allowlist"`). */
   readonly networkDecisions?: readonly NetworkDecisionEntry[];
+  /** Flow 562: what the schedule's gate did, when the schedule has one. */
+  readonly gate?: GateRunRecord;
+  /** Flow 562: the structured run report the turn ended with, or that it gave none. */
+  readonly runReport?: RunReportRecord;
+}
+
+/**
+ * Flow 562 (AC10): what became of the one notification a run report may ask for. Delivery is
+ * queue-only: a run never sends; `queued` means it waits in the schedule's delivery queue for the
+ * `keryx serve` ticker.
+ */
+export const RUN_NOTIFY_STATUSES = ["queued", "undelivered", "duplicate", "rate-limited"] as const;
+export type RunNotifyStatus = (typeof RUN_NOTIFY_STATUSES)[number];
+
+/** Flow 562 (AC10): one notification decision. `blockKey` is a sha256 hex digest, never text. */
+export interface RunNotificationRecord {
+  readonly status: RunNotifyStatus;
+  /** sha256 (hex) of the schedule name and the normalised block reason or notify text. */
+  readonly blockKey?: string;
+  /** When the notification was handed to the delivery queue (ISO-8601). Only on `queued`. */
+  readonly at?: string;
+  /** Why nothing was queued, or where the message waits. Never model text. */
+  readonly detail?: string;
+  /** On `rate-limited`: the earliest time another notification may go out. */
+  readonly nextAllowedAt?: string;
+}
+
+/**
+ * Flow 562 (AC10): the run report as recorded. Additive. `report: "absent"` means the turn gave
+ * no valid report; the run's outcome is unaffected. Every text field is redacted, link-defanged
+ * and capped (`summary` at 500 characters).
+ */
+export interface RunReportRecord {
+  readonly report: "present" | "absent";
+  readonly didWork?: boolean;
+  readonly summary?: string;
+  readonly blocked?: boolean;
+  readonly blockReason?: string;
+  readonly notify?: string;
+  readonly notification?: RunNotificationRecord;
+}
+
+/** Flow 562 (AC7, AC8): one gate run, as recorded with the schedule's run. Never the items' text, except `handled`. */
+export interface GateRunRecord {
+  readonly result: "ok" | "no-work" | "failed" | "unreachable";
+  readonly failure?: "exit" | "timeout" | "output-cap" | "pattern";
+  /** Redacted, bounded reason for a failed or unreachable gate. */
+  readonly reason?: string;
+  readonly exitCode?: number | null;
+  readonly durationMs: number;
+  /** Work items passed to the turn. */
+  readonly items: number;
+  /** `handled: <item>` lines, redacted and bounded. */
+  readonly handled?: readonly string[];
+  /**
+   * Set when this run is the gate's FALLBACK full run: when it started. Informational: the
+   * once-per-interval rule reads the schedule's own state (`./schedule-state.ts`), written under
+   * the schedule lock before the turn, not this record.
+   */
+  readonly fallbackAt?: string;
+  /** Set when the gate failed and no fallback ran: the earliest time the next fallback may run. */
+  readonly nextFallbackAt?: string;
 }
 
 /** Flow 301 (AC7): one allowlist-proxy decision, as recorded in a run's ledger entry. */

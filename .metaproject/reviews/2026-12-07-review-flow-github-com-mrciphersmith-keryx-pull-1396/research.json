@@ -1,0 +1,1485 @@
+{
+  "version": 1,
+  "scopeReviewed": true,
+  "rawReconciled": true,
+  "obligations": [
+    {
+      "id": "review-architecture-w1:F-001",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-001 (flow.json records the signer identity of each AC confirmation as a GitHub noreply address (derived f) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-067",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-067"
+    },
+    {
+      "id": "review-architecture-w1:F-002",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-002 (The resolved-context budget block of T5, T10 and T13 reports usedBytes 0 while listing 9-13 must_rea) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w1.txt finding F-002 is carried unchanged into the consolidated findings block as F-068",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-068"
+    },
+    {
+      "id": "review-architecture-w2:F-001",
+      "source": "raw/review-architecture-w2.txt",
+      "question": "Is review-architecture finding F-001 (The user guide, the cli-reference rows and the mkdocs/index entries describe session sync as availab) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-069",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-069"
+    },
+    {
+      "id": "review-architecture-w3:F-001",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-001 (The exit-flush deadline of the session sync sender is defined twice: privately in src/commands/acp.t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-070",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-070"
+    },
+    {
+      "id": "review-architecture-w3:F-002",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-002 (A sender-lifecycle helper (`preserveThenFlushSessionSync`) and its constant are added to src/command) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-071",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-071"
+    },
+    {
+      "id": "review-architecture-w5:F-001",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-001 (The protocol's digest definition (canonical line, line digest, prefix digest chaining, the two seed ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-014",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-014"
+    },
+    {
+      "id": "review-architecture-w5:F-002",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-002 (hubBindingResolver re-derives the token variable of a binding: the default name and the name pattern) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w5.txt finding F-002 is carried unchanged into the consolidated findings block as F-015",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-015"
+    },
+    {
+      "id": "review-architecture-w5:F-003",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-003 (The barrel of the session-sync module now re-exports sender.ts, which imports `HubConnector` from sr) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-architecture-w5.txt finding F-003 is carried unchanged into the consolidated findings block as F-072",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-072"
+    },
+    {
+      "id": "review-degradation-w1:F-001",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-001 (The description and the guide say the desktop label shows the session's sync state (PR body: 'Status) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-002",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-002"
+    },
+    {
+      "id": "review-degradation-w1:F-002",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-002 (The test 'every state is sent, the quiet ones too: pending and synced ...' calls the outcome observe) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w1.txt finding F-002 is carried unchanged into the consolidated findings block as F-016",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-016"
+    },
+    {
+      "id": "review-degradation-w1:fu1",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is the parent follow-up from review-degradation done or ruled out, and where is that recorded? The `keryx hub session-sync` documentation claims in docs/docs/cli-reference.md (mode stored in both binding copies, reconnect to the same Hub and project keeps it, `status` output unchanged) were not",
+      "status": "refuted",
+      "evidence": "src/hub/session-sync-mode.test.ts pins the mode in both binding copies, its survival across a reconnect to the same Hub and project, and the unchanged status output. CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+      "reason": "The documentation claims the reviewer could not check are pinned by tests that ran green at the head."
+    },
+    {
+      "id": "review-degradation-w2:F-001",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-001 (`keryx sessions sync` cannot be reached from the CLI. `main()` in src/cli.ts refuses any first subco) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-001",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-001"
+    },
+    {
+      "id": "review-degradation-w2:F-002",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-002 (On the full-screen shell's exit the new `await sessionSync.flush(SESSION_SYNC_EXIT_FLUSH_MS)` is the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w2.txt finding F-002 is carried unchanged into the consolidated findings block as F-017",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-017"
+    },
+    {
+      "id": "review-degradation-w2:F-003",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-003 (The flush also runs where no interactive session is ending. (a) When the full-screen shell cannot st) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w2.txt finding F-003 is carried unchanged into the consolidated findings block as F-018",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-018"
+    },
+    {
+      "id": "review-degradation-w2:F-004",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-004 (`keryx sessions list` now puts a 10-column SYNC cell between MODEL and TITLE in every row. The title) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w2.txt finding F-004 is carried unchanged into the consolidated findings block as F-019",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-019"
+    },
+    {
+      "id": "review-degradation-w2:F-005",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-005 (The exit flush deadline is declared twice: here as a private constant and in src/commands/shell.ts a) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w2.txt finding F-005 is carried unchanged into the consolidated findings block as F-020",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-020"
+    },
+    {
+      "id": "review-degradation-w2:fu1",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is the parent follow-up from review-degradation done or ruled out, and where is that recorded? Run `keryx sessions sync` through the real CLI entry point at the head to observe F-001's refusal (not run here: exec budget 0).",
+      "status": "finding",
+      "evidence": "`bun --no-env-file src/cli.ts sessions sync --json` at the head prints \"Unknown command: sync. Run `keryx sessions --help` for the list.\" and exits 1; the verifier ran the same and confirmed it (research-evidence/verifications.json, F-001).",
+      "reason": "The follow-up asked for the run; it reproduces the blocker.",
+      "finding": "F-001"
+    },
+    {
+      "id": "review-degradation-w3:F-001",
+      "source": "raw/review-degradation-w3.txt",
+      "question": "Is review-degradation finding F-001 (`keryx hub session-sync` looks the binding up for the current directory, while the code that actuall) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-003",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-003"
+    },
+    {
+      "id": "review-degradation-w3:F-002",
+      "source": "raw/review-degradation-w3.txt",
+      "question": "Is review-degradation finding F-002 (The binding now carries a user setting, and its other writers still write back a copy read before th) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-004",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-004"
+    },
+    {
+      "id": "review-degradation-w3:F-003",
+      "source": "raw/review-degradation-w3.txt",
+      "question": "Is review-degradation finding F-003 (The test named `also after the standalone client rewrites it` does not run the standalone client's r) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w3.txt finding F-003 is carried unchanged into the consolidated findings block as F-021",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-021"
+    },
+    {
+      "id": "review-degradation-w3:F-004",
+      "source": "raw/review-degradation-w3.txt",
+      "question": "Is review-degradation finding F-004 (Pre-existing: connecting again without `--token-env` resets the binding's `tokenEnv` to KERYX_HUB_TO) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w3.txt finding F-004 is carried unchanged into the consolidated findings block as F-073",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-073"
+    },
+    {
+      "id": "review-degradation-w4:F-001",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-001 (Every exit path of `keryx shell` and `keryx acp` now awaits `sessionSync.flush(3000)`, and the flush) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-005",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-005"
+    },
+    {
+      "id": "review-degradation-w4:F-002",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-002 (The change adds second copies of rules that already have one home. (1) The metadata bounds: `BOUNDS`) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-022",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-022"
+    },
+    {
+      "id": "review-degradation-w4:F-003",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-003 (Four comments added by the change state something the code does not do. (1) outbox.ts: `failing` 'st) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-023",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-023"
+    },
+    {
+      "id": "review-degradation-w4:F-004",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-004 (`keryx sessions list` now prints a 10-column SYNC field before TITLE for every checkout, including o) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w4.txt finding F-004 is carried unchanged into the consolidated findings block as F-024",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-024"
+    },
+    {
+      "id": "review-degradation-w4:F-005",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-005 (In `auto` mode every completed turn leads, 500 ms later, to a synchronous pass over the whole sessio) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w4.txt finding F-005 is carried unchanged into the consolidated findings block as F-074",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-074"
+    },
+    {
+      "id": "review-degradation-w4:F-006",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-006 (The sender is started about 430 lines before the first `try` whose `finally` flushes and stops it. A) real, and where is it reported?",
+      "status": "finding",
+      "finding": "F-006",
+      "evidence": "raw/review-degradation-w4.txt#sha256:3b46da3c2fb5",
+      "reason": "reported by review-degradation as F-006; the same finding is canonical F-006"
+    },
+    {
+      "id": "review-degradation-w4:fu1",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is the parent follow-up from review-degradation done or ruled out, and where is that recorded? Outside this lens (new behaviour, no base to compare; belongs to review-logic): `keryx sessions sync <id>` on a session that has no outbox entry. `recordOutcome` calls `recordOutboxFailure` / `recordO",
+      "status": "finding",
+      "evidence": "src/session/sync/sender.ts recordOutcome: recordOutboxFailure and recordOutboxBlocked return undefined when the session has no entry, so `keryx sessions sync <id>` on a session with no entry records nothing while the command's text says it is tried again later.",
+      "reason": "Same exit and retry bookkeeping as the reviewer's own F-001 of that wave; it is fixed with it and named in the fix brief.",
+      "finding": "F-005"
+    },
+    {
+      "id": "review-degradation-w5:F-001",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is review-degradation finding F-001 (The shell never prints the `Session sync: blocked|failing|stopped` line for the session it has open ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-degradation-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-006",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-006"
+    },
+    {
+      "id": "review-degradation-w5:fu1",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is the parent follow-up from review-degradation done or ruled out, and where is that recorded? F-001 is a new-feature defect rather than a regression from base; if review-logic filed the same defect, merge on dedupe_key and keep one.",
+      "status": "finding",
+      "evidence": "review-logic wave 9 filed the same defect as F-001 (consolidated F-010); both are kept as separate canonical entries and the verifier confirmed each (research-evidence/verifications.json).",
+      "reason": "Duplicate of one defect raised by two reviewers.",
+      "finding": "F-006"
+    },
+    {
+      "id": "review-degradation-w5:fu2",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is the parent follow-up from review-degradation done or ruled out, and where is that recorded? The sha256 and receiptDigest values in output/hub-remote-sessions/native-command-coverage.json were not recomputed; the inventory check in CI is what settles them.",
+      "status": "refuted",
+      "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+      "reason": "The inventory digests are settled by the native coverage check in CI, which passed at the head."
+    },
+    {
+      "id": "review-frontend-w2:F1",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding F1 (The rejection assertion is neither awaited nor returned, and the test goes on to start further runs ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-frontend-w2.txt finding F1 is carried unchanged into the consolidated findings block as F-028",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-028"
+    },
+    {
+      "id": "review-frontend-w2:F2",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding F2 (findSession returns undefined both for no match and for an ambiguous prefix or title, so an ambiguou) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-frontend-w2.txt finding F2 is carried unchanged into the consolidated findings block as F-077",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-077"
+    },
+    {
+      "id": "review-highload-w1:F-001",
+      "source": "raw/review-highload-w1.txt",
+      "question": "Is review-highload finding F-001 (Flow record stores a derived git identity (GitHub noreply address) in a public repository) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-080",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-080"
+    },
+    {
+      "id": "review-highload-w3:F-001",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-001 (The bare `keryx sessions sync` walks every queued session of the project strictly one after another ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-030",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-030"
+    },
+    {
+      "id": "review-highload-w3:F-002",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-002 (On SIGINT/SIGTERM/SIGHUP in the readline shell the bounded session-sync flush (up to 3 s) now runs i) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-031",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-031"
+    },
+    {
+      "id": "review-highload-w3:F-003",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-003 (The status feed's `shown` map gets one record per session directory the process ever reported an upl) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w3.txt finding F-003 is carried unchanged into the consolidated findings block as F-081",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-081"
+    },
+    {
+      "id": "review-highload-w4:F-001",
+      "source": "raw/review-highload-w4.txt",
+      "question": "Is review-highload finding F-001 (Stale read-modify-write of hub.json can undo a session-sync mode change (turn-off reverted to auto)) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-007",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-007"
+    },
+    {
+      "id": "review-highload-w4:F-002",
+      "source": "raw/review-highload-w4.txt",
+      "question": "Is review-highload finding F-002 (The two binding copies are written one after the other, not atomically together) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-032",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-032"
+    },
+    {
+      "id": "review-highload-w4:F-003",
+      "source": "raw/review-highload-w4.txt",
+      "question": "Is review-highload finding F-003 (Tests mutate process-global cwd, env and console.log) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-082",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-082"
+    },
+    {
+      "id": "review-highload-w5:F-001",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-001 (The outbox's header says the single background sender and the turn hook are the only writers, so rea) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-008",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-008"
+    },
+    {
+      "id": "review-highload-w5:F-002",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-002 (uploadSession returns `failed` with code `busy` and retryable true when another process holds the se) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w5.txt finding F-002 is carried unchanged into the consolidated findings block as F-033",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-033"
+    },
+    {
+      "id": "review-highload-w5:F-003",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-003 (withTransportRetry resends a request up to twice with no delay between sends, and every outbox entry) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w5.txt finding F-003 is carried unchanged into the consolidated findings block as F-034",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-034"
+    },
+    {
+      "id": "review-highload-w5:F-004",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-004 (An outbox entry whose session directory no longer exists (or whose summary cannot be read) is record) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w5.txt finding F-004 is carried unchanged into the consolidated findings block as F-035",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-035"
+    },
+    {
+      "id": "review-highload-w5:F-005",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-005 (Each upload re-reads and re-redacts the whole session, canonicalizes and hashes every line, and then) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w5.txt finding F-005 is carried unchanged into the consolidated findings block as F-036",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-036"
+    },
+    {
+      "id": "review-highload-w5:F-006",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-006 (One AbortSignal.any composite is created per Hub request over the lifetime of a process-long `abando) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-highload-w5.txt finding F-006 is carried unchanged into the consolidated findings block as F-083",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-083"
+    },
+    {
+      "id": "review-layout-w1:LY-001",
+      "source": "raw/review-layout-w1.txt",
+      "question": "Is review-layout finding LY-001 (The label ('Sync pending' ... 'Sync stopped') is a nowrap, non-shrinking flex item placed after .hub) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-layout-w1.txt finding LY-001 is carried unchanged into the consolidated findings block as F-084",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-084"
+    },
+    {
+      "id": "review-logic-w1:F-001",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-001 (The journal records the author's GitHub noreply address (numeric id plus login) in every ac-confirme) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-085",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-085"
+    },
+    {
+      "id": "review-logic-w2:F-001",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-001 (The T10 task description asks the pure text function to produce a line for `retrying` (\"for `retryin) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-037",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-037"
+    },
+    {
+      "id": "review-logic-w7:F-001",
+      "source": "raw/review-logic-w7.txt",
+      "question": "Is review-logic finding F-001 (Hooks run inside the wrapped fetch, so a failing `expect` there is thrown into HubSyncClient.exchang) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w7.txt finding F-001 is carried unchanged into the consolidated findings block as F-086",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-086"
+    },
+    {
+      "id": "review-logic-w8:F-001",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-001 (The sender finds a checkout's binding with `new HubConnector({ cwd: session.projectPath })`. `projec) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w8.txt finding F-001 is carried unchanged into the consolidated findings block as F-009",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-009"
+    },
+    {
+      "id": "review-logic-w8:F-002",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-002 (`scheduleNext` waits until the earliest `nextAttemptAt` still ahead, with no upper bound. The backof) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w8.txt finding F-002 is carried unchanged into the consolidated findings block as F-038",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-038"
+    },
+    {
+      "id": "review-logic-w8:F-003",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-003 (`syncSession` documents \"Never throws\", and only the upload is inside the try. `recordOutcome` (outb) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w8.txt finding F-003 is carried unchanged into the consolidated findings block as F-039",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-039"
+    },
+    {
+      "id": "review-logic-w8:F-004",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-004 (The comment on `OUTBOX_MAX_ATTEMPTS` says a `failing` entry is no longer retried. Specification 7.1 ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w8.txt finding F-004 is carried unchanged into the consolidated findings block as F-040",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-040"
+    },
+    {
+      "id": "review-logic-w8:F-005",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-005 (The header states the sender and the turn hook are the only writers, but each `keryx shell` / `keryx) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w8.txt finding F-005 is carried unchanged into the consolidated findings block as F-087",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-087"
+    },
+    {
+      "id": "review-logic-w9:F-001",
+      "source": "raw/review-logic-w9.txt",
+      "question": "Is review-logic finding F-001 (The shell learns of a sync problem only from a change event that fires after this subscription exist) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-logic-w9.txt finding F-001 is carried unchanged into the consolidated findings block as F-010",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-010"
+    },
+    {
+      "id": "review-performance-w2:F-001",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding F-001 (`keryx sessions list` now reads two more small files per session (the sync state and the outbox entr) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-performance-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-088",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-088"
+    },
+    {
+      "id": "review-performance-w2:F-002",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding F-002 (`sessions.ts` imports `sessions-sync.ts` at the top, and that pulls `session/sync/sender` (which imp) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-performance-w2.txt finding F-002 is carried unchanged into the consolidated findings block as F-089",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-089"
+    },
+    {
+      "id": "review-performance-w2:F-003",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding F-003 (Every exit of `keryx shell` (full-screen, readline, signal) and of `keryx acp` now waits up to 3 s f) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-performance-w2.txt finding F-003 is carried unchanged into the consolidated findings block as F-090",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-090"
+    },
+    {
+      "id": "review-performance-w4:F-001",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-001 (Each call of `nextStep` re-folds the archive prefix digest from line 0 with a synchronous sha256 per) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-performance-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-011",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-011"
+    },
+    {
+      "id": "review-performance-w4:F-002",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-002 (`fitCount` copies the tail of the size array on every call, and `appendStep` calls it twice per step) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-performance-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-041",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-041"
+    },
+    {
+      "id": "review-performance-w4:F-003",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-003 (Every upload call, including the steady-state one after a single new turn, reads both session files ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-performance-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-042",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-042"
+    },
+    {
+      "id": "review-performance-w4:F-004",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-004 (A non-retryable failure and a `failing` or `blocked` entry stay in the outbox and are retried at the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-performance-w4.txt finding F-004 is carried unchanged into the consolidated findings block as F-091",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-091"
+    },
+    {
+      "id": "review-pr-contract-w1:PC-001",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR body section 'Acceptance criteria (specification section 11)' maps specification criteria to ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w1.txt finding PC-001 is carried unchanged into the consolidated findings block as F-043",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-043"
+    },
+    {
+      "id": "review-pr-contract-w1:PC-002",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding PC-002 (PR body row 'AC-15 | uploader.test.ts, upload-plan.test.ts' differs from the frozen verify command f) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w1.txt finding PC-002 is carried unchanged into the consolidated findings block as F-092",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-092"
+    },
+    {
+      "id": "review-pr-contract-w1:PC-003",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding PC-003 (PR body says 'The integration test runs three installations'; the frozen criterion says two. sync-in) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w1.txt finding PC-003 is carried unchanged into the consolidated findings block as F-093",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-093"
+    },
+    {
+      "id": "review-pr-contract-w2:PC-001",
+      "source": "raw/review-pr-contract-w2.txt",
+      "question": "Is review-pr-contract finding PC-001 (The 18 AC confirmations and signatures (acConfirmed AC1..AC18, 'signatures' array) each record the g) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w2.txt finding PC-001 is carried unchanged into the consolidated findings block as F-044",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-044"
+    },
+    {
+      "id": "review-pr-contract-w2:PC-002",
+      "source": "raw/review-pr-contract-w2.txt",
+      "question": "Is review-pr-contract finding PC-002 (flow.json at the head has status in-progress and T4 (self-review) still todo, while the PR is presen) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w2.txt finding PC-002 is carried unchanged into the consolidated findings block as F-094",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-094"
+    },
+    {
+      "id": "review-pr-contract-w3:PC-001",
+      "source": "raw/review-pr-contract-w3.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR body says 'Status indicator — shell notices, a `_keryx/session_sync` update on the shell prof) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w3.txt finding PC-001 is carried unchanged into the consolidated findings block as F-045",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-045"
+    },
+    {
+      "id": "review-pr-contract-w4:PC-001",
+      "source": "raw/review-pr-contract-w4.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR adds a shell-profile ACP extension, `_keryx/session_sync` (advertised in `initialize._meta.ke) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w4.txt finding PC-001 is carried unchanged into the consolidated findings block as F-046",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-046"
+    },
+    {
+      "id": "review-pr-contract-w4:PC-002",
+      "source": "raw/review-pr-contract-w4.txt",
+      "question": "Is review-pr-contract finding PC-002 (The PR adds `keryx sessions sync [<id>] [--json]` and a SYNC column and updates docs/docs/cli-refere) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w4.txt finding PC-002 is carried unchanged into the consolidated findings block as F-047",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-047"
+    },
+    {
+      "id": "review-pr-contract-w4:PC-003",
+      "source": "raw/review-pr-contract-w4.txt",
+      "question": "Is review-pr-contract finding PC-003 (The PR body maps tests to \"Acceptance criteria (specification section 11)\", where AC-16 is \"Import u) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w4.txt finding PC-003 is carried unchanged into the consolidated findings block as F-095",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-095"
+    },
+    {
+      "id": "review-pr-contract-w6:PC-001",
+      "source": "raw/review-pr-contract-w6.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR body maps AC-27 and AC-28 to sender.test.ts, but the tests that cover them are labelled with ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w6.txt finding PC-001 is carried unchanged into the consolidated findings block as F-048",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-048"
+    },
+    {
+      "id": "review-pr-contract-w6:PC-002",
+      "source": "raw/review-pr-contract-w6.txt",
+      "question": "Is review-pr-contract finding PC-002 (The body carries no checklist, so no box contradicts the diff. Claims checkable against slice-06: ba) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w6.txt finding PC-002 is carried unchanged into the consolidated findings block as F-096",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-096"
+    },
+    {
+      "id": "review-pr-contract-w7:PC-001",
+      "source": "raw/review-pr-contract-w7.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR body maps criteria to this file by the numbering of specification section 11: `| AC-7 | sync-) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w7.txt finding PC-001 is carried unchanged into the consolidated findings block as F-049",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-049"
+    },
+    {
+      "id": "review-pr-contract-w7:PC-002",
+      "source": "raw/review-pr-contract-w7.txt",
+      "question": "Is review-pr-contract finding PC-002 (The PR body acceptance table does not list AC-6 (append from another installation or principal rejec) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w7.txt finding PC-002 is carried unchanged into the consolidated findings block as F-097",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-097"
+    },
+    {
+      "id": "review-pr-contract-w8:PC-001",
+      "source": "raw/review-pr-contract-w8.txt",
+      "question": "Is review-pr-contract finding PC-001 (The PR body maps acceptance criteria to tests using specification section 11 numbering ('AC-15 | upl) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w8.txt finding PC-001 is carried unchanged into the consolidated findings block as F-050",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-050"
+    },
+    {
+      "id": "review-pr-contract-w8:PC-002",
+      "source": "raw/review-pr-contract-w8.txt",
+      "question": "Is review-pr-contract finding PC-002 (Unverified rows: the PR body's CI list shows most checks pending, so no claim that depends on CI can) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-pr-contract-w8.txt finding PC-002 is carried unchanged into the consolidated findings block as F-098",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-098"
+    },
+    {
+      "id": "review-regression-w1:fu1",
+      "source": "raw/review-regression-w1.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Run the 138 listed tests at the head: this review ran none, and the brief carried no test output. The ones that pin the moved surfaces are src/acp/shell-profile.test.ts (extension list), src/cli.test.",
+      "status": "refuted",
+      "evidence": "research-evidence/verify-tests-to-run-1.txt records the run of the round's listed tests. CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+      "reason": "The listed tests were run; no regression of existing behaviour was found."
+    },
+    {
+      "id": "review-regression-w1:fu2",
+      "source": "raw/review-regression-w1.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Not a regression of existing behaviour, so not filed under scope B; for scope A to judge: the readline signal shutdown now runs `preserveThenFlushSessionSync` (src/commands/shell.ts), so on SIGINT/SIG",
+      "status": "finding",
+      "evidence": "src/commands/shell.ts: the readline signal shutdown awaits the session sync flush inside `preserve`; review-highload wave 3 filed it as F-002.",
+      "reason": "Raised for scope A to judge; scope A filed it.",
+      "finding": "F-031"
+    },
+    {
+      "id": "review-regression-w1:fu3",
+      "source": "raw/review-regression-w1.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Not a regression of existing behaviour; for scope A to judge: `shellCommand` starts the sender (src/commands/shell.ts, `const sessionSync = (runtime.startSessionSync ?? startSessionSyncSender)(...)`) ",
+      "status": "finding",
+      "evidence": "src/commands/shell.ts starts the sender before the run mode is known, so a `--print` or piped run flushes at exit; review-degradation wave 4 F-001 describes it and the verifier confirmed the exit wait.",
+      "reason": "Raised for scope A to judge; scope A filed it.",
+      "finding": "F-005"
+    },
+    {
+      "id": "review-regression-w2:fu1",
+      "source": "raw/review-regression-w2.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Run the desktop tests of the TESTS TO RUN list (at least apps/desktop/src/session/reducer.test.ts, apps/desktop/src/panels/SideTabs.dom.test.tsx, apps/desktop/src/session/sessionSync.test.ts) and the ",
+      "status": "refuted",
+      "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up. The desktop tests of the list run in 'desktop check'.",
+      "reason": "The listed desktop tests ran green at the head."
+    },
+    {
+      "id": "review-regression-w3:fu1",
+      "source": "raw/review-regression-w3.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Run the round's listed tests at the head (not run in this wave): in particular src/acp/hub-share.test.ts, src/acp/shell-profile.test.ts, src/commands/shell-lease.process.test.ts, src/commands/shell-he",
+      "status": "refuted",
+      "evidence": "research-evidence/verify-tests-to-run-1.txt records the run of the round's listed tests. CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+      "reason": "The listed tests were run; no regression of existing behaviour was found."
+    },
+    {
+      "id": "review-regression-w5:fu1",
+      "source": "raw/review-regression-w5.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Typecheck at the head was not run by this reviewer (read-only, exec budget 0) and CI 'Lint and typecheck' was pending: src/session/sync/index.ts now re-exports hub-client, outbox, sender, status and u",
+      "status": "refuted",
+      "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+      "reason": "Typecheck at the head passed in CI."
+    },
+    {
+      "id": "review-regression-w5:fu2",
+      "source": "raw/review-regression-w5.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? The source-scanning guards that include non-`.test.` files (src/lib/config-dir.readers.test.ts, src/lib/config-dir.writers.test.ts, src/session/store.callers.test.ts) were checked by reading, not by r",
+      "status": "refuted",
+      "evidence": "CI run 47919272241 on head 9870d1f3f: 'Lint and typecheck', 'Core tests' shards 1, 3 and 4, 'desktop check' and every 'opentui native' job passed; shard 2 failed on one test only, src/flow/verify-exec-files.test.ts (the flow guard does not read `--cwd`), which is unrelated to this follow-up.",
+      "reason": "The source-scanning guards (config-dir readers and writers, store callers) are tests of the core suite, which ran them at the head; none failed."
+    },
+    {
+      "id": "review-security-code-w1:SEC-W1-001",
+      "source": "raw/review-security-code-w1.txt",
+      "question": "Is review-security-code finding SEC-W1-001 (flow.json records the committer's GitHub noreply address 36 times (18 `ac-confirmed` history details) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w1.txt finding SEC-W1-001 is carried unchanged into the consolidated findings block as F-099",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-099"
+    },
+    {
+      "id": "review-security-code-w2:SEC-W2-001",
+      "source": "raw/review-security-code-w2.txt",
+      "question": "Is review-security-code finding SEC-W2-001 (The section 'What is uploaded, and what never is' reads as the complete list of what leaves the mach) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w2.txt finding SEC-W2-001 is carried unchanged into the consolidated findings block as F-100",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-100"
+    },
+    {
+      "id": "review-security-code-w3:SEC-W3-001",
+      "source": "raw/review-security-code-w3.txt",
+      "question": "Is review-security-code finding SEC-W3-001 (The `--json` answers carry the recorded upload message as it is, while the table form of the same da) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w3.txt finding SEC-W3-001 is carried unchanged into the consolidated findings block as F-101",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-101"
+    },
+    {
+      "id": "review-security-code-w3:SEC-W3-002",
+      "source": "raw/review-security-code-w3.txt",
+      "question": "Is review-security-code finding SEC-W3-002 (`keryx sessions sync` without an id picks outbox entries by the `projectPath` the entry file states ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w3.txt finding SEC-W3-002 is carried unchanged into the consolidated findings block as F-102",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-102"
+    },
+    {
+      "id": "review-security-code-w4:SEC-W4-001",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is review-security-code finding SEC-W4-001 (The notice prints `tokenEnv` straight from the stored binding. `setSessionSyncMode` gates on `status) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w4.txt finding SEC-W4-001 is carried unchanged into the consolidated findings block as F-051",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-051"
+    },
+    {
+      "id": "review-security-code-w4:SEC-W4-002",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is review-security-code finding SEC-W4-002 (The process switch that the test preload of this slice sets (`KERYX_SESSION_SYNC=off` in src/lib/tes) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w4.txt finding SEC-W4-002 is carried unchanged into the consolidated findings block as F-103",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-103"
+    },
+    {
+      "id": "review-security-code-w5:SEC-W5-001",
+      "source": "raw/review-security-code-w5.txt",
+      "question": "Is review-security-code finding SEC-W5-001 (The background sender drains the outbox entries of EVERY checkout under the data directory (`drainOn) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w5.txt finding SEC-W5-001 is carried unchanged into the consolidated findings block as F-012",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-012"
+    },
+    {
+      "id": "review-security-code-w5:SEC-W5-002",
+      "source": "raw/review-security-code-w5.txt",
+      "question": "Is review-security-code finding SEC-W5-002 (`storedSessionRunKind` is the send-time guard that keeps unattended sessions on the machine (\"read a) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w5.txt finding SEC-W5-002 is carried unchanged into the consolidated findings block as F-013",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-013"
+    },
+    {
+      "id": "review-security-code-w5:SEC-W5-003",
+      "source": "raw/review-security-code-w5.txt",
+      "question": "Is review-security-code finding SEC-W5-003 (The file header says the token \"is cut out of any text that did not originate here\" and `scrubDetail) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w5.txt finding SEC-W5-003 is carried unchanged into the consolidated findings block as F-052",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-052"
+    },
+    {
+      "id": "review-security-code-w5:SEC-W5-004",
+      "source": "raw/review-security-code-w5.txt",
+      "question": "Is review-security-code finding SEC-W5-004 (Every answer is read whole into memory before it is parsed, for metadata routes whose answers are a ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-security-code-w5.txt finding SEC-W5-004 is carried unchanged into the consolidated findings block as F-053",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-053"
+    },
+    {
+      "id": "review-security-code-w5:fu1",
+      "source": "raw/review-security-code-w5.txt",
+      "question": "Is the parent follow-up from review-security-code done or ruled out, and where is that recorded? SEC-W5-002: trace whether `keryx schedule` and `keryx trigger run` create sessions in the session store (the proven non-interactive creator is the readline shell's one-shot and piped runs); if they do",
+      "status": "finding",
+      "evidence": "`rg createSession\\( src` at the head: the creators are src/commands/shell.ts, src/session/store.ts (fork, restore), src/session/host.ts, src/session/issues/issue-session.ts and src/harness/external/{acp-run,write-run}.ts; none passes a run mode, and src/commands/schedule*.ts and trigger*.ts create none directly.",
+      "reason": "No creator marks a session unattended, so the guard cannot rely on a negative mark; the fix requires positive evidence of an interactive turn instead, which covers every creator.",
+      "finding": "F-013"
+    },
+    {
+      "id": "review-testing-practices-w1:F-001",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-001 (sameSessionSync compares state, reason and message. The test pins the state and the reason compariso) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w1.txt finding F-001 is carried unchanged into the consolidated findings block as F-054",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-054"
+    },
+    {
+      "id": "review-testing-practices-w1:F-002",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-002 (The adjacency assertion compares two lookups that can both be null. This test never asserts that .hu) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w1.txt finding F-002 is carried unchanged into the consolidated findings block as F-055",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-055"
+    },
+    {
+      "id": "review-testing-practices-w1:F-003",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-003 (The stylesheet test asserts the exact source text of two CSS rules, whitespace included. It pins for) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w1.txt finding F-003 is carried unchanged into the consolidated findings block as F-056",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-056"
+    },
+    {
+      "id": "review-testing-practices-w1:F-004",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-004 (The gate has three terms. The DOM test drives `host` (remote) and the extension, but no fixture hide) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w1.txt finding F-004 is carried unchanged into the consolidated findings block as F-104",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-104"
+    },
+    {
+      "id": "review-testing-practices-w2:F-001",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-001 (The ACP process wiring is pinned by no test: the sender start with dataDir and the observer, and the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w2.txt finding F-001 is carried unchanged into the consolidated findings block as F-057",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-057"
+    },
+    {
+      "id": "review-testing-practices-w2:F-002",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-002 (Floating assertions: `expect(...).rejects` is not awaited here, in `expect(run).rejects.toThrow(\"the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w2.txt finding F-002 is carried unchanged into the consolidated findings block as F-058",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-058"
+    },
+    {
+      "id": "review-testing-practices-w2:F-003",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-003 (Mutation candidate, not run (exec_budget_s is 0): delete the `rich.interactive === true` gate. The r) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w2.txt finding F-003 is carried unchanged into the consolidated findings block as F-059",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-059"
+    },
+    {
+      "id": "review-testing-practices-w2:F-004",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-004 (Mutation candidate, not run: delete `if (!stopping)`. The test `after the connection ended nothing m) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w2.txt finding F-004 is carried unchanged into the consolidated findings block as F-060",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-060"
+    },
+    {
+      "id": "review-testing-practices-w2:F-005",
+      "source": "raw/review-testing-practices-w2.txt",
+      "question": "Is review-testing-practices finding F-005 (The test hard-codes the outbox's private file layout (directory and sha256-of-session-dir file name)) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w2.txt finding F-005 is carried unchanged into the consolidated findings block as F-105",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-105"
+    },
+    {
+      "id": "review-testing-practices-w3:F-001",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding F-001 (The 'data directory that cannot be written / resolver that throws' part asserts only falsy state (no) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w3.txt finding F-001 is carried unchanged into the consolidated findings block as F-061",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-061"
+    },
+    {
+      "id": "review-testing-practices-w3:F-002",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding F-002 (The last assertion of the KERYX_SESSION_SYNC=off test pins the ambient environment set by src/lib/te) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w3.txt finding F-002 is carried unchanged into the consolidated findings block as F-062",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-062"
+    },
+    {
+      "id": "review-testing-practices-w3:F-003",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding F-003 (The hostile-input check asserts only absence of newline and ESC, with no positive assertion on what ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w3.txt finding F-003 is carried unchanged into the consolidated findings block as F-106",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-106"
+    },
+    {
+      "id": "review-testing-practices-w3:F-004",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding F-004 (The first test redefines inline the helper that the module already provides as `bindingStore` (cache) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w3.txt finding F-004 is carried unchanged into the consolidated findings block as F-107",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-107"
+    },
+    {
+      "id": "review-testing-practices-w3:F-005",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding F-005 (One test walks six routes and about a dozen behaviours in sequence, each step depending on the previ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w3.txt finding F-005 is carried unchanged into the consolidated findings block as F-108",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-108"
+    },
+    {
+      "id": "review-testing-practices-w3:F-006",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding F-006 (The shared INPUT fixture (a context line of this diff, now reused by the new stop-record tests) carr) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w3.txt finding F-006 is carried unchanged into the consolidated findings block as F-109",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-109"
+    },
+    {
+      "id": "review-testing-practices-w3:F-007",
+      "source": "raw/review-testing-practices-w3.txt",
+      "question": "Is review-testing-practices finding F-007 (Candidate mutant, not run: setSessionSyncMode's two refusal messages for an unreadable and an invali) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w3.txt finding F-007 is carried unchanged into the consolidated findings block as F-110",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-110"
+    },
+    {
+      "id": "review-testing-practices-w4:F-001",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-001 (The 'by name' leak scan includes the whole lease file text (`leaseFile: lease`) and later `served = ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w4.txt finding F-001 is carried unchanged into the consolidated findings block as F-111",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-111"
+    },
+    {
+      "id": "review-testing-practices-w4:F-002",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-002 (The 'a chunk is as full as the limit allows' assertion hard-codes 256, the module-private REQUEST_MA) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w4.txt finding F-002 is carried unchanged into the consolidated findings block as F-112",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-112"
+    },
+    {
+      "id": "review-testing-practices-w4:F-003",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-003 (toCount clamps with `Math.min(Number.MAX_SAFE_INTEGER, ...)`, but no fixture supplies a finite count) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w4.txt finding F-003 is carried unchanged into the consolidated findings block as F-113",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-113"
+    },
+    {
+      "id": "review-testing-practices-w4:F-004",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-004 (Expected strings for the archive-lines, archive line, context line cases are built by calling the pr) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w4.txt finding F-004 is carried unchanged into the consolidated findings block as F-114",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-114"
+    },
+    {
+      "id": "review-testing-practices-w5:F-001",
+      "source": "raw/review-testing-practices-w5.txt",
+      "question": "Is review-testing-practices finding F-001 (The heartbeat test hard-codes the interval (10_000) and the stale age (5 minutes) instead of derivin) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w5.txt finding F-001 is carried unchanged into the consolidated findings block as F-063",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-063"
+    },
+    {
+      "id": "review-testing-practices-w5:F-002",
+      "source": "raw/review-testing-practices-w5.txt",
+      "question": "Is review-testing-practices finding F-002 (Every upload in this file injects timeoutSignal, and the 'hang' fault aborts at once, so the product) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-testing-practices-w5.txt finding F-002 is carried unchanged into the consolidated findings block as F-115",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-115"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-001",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-001 (The reason and the remedy for a problem state (failing, blocked, stopped) live only in the native ti) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-ui-ux-w1.txt finding UX-001 is carried unchanged into the consolidated findings block as F-064",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-064"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-002",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-002 (The status span is role=\"status\" (a polite live region) for every state, including the routine ones.) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-ui-ux-w1.txt finding UX-002 is carried unchanged into the consolidated findings block as F-065",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-065"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-003",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-003 (The visible label does not name what is being synced or where: 'Synced', 'Sync pending', 'Sync faili) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-ui-ux-w1.txt finding UX-003 is carried unchanged into the consolidated findings block as F-066",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-066"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-004",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-004 (Unverified: the 12px-class text (--fs-sm) in --fg-subtle and --warn on the title-bar background was ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "raw/review-ui-ux-w1.txt finding UX-004 is carried unchanged into the consolidated findings block as F-116",
+      "reason": "The consolidated block renumbers the reviewers' findings F-001… so the verifier and the premise judge could name each one; the text, file, quote, severity and reviewer are the reviewer's own.",
+      "finding": "F-116"
+    }
+  ],
+  "dispatch": {
+    "version": 1,
+    "mode": "all",
+    "superseded": [
+      {
+        "reviewer": "review-frontend-conventions",
+        "reason": "overlap group frontend: review-frontend reads the same lines"
+      }
+    ],
+    "depth": "full",
+    "selected": [
+      "review-architecture",
+      "review-degradation",
+      "review-frontend",
+      "review-highload",
+      "review-layout",
+      "review-logic",
+      "review-performance",
+      "review-pr-contract",
+      "review-regression",
+      "review-security-code",
+      "review-testing-practices",
+      "review-ui-ux"
+    ],
+    "roles": [
+      "review-pr-contract"
+    ],
+    "unresolvedRules": [],
+    "runs": [
+      {
+        "reviewer": "review-architecture",
+        "executionId": "review-architecture:0df6b0e3d6d9",
+        "rawEvidence": "raw/review-architecture-w6.txt#sha256:0df6b0e3d6d9",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-architecture/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-degradation",
+        "executionId": "review-degradation:3b46da3c2fb5",
+        "rawEvidence": "raw/review-degradation-w4.txt#sha256:3b46da3c2fb5",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-degradation/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-frontend",
+        "executionId": "review-frontend:55ceb697228d",
+        "rawEvidence": "raw/review-frontend-w4.txt#sha256:55ceb697228d",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-frontend/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-highload",
+        "executionId": "review-highload:644f70c47045",
+        "rawEvidence": "raw/review-highload-w6.txt#sha256:644f70c47045",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-highload/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-layout",
+        "executionId": "review-layout:17e810c05dd9",
+        "rawEvidence": "raw/review-layout-w1.txt#sha256:17e810c05dd9",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-layout/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-logic",
+        "executionId": "review-logic:20393aa56b8b",
+        "rawEvidence": "raw/review-logic-w7.txt#sha256:20393aa56b8b",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-06",
+          "slice-07",
+          "slice-08",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-performance",
+        "executionId": "review-performance:062ba859d65a",
+        "rawEvidence": "raw/review-performance-w5.txt#sha256:062ba859d65a",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-performance/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-pr-contract",
+        "executionId": "review-pr-contract:3d3420d5d6ac",
+        "rawEvidence": "raw/review-pr-contract-w6.txt#sha256:3d3420d5d6ac",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-pr-contract/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-06",
+          "slice-07",
+          "slice-08",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-regression",
+        "executionId": "review-regression:9d8ca279db0d",
+        "rawEvidence": "raw/review-regression-w1.txt#sha256:9d8ca279db0d",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-regression/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-security-code",
+        "executionId": "review-security-code:f539df9e987a",
+        "rawEvidence": "raw/review-security-code-w5.txt#sha256:f539df9e987a",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-security-code/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-09",
+          "slice-10"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-testing-practices",
+        "executionId": "review-testing-practices:9d20ab149bba",
+        "rawEvidence": "raw/review-testing-practices-w5.txt#sha256:9d20ab149bba",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-testing-practices/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-06",
+          "slice-07",
+          "slice-08"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-ui-ux",
+        "executionId": "review-ui-ux:d5ae2651136c",
+        "rawEvidence": "raw/review-ui-ux-w1.txt#sha256:d5ae2651136c",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "model": "anthropic/claude-opus-5-5",
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-ui-ux/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      }
+    ]
+  },
+  "audit": {
+    "slices": [
+      "slice-02"
+    ],
+    "caught": [
+      {
+        "slice": "slice-02",
+        "findings": [
+          "review-architecture:F-001",
+          "review-architecture:F-002",
+          "review-highload:F-001",
+          "review-security-code:SEC-W1-001"
+        ]
+      }
+    ],
+    "catchRate": 1
+  },
+  "usage": {
+    "dispatches": 65,
+    "known": 0,
+    "unknown": 65,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "complete": false
+  }
+}

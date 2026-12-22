@@ -33,7 +33,7 @@ interface FakeClient extends RemoteClientLike {
 }
 
 function harness(
-  opts: { busy?: boolean; startResult?: StartResult; runTimeoutMs?: number; closeGate?: Promise<void>; startGate?: Promise<void>; queuedTelegram?: string[] } = {},
+  opts: { busy?: boolean; startResult?: StartResult; runTimeoutMs?: number; closeGate?: Promise<void>; startGate?: Promise<void>; queuedTelegram?: string[]; hubLink?: () => string | undefined } = {},
 ) {
   const calls: string[] = [];
   const state = { busy: opts.busy ?? false, now: 1_000_000 };
@@ -54,6 +54,7 @@ function harness(
       return dropped;
     },
     onChange: () => calls.push("change"),
+    ...(opts.hubLink === undefined ? {} : { hubLink: opts.hubLink }),
   };
   let client!: FakeClient;
   const bridge = new RemoteBridge({
@@ -653,4 +654,34 @@ test("a cut approval prompt says so, and says how much was cut", () => {
   expect(composed.length).toBeLessThanOrEqual(3_000);
   expect(composed).toContain("[cut: the rest of this prompt is in the shell]");
   expect(composeApprovalPrompt("short")).toBe("short");
+});
+
+test("the client's Hub link reader follows the live session, also after the session under the topic changes", async () => {
+  // What the host's live session links to right now; a session switch replaces it.
+  let live: string | undefined = "https://hub.example.test/?project=p&view=library&synced=first";
+  const h = harness({ hubLink: () => live });
+  expect((await h.bridge.enable("my-topic")).ok).toBe(true);
+  const client = h.client();
+  expect(client.options.hubLink?.()).toBe("https://hub.example.test/?project=p&view=library&synced=first");
+
+  // A command from the topic resumed another session: the topic and its client stay.
+  h.bridge.sessionLeaving();
+  live = "https://hub.example.test/?project=p&view=library&synced=second";
+  h.bridge.sessionEntered("resumed");
+  expect(h.client()).toBe(client);
+  expect(client.options.hubLink?.()).toBe("https://hub.example.test/?project=p&view=library&synced=second");
+
+  // A new session with nothing uploaded yet: the reader says none, so the serve drops the old link.
+  h.bridge.sessionLeaving();
+  live = undefined;
+  h.bridge.sessionEntered("new");
+  expect(client.options.hubLink?.()).toBeUndefined();
+});
+
+test("a host that knows no Hub link still gives the client a reader, which says none", async () => {
+  const h = harness();
+  expect((await h.bridge.enable()).ok).toBe(true);
+  const reader = h.client().options.hubLink;
+  expect(typeof reader).toBe("function");
+  expect(reader?.()).toBeUndefined();
 });

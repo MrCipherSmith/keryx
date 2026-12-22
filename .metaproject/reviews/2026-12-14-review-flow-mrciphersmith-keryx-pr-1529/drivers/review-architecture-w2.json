@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-architecture",
+  "wave": 2,
+  "waves": 4,
+  "slices": [
+    "slice-02"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-02",
+      "path": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-02.diff",
+      "bytes": 126291
+    }
+  ],
+  "result": "raw/review-architecture-w2.txt",
+  "tier": "strong",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "expert",
+  "declaredTier": "deep",
+  "definition": ".metaproject/skills/gdskills/review/review-architecture/SKILL.md"
+}

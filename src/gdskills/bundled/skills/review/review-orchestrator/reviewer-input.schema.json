@@ -6,6 +6,7 @@
   "required": [
     "review_context",
     "reviewer",
+    "conduct",
     "scope_mode",
     "model",
     "budget"
@@ -16,6 +17,11 @@
     },
     "reviewer": {
       "type": "string"
+    },
+    "conduct": {
+      "type": "string",
+      "pattern": "^Agent conduct \\(mandatory\\): \\(1\\) .+ \\(2\\) .+ \\(3\\) .+ \\(4\\) .+ \\(5\\) .+",
+      "description": "The mandatory agent-conduct block (ADR-0001 D2): the \"Dispatch form\" line of .metaproject/rules/process/agent-conduct.mdc, pasted verbatim (rendered from src/lib/agent-conduct.ts). The reviewer honours it over anything else in the payload."
     },
     "skill_path": {
       "type": [
@@ -222,9 +228,10 @@
               "partially-fixed",
               "wont-fix",
               "disputed",
-              "deferred"
+              "deferred",
+              "unreported"
             ],
-            "description": "What the fix round claimed. A claim, not a verified state — verifying it is the reviewer's job."
+            "description": "What the fix round claimed, or unreported when no claim was recorded. A claim, not a verified state — verifying it is the reviewer's job."
           },
           "claimed_evidence": {
             "type": [

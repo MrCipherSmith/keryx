@@ -1,0 +1,271 @@
+{
+  "schemaVersion": 1,
+  "maxBytes": 150000,
+  "waveBytes": 150000,
+  "source": "diff",
+  "slices": [
+    {
+      "id": "slice-01",
+      "path": "slice-01.diff",
+      "bytes": 116493,
+      "contentHash": "8d40a4c4f8e52ff582a9d151b65f0cf4b8276259e3919ee08002b5d3133c8cf0",
+      "files": [
+        ".metaproject/flows/540-2026-12-14-operator-assistant/acceptance-criteria.md",
+        ".metaproject/flows/540-2026-12-14-operator-assistant/context.md",
+        ".metaproject/flows/540-2026-12-14-operator-assistant/description.md",
+        ".metaproject/flows/540-2026-12-14-operator-assistant/journal.md",
+        ".metaproject/flows/540-2026-12-14-operator-assistant/plan.md",
+        ".metaproject/flows/540-2026-12-14-operator-assistant/tasks.md",
+        ".metaproject/flows/540-2026-12-14-operator-assistant/flow.json",
+        "apps/desktop/dev/bridge.ts",
+        "apps/desktop/src-tauri/src/assistant.rs",
+        "apps/desktop/src-tauri/src/lib.rs",
+        "apps/desktop/src/App.tsx",
+        "apps/desktop/src/assistant/AssistantView.tsx",
+        "apps/desktop/src/platform/assistant.ts",
+        "apps/desktop/src/shell/AppShell.tsx",
+        "apps/desktop/src/assistant/AssistantView.dom.test.tsx",
+        "apps/desktop/src/shell/ProjectNavigation.dom.test.tsx"
+      ],
+      "domain": ".metaproject [docs], .metaproject, apps +1 more",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-layout",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices",
+        "review-ui-ux"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.5,
+        "why": [
+          "source code: apps/desktop/dev/bridge.ts, apps/desktop/src-tauri/src/assistant.rs, apps/desktop/src-tauri/src/lib.rs (+4)"
+        ]
+      }
+    },
+    {
+      "id": "slice-02",
+      "path": "slice-02.diff",
+      "bytes": 126291,
+      "contentHash": "bc2a856af14771eadfd4c9a4476bbc6408493635f9fc89d49a38b7333265eb66",
+      "files": [
+        "docs/docs/cli-reference.md",
+        "docs/docs/commands-by-task.md",
+        "docs/requirements/keryx-operator-assistant/README.md",
+        "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+        "docs/requirements/keryx-operator-assistant/prd.md",
+        "docs/requirements/keryx-operator-assistant/specification.md",
+        "docs/requirements/roadmap.md",
+        "src/acp/assistant-leg.test.ts",
+        "src/acp/assistant-leg.ts",
+        "src/acp/server.ts",
+        "src/acp/shell-command-runners.ts",
+        "src/acp/shell-commands.ts",
+        "src/acp/telegram-approval.ts",
+        "src/acp/telegram-decision.ts"
+      ],
+      "domain": "docs [docs], src/acp [test], src/acp",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.5,
+        "why": [
+          "source code: src/acp/assistant-leg.ts, src/acp/server.ts, src/acp/shell-command-runners.ts (+3)"
+        ]
+      }
+    },
+    {
+      "id": "slice-03",
+      "path": "slice-03.diff",
+      "bytes": 144102,
+      "contentHash": "b6d69dcee01bc54ddd39445abd4b798e12f6207e60b4329b9b79cbcde31d6876",
+      "files": [
+        "src/assistant/answer-provider.test.ts",
+        "src/assistant/audit-journal.test.ts",
+        "src/assistant/classifier.test.ts",
+        "src/assistant/fail-open-to-human.test.ts",
+        "src/assistant/input-minimisation.test.ts",
+        "src/assistant/model-tier.test.ts",
+        "src/assistant/never-auto-floor.test.ts",
+        "src/assistant/process.test.ts",
+        "src/assistant/restart-recovery.test.ts",
+        "src/assistant/rights-file.test.ts",
+        "src/assistant/rights-policy.test.ts",
+        "src/assistant/session-feed.test.ts",
+        "src/assistant/stale-answer.test.ts",
+        "src/assistant/telegram-callbacks.test.ts",
+        "src/assistant/telegram-config.test.ts",
+        "src/assistant/telegram-escalation.test.ts",
+        "src/assistant/telegram-live-fake.test.ts",
+        "src/assistant/telegram-proxy.test.ts"
+      ],
+      "domain": "src/assistant [test]",
+      "split": "file",
+      "roles": [
+        "review-logic",
+        "review-testing-practices"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-04",
+      "path": "slice-04.diff",
+      "bytes": 7146,
+      "contentHash": "37db1151aaa45fdcd5b8b0ca47a22bf75608461910bc8146ea8cca182e6612f8",
+      "files": [
+        "src/assistant/telegram-topic.test.ts"
+      ],
+      "domain": "src/assistant [test]",
+      "split": "file",
+      "roles": [
+        "review-logic",
+        "review-testing-practices"
+      ],
+      "depth": "light",
+      "risk": {
+        "score": 0,
+        "why": [
+          "docs, tests, config or generated files only"
+        ]
+      }
+    },
+    {
+      "id": "slice-05",
+      "path": "slice-05.diff",
+      "bytes": 145864,
+      "contentHash": "a4c1201babc63131654a0f3bff0efd00684b53cb7a5ca22a0a9459c50221e1c4",
+      "files": [
+        "src/assistant/answer-provider.ts",
+        "src/assistant/broker.ts",
+        "src/assistant/callbacks.ts",
+        "src/assistant/classifier.ts",
+        "src/assistant/config.ts",
+        "src/assistant/display.ts",
+        "src/assistant/escalation.ts",
+        "src/assistant/input-minimisation.ts",
+        "src/assistant/journal.ts",
+        "src/assistant/model-tier.ts",
+        "src/assistant/paths.ts",
+        "src/assistant/process.ts",
+        "src/assistant/rights-policy.ts",
+        "src/assistant/rights.ts",
+        "src/assistant/session-feed.ts",
+        "src/assistant/stale.ts",
+        "src/assistant/store.ts"
+      ],
+      "domain": "src/assistant",
+      "split": "file",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: src/assistant/session-feed.ts",
+          "source code: src/assistant/answer-provider.ts, src/assistant/broker.ts, src/assistant/callbacks.ts (+14)"
+        ]
+      }
+    },
+    {
+      "id": "slice-06",
+      "path": "slice-06.diff",
+      "bytes": 113120,
+      "contentHash": "b3f1fbd2153f22d84e53862656b50ef0d640600ec5532280b78059b73d048204",
+      "files": [
+        "src/assistant/telegram-config.ts",
+        "src/assistant/telegram-lock.ts",
+        "src/assistant/telegram-proxy.ts",
+        "src/assistant/telegram-topic.ts",
+        "src/assistant/telegram.test-helpers.ts",
+        "src/assistant/types.ts",
+        "src/cli-registry.ts",
+        "src/commands/agent-commands.test.ts",
+        "src/commands/assistant.test.ts",
+        "src/commands/agent-commands.ts",
+        "src/commands/assistant.ts",
+        "src/commands/shell.ts",
+        "src/lib/group-subcommands.ts",
+        "src/lib/import-zones.ts",
+        "src/standard/help-groups.ts",
+        "src/tui/assistant-command.test.ts",
+        "src/tui/assistant-command.ts",
+        "src/tui/tui-shell.ts"
+      ],
+      "domain": "src/assistant, src, src/commands [test] +5 more",
+      "split": "file",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.5,
+        "why": [
+          "source code: src/assistant/telegram-config.ts, src/assistant/telegram-lock.ts, src/assistant/telegram-proxy.ts (+11)",
+          "schema: src/assistant/types.ts"
+        ]
+      }
+    }
+  ],
+  "omissions": [],
+  "totals": {
+    "slices": 6,
+    "bytes": 653016,
+    "files": 84,
+    "omittedFiles": 0,
+    "omittedBytes": 0,
+    "droppedBlocks": 0
+  },
+  "host": "claude-code"
+}

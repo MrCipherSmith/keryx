@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/tmp/grok-probe","session_id":"52c0cf6b-2136-4189-9314-87289fbdad76","model":"grok-4.7","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Remember the code word PELICAN. Do not use any tools. Reply with exactly: OK"}]},"session_id":"52c0cf6b-2136-4189-9314-87289fbdad76"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"OK"}]},"session_id":"52c0cf6b-2136-4189-9314-87289fbdad76"}
+{"type":"result","subtype":"success","duration_ms":4088,"duration_api_ms":4088,"is_error":false,"result":"OK","session_id":"52c0cf6b-2136-4189-9314-87289fbdad76","request_id":"b9a653ae-21b5-4d4b-88c5-0f43b2c309e3","usage":{"inputTokens":9228,"outputTokens":39,"cacheReadTokens":10112,"cacheWriteTokens":0,"reasoningTokens":38}}

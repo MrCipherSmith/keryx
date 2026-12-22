@@ -1,0 +1,38 @@
+{
+  "contract_version": "1.0.0",
+  "status": "DONE",
+  "summary": "Created notes.txt in the repository root with a single line reading omega. Verified that README.md matches HEAD and that notes.txt is the only working tree change.",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "status": "met",
+      "evidence": "notes.txt line 1 is omega. The last-line byte comparison passed."
+    },
+    {
+      "id": "AC2",
+      "status": "met",
+      "evidence": "git diff --exit-code HEAD -- README.md exited 0."
+    }
+  ],
+  "done": ["Created notes.txt and verified both acceptance criteria."],
+  "next": [],
+  "changed_files": [
+    {
+      "path": "notes.txt",
+      "change": "added",
+      "why": "Provide the required final line."
+    }
+  ],
+  "commits": [],
+  "verification": [
+    {
+      "command": "test -f notes.txt && tail -n 1 notes.txt | cmp - <(printf 'omega\\n') && git diff --exit-code HEAD -- README.md && git status --short",
+      "outcome": "passed",
+      "exit_code": 0,
+      "detail": "The only status entry was ?? notes.txt."
+    }
+  ],
+  "findings": [],
+  "questions": [],
+  "blockers": []
+}

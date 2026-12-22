@@ -102,6 +102,7 @@ rules sync regenerates it. That index text is prompt guidance, not enforcement.
 | `security` | Policy-based scanning, redaction, guardrails, and audit reports for agent input/output and artifacts. |
 | `mcp` | Expose Metaproject services over the Model Context Protocol (opt-in, off by default). SAC tools are stdio-only. |
 | `acp` | Serve the harness to an editor over the Agent Client Protocol (newline-delimited JSON-RPC on stdio). |
+| `app` | Install, update, build or check the Keryx desktop app for macOS (`status`, `install`, `update`, `build`). |
 | `workspace` | Shared Agent Context: create/list/show workspaces, FWK overview/read, propose/review, collaboration overview, policy-readiness. Not listed by `keryx commands`. |
 
 ### Optional dependencies and graceful degradation
@@ -259,13 +260,15 @@ so the card lists it as skipped and it never runs.
 
 The transcript gets one line when the run starts, one line per step (`✓` or `✗` and
 the command) and a summary. A failed required step stops the run; a failed optional
-step is reported and the run continues. A `keryx update` that stops on a version
-divergence ends the run and tells you to rerun that step by hand with
-`--accept-version` or `--keep-existing`; the run never picks one. Killing a step's
-job (Background Jobs, `/interrupt`) stops the run and says so. A second Run while
-one is active is refused. The steps start through the session's job registry, so the
-same OS sandbox posture as `shell_exec` applies. `keryx setup` and the readline form
-never run anything.
+step is reported and the run continues. Repair's required diagnostic reads
+(`keryx standard doctor`, `keryx status`, `keryx modules status`) go on after a
+non-zero exit that reports findings (exit 1..125), and the finished line names
+them. A `keryx update` that stops on a version divergence ends the run and tells
+you to rerun that step by hand with `--accept-version` or `--keep-existing`; the
+run never picks one. Killing a step's job (Background Jobs, `/interrupt`) stops
+the run and says so. A second Run while one is active is refused. The steps start
+through the session's job registry, so the same OS sandbox posture as `shell_exec`
+applies. `keryx setup` and the readline form never run anything.
 
 ---
 
@@ -329,7 +332,9 @@ terminal: every session re-arms its terminal input on `SIGUSR2`.
 message, the guard checks — advisory only, never blocking — whether the
 request looks done and whether the message contradicts what the tools really
 did (a claimed passing test suite when the last test run failed, a failure
-never mentioned). A likely-incomplete or contradicted turn prints one compact
+never mentioned, or a claimed action such as "I created / wrote / ran / pushed /
+deleted …" that no tool call of the turn could have done; negated or future
+wording raises nothing, and a turn with no tool calls is not checked for it). A likely-incomplete or contradicted turn prints one compact
 notice line; `/guard` opens a modal with this session's history, each entry's
 deterministic facts, Jev's probabilities when it was asked, and the reason.
 Deterministic contradictions are caught even without a Jev credential. Turn on
@@ -385,7 +390,10 @@ current state); the setting lives in
 Inspect the append-only agent sessions recorded for the current project.
 
 ```
-keryx sessions list | fork <id> | export <id> | path
+keryx sessions list [--hub] | fork <id> | export <id> | path | sync [<id>] [--json]
+keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]
+keryx sessions share <id> --project | --private [--json]
+keryx sessions forget <id> [--yes] [--json]
 ```
 
 | Subcommand | Description |
@@ -394,6 +402,54 @@ keryx sessions list | fork <id> | export <id> | path
 | `fork <id>` | Branch a session: a new session with the same history and `parentSessionId` set to the original. `--title "<t>"` names it, `--json` prints the result as JSON. Writing to the fork never touches its source. |
 | `export <id>` | Emit one session in full, for archiving or review. |
 | `path` | Print the directory sessions are stored under. |
+| `sync [<id>]` | Send session history to the Team Hub now. Without an id: every session of this project that has unsent history, without waiting for a retry delay. With an id (full, short or a unique prefix): that session, whether or not anything is queued for it, including one that stopped at a size limit; a session with no record of an interactive turn (never synced and nothing queued) is refused. One line per session says what happened: lines appended, history replaced under a new generation, up to date, stopped, blocked or failed, with the reason. When a session meets something that holds for the whole checkout (the token, the project scope, sync disabled on the Hub), or the Hub gives no usable answer for two sessions in a row, the sessions after it are not tried and a last line says how many; they stay queued, and the sessions with the fewest failed attempts go first on the next run. A `failed` result carries `queued`: `false` means nothing retries it by itself. `--json` prints `{ schemaVersion, project, mode, results, refusal?, notAttempted? }`. Exit code `0` when every session named was sent or was up to date (also when nothing was waiting); `1` when sync is off for the checkout, the session is unknown, or any session was not sent. |
+| `list --hub` | Print the sessions stored on the Team Hub that you may read, for the Hub project this checkout is connected to: one row per session with its Hub session id, visibility, owner, the machine it was written on, when it was synced, its git state (`branch@commit`, with `+` for uncommitted changes) and its title. A row written by this installation is marked `*`. The list is read page after page to the end; when it reached the page limit first, a last line says it was cut. `--json` prints `{ schemaVersion, project, hub: { url, projectId }, sessions, truncated }`, each session `{ id, title, ownerLabel, ownerId, visibility, machineLabel, projectPath, localSessionId, syncedAt, git: { remote, branch, head, dirty }, generation, lineCount, fromThisInstallation }`; the token and the name of its variable are not in it. An empty list prints a line saying so. `list` without `--hub` is the local listing. |
+| `pull <hub-session-id>` | Restore a session stored on the Hub as a **new local session** in this checkout, or in the one `--into <path>` names (it must be connected to the same Hub address and project). The identifier is a Hub session id, or a local session of this checkout that was synced (full, short or a unique prefix); an identifier that fits several local sessions is refused and the message names them. Prints the new local session id, the title, the context and archive line counts, how many tool outputs were withheld (their full output stayed on the machine that wrote it), and how the recorded repository, branch, commit and uncommitted-changes state compare with the checkout. When the session was recorded in another repository, a terminal is asked first, naming both repositories; without a terminal the command refuses unless `--yes` is given, and a confirmation is recorded in the new session with its time. It ends with the way to continue: `keryx shell -r <short id>`. A pulled session has no slate and no rewind data, and its first turn carries a note naming where it came from. `--json` prints `{ schemaVersion, hubSessionId, sessionId, shortId, title, project, contextLines, archiveLines, withheldOutputs, repositoryMismatchConfirmed, comparison, resume }`. Exit code `0` when the session was restored; `1` when it was refused (not connected, another Hub project, a session you cannot read, a download that changed or does not match its digest, a repository that was not confirmed). Nothing is created by a refusal. |
+| `share <id>` | Set who can read a session you own: `--project` lets everyone with access to the project read it (agents and shared tokens included), `--private` makes it readable by you alone again. Exactly one of the two flags. `<id>` is a local session (full, short or a unique prefix) that was synced, else a Hub session id. Prints the new visibility and one sentence on who can read the session now. A person who is not the owner is refused (`Only the owner of this session can do that`), and a session that is private to its owner answers anyone else with the same words as one that does not exist. `--json` prints `{ schemaVersion, hubSessionId, title, visibility }`. Exit code `0`, or `1` when refused. |
+| `forget <id>` | Delete the Hub copy of a session you own. It asks on a terminal first (the Hub copy is removed, the local session stays, sync stops for it, and this cannot be undone); without a terminal it refuses unless `--yes` is given. After the Hub confirms, the local session's sync state records the stop and its queue entry is dropped, so nothing is sent for it again; its history files are not touched. While the session is being uploaded the command refuses with `upload-in-progress` and deletes nothing. A session that is already deleted is reported as such with exit code `0`. `--json` prints `{ schemaVersion, hubSessionId, outcome: "deleted" \| "already-deleted", localSessions: [{ id, stopped }] }`. Exit code `0`, or `1` when refused or declined. |
+
+The `SYNC` column of `list` is the state of the session's copy on the Team Hub:
+blank (never synced), `pending` (history waits to be sent), `synced`, `retrying`
+(a send failed and is tried again), `failing` (it kept failing; still retried,
+more slowly), `blocked` (something on your side or the Hub's must change first)
+or `stopped` (sync of this session ended: it was deleted on the Hub or reached a
+size limit). The column is printed only when at least one listed session has a
+state. A `failing`, `blocked` or `stopped` session has a
+`! sync <state>: <reason>: <last error>` line under its row. In `--json` every
+row carries `sync`: `null`, or `{ state, reason, detail, attempts, at }`.
+
+Session sync has three modes per checkout, set with
+`keryx hub session-sync off|manual|auto`: `off` (the default) records and sends
+nothing, `manual` records which sessions have unsent history and sends only when
+`keryx sessions sync` runs, `auto` also sends in the background after each turn
+and when the shell or the agent server exits. Only interactive sessions are
+sent: a session of an unattended run or of an external agent is refused in every
+mode. The token is read from the environment variable the checkout's Hub binding
+names (`KERYX_HUB_TOKEN` unless `keryx hub connect` was given another name); it
+must be a personal token, and its value is never printed or stored by sync. The
+binding is looked up at the checkout root (the git top level), so run
+`keryx hub connect` there: a connection made only from a subdirectory is not
+used. A running shell also sends history another checkout left queued, but only
+when that checkout is bound to the same Hub address and the same token variable.
+A `keryx shell` run that is not interactive (`--print`, or the line-mode shell
+with input that is not a terminal) and `keryx acp --profile editor` run no sync
+client.
+
+Setting the environment variable `KERYX_SESSION_SYNC=off` turns the background
+sync client off for one process, whatever the checkout's mode: a `keryx shell`
+or `keryx acp` started with it records and sends nothing. `keryx sessions sync`
+is a command you run yourself and is not affected by it.
+
+`list --hub`, `pull`, `share` and `forget` use the checkout's Hub binding (looked
+up at the checkout root) and the token variable it names. Each exits `1` with a
+one-line reason on stderr when the checkout is not connected, its binding cannot
+be read, the token variable is empty (the line names the variable, never its
+value), the Hub refuses the token, or the Hub refuses or does not answer; with
+`--json` the same refusal is also printed on stdout as
+`{ schemaVersion: 1, refusal: { reason, message } }`. An unknown flag is refused
+by name, and a missing argument prints the usage line. Titles, owner and machine
+labels, repositories and paths that come from the Hub are printed with control
+characters escaped.
 
 `session` is accepted as a singular alias. Sessions are per-project — isolated by
 git root, or by absolute cwd outside a repository — so `list` never shows another
@@ -410,8 +466,233 @@ its stdin/stdout — newline-delimited JSON-RPC 2.0 in both directions, no
 interactively; the client owns the process's lifetime and the conversation.
 
 ```
-keryx acp [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
+keryx acp [--profile editor|shell|assistant] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
 ```
+
+**Profiles.** `--profile` picks what the connection offers. `editor` (the
+default) is everything the rest of this section describes, unchanged. `shell`
+is what the keryx desktop app launches, and is open to any ACP client:
+
+- **Tools:** the roster `keryx shell` builds, from the same factory, minus
+  the bus, scheduling and operator-confirm tools — so `spawn_subagent` (one
+  per session, children on the session's model, every dispatch gated like
+  `keryx shell`'s, so orchestrator skills such as flow-orchestrator run),
+  `web_fetch`/`web_search`, background shell tasks (`shell_task_*`), the
+  execution-plan tools, workspace and Slate tools, and one `search_tool`/
+  `use_tool` pair over keryx's own configured MCP servers merged with the
+  client's `mcpServers` (a client server whose name keryx also configures is
+  not used, and the session is told so). Each session has its own shell-task
+  supervisor; a task keeps running while the client works in other sessions
+  and is killed only when the session is released (see **Live sessions**
+  below) or the connection ends. `read_file` still goes through the client's `fs/read_text_file` when
+  the client advertises it.
+- **`ask_user`:** offered only when the client sends
+  `clientCapabilities._meta.keryx.askUser: true` at `initialize`. keryx then
+  asks with the agent → client request `_keryx/ask_user`
+  (`{sessionId, question, options: [{label, description}], multiSelect: false}`,
+  extras such as the recommended label in `_meta.keryx`); the client answers
+  `{outcome: "answered", answers: ["<label or free text>"]}` or
+  `{outcome: "cancelled"}`. A cancel, an error or a cancelled turn reaches the
+  model as a declined question.
+- **Permission modes:** `session/new` and `session/load` return
+  `modes: {currentModeId, availableModes}` with `ask`, `trust` and `auto` —
+  the shell's own modes and gate. A session starts in the project's saved
+  default mode, else `ask`; `session/set_mode {sessionId, modeId}` or
+  `/mode <ask|trust|auto>` switches it from the next tool call and sends
+  `current_mode_update`. A call a mode let run unasked gets a
+  `tool_call_update` with `_meta.keryx.autoApproved: true` on its own id;
+  escalated calls (destructive in `trust`, credential-touching in every mode,
+  anything after untrusted content entered the turn) are still asked and never
+  offered `allow_always`. The mode is not saved. Each
+  `session/request_permission` says why keryx asks in
+  `toolCall._meta.keryx.reasons`: `untrustedOrigin`, `credentials`,
+  `destructive`, `publishLease` (with `publishLeaseDetail` naming the holder
+  when known), `hcLaunch`, `hookAsk` and `alwaysAsk`, each present only when it
+  holds — an empty object is a routine ask.
+- **Live sessions:** every session a `session/new` or `session/load` opens is
+  held by the connection beside the others, and opening one releases none. Each
+  keeps its own turn, mode, model, usage, client MCP servers, plan and shell
+  tasks; a turn in a session the client is not showing keeps running, and its
+  `session/update`s, permission requests and `_keryx/ask_user` questions carry
+  its `sessionId`. A `session/load` of a session the connection holds rebuilds
+  nothing: it replays the transcript and answers with the session's current
+  mode and model (its `mcpServers` are not started), and is refused while the
+  session's turn runs. At most 8 sessions are held: past that, the least
+  recently used session with no running turn, no running shell task and no
+  request in flight is released — its lease goes back (so `keryx shell
+  --resume` can open it), its client MCP servers stop unless another session
+  uses the same list, and its hooks end with `SessionEnd` — and keryx sends the
+  notification `_keryx/session_released {sessionId, reason: "idle-cap"}`.
+  Later requests for it get `Unknown ACP session` until it is loaded again; a
+  load restores its permission mode, model and usage totals. A client that
+  switches the shown session locally sends the notification
+  `_keryx/session_shown {sessionId}` (no reply; an id the connection does not
+  hold is ignored), so the switch counts as use for the least-recently-used
+  choice. The request `_keryx/session_flags {sessionId, cwd?, archived?,
+  pinned?, flow?, subject?}` archives/unarchives, pins/unpins, links to a flow
+  package (`flow: null` unlinks) or binds to a GitHub pull request or issue
+  (`subject: {kind: "pr"|"issue", repo: "owner/name", number, url,
+  repositoryId?}`, where `url` is the github.com page that agrees with the
+  other fields; `subject: null` unbinds) a stored session (kept in its
+  `flags.json`), and answers `{hasIssue?, archivedAt?, pinnedAt?, flow?,
+  subject?}`. A subject that is not a github.com pull request or issue is
+  refused. The change is written under a per-session lock. A writer waits for
+  the lock; a lock older than 2 seconds counts as abandoned and is taken over;
+  when the lock still cannot be taken within 3 seconds, the request is refused
+  with a message ending in "retry". A session that was moved to the trash is
+  refused with "no session …" and is not recreated. `session/list` reports set flags
+  as `_meta.keryx`, together with `messageCount` (the messages the session
+  holds; 0 for a session nobody has written in). The request `_keryx/session_trash {sessionId,
+  cwd?}` moves a stored session to the system trash (macOS `~/.Trash`, the
+  freedesktop trash on Linux) and answers `{trashedTo}`: a held idle session
+  is released first; one with a running turn or task, or held by another
+  keryx process, is refused. When every held
+  session is busy none is released. A `session/new` or `session/load` that
+  fails gives back only the session it was opening. The `editor` profile keeps
+  every session until the connection ends.
+- **Session updates:** `plan` when the execution plan changes (and on
+  `session/load`), `usage_update` after every model call (`used`/`size` per
+  ACP, plus `_meta.keryx.call`/`turn`/`session` input and output token
+  totals), and `session_info_update` with the session title. Three more report
+  Team Hub state: `_keryx/hub_share` (`{ hubShare: { state } }`, the live
+  share is `off`, `connecting`, `shared` or `lost`), `_keryx/hub_share/turn`
+  (`{ phase: "started" | "finished", turnId }` around a turn a Hub message
+  started) and `_keryx/session_sync` (`{ sessionSync: { state, reason?,
+  message? } }`, the state of the session's copy on the Hub).
+- **Team Hub sessions:** the request `_keryx/hub_sessions {cwd}` lists the
+  sessions stored on the Hub for that project (`{ sessions, truncated? }` or
+  `{ unavailable: { reason, message } }`; it reads at most two pages of 100),
+  and `_keryx/hub_session_pull {cwd, hubSessionId,
+  confirmRepositoryMismatch?}` restores one as a new local session
+  (`{ sessionId }`, `{ confirm: { recorded, current } }` or
+  `{ refused: { reason, message } }`). The client may stop either one with the
+  notification `$/cancel_request {requestId}`; the stopped request still
+  answers, with reason `cancelled`. Only these two requests can be stopped this
+  way; a turn is stopped with `session/cancel`. The shapes are in the
+  [desktop client specification](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-desktop-client/specification.md),
+  sections 3.9.5c to 3.9.5e.
+- **Turns from the Hub or Telegram:** a turn started by a message from the
+  Team Hub or from Telegram always runs in `ask`, whatever the session's
+  permission mode.
+- **Discovery:** `initialize` carries `_meta.keryx = {profile, profiles,
+  extensions, liveSessions: true, issuePreparation: true, minDesktopVersion,
+  terminalResults: true}` in this profile; `_keryx/info` answers
+  `{version, profile, profiles, extensions}` in either profile (plus
+  `liveSessions`, `issuePreparation`, `minDesktopVersion` and
+  `terminalResults` at the top level in this one), and
+  `agentInfo.version` is the keryx version. `terminalResults: true` says that
+  `session/prompt` takes `_meta.keryx.terminalResults` (the results of the
+  desktop's Run button), only from a client that advertised
+  `_meta.keryx.terminalResults: true` in its `initialize` client capabilities.
+- **Assistant-sent prompts:** `session/prompt` also takes
+  `_meta.keryx.source: "assistant"`, which Keryx Desktop sets on a text the
+  assistant chat sent to this session. keryx stores it with the message
+  (`context.jsonl` `source`), replays it as `_meta.keryx.source` on the
+  `user_message_chunk`, and never names the session from it. Any other value
+  is ignored.
+
+`assistant` is the operator assistant's chat, which the desktop app launches
+for its Assistant view. It behaves as `shell` in every point above, with these
+differences:
+
+- **Root:** every session is bound to the assistant workspace
+  (`~/.keryx/assistant`, created owner-only when missing), whatever `cwd` the
+  client sends, and also when a parent directory is a git repository (the
+  workspace and its parent `~/.keryx` are owner-only). Session listing and
+  loading, `_keryx/hub_sessions`, `_keryx/hub_session_pull` and
+  `_keryx/routing/get|set` use the workspace too and ignore the `cwd` the client
+  sends; in the `shell` profile they keep reading the client's project.
+- **Tools:** the `shell` roster plus `projects_list` (the project registry
+  merged by path with the local projects Keryx Desktop states in the client →
+  agent notification `_keryx/assistant/desktop_projects {projects: [{path,
+  name?}]}`, each statement replacing the last: name, path, projectId when
+  registered, `registered`, `desktop`, `initialized`; a project whose folder
+  is gone is left out and counted in `missingFolders`), `sessions_list` (the
+  machine's live sessions with the sources that saw them, and which sources
+  answered) and `project_session_send {project, text, newSession?, model?}`. The `sessions_list`
+  result is untrusted: session names are other processes' text, so a
+  `project_session_send` later in the same turn asks the operator in every
+  permission mode (`trust` and `auto` included). `project` may also be given
+  as `projects_list` shows it (control characters stripped), and the send's
+  approval is a tool call of ACP kind `other`. The send is gated by
+  the session's permission mode like any other mutating tool; only after it
+  is allowed does keryx send the agent → client request
+  `_keryx/assistant/send_to_project {sessionId, project, text, newSession,
+  mode?, model?}` (`project` is the project's path; `model`, for a new
+  session only, is the one the call names, else keryx shell's saved
+  provider/model read at the send, else the chat session's own; none when
+  that value is not a model value of at most 200 characters without control
+  characters), which the client answers `{opened: true, sessionId?, model?:
+  {value, applied, reason?}}` or `{opened: false, reason}`. The tool result
+  of a new session carries `model` and `modelSource` (`requested`,
+  `project-default` or `chat`), or `model: "default"` and `modelNote` when
+  the session could not run it or none was sent. keryx sends it only to a
+  client that set `clientCapabilities._meta.keryx.assistantSendToProject: true`
+  at `initialize`; for any other client, and for a project neither list
+  holds or whose folder is gone, the tool returns an error and nothing is
+  asked or sent. A client switches the new session with
+  `session/set_config_option` and `_meta.keryx.rememberModel: false`, which
+  changes that session's model without saving it as the default for new
+  sessions. The
+  request is listed in `_meta.keryx.extensions` of this profile only.
+  `project_session_set_model {project, session?, model}` switches an open
+  project session the chat sent work to (queued sends included) onto another
+  provider/model, for that session only: the same request goes out marked
+  `{setModel: true, projectSessionId, model, text: ""}`, and the client
+  answers `{opened: true, sessionId, model: {value, applied, reason?}}`. It
+  is refused, with nothing sent, when the session waits on a question or
+  permission card keryx knows of; the client refuses it (`applied: false`)
+  while the session runs a turn or a command or has a queued prompt. The tool
+  result is `{applied, model, sessionId, reason?}`. It is `write`-risk like
+  the send, with an ACP kind of `other`; the saved default model never changes.
+
+  Desktop answers once per request: `{opened: true, sessionId, queued?: true,
+  paused?: true}` or `{opened: false, reason}`. When the project's session is
+  busy (a turn, a command such as `/compact`, or a load), the text goes into
+  that session's composer queue and the answer carries `queued: true`; it is
+  sent when the session is free. When that queue is paused the answer also
+  carries `paused: true`: the text is sent only when the operator resumes that
+  project's queue, and the tool result says so (`sent: false, queued: true,
+  paused: true`). At most 16 texts wait for one project view (more answer
+  `queue-full`). Desktop answers `open-failed` when the project has not opened
+  within 30 s, and `timeout` when its session has not taken the text 45 s
+  after that. A refusal reason starts with one of `invalid`,
+  `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled` (keryx
+  withdrew the send before a session took it), `closed`, `timeout`; each means
+  nothing was sent. A text the session took but did not report on within a
+  further 120 s, or whose view closed first, is answered with a JSON-RPC error
+  (code `-32000`) saying whether it was sent is unknown.
+- **Send wait:** a client states the longest it takes to answer a send whose
+  text no session took as `clientCapabilities._meta.keryx.assistantSendToProjectAnswerMs`
+  at `initialize`; Desktop states its open bound plus its session wait (75 s).
+  keryx waits that long plus 5 s (the stated bound is held to at most 10 min),
+  or 60 s for a client that states none. Past its wait the tool reports that
+  whether the text reached a session is unknown and to check `sessions_list`
+  before sending again. An answer that arrives after keryx stopped waiting
+  (its wait ran out, or the turn was stopped, whether or not a view had taken
+  the text; a stop before any view took it gives a late `cancelled`) is not
+  lost: keryx writes it into the assistant chat as a system note (the session
+  the text reached after all, or why nothing was sent) and logs it to stderr.
+  The note is shown to the operator only; the model never sees it.
+- **Model:** the chat starts on `chat.provider`/`chat.model` of the assistant
+  config when both are set (flags win), on keryx shell's saved selection
+  otherwise; a model picked in the chat is saved to those keys. They are read
+  again for every new session, so a change saved while the chat runs applies
+  to its next session. The endpoint is the one keryx shell saved for that
+  provider (its `baseUrls` entry, else the saved `baseUrl` when the shell's
+  saved provider is the same one); `--base-url` wins.
+- **Approvals:** an approval the session raises is also written to the
+  assistant's inbox with asker `assistant-chat` and posted to the assistant's
+  Telegram topic without a model call; the assistant never answers it. The
+  relay has no deadline by default (`deadlineSeconds` 0 in the assistant's
+  `config.json`): it waits until the approval is answered or the session
+  settles it. With a deadline set, as read when the approval was raised (a
+  later raise does not extend it), after it the chat card is the only place to
+  answer, and the row is closed `dropped` (`deadline-passed`). A row whose
+  session process is gone is closed `dropped` (`session-gone`).
+
+Any other value of `--profile` is a usage error: keryx exits with status 2
+before reading stdin.
 
 **Provider and model.** With no flags, `keryx acp` uses the provider and model
 `keryx shell` would start with in the same place — it calls the shell's own
@@ -470,6 +751,31 @@ on the launch model, and keryx says so in the session (`keryx: this session
 last ran …, but …; it continues on …`). A session this connection has already
 run keeps the model it has now.
 
+**Reasoning effort** is a second config option, of the spec's category
+`thought_level` (id `thought_level`), published next to the model option when
+keryx knows which effort levels the session's model accepts (its capability
+profile's `reasoning.levels`; see
+[Reasoning effort and output budget](#reasoning-effort-and-output-budget)).
+Its values are `off` and then those levels, lowest first; its `currentValue`
+is the level the next turn sends, clamped to them. A model whose levels are
+unknown gets no such option. Choosing one with `session/set_config_option` is
+the same as typing `/reasoning <level>`: the session's own level, the highest
+tier of the precedence, from the next turn, and — as in the terminal — saved
+as keryx shell's `reasoningEffort`, so sessions opened afterwards (on this
+connection, in a new `keryx acp`, or in `keryx shell`) start from it. Sessions
+already open keep the level they started with. A model with its own default
+effort still takes it after a restart: `/reasoning` says so, and a level set
+through the option is followed by a `keryx:` note in the session saying the
+same. The `assistant` profile does not save it: a level picked in the assistant
+chat stays that session's. Every level `/reasoning` takes is accepted, so a
+level the model lacks is stored as asked and the option shows the level the
+model gets for it. `/reasoning <level>` itself now also sends
+`config_option_update`. After a model
+switch (`session/set_config_option`, `/model`) the option is rebuilt for the
+new model, and a stored session level that model does not accept is clamped to
+the level it gets for it (the same rule the request uses); the new list goes out
+in the reply or in `config_option_update`.
+
 **When nothing is configured** — no flags, nothing saved, or a provider with
 no usable credential — `keryx acp` still starts and still answers
 `initialize`, writes one line to stderr saying what is missing, and refuses
@@ -499,11 +805,11 @@ promised here.
 |---|---|
 | `initialize` | Negotiates the protocol version and returns keryx's `agentCapabilities`/`agentInfo`. Requesting the version keryx serves gets it back unchanged; requesting a newer one gets keryx's latest supported version — not an error, the spec requires this, and the client then decides whether to proceed or close the connection; a malformed or out-of-range version (not an integer, or outside `uint16`) is refused with a JSON-RPC error. Any other request before `initialize` succeeds is refused, not served. |
 | `session/new` | Creates a keryx session bound to `resolveProjectRoot(cwd)` — the git toplevel above the requested `cwd`, or the requested `cwd` itself outside a repository. `session/list`/`session/load` report this resolved root back, not the `cwd` you sent, so a session opened at `/repo/packages/web` is later listed with `cwd: /repo`. `mcpServers` is accepted: its stdio entries are started (or, when another session on this connection already runs the same list, shared) and the others are reported — see [MCP servers from the client](#mcp-servers-from-the-client). Only a list that does not match the schema (not an array, or an entry with no `name`) is refused, with `-32602`. Refused with the configured message when no provider is configured (see above). The response carries `configOptions` (the model option, see *Switching model from the editor* above), and right after it keryx sends one `available_commands_update` (see [Slash commands](#slash-commands)). |
-| `session/set_config_option` | Switches the session's model from its next turn (`configId: "model"`, `value` one of the option's values) and answers with the complete `configOptions`. Not refused while a turn runs — that turn keeps its model. An unknown option id or value, or a provider that cannot be built, is refused with `-32602` and the reason. |
+| `session/set_config_option` | Switches the session's model from its next turn (`configId: "model"`, `value` one of the option's values), or sets its reasoning effort exactly as `/reasoning <level>` does, saving it too (`configId: "thought_level"`, `value` one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), and answers with the complete `configOptions`. Not refused while a turn runs — that turn keeps its model and level. An unknown option id or value, or a provider that cannot be built, is refused with `-32602` and the reason. |
 | `session/prompt` | Runs a real harness turn in that session and streams `session/update` notifications (assistant text, reasoning, tool calls and their results) as the turn runs — not buffered to the end — resolving with the spec's `stopReason` (`end_turn`, `max_tokens`, `max_turn_requests`, or `cancelled`) once it finishes. One turn per session at a time: a second `session/prompt` for a session whose turn is still running is refused with `-32600` and `data.condition: "session-busy"` rather than interleaved into the same transcript. Wait for the first turn's response before prompting again; `session/cancel` shortens that wait but does not end it, because the slot is freed by the cancelled turn itself once it observes the abort — a turn parked in a long tool call frees it a moment later, not instantly. |
 | `session/cancel` | A notification (no reply). Aborts the running turn — the same abort path a local hard-stop uses — and settles any `session/request_permission` the turn had open as a local denial, so a pending ask never leaves the client hanging. The turn's `session/prompt` response resolves `stopReason: "cancelled"`, and no further `session/update` for that turn is sent afterwards. Cancelling an unknown or already-finished session is a harmless no-op. |
 | `session/list` | Lists the project's durable sessions — the same store `keryx sessions` and `keryx shell --resume` read. An omitted `cwd` lists the sessions of the ACP process's own project root (refusing an optional parameter would itself be a conformance break); a provided `cwd` filters to that project. One page per call; there is no pagination (`nextCursor`) today. |
-| `session/load` | Loads a session created anywhere — including one created outside any ACP connection, such as with `keryx shell` — and replays its history as `session/update` notifications **before** responding, as the spec requires. `user`/`assistant` messages become `user_message_chunk`/`agent_message_chunk`; a stored tool call/result pair becomes a `tool_call` + `tool_call_update` sharing one id; `system` messages are dropped (there is no ACP chunk for them). A replayed tool call's status is always reported `completed` — the persisted transcript keeps only the final content, not a separate success/failure marker, so that is the honest approximation available, not a claim that the original call actually succeeded. Loading a session that has a turn in flight is refused the same way `session/prompt` is (`-32600`, `data.condition: "session-busy"`): the load would replace the history the running turn is still writing to. A session whose transcript exists but cannot be read is answered `-32603` with the session id, the transcript's path and the reason in `error.data` — not `resourceNotFound` (the session does exist) and not an empty replay (which would tell the client the conversation had no messages). This is the one error on this wire that names a path on the agent's filesystem; it is the transcript under the data directory the client itself launched the agent with, and it is there because "which file, and why" is what makes the failure fixable. `mcpServers` is handled as for `session/new`, and the list a load carries **replaces** the session's servers: the session is rebound to the set for its new list, a set no session uses any more is stopped, and nothing is started if the load itself is refused. Like `session/new`, the response carries `configOptions` and is followed by one `available_commands_update`. |
+| `session/load` | Loads a session created anywhere — including one created outside any ACP connection, such as with `keryx shell` — and replays its history as `session/update` notifications **before** responding, as the spec requires. `user`/`assistant` messages become `user_message_chunk`/`agent_message_chunk`; a stored tool call/result pair becomes a `tool_call` + `tool_call_update` sharing one id; `system` messages are dropped (there is no ACP chunk for them), except a system line that came with a session restored from the Team Hub: it replays as a `user_message_chunk` whose text starts with a fixed header saying it was restored, with `_meta.keryx.parentTurn`. The note that says where a restored session came from is not replayed. A replayed tool call's status is always reported `completed` — the persisted transcript keeps only the final content, not a separate success/failure marker, so that is the honest approximation available, not a claim that the original call actually succeeded. Loading a session that has a turn in flight is refused the same way `session/prompt` is (`-32600`, `data.condition: "session-busy"`): the load would replace the history the running turn is still writing to. A session whose transcript exists but cannot be read is answered `-32603` with the session id, the transcript's path and the reason in `error.data` — not `resourceNotFound` (the session does exist) and not an empty replay (which would tell the client the conversation had no messages). This is the one error on this wire that names a path on the agent's filesystem; it is the transcript under the data directory the client itself launched the agent with, and it is there because "which file, and why" is what makes the failure fixable. `mcpServers` is handled as for `session/new`, and the list a load carries **replaces** the session's servers: the session is rebound to the set for its new list, a set no session uses any more is stopped, and nothing is started if the load itself is refused. Like `session/new`, the response carries `configOptions` and is followed by one `available_commands_update`. |
 
 ### Tools a session offers
 
@@ -704,7 +1010,11 @@ four options: allow once, allow always, reject once, reject always. **Only an
 explicit allow runs the call** — a reject of either kind, a `cancelled`
 outcome (the client closing the question without deciding), an unrecognised
 option id, a malformed answer, a JSON-RPC error answer, or the client simply
-going away all deny it, and the tool call is left unexecuted. The turn then
+going away all deny it, and the tool call is left unexecuted. A request nobody
+answers is withdrawn and the call denied after 30 minutes;
+`KERYX_ACP_PERMISSION_TIMEOUT_MS` changes that (held between 1 second and 24
+hours), and the model is told that nobody answered, not that the operator
+refused. After any other denial the turn
 continues (or ends) exactly as it would after a local denial — same message,
 same history entry, same next steps — so a client cannot distinguish "the
 operator said no" from "the ACP wire said no" by the turn's behaviour.
@@ -745,6 +1055,60 @@ to run".
 - **No cross-project `session/list`.** Only the ACP process's own project
   (or a `cwd` you pass) is listed; there is no "every session on this
   machine" view.
+
+## app
+
+`keryx app` installs and updates the [Keryx desktop app](./desktop-app.md)
+(macOS) from the repository's `desktop-v*` GitHub Releases, or builds it from a
+checkout. A file the CLI downloads is not quarantined, so the ad-hoc signed app
+opens without the `xattr` step a browser download needs.
+
+```
+keryx app status [--json] [--pre] [--dir <folder>]
+keryx app install [--pre] [--dir <folder>] [--force] [--wait-pid <pid>] [--relaunch] [--elevate] [--ready-file <path>]
+keryx app update  [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] [--elevate] [--ready-file <path>]
+keryx app build
+```
+
+| Subcommand | What it does |
+|---|---|
+| `status` | The installed `Keryx.app` version, the newest release, whether an update exists, this keryx's version and the oldest app it works with (`minDesktopVersion`). `--json` prints one object: `appPath`, `installedVersion`, `latest`, `updateAvailable`, `keryxVersion`, `minDesktopVersion`, `appTooOld`, `updateProtocol`, `error`. An unreachable GitHub is reported in `error`, not as a failure. `updateProtocol` tells the app which `update` flags this keryx takes: 2 adds `--elevate` and `--ready-file`. |
+| `install` | Download the newest release and install it as `<folder>/Keryx.app`. Does nothing when that version is already installed, unless `--force`. |
+| `update` | The same, only when the release is newer than the installed app. |
+| `build` | Run `scripts/desktop/build.sh` from the keryx repository checkout that holds the current folder; refuses anywhere else. For development, like `bun run desktop:build`. |
+
+| Flag | Meaning |
+|---|---|
+| `--pre` | Consider pre-releases too. |
+| `--dir <folder>` | Install folder instead of `/Applications`. |
+| `--force` | `install` reinstalls the same version. |
+| `--wait-pid <pid>` | Wait (up to 60 s) for that process, the running app, to exit before replacing it, then up to 10 s for the app's helper processes. Without it, a running app is refused. Implies `--elevate`. |
+| `--relaunch` | Open the app afterwards — after a failed update too, so the old app comes back. |
+| `--elevate` | When the install folder is not writable (`/Applications` for an account outside the admin group), ask for your password in a dialog and run the same install through `sudo`. Without it such a folder is refused with a `sudo keryx app update` hint. |
+| `--ready-file <path>` | Create `<path>` once the new app is downloaded, verified and unpacked, right before the old one is replaced. The app waits for it before it quits. |
+
+How an install works: the release's `Keryx_<version>_<arch>.app.tar.gz` for
+this Mac (`aarch64` or `x64`, else `universal`) is downloaded, its SHA-256 is
+checked against the release's `SHA256SUMS` (a release without it is refused),
+it is unpacked next to the target and must hold `Keryx.app` of exactly that
+version, and it is swapped in by rename: the old app moves aside, the new one
+moves in, the old one is deleted; if the move fails the old app is put back.
+The checksum proves the download is intact, not who built it: it comes from the
+same release. Unpacking never keeps the archive's file owners, so an install
+through `sudo` leaves the app owned by root. `KERYX_APP_RELEASES_API` points
+the release lookup at another repository API base (tests use a local fake).
+
+A folder you cannot write is installed through `sudo`: `sudo keryx app update`
+in a terminal, or `--elevate`, which asks for the password in a dialog
+(sudo's `SUDO_ASKPASS`) and runs `keryx app <same request>` as root with
+root's `HOME`. That run gets no `--relaunch`; the unprivileged keryx reopens
+the app afterwards, so the app never runs as root.
+
+The desktop app runs `keryx app status --json` at startup for its update
+banner, and `keryx app update --wait-pid <its pid> --relaunch` when you press
+**Update and relaunch** (plus `--elevate --ready-file <file>` when the status
+reports `updateProtocol` 2). `app` is not in `keryx commands`: it changes the
+machine, not the project.
 
 ## bus
 
@@ -868,7 +1232,16 @@ Refusals print a named message, exit non-zero and write nothing:
   live shell to the chosen session. Sessions written by `keryx agents external
   run` appear there too. They are marked `acp:<agent>` in the row's description,
   and typing `acp` in the filter finds them. `keryx shell -c` never continues
-  one: it continues the newest session of the shell's own kind.
+  one: it continues the newest session of the shell's own kind. Both pickers
+  (and `/resume` in the TUI) end with a group **From Hub**: the sessions stored on
+  the Team Hub that you may read, when the checkout is connected to one. Choosing
+  a row restores it as a new local session and switches to it. The picker asks
+  the Hub for one page of 50 sessions and says when the Hub holds more
+  (`keryx sessions list --hub` lists all). The TUI opens at once and takes the
+  Hub's rows in when they arrive. The readline shell has `/sessions` in agent
+  mode only, as a numbered list of up to 20 local and up to 20 Hub rows; a line
+  that is not a number cancels it. See the
+  [session sync guide](guides/team-hub-session-sync.md#the-picker).
 - **Governance** (TUI sidebar, Ops card, Governance tab; always present). The row shows one of
   five states:
   - `no report — click to run`: there is no stored report.
@@ -1108,11 +1481,39 @@ session state and still see recent context about the busy main turn.
 
 - `/reasoning [off|minimal|low|medium|high|xhigh|max]` sets the session's
   thinking effort for the main agent turn; no argument prints the resolved
-  level and which tier it came from. Precedence, highest first: this
-  session's `/reasoning` override, then `KERYX_REASONING_EFFORT`, then the
-  persisted `reasoningEffort` in the shell config, then `off` (no reasoning
-  requested — the default). Setting it also persists to the shell config, so
-  it survives a restart. Readline (`--no-tui`) has the same command.
+  level, which tier it came from and what the current model gets.
+  Precedence, highest first: this session's `/reasoning` override, then the
+  model's own default effort from its capability profile (`keryx routing
+  profile set <provider>/<model> --effort-default <level>`), then
+  `KERYX_REASONING_EFFORT`, then the persisted `reasoningEffort` in the shell
+  config, then `off` (no reasoning requested — the default). Setting it also
+  persists to the shell config, so it applies again after a restart unless the
+  model has its own default effort, which then wins (`/reasoning` and
+  `/settings` say so when you set it). Readline (`--no-tui`) has the same
+  command.
+- In a native or Hub session, only the session's own `reasoning` command is
+  the session's choice, whether it comes from the CLI, the TUI or the Hub (the
+  Hub panel invokes it as a session command, with the same metered-change
+  confirmation). A Hub config change, such as a model or routing switch, keeps
+  the stored level and never chooses, whatever level it carries, unless a
+  selected model does not offer the stored level: then the change carries a
+  level they all offer, which is stored without becoming the session's choice
+  (the Hub panel asks for that level and then sends it as the `reasoning`
+  command). Until
+  then the model's own default effort outranks the level the session started
+  with, clamped to the nearest level the session's model publishes, and
+  `reasoning`, `/settings` and the Hub panel show the level the next turn
+  sends.
+- Over ACP (`keryx acp`, Keryx Desktop) the session's model publishes its
+  accepted levels as a `thought_level` config option, and choosing one is the
+  same as `/reasoning <level>`: the session tier, and saved to the shell config
+  as in the terminal (not in the assistant chat), so new sessions start from
+  it while a model's own default effort still wins after a restart. A model
+  switch clamps a stored level the new model does not accept. See
+  [`keryx acp`](#acp) for the protocol details. A default that reasons is clamped only to a level that reasons (a
+  `minimal` default on a model that publishes `none, low, …` sends `low`, never
+  off); on a tie it takes the lower level. A routed turn uses the default and
+  the levels of the model it was routed to.
 - Each native provider maps the requested level onto its own knob and clamps
   a level it does not support to the nearest one it does, rather than
   sending an unrecognized value:
@@ -1124,7 +1525,12 @@ session state and still see recent context about the busy main turn.
     and Opus 4.5) and any Claude 3.x/2.x model use budget-based thinking
     instead (`thinking: { type: "enabled", budget_tokens }`), with
     `budget_tokens` fixed per level (2048 low, 4096 medium, 8192 high,
-    16000 xhigh/max) and `max_tokens` raised to make room for it. Anthropic
+    16000 xhigh/max) and `max_tokens` raised to make room for it. Adaptive
+    models take no budget, but their thinking is charged to `max_tokens`
+    too, so the same per-level figure is added to `max_tokens` as room
+    (4096 when no level is set, since they think by default). That room
+    never raises `max_tokens` above 24192 and is not added to a budget
+    of 1024 or less; an output budget already above 24192 is sent as set. Anthropic
     has no `minimal` level (clamps to `low`), and Opus/Sonnet 4.6 have no
     `xhigh` (clamps to `high`).
   - **OpenAI (Responses API)** — passed as `reasoning.effort`, with a
@@ -1135,12 +1541,18 @@ session state and still see recent context about the busy main turn.
     use `thinkingLevel` (`low` or `high` — `medium` clamps to `high`);
     older or unrecognized model ids use `thinkingBudget`, a token budget per
     level. No effort requested means no `thinkingConfig` at all.
-  - **Custom OpenAI-compatible providers ignore this control.** Their
-    reasoning shape is configured per-provider in `llm-providers.json`
-    instead — see
+  - **OpenAI-compatible providers** get the level when the model's
+    capability profile names the request field it goes in
+    (`reasoning.wire`). Built-in facts cover DeepSeek, Z.AI, Moonshot K3,
+    Groq, Cerebras, MiniMax (`api.minimax.io`) and OpenRouter; for any
+    other model `keryx model probe <provider>/<model>` measures and stores
+    the field, or `keryx routing profile set` writes it. The level is
+    clamped to the levels the profile lists. With no field known, nothing
+    is sent, and `/reasoning <level>` says so for the current model. Other
+    reasoning shapes are configured per-provider in `llm-providers.json` —
+    see
     [Custom-provider reasoning configuration](#custom-provider-reasoning-configuration)
-    below. `/reasoning <level>` still prints a note naming the active
-    provider when it has no `reasoning` entry there.
+    below.
 - **Output budget.** The main turn's per-request output-token budget
   defaults to 8192 — the tightest hard ceiling among currently supported
   providers (DeepSeek's OpenAI-compatible `max_tokens` cap). Precedence,
@@ -1148,14 +1560,24 @@ session state and still see recent context about the busy main turn.
   own `maxOutputTokens` in `llm-providers.json` (set via the "add custom
   provider" wizard, or by hand — a positive integer), the operator's global
   `maxOutputTokens` shell-config setting, then the 8192 default. No upper
-  ceiling is enforced on an override. A configured `temperature` (same
+  ceiling is enforced on an override, so a value above the model's own
+  output maximum is rejected by the provider. On Anthropic the reply is
+  told apart from a finished one when it stops at this budget: a reply
+  cut off before any tool call prints `[output limit]` and the model is
+  asked to carry on in smaller steps, at most twice in a row (a reply
+  that ends on its own starts the count again); after that a `[warning]`
+  says the reply was not completed. At the round limit there is
+  no nudge. A configured `temperature` (same
   wizard, any finite number) is sent on every request to that provider once
   one is set — absent, no `temperature` is sent at all, unchanged from
   before this setting existed.
 - **Subagent budgets.** A `spawn_subagent` child stops on its round budget
   (`max_rounds`, default 40, capped at 200), its wall-clock deadline
   (`KERYX_SUBAGENT_TIMEOUT_MS` can tighten it; `0` disables it) and the
-  no-progress detector. The `max_tool_calls` value the parent model passes
+  no-progress detector. The deadline pauses while the child waits on the
+  operator, for at most 60 minutes in total (`KERYX_SUBAGENT_MAX_PAUSED_MS`;
+  `0` removes the cap); past it the child stops with a timeout that names the
+  cap. The `max_tool_calls` value the parent model passes
   is advisory: it never stops the child. A hard tool-call cap applies only
   when the operator sets `KERYX_SUBAGENT_MAX_TOOL_CALLS` to a positive
   integer (unset or `0` means no cap). From 80% of any of these limits
@@ -1330,6 +1752,10 @@ MiniMax's `reasoning_split`.
 provider's own past reasoning: `"none"` (default), `"deepseek"` (echoes an
 owned `reasoning_content` field back for a tool-using round), or
 `"minimax"` (an owned `raw_content` replay item replaces `content`).
+`"deepseek"` also marks the provider as one that refuses a tool history
+without replay data: a session restored from the Team Hub carries no replay
+data, so its earlier tool rounds are sent to such a provider as plain text
+(see [Session sync](guides/team-hub-session-sync.md#what-comes-with-it-and-what-does-not)).
 
 Two worked examples, alongside the inline-tags one above:
 
@@ -1490,6 +1916,35 @@ refused; there is no fallback to "some other project".
 
 ---
 
+## ref
+
+Manage the **linked projects** of the current project: other folders, usually
+sibling repositories, that this project organises. The list lives in
+`.metaproject/linked-projects.json`, with each path stored relative to the
+project root so the file holds for everyone who checks the repositories out side
+by side. The agent's system prompt names every linked project with a short
+summary (what it is, its stack, where its own keryx context and agent rules
+are), and `spawn_subagent` with `project: "<name>"` starts a subagent rooted in
+one of them.
+
+```
+keryx ref [list] [--json]
+keryx ref add <folder> [--name <name>] [--note <text>] [--json]
+keryx ref remove <name|folder> [--json]
+```
+
+| Subcommand | Flags | Description |
+|---|---|---|
+| `list` (default) | `--json` | Print each linked project with its resolved path and summary. |
+| `add <folder>` | `--name`, `--note`, `--json` | Link an existing folder. The name defaults to the folder's name; the note replaces the summary read from its README. |
+| `remove <name\|folder>` | `--json` | Unlink it. The folder itself is not touched. |
+
+Every form answers with the whole list; `--json` is the form keryx Desktop
+reads. In `keryx shell` the same actions are `/ref list`, `/ref add <folder>`
+and `/ref remove <name>` (also `/ref-list` and `/add-ref <folder>`).
+
+---
+
 ## auth
 
 Authorize a **vendor-sanctioned subscription** (SuperGrok, ChatGPT Plus/Pro, GitHub Copilot) or inspect that state. Credentials are written to the user-global `auth.json` at mode 0600. Secrets are never printed.
@@ -1499,18 +1954,25 @@ Claude Pro/Max, Gemini Google-account login, and DeepSeek subscription OAuth are
 ```
 keryx auth list [--json]
 keryx auth login <provider>
+keryx auth login <type> --new [--name <name>]
 keryx auth logout <provider>
 keryx auth status <provider> [--json]
 ```
 
 | Subcommand | Flags | Description |
 |---|---|---|
-| `list` | `--json` | Authorized providers (method and expiry, never a token) and which subscription logins are offered. |
-| `login` | `<provider>` | Run the provider's device authorization grant. Prints a verification URL and code (opens a browser only when a graphical session is present); keryx polls for the token. |
-| `logout` | `<provider>` | Discard the stored grant. |
-| `status` | `<provider>`, `--json` | Method, state, expiry, refreshability — never the secret. |
+| `list` | `--json` | Authorized providers (method and expiry, never a token) and which subscription logins are offered. An account row reads `<id>  <name>  (<type>)`; in `--json` it carries `account: { id, name, type }`. |
+| `login` | `<provider>`, `--new`, `--name <name>` | Run the provider's device authorization grant. Prints a verification URL and code (opens a browser only when a graphical session is present); keryx polls for the token. `<provider>` may be an account id (`openai-codex-2`), which signs that account in again. With `--new`, keryx creates another account of that type (`<type>-<n>`, named `--name` or its id), signs it in and prints `Signed in as <id> (<name>)`; a failed or cancelled login removes the account again, so nothing is left behind. `--new` on a type without a device-code login refuses and points at `keryx providers add`. |
+| `logout` | `<provider>` | Discard the stored grant. For an account id, only that account's grant; the account itself stays. |
+| `status` | `<provider>`, `--json` | Method, state, expiry, refreshability — never the secret. Accepts an account id. |
 
 The Add provider tab of `/connect` in `keryx shell` offers the same SuperGrok vs API-key choice for xAI.
+
+A saved login is renewed before a request when its access token is about to
+expire, so a long session, Keryx Desktop, the assistant and subagents go on
+without a restart. When the login cannot be renewed, the error names the command
+that signs in again, `keryx auth login <provider>`. An API key is never
+renewed.
 
 ### OpenAI API and ChatGPT subscriptions
 
@@ -1583,6 +2045,8 @@ keryx providers status [--json] [--refresh]
 keryx providers cross-family [--opt-in] [--session-provider <id>] [--session-model <id>] [--from-shell-config] [--json]
 keryx providers test <name> [--json]
 keryx providers remove <name> [--yes]
+keryx providers add <type> [--name <name>] [--key-stdin]
+keryx providers rename <id> <name>
 ```
 
 Bare `keryx providers` (no subcommand) prints the same output as
@@ -1595,7 +2059,18 @@ the bare noun actually wants. `keryx providers --help` still prints usage.
 | `status` | `--json`, `--refresh` | The **live provider catalog** (flow 309): per connected provider, its status (`ok` / `auth-failed` / `unreachable` / `timeout` / `not-supported`), its live model count (or the curated offline count, clearly marked, when the live fetch failed), its balance when the provider exposes one (OpenRouter, DeepSeek — never a guessed number), and how old that reading is. An unconnected provider is never probed and never listed. A fresh cache (already refreshed by `keryx shell` starting up, `/connect`, or `providers test`) answers immediately; `--refresh` forces a fresh probe of every connected provider now. |
 | `cross-family` | `--opt-in`, `--session-provider <id>`, `--session-model <id>`, `--from-shell-config`, `--json` | Decide whether review may run on a different model family than authored the change, and print the record the round should carry. The authoring session comes from the flags, else `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL`; the selection `keryx shell` persisted only with `--from-shell-config`. |
 | `test` | `<name>`, `--json` | Run that provider's live model-list probe (the same one `/connect` uses to decide what's "connected") and report `ok` with the model count, or the humanized failure reason. Exits non-zero on a failed probe. Also updates that provider's entry in the `status` catalog. |
-| `remove` | `<name>`, `--yes` | **Disconnect** that provider: remove its saved API key, its OAuth grant, or its `llm-providers.json` entry (together with any saved base-URL/model-param override) — whichever one it actually has. Asks for confirmation on a terminal; refuses without one unless `--yes`. A provider whose only credential is an environment variable you exported yourself is refused outright — the command names the exact variable to `unset`. Disconnecting removes only keryx's LOCAL copy of the credential: an OAuth grant is deleted from `auth.json` with no vendor revoke call, and a removed API key simply stops being read (the key itself stays valid at the vendor until you revoke it there yourself). |
+| `remove` | `<name>`, `--yes` | **Disconnect** that provider: remove its saved API key, its OAuth grant, or its `llm-providers.json` entry (together with any saved base-URL/model-param override) — whichever one it actually has. Asks for confirmation on a terminal; refuses without one unless `--yes`. A provider whose only credential is an environment variable you exported yourself is refused outright — the command names the exact variable to `unset`. Disconnecting removes only keryx's LOCAL copy of the credential: an OAuth grant is deleted from `auth.json` with no vendor revoke call, and a removed API key simply stops being read (the key itself stays valid at the vendor until you revoke it there yourself). For an account id (`deepseek-2`) it deletes that account's key, login, endpoint and record only — never the first account's credentials or a sibling's. |
+| `add` | `<type>`, `--name <name>`, `--key-stdin` | Add **another account** of a built-in provider type. The new id is `<type>-<n>` (the next `n ≥ 2` never issued for that type; a removed account's id is never reused); its name is `--name`, else the id. For an API-key type the key is read from stdin with `--key-stdin` (`keryx providers add deepseek --key-stdin < key.txt`), or prompted for without echo on a terminal; with neither, the command refuses. The live model-list check runs first, with exactly that key and no stored one; only a key that passes is saved, with the account only — never in `apiKeys` or the environment. A check that fails (or is interrupted) saves nothing: the reason is printed and no account exists. A type with no live list (`gemini`) is saved unchecked, and the command says so. `--name` without a value is refused. For a device-code type (`openai-codex`, `github-copilot`) it runs `keryx auth login <type> --new`. A type that cannot have accounts (`ollama`, `rapid-mlx`, a custom provider) and a duplicate, empty or control-character name are refused with a message. The key is never printed. |
+| `rename` | `<id>`, `<name>` | Rename an account — the first account of a type included (`keryx providers rename deepseek Personal`). The id does not change, so routing and saved selections keep working. |
+
+### Accounts
+
+Several accounts of one provider type sit side by side: the first keeps the
+type id (`deepseek`), every further one is `<type>-<n>` (`deepseek-2`). `list`,
+`status`, `test` and `remove` show an account row as `<id>  <name>  (<type>)`
+— `<id>  (<type>)` while its name is still its id — and their `--json` rows
+carry `account: { id, name, type }`. A configuration with no accounts prints
+exactly what it printed before.
 
 ### Live provider catalog
 
@@ -1717,6 +2192,7 @@ keryx routing unset <category> [--user|--project]
 keryx routing trust
 keryx routing profile list [--json]
 keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>
+keryx routing profile set <provider>/<model> <capability flag> <value> [<flag> <value>]...
 keryx routing stats [--json]
 ```
 
@@ -1729,6 +2205,7 @@ keryx routing stats [--json]
 | `trust` | — | Print `routing.config.json`'s entries and approve its current content, so the project layer starts applying. |
 | `profile list` | `--json` | Every stored model profile: strength tier, input/output price per million tokens, context length, priority, each field's source, and availability. |
 | `profile set` | `<provider>/<model>`, `--tier`\|`--price-in`\|`--price-out`\|`--context`\|`--priority <value>` | An operator correction to one profile field — stored with `source: "operator"`, never overwritten by a later refresh. |
+| `profile set` | `<provider>/<model>`, `--api`, `--max-output`, `--compact-at`, `--effort-default`, `--effort-levels`, `--cache-mode`, `--cache-read-ratio`, `--cache-write-ratio`, `--quirk <name>=<value>`, `--capability <path>=<json>` | Capability profile fields (ADR-0001 model profiles). Several flags in one call; every value is checked against the profile schema first, and nothing is written if one is refused. Stored with `source: "operator"`, which outranks a measured, reported or curated value. See [`model`](#model). |
 | `stats` | `--json` | Real measured task cost per `(provider, model, category)`: sample count, median tokens/task, median cost/task (or `unknown`), success rate. See "Real task cost" below. |
 
 In the TUI, `/routing` opens a list+detail modal: the list side shows every
@@ -1909,6 +2386,94 @@ shows the per-task cost next to a `derived` row once it is known:
 
 ---
 
+## model
+
+One model's **capability profile** (ADR-0001,
+`docs/decisions/model-profiles/ADR-0001-model-capability-profile.md`): the API
+it is called through, its window and compaction point, the reasoning effort
+levels it accepts and how they reach the request, its prompt cache, prices and
+request quirks. Every field resolves from layers, highest first: this session,
+`operator` (`keryx routing profile set`), `measured` (`keryx model probe`),
+`reported` (a live `/models`), `curated` (rows shipped in code), else
+`unknown`.
+
+```
+keryx model show <provider>/<model> [--json]
+keryx model probe <provider>/<model> [--json] [--no-save]
+```
+
+| Subcommand | Flags | Description |
+|---|---|---|
+| `show` | `--json` | The resolved profile: every field, its value and its source; a curated value names the row it came from. Reads disk only. |
+| `probe` | `--json`, `--no-save` | Measures an OpenAI-compatible model on the wire and stores the conclusive results with `source: "measured"`. Runs only when typed. |
+
+`keryx model probe` sends about a dozen short, tool-free requests, so it
+spends real tokens. It never runs in the background, on model selection or
+from `/status`; `/status` only shows a `Probe` row with the command when a
+field the probe can measure is `unknown`. It measures:
+
+- **Window**: what the provider's `/models` reports for the model, stored as
+  `reported`. The probe does not fill a window to find its limit.
+- **Max tokens field**: whether the model takes `max_tokens` or wants
+  `max_completion_tokens` (stored in `quirks`).
+- **Cache**: the same long prompt twice. A cached-token count on the second
+  request stores `cache.mode: auto-prefix`; when only a second pair with
+  `prompt_cache_key` reads from the cache, `cache.mode: key` and
+  `cache.keyTransport: {"body":"prompt_cache_key"}`. No cache read stores
+  nothing.
+- **Unknown body fields**: one request with a field no provider defines.
+  A 400 stores `quirks.rejectsUnknownFields: true`, a 200 `false`.
+- **Effort**: `reasoning_effort` with a bogus value, then with each level.
+  Levels are stored (`reasoning.levels`, with `reasoning.wire:
+  {"kind":"field","path":"reasoning_effort"}`) only when the bogus value is
+  refused — the server validates the field — and every level answered with a
+  200 or a 400. Reasoning token counts per level are reported either way.
+- **Responses API**: whether the model answers on `/v1/responses`, and
+  whether a repeated request with `prompt_cache_key` reads from the cache
+  there. Reported only: the probe never stores `api`.
+
+### Reasoning replay, session key and quirks
+
+The profile also decides what keryx sends back to a model and how.
+
+- **Earlier reasoning.** Kimi K3, GLM-5.4 and later, the Cerebras models whose
+  docs ask for it and every OpenRouter model that returns `reasoning_details`
+  get their own reasoning back between tool calls. It goes only to the model
+  that wrote it, and it adds input tokens to each request. Turn it off for one
+  model with `keryx routing profile set <provider>/<model> --capability
+  reasoning.replay='"none"'`.
+- **Session key.** Kimi K3, Cerebras `inkling-2-small` and OpenRouter requests
+  carry a key of the session, so the provider can route them to the cache that
+  holds the history.
+- **Claude's thinking blocks.** Claude 5.5, Fable 5.1 and later refuse an
+  earlier thinking block when anything before it changed. After keryx prunes or
+  compacts the history, rebuilds the instructions or changes the tools, it
+  leaves such blocks out, also for Claude behind OpenRouter. The text and the
+  tool calls stay.
+
+`--quirk <name>=<value>` of `keryx routing profile set` sets how one model's
+requests differ:
+
+| Quirk | Values | What it means |
+|---|---|---|
+| `max-tokens-field` | `max_tokens`, `max_completion_tokens` | The request field that takes the output limit. |
+| `temperature` | `true`, `false` | Whether the model takes a temperature. With `false`, none is sent. |
+| `rejects-unknown-fields` | `true`, `false` | The gateway refuses a request with a field it does not know. |
+| `requires-tool-replay` | `true`, `false` | The model refuses a request with tools when an earlier tool call comes without its reasoning. A restored session sends such calls as plain text. |
+| `thinking-bound-to-prefix` | `true`, `false` | The model refuses an earlier thinking block when anything before it changed. |
+
+`keryx model show <provider>/<model>` prints the values in force and where each
+came from.
+
+A measured value never replaces an `operator` value; the probe says when one
+was kept. The probe refuses a provider with its own adapter (Anthropic,
+Gemini, the Codex subscription, native Ollama), a provider with no API key,
+and a private, loopback, link-local or metadata endpoint unless the provider
+opts in, as the chat engine does. When the first chat request fails (auth,
+rate limit, network) nothing is stored.
+
+---
+
 ## external
 
 Flow 346 — the **EXTERNAL switch**: keeps private work (code, diffs, CI-log
@@ -2002,6 +2567,12 @@ keryx serve config init | set | show
 | `token issue \| rotate \| revoke` | — | Bearer-token lifecycle. Only a **salted hash** is persisted; the plaintext token is printed once, at issue, and cannot be recovered afterwards. |
 | `config init \| set \| show` | — | Create, modify, and print the listener configuration. Without a config, `serve` does not listen. |
 
+Desktop uses two internal JSON commands. `desktop-control status` probes the
+configured loopback listener. `desktop-control bootstrap [--complete-setup]`
+prepares configuration and credentials for the Desktop supervisor. The
+`desktop-channel` command reads a single versioned channel request from stdin
+and returns its result as JSON. See the [Desktop Telegram module](desktop-telegram-module.md).
+
 ### Routes
 
 The routes below take the serve bearer token. The `/v1/remote/*` routes, listed
@@ -2040,9 +2611,9 @@ raw token from older shells is still accepted by `serve`.
 
 | Route | Description |
 |---|---|
-| `POST /v1/remote/register` | A shell asks for a topic for its session. Idempotent per session. |
+| `POST /v1/remote/register` | A shell asks for a topic for its session. Idempotent per session. The body may carry `hubLink`: the session's address in the Team Hub session library, `null` for none, absent to say nothing. `serve` keeps only an address of exactly the library shape and writes it into the topic's status notes as **Open on the Hub**, followed by the host. |
 | `POST /v1/remote/deregister` | The shell stops remote control; the topic gets a closing note and is archived (closed, still readable), not deleted. |
-| `POST /v1/remote/heartbeat` | Keeps the session alive; a heartbeat from an unregistered session is refused with a reason. |
+| `POST /v1/remote/heartbeat` | Keeps the session alive; a heartbeat from an unregistered session is refused with a reason. It carries `hubLink` as `register` does; a heartbeat that states a new link makes `serve` post one note "Session history on the Hub: …" in the topic. |
 | `POST /v1/remote/reply` | Text for the topic. Replies over 4096 characters are split. |
 | `POST /v1/remote/approval` | Raises an approval question in the topic, with Allow and Deny buttons. |
 | `POST /v1/remote/approval-ack` | The shell says what it did with the answer to an approval (`{sessionId, approvalId, applied?}`). `serve` waits 5 seconds (`approvalAckMs`) after a button press: an ack in time edits the message to "Allowed by ..." or "Denied by ..." when `applied` is true, to "Not applied ..." when it is false (the shell had no question waiting for that id), and none leaves it saying the answer was sent to the shell, **not confirmed**. An ack without `applied` (a shell older than the field) means received only and is treated as applied, so an older shell over-reports Allowed; the ack names its session in the body and is authorised by the shared shell token, like the other shell routes; a non-boolean `applied` is a `400`. An ack that arrives later is accepted and changes nothing; an unknown id, or one of another session, is a `404`. |
@@ -2420,8 +2991,8 @@ nobody present, and records what happened.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `provider`, `model` | yes | The model the agent runs on. Only providers known to report token usage on every response are accepted: `anthropic`, `openai`, `gemini`, and an OpenAI-compatible provider whose registry entry sets `streamUsage` (today: `grok` and `deepseek`). Anything else is refused (`provider-usage-unknown`). A provider with no usable credential is refused before anything is written. |
-| `permissionMode` | no (`ask`) | `ask` — every non-read call is denied (read-only by construction). `trust` — non-destructive `shell_exec`/`apply_patch` run, **inside the hardened sandbox, which is then mandatory**. `auto` is **rejected at load**. |
+| `provider`, `model` | yes | The model the agent runs on. **A `flow-next` dispatch only** (a schedule is not restricted, see the `schedule` section): only providers known to report token usage on every response are accepted: `anthropic`, `openai`, `gemini`, and an OpenAI-compatible provider whose registry entry sets `streamUsage` (today: `grok` and `deepseek`). Anything else is refused (`provider-usage-unknown`). A provider with no usable credential is refused before anything is written. |
+| `permissionMode` | no (`ask`) | `ask` — every non-read call is denied (read-only by construction; unattended, nobody answers a prompt). `trust` — non-destructive `shell_exec`/`apply_patch` run, **inside the hardened sandbox, which is then mandatory**. `auto` is **rejected at load for a `flow-next` dispatch**; a schedule (`agent-task`) may use it (see `keryx schedule`). |
 | `rates` | yes | `{ inputUsdPerMTok, outputUsdPerMTok }` — USD per million tokens, both **greater than zero**. Without rates, or with a zero rate, a run is free to the ceiling; the entry is rejected at load. |
 | `ceilingUsd` | yes | This trigger's own spend ceiling, on top of the project-wide one. Rejected at load when absent. |
 | `maxSeconds` | no (1800) | Wall-clock limit for one agent run. |
@@ -2441,7 +3012,8 @@ nobody present, and records what happened.
    `blocked`, `open-attempt`, `attempt-cap`), exit `0`.
 3. Containment: `trust` refuses (`sandbox-unavailable`, exit `0`, reason
    recorded) unless the hardened sandbox below can be built — no launcher, a
-   launcher that cannot create namespaces, a non-Linux host,
+   launcher that cannot create namespaces (Linux) or apply a profile (macOS, e.g.
+   keryx itself already inside a sandbox), a host that is neither Linux nor macOS,
    `KERYX_DANGEROUSLY_DISABLE_SANDBOX=1` or `KERYX_SANDBOX_SHELL=off` all refuse.
    `ask` may run without one: every command and patch is an approval request,
    every approval request is denied, and its shell runner refuses every command
@@ -2473,7 +3045,7 @@ nobody present, and records what happened.
    denials or by `ask_user`). The worktree is removed; the branch stays for you
    to review and merge.
 
-**The unattended sandbox (Linux, bubblewrap).** Every `shell_exec` of a
+**The unattended sandbox (Linux, bubblewrap; macOS, Seatbelt — see below).** Every `shell_exec` of a
 dispatched run, and its health gate, run inside a profile built from allow
 lists: `/` read-only; your home directory and **all of `/run`** (and
 `/var/run` where it is not a symlink to it) hidden behind an empty tmpfs.
@@ -2493,6 +3065,28 @@ and `TMPDIR` pointed at the scratch home: no exported token, no
 `SSH_AUTH_SOCK`. The known-secret deny list (`~/.ssh`, `~/.config/gh`, …) is
 still applied inside anything bound back. macOS `sandbox-exec` is not
 implemented for this profile, so `trust` refuses on macOS.
+
+**The unattended sandbox on macOS (Seatbelt).** On macOS the same allow-list
+shape is a `sandbox-exec` profile (`src/harness/process/sandbox/unattended-seatbelt.ts`).
+Writes are denied everywhere except the worktree and the scratch `HOME`, and the
+git control paths inside them stay read-only, as on Linux. Your home directory,
+keryx's own config directory, the shared scratch parent (other runs), `/private/tmp`,
+`/private/var/tmp` and `/private/var/folders` (every user's temp and cache dirs)
+are hidden wholesale. Only the toolchain roots on `PATH`, the keryx package, the
+repository's read-only roots, the worktree and the scratch home are let back in,
+and the known-secret paths are denied again inside them. Network `off` denies every
+socket, AF_UNIX included. `full` allows TCP/UDP but no host UNIX socket except the
+system DNS resolver, so ssh-agent and Docker stay unreachable. The keychain
+(`securityd`), the pasteboard and LaunchServices are denied, and so are `open`,
+`osascript`, `launchctl`, `security`, `crontab`, `at` and `pbcopy`/`pbpaste`. No
+signal reaches a process outside the run's own tree. The environment is the same
+allowlist; `TMPDIR` is `$HOME/tmp` inside the scratch home. Differences from Linux:
+there is no private `/tmp`, so a command that writes to `/tmp` by name, or a bare
+`mktemp` (macOS `mktemp` ignores `TMPDIR`), is refused: use `mktemp "$TMPDIR/x.XXXXXX"`.
+There is no PID namespace, so `ps` cannot be run. `network: allowlist` refuses
+(there is no private network namespace for the in-sandbox forwarder). If
+`sandbox-exec` cannot apply a profile (for example keryx itself runs inside
+another sandbox), the plan refuses and `trust` refuses the run.
 
 **Unattended posture — fail closed.** The agent runs with `unattended: true`.
 Its permission mode is the entry's — never the project's stored default
@@ -2541,8 +3135,8 @@ exists to prevent.
 Every `run` that resolves to a real, declared entry (`disabled` or `ready`)
 appends one line to `.metaproject/data/trigger/runs.jsonl` — when it fired,
 what fired it (`on`, verbatim), what it did (`action`, verbatim), the outcome
-(`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`, or
-`failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
+(`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`,
+`failed`, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
 for every action that calls no model, `{ recorded: true, usd, tokens }` for a
 dispatched `flow-next`. A dispatch also records `dispatch: { runId, flow,
 task, attempt, branch, closing, refusal?, denials? }`. A scheduled `agent-task`
@@ -2617,7 +3211,7 @@ regenerate-and-reinstall of the line.
 - **The unattended text floor is defence in depth.** It is over-broad by
   design and still incomplete by construction (a shell can spell a command
   many ways). The boundary is the hardened sandbox, which `trust` requires —
-  Linux with a working bubblewrap only in this version.
+  bubblewrap on Linux, Seatbelt (`sandbox-exec`) on macOS.
 - **Review the trigger branch before you install or build it.** The agent can
   commit anything a task could — including a `package.json` script or a build
   step that runs when you later install or build that branch on your machine.
@@ -2686,14 +3280,15 @@ keryx still runs no daemon of its own. The OS scheduler calls `keryx trigger run
 
 ```
 keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \
-    --provider <p> --model <m> --rates <in>,<out> --ceiling <usd> \
-    [--max-seconds 600] [--mode ask|trust] [--network off|full|allowlist] \
-    [--domain example.com]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] [--yes]
+    --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
+    [--max-seconds 600] [--network off|full|allowlist] \
+    [--domain example.com]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
+    [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
 keryx schedule add --digest --name <name> --every "<cadence>" \
-    --provider <p> --model <m> --rates <in>,<out> --ceiling <usd> \
+    --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
     [--repo owner/name]... [--topic <name>] [--memory-mb 512] [--max-seconds 600] [--yes]
 keryx schedule add --review-pr <pull request URL> --name <name> --every "<cadence>" \
-    --provider <p> --model <m> --rates <in>,<out> --ceiling <usd> \
+    --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
     [--budget-minutes N] [--budget-tokens N] [--stall-minutes 10] [--max-seconds N] [--yes]
 keryx schedule list
 keryx schedule show <name>
@@ -2749,16 +3344,96 @@ previous run alive refuses. The run's `report.md` is copied to
 `.metaproject/data/trigger/reports/<name>/<runId>.md`. See
 [Review a pull request with nobody at the keyboard](guides/autonomous-review.md).
 
-**Drafting checks the provider before the card is even shown.** `add`, `/schedule`
+**Gate (`add --gate`).** A gate is a command keryx runs before each model turn to find out
+whether there is work, so a schedule that fires often costs nothing when nothing changed.
+`--gate` names the program (on `PATH`, or an absolute path) and each `--gate-arg` one argument,
+passed verbatim, in order — there is no shell. Write `--gate-arg=<arg>` for an argument that
+starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--review-pr`.
+
+- **What its output means.** No output (or only `handled:` lines) records `skipped-no-work` and
+  starts no model turn. Every other non-blank line is a work item: the items are redacted like
+  granted-tool output, cut to 500 characters each, and at most 50 are appended to the turn's
+  prompt as data, never as instructions. A `handled: <item>` line removes that item from the list
+  and is recorded with the run.
+- **Limits.** `--gate-timeout` (seconds, default 600, at most 3600), a 64 KB stdout cap and a
+  1 MB stderr cap (past either cap the run is an `output-cap` failure). On the timeout or a cap,
+  the gate's whole process group is killed and the run ends at once. A process the gate leaves
+  behind cannot stretch the wait: after the gate exits, its output gets one second to drain,
+  then its process group is killed (only while it still has members) and the gate's exit code
+  stands, even when the timeout falls inside that second. A descendant that left the group cannot be killed by keryx, but it no longer holds the
+  run either.
+- **Failures.** A failing exit whose output reads like a network or credential error (`HTTP 401`,
+  `HTTP/1.1 403`, `status 403`, `401 Unauthorized`, `403 Forbidden`, curl's `returned error: 403`,
+  Python's `HTTP Error 403: Forbidden` and `403 Client Error`, "Bad credentials", `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
+  `gate-unreachable` and starts nothing: a full run would hit the same error. Any other failure —
+  a non-zero exit, the timeout, the output cap, or output matching a `--gate-fail-on` regular
+  expression — starts one **full** run (the prompt without an item list; the gate's redacted
+  failure text, its terminal escapes and control, bidirectional and zero-width characters removed,
+  is quoted in it as data printed by the gate, never as instructions), at most once
+  per `--gate-fallback-minutes` (default 60) per schedule; inside that interval the run records
+  `gate-failed` and the time the next fallback may start. The time of the last fallback is kept
+  in the schedule's own state file (`.metaproject/data/.locks/dispatch-schedule-<name>.state.json`),
+  written under the schedule's lock before the full run's turn starts, so a run that is killed or
+  whose run record is lost still counts; the run record repeats it as `agentTask.gate.fallbackAt`.
+  If that state file cannot be read or written, no fallback starts. The gate runs only after the
+  sandbox, provider and routing checks have passed, so a refused run never runs it. A bare 401 or
+  403, or the word "forbidden" or "unauthorized" with no HTTP context, is how a broken script fails
+  too (`line 403: syntax error`), so it counts as an ordinary failure.
+- **No sandbox.** The gate runs **outside** the unattended sandbox, the way a granted tool does:
+  as you, with the environment the timer gives keryx, on the host network, from an empty
+  keryx-owned directory (never the project), with `KERYX_TOOL_CALL=1` set so a keryx it starts
+  cannot create or change a schedule. The card says so. That is why what it runs is pinned:
+- **Pinned and signed.** The gate's argv is part of the signed schedule content, so editing the
+  command, an argument or a limit after confirmation refuses the run with `grants-changed`. The
+  program is pinned like a granted binary (realpath, sha256, inode, mtime; a `#!` script's
+  interpreter too; outside the project; no version-manager shim), and every file an argument
+  names is pinned the same way — the argument itself (`/opt/gate/check.awk`), the value of a
+  `--flag=value` or `name=value` (`--rcfile=/opt/gate/env.sh`), and the value glued to a short
+  flag (`-f/opt/gate/check.awk`). The card lists each pinned file. Swapping one refuses the run.
+- **Argument files are read-only inputs.** A gate may not create or rewrite the files its
+  arguments name: a pinned file that changed, or a file that appears later at a path an argument
+  names (a `--state /path/state.json` the gate writes on its first run), refuses the run with
+  `grants-changed`. Keep a gate's state in `handled:` lines. A path that names nothing when you
+  confirm is allowed (`gh api /repos/o/r/pulls` is an API path, not a file). An argument that
+  names a directory or a device (`/dev/null` aside) is refused when the card is drafted: keryx can
+  pin only a regular file.
+- **Never the project.** An argument that names the project or a path inside it is refused when
+  the card is drafted and again before every run, because an agent can edit the project. Paths are
+  compared on path boundaries, through symlinks too, never as text: `/home/u/proj-tools/x` is not
+  inside `/home/u/proj`, while a link outside the project that points into it is. A relative path
+  resolves in the gate's empty working directory, so one with a `..` segment, which can only
+  climb out of it, is refused; name the file by its absolute path. `resume` runs the same checks.
+- **Honest limit.** keryx pins the files a gate's arguments name, not what the gate reads by
+  itself (its own configuration, the network, a file it opens by a path it builds, a path inside
+  shell code handed to `sh -c`). Name a gate you would run yourself with your credentials.
+
+**Permission mode.** `--mode ask|trust|auto` (default `ask`) is the mode the unattended
+run uses, and you choose it. Nobody is there to answer a prompt, so `ask` means every
+command that would need approval is **denied** (read-only calls and granted tools still
+run). `trust` runs non-destructive commands in the sandbox. `auto` runs every command in
+the sandbox except those that touch credentials or hit another hard floor (a publish
+lease, untrusted content, the unattended text floor). `trust` and `auto` refuse to start
+without the hardened sandbox. The mode is on the card, in `list`/`show`, in `/schedules`,
+and in every run's report. The desktop `/schedule` form asks for it as a required choice
+(default `trust`).
+
+**Cost is reported, never a gate.** *(Owner decision 2026-11-18.)* No spend reservation,
+ceiling, budget or usage rule refuses a schedule's draft or its tick, or stops a running
+tick. `--rates <in>,<out>` (USD per million tokens) is optional and only prices the
+report; `--ceiling <usd>` is optional and informational — a run over it completes and its
+report says "over the ceiling" with the cost. The run's message and report always carry the
+cost ("$0.0222"), or "cost unknown" when the provider reports no token usage or no rates
+were given. Hard safety limits that are not about money (`--max-seconds`, the tool
+allowlist, the network mode) are unchanged. This applies to `agent-task` schedules; a
+dispatching `flow-next` trigger keeps its ceiling and reservation.
+
+**Drafting checks the credential before the card is even shown.** `add`, `/schedule`
 and the agent's `schedule_create` tool all draft through the same code, which
-refuses — before anything is written or installed — a provider that is not known
-to report token usage on every response (`anthropic`, `openai`, `gemini`, or a
-registry provider whose entry sets `streamUsage`, for example `grok` or
-`deepseek`; see [Dispatching flow-next](#dispatching-flow-next)), and a provider
-with no usable credential in this environment. Both use the same resolution the
-scheduled run itself would use, so a confirmed card cannot install a timer whose
-every fire is bound to refuse with `dispatch-refused (provider-usage-unknown)` or
-for want of a credential.
+refuses — before anything is written or installed — a provider with no usable
+credential in this environment. It uses the same resolution the scheduled run itself
+would use, so a confirmed card cannot install a timer whose every fire is bound to
+refuse for want of a credential. A provider that reports no token usage is **not**
+refused: its runs report "cost unknown".
 
 **Cadence.** A five-field cron expression, or one of `every N hours` (a divisor of
 24), `every N minutes` (5, 10, 15, 20 or 30), `hourly`, `daily at HH:MM`,
@@ -2772,11 +3447,12 @@ systemd and launchd only on both.
 
 - the cadence and the next three run times;
 - the prompt;
-- the provider and model, with the permission mode;
-- the schedule's ceiling, its max seconds, and your rates;
+- the provider and model, with the permission mode and what it means unattended;
+- the cost line (reported, never a limit; the optional ceiling and rates) and the max seconds;
 - the network mode;
 - every granted tool, with the absolute binary it runs, the repositories it may
   touch, and the account it acts as;
+- the gate, when there is one: its exact argv, what is pinned, and its limits and fallback;
 - the backend and file paths, and the exact command the scheduler will execute;
 - the linger status;
 - the limits.
@@ -2794,6 +3470,58 @@ exactly those of a dispatched `flow-next` (see [trigger](#trigger)). The differe
 - the roster is `get_cwd`, `list_dir`, `read_file`, `shell_exec` (inside the hardened
   sandbox) and the granted tools. There is no `apply_patch`, web, MCP, subagents or
   `ask_user`.
+
+**Run report and notification.** Every `agent-task` turn is asked to end its final
+message with one JSON object: `{"did_work": boolean, "summary": string, "blocked": boolean,
+"block_reason"?: string, "notify"?: string}` (summary at most 500 characters, `block_reason`
+200, `notify` 400, counted in code points). The report is parsed **strictly**: an unknown key or
+a wrong type means no report at all. A text past its limit is not a refusal: it is kept, scrubbed
+whole and then cut to its limit (ending in `…`), so a blocked report that is merely verbose still
+notifies. The run record's `agentTask.runReport` holds
+`report: "present"` with `didWork`, `summary`, `blocked`, `blockReason` and `notify` (each text
+redacted, link-defanged and capped as below), or `report: "absent"` when the message carries
+no valid report; a missing report never fails or changes the outcome of a run. The written
+report shows the turn's prose and the parsed report (summary, block reason, notify), not the
+JSON object. The schema is also exported as `RUN_REPORT_SCHEMA_JSON` for a runner that can take
+it inline; the agent-task turn itself is only asked for the object in its prompt. When the
+report sets `notify`, or `blocked: true`, the dispatcher **queues** ONE notification in the
+schedule's delivery queue; a run never sends it itself. The `keryx serve` ticker sends it to
+the project's remote session topic, else the `Digest` service topic, so it goes out only while
+serve runs and covers the project (its working directory or a registered project):
+
+- once per distinct block: the key is a sha256 of the schedule name and the normalised
+  `block_reason` (or `notify` text), and a run whose key equals the last one queued for that
+  schedule records `notification.status: "duplicate"` and queues nothing. A later report that
+  is not blocked and asks for nothing, or a gate run that finds no work (`skipped-no-work`),
+  clears the key, so a block that clears and comes back is told again. A gate that fails or is
+  unreachable says nothing about the block and leaves the key as it is;
+- at most one notification per schedule per interval (60 minutes by default); a different
+  block inside the interval records `rate-limited` with `nextAllowedAt`;
+- the key and the time are kept in the schedule's own state file (beside its lock in
+  `.metaproject/data/.locks/`), written under the schedule's lock before the message is
+  queued, so a lost or late run record cannot let the same block be queued twice. If that
+  file cannot be read or written, the request is recorded `undelivered` and nothing is queued;
+- the text is model-chosen, so it is stripped of control and invisible characters, scrubbed
+  with the same redaction as a granted tool's output (on the whole text, before anything is
+  cut), and link-defanged: `scheme://` becomes `scheme[:]//`, `mailto:`/`tel:` become
+  `mailto[:]`/`tel[:]`, a `//host` becomes `[//]host`, and every dot that could start a
+  top-level domain (a dot followed by two label characters, the first a letter) and every dot of
+  an IP address becomes `[.]`, whatever surrounds the host (`_evil.example_` and `x_203.0.113.5`
+  included), so the message holds nothing Telegram can auto-link or fetch a link preview for.
+  A file name whose extension is a top-level domain is defanged too (`README[.]md`); "e.g." and
+  version numbers such as `0.7.0` are left alone. It is capped at 400 characters. The recipient is always the operator's own
+  configured target: the report names no address;
+- with Telegram set up for the user (the same remote config serve rests on) the request is
+  recorded `notification.status: "queued"`. A queued request counts for the once-per-block key.
+  With no Telegram target configured at all it is recorded `undelivered` and nothing is queued;
+  an undelivered request does not count. A queue that cannot be written (its lock stays busy,
+  or the write fails, whose cause the record names) is also recorded `undelivered`, never
+  `queued`, and the once-per-block state is put back; if even that fails, the record says the
+  block will not be told again until it clears;
+- the ticker flushes every stored `agent-task` schedule that has something queued, on every
+  tick (the same bounded backoff as a digest's queue). It holds the queue's lock only to claim
+  and to write back, never while a message is being sent. Serve itself fires only digests; a
+  schedule fired by its own OS timer queues as above.
 
 `--mode ask` (the default) makes every shell command an approval request, and an
 unattended run denies every approval request. Granted tools still run under `ask`,
@@ -2996,14 +3724,127 @@ reservation.
 - **Linger.** Without linger (`loginctl show-user $USER -p Linger`), a systemd
   `--user` timer does not run while you are logged out. keryx reads and shows
   the linger state and never runs `loginctl enable-linger` for you.
-- **The hardened sandbox is Linux-only.** On macOS, `trust` refuses, so a
-  schedule there is `ask` with granted tools only.
+- **The hardened sandbox on macOS is Seatbelt.** `trust` runs shell commands
+  there under the macOS unattended profile (see "The unattended sandbox on macOS"
+  above); `network: allowlist` stays Linux-only and refuses on macOS. A schedule's
+  report names the sandbox (`sandbox: hardened macOS Seatbelt sandbox, network off`).
 - **Pinned paths.** The installed timer bakes in the absolute interpreter and
   script that created it, and the absolute path of each granted program. After a
   version-manager switch, remove the schedule and add it again.
 - **Report text from third parties.** Granted tools return text anyone can
   write (PR bodies). Under `ask` it cannot cause a write, but it can mislead the
   summary.
+
+---
+
+## assistant
+
+The operator assistant: one background process per machine that receives the
+requests of sessions that opted in (Keryx Desktop sessions by default; set
+`KERYX_ASSISTANT=1` for any other session),
+asks a model for a suggested answer, and sends each request to you in its own
+Telegram topic with that suggestion: one topic per project (named after its
+folder; worktrees share it), and a machine topic for the assistant's own chat and
+anything without a project. The desktop assistant chat is mirrored into the
+machine topic, and a message an allowed user writes there is sent into that chat
+while it is open (see [Use the assistant chat in Desktop](guides/assistant-chat.md)). In this release it never answers on its
+own: nothing is answered without your button press. A request has no deadline
+unless you set one (`deadlineSeconds`), and the session's usual prompts stay
+usable while it waits. The
+assistant runs its own Telegram bot, separate from the one `keryx serve` uses.
+
+Keryx Desktop's sessions (`keryx acp --profile shell`) hand over their permission
+requests and questions when `relayDesktopSessions` is `true` (the default) and the
+assistant is running with Telegram set up. **The request text, with the project and
+session names, then leaves the machine** for your Telegram topic and for the model
+that writes the suggestion. The card in the app stays and the first answer wins.
+Turn it off with `keryx assistant config set relayDesktopSessions false`, in
+Settings → Assistant, or with `KERYX_ASSISTANT=0` in the app's environment.
+
+```
+keryx assistant start
+keryx assistant stop
+keryx assistant status [--json]
+keryx assistant autostart on|off|status [--json]
+keryx assistant pending [--session <session-id>] [--json]
+keryx assistant answer <request-id> allow|deny|answer [--json]
+keryx assistant answer <request-id> option <id|label|number> [--json]
+keryx assistant history [--json]
+keryx assistant revoke <request-id> --reason "<why>"
+keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+keryx assistant capabilities [--json]
+keryx assistant telegram set-token
+keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
+keryx assistant telegram set-users <allowedUserId,allowedUserId,...> [--expected-users <list>]
+keryx assistant telegram set-topic "<topic name>" [--expected-topic <name>]
+keryx assistant config set <key> <value> [--expected <value>]
+keryx assistant config set-chat-model <provider> <model> [--expected-provider <provider> --expected-model <model>]
+keryx assistant config show [--json]
+keryx assistant rights show [--json]
+keryx assistant rights set [--expected-revision <n>] < rights.json
+keryx assistant attach
+keryx assistant projects [--refresh] [--json]
+```
+
+| Subcommand | Description |
+|---|---|
+| `start` | Start the assistant as a detached background process. Says so when one already runs for this machine. |
+| `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
+| `status` | Whether it runs (and its pid), whether its Telegram bot is set up and the Telegram chat id saved for it, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
+| `autostart on\|off\|status` | Whether the system starts the assistant at login: a LaunchAgent on macOS (`~/Library/LaunchAgents/com.keryx.assistant.plist`), a user service on Linux (`keryx-assistant.service`). `on` starts it at once, replacing one started by hand, and the system starts it again within about 10 seconds when it fails. The file keeps the assistant's switches (`KERYX_ASSISTANT`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`, `KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_REQUEST_REGISTRY`), `PATH` and the data folders as they are in the shell that ran `on`; run it again to change them. Keys and tokens set only in the shell are never written; their names are listed. `stop` stops it until the next login or `start`. `off` stops it and removes the file. An agent's `shell_exec` of `on` or `off` asks in every mode. The background assistant writes its log to `assistant/assistant.log` in the keryx data folder (owner-only, cut to its last 256 KB when it starts over 2 MB). |
+| `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. `--session <session-id>` keeps the rows of one session. |
+| `answer <request-id> allow\|deny\|answer` | Answer a pending request as you: `allow` or `deny` a permission, `deny` (cancel) a question, or `answer` with the text on standard input (an option's id or label, or own words when the question takes them). It runs only at a terminal or from Keryx Desktop's Status panel; an agent's `shell_exec` of it asks in every mode. The first answer wins; a refusal exits 1 with its reason and writes nothing. `--json` prints `{ ok: true }` (with `option` when one was chosen) or `{ ok: false, reason }`. |
+| `answer <request-id> option <id\|label\|number>` | Answer a question with one of its options, named strictly: its id, its exact label, or its 1-based number. Anything else is refused with the list of options. Gated as `answer`; `--json` prints `{ ok: true, option: { id, label } }`. |
+| `history` | The last requests the assistant relayed, newest first (at most 40): time, project, session title, the command or question (redacted), the outcome (`waiting`, `allowed`, `denied`, `dismissed`, `answered`, `settled`, `expired`, `undelivered`, `closed`) and where it was answered (`Telegram`, `assistant chat` or `session`). `--json` prints `{ entries: [...] }`, the shape Desktop reads. Built from the decision journal. |
+| `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
+| `audit` | The shell commands the assistant chat ran (its own `shell_exec` and its subagents', never a project session's), newest first: start time, the result (`exit <n>`, `killed (<reason>)`, `timed out`, `aborted`, `left running as task <id>`, `refused`, or `no end recorded`), how it was let run (`auto (<mode>)` by the permission mode, or `card: allowed in desktop [request <record id>]` with the request registry record), how long it took, the output's size, the folder and the command (secrets redacted). `--since` keeps commands started since an ISO date or time or a duration back from now (`30m`, `24h`, `7d`, `2w`); `--project` keeps those run in a folder (a path; a leading `cd <dir> &&` in the command counts) or a project of that name. A subagent's command names the subagent (`by subagent <label> (sub:<n>, <mode>) from spawn_subagent call <id> in turn <id>`); `--from chat` keeps the chat's own, `--from subagent` every subagent's, `--from <label or sub:<n>>` one subagent's. `--json` prints `{ records: [...], problems: [...] }` with each record's `end.outputBytes` and redacted `end.outputTail`. The journal is `<config dir>/assistant/journal/shell-audit.jsonl` (ADR-0003). |
+| `capabilities` | What each action of the assistant is: `read` (it does it unasked, nothing changes), `change-with-card` (the operator confirms it on a card first) or `never` (the operator does it). Lists the assistant chat's tools, its operator cards, every keryx command in a project (those `keryx_query` runs, and those it refuses with the card that runs them, if any) and every class of project-session request. The last line says whether `switches.capabilities` is on: then the capability, not the command's text, decides which project-session requests the assistant answers itself (shell commands and edits go to the operator's card). `--json` prints `{ approvalByCapability, capabilities: [{ kind, name, capability, why }] }` (ADR-0004). |
+| `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. The bot must not be the one this machine's remote hub (`/channels`) uses: that is refused and nothing is written; the assistant also does not start on such a bot, and `status` says so. Both bots may join the same group. |
+| `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. `--expected-chat <id> --expected-users <list>` (both or neither) name the chat id and the user ids you read with `config show` (an empty value, `--expected-chat=`, for not set; the ids as a comma list): when the stored chat or users differ, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant always passes them. |
+| `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. `--expected-users <list>` names the list you read (`--expected-users=` for not set): when the stored list differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
+| `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. `--expected-topic <name>` names the topic name you read (`--expected-topic=` for not set): when the stored name differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
+| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (0–3600; 0, the default, is no deadline), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `relayDesktopSessions` (`true`/`false`, also `on`/`off`), and the switches `switches.addressBook` (default on), `switches.service` and `switches.capabilities` (default off), which apply when the assistant and Keryx Desktop start again. The variables `KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE` and `KERYX_ASSISTANT_CAPABILITIES`, set to `1` or `0`, win over them. An agent's `shell_exec` that changes a switch asks in every mode. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does, but they are one choice and `config set` refuses either one on its own (exit 1, the file unchanged), pointing to `config set-chat-model`, so a lone provider or model is never stored. The chat reads the pair for every new chat session, so a running chat uses it from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. `--expected <value>` names the value of `<key>` you read with `config show` (the default counts when the file does not set the key; a deadline as a whole number): when the stored value differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. An expected flag of this or a Telegram verb given with no value, or with one it cannot read, is refused before anything is written. Without the flag the key is written whatever it holds, as before; Settings → Assistant always passes it for the deadline and the tiers. |
+| `config set-chat-model <provider> <model>` | Write `chat.provider` and `chat.model` together, as one choice, in one locked edit of `config.json` through the same validator as `config set`, so a new chat session never starts on the new provider with the old model. `""` for a name is not chosen; a model needs its provider (Settings → Assistant also refuses a provider without a model). An invalid pair is refused by name, exits 1, and neither key is written. This applies immediately: the assistant chat starts its next new chat session on the pair, with no restart; a session already open keeps its model. `--expected-provider <provider> --expected-model <model>` (both or neither; `""` for not chosen) name the pair you read: when the stored pair differs, the write is refused inside the lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant saves the chat model this way. |
+| `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `relayDesktopSessions`, the switches (and which of them an environment variable decides), `tiers.triage`, `tiers.judgement`, the breaker, the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent), and `chat.provider` and `chat.model` (`(not chosen)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, relayDesktopSessions, switches, switchesFromEnv, tiers, breaker, telegram: { chatId, allowedUserIds, topicName }, chat: { provider, model } } }` (`chatId`, `topicName`, `provider` and `model` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
+| `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
+| `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input, whatever its value, is replaced. The running assistant reads it on its next request, but an assistant process started before keryx was upgraded to this version refuses the `revision` key, so restart it (the success message says so). If the file is renamed into place and then fails the read-back, the message is `Rights written but not verified: …` (the file is on disk; run `rights show`), not `Nothing was written`; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. `--expected-revision <n>` makes the write conditional: `n` is the `revision` you read (`rights show --json`; `0` when it is `null`, no file yet). When the file is at another revision, another editor saved since, and the write is refused inside the writer's lock with `Rights not saved (stale): …`, exit 1, and nothing is written. Without the flag the file is replaced whatever its revision, as before. Settings → Assistant always passes it. |
+| `attach` | Connect standard input and output, speaking ACP, to the assistant chat the assistant runs itself when started with `switches.service` on (its socket is `assistant/service.sock` in the keryx data folder). Keryx Desktop starts it instead of `keryx acp --profile assistant` while that service runs. Detaching ends nothing: the chat keeps running and answering Telegram. Exits 1 with a message when no service listens. |
+| `projects` | The assistant's project address book (ADR-0005): the keryx projects on this machine, meaning folders that hold `.metaproject/index.md`, found in the project registry, Keryx Desktop's project list, the remote session registry and the `roots` in `<config dir>/assistant/projects.json` (searched two levels deep; none by default). Each has the `@handle` the assistant chat knows it by: its name in lowercase, or `parent/name` when two projects share a name; `aliases` in `projects.json` pins a handle. The text output lists handle, folder and sources (`registry`, `desktop`, `sessions`, `root`, with `alias`, `worktree` and `stale` marks), then how many folders were left out and any warnings. With no book yet, or with `--refresh`, it builds the book itself and writes `<config dir>/assistant/address-book.json`; with `switches.addressBook` on (the default) the running assistant keeps that file up to date. `--json` prints the stored book: `{ schemaVersion: 1, refreshedAt, projects: [{ handle, name, path, sources, alias?, worktree?, stale? }], skipped, warnings }`. A stored book it cannot read exits 1 and names `--refresh`. |
+| `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
+| `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. With `config show` and `rights show`: the views described above. |
+
+`status --json` prints one object: `running`, `pid`, `telegram` (`"not-configured"`,
+`"configured"`, or `{ "lastError": { "kind", "host" } }`), `tokenSet` (whether the
+bot token file holds a usable token: `true` or `false`, never the token), `chatId`
+(the Telegram chat id saved in `config.json`, from the moment it is saved and before
+the token too; `null` when none is saved or the file cannot be used), `sourcesCovered`,
+`sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`),
+`projects` (every registered project and every live session's project, raw and
+sorted: the exact keys a per-project rights override matches, unlike the
+redacted and clipped `sessions[].project`; `null` when the project registry
+could not be read), `chatService` (the assistant chat the background process hosts
+with `switches.service` on: `state`, `restarts`, `lastExit` and `attached`, the
+number of apps showing it; `null` when Keryx Desktop runs the chat) and `pending`. The plain-text `status` shows the chat id as `Telegram chat: <id>` or
+`Telegram chat: (not set)`. `pending --json` prints the `pending` array: `id`, `sessionId`,
+`project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
+token, a Telegram user id or the arguments of a request. `config show` does print
+the allowed Telegram user ids: it is the operator's own view of `config.json`.
+
+The assistant's own chat (`keryx acp --profile assistant`) relays an approval to
+Telegram only while a running assistant reports its Telegram loop active. A
+token or chat saved after `start` is picked up on the next poll, with no restart;
+until then, and while the loop's lock is held elsewhere or Telegram reports a
+conflict, the chat card alone decides.
+
+The Telegram message of a request starts with the project's folder name and the
+session title, then the command, path or question, the reason you are asked and
+any suggested answer, and last the class and full path. Once the request is
+closed — answered, expired, or settled in the session — the assistant edits it
+down to one line with the outcome and no buttons.
+
+In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
+the same list. Starting, stopping, revoking, the Telegram setup, `config set`
+and the rights file stay in the CLI.
 
 ---
 
@@ -3512,7 +4353,8 @@ keryx wiki index
 keryx wiki check-links
 keryx wiki validate
 keryx wiki ask "<question>" [--k <n>] [--rerank]
-keryx wiki enrich [<page>|--all] [--force] [--list] [--resume] [--limit <n>] [--concurrency <n>]
+keryx wiki enrich [<page>|--page <p>|--pages <list|file>|--all] [--force] [--list] [--resume]
+                  [--limit <n>] [--concurrency <n>] [--group related] [--group-size <min>-<max>]
                   [--provider <p>] [--model <m>] [--dry-run] [--json]
 keryx wiki context
 keryx wiki backlinks <wiki-page-or-code-file>
@@ -3541,7 +4383,7 @@ keryx wiki sections migrate [--dry-run]
 | `check-links` | — | Validate internal Markdown links; write a report. Exits `1` if any broken. |
 | `validate` | — | Metadata + link + index-staleness checks (superset of `check-links`). Also reports `Version` lower than the newest changelog entry, and — against the page's previous version in its history — a dropped `## Changelog`, a removed or reworded changelog entry (attestations included), a dropped front-matter key or managed block, and a duplicated section. Only a change keryx recorded is judged this way: a page edited outside keryx since its last recorded version is not (it may be deliberate, and nothing records it until keryx next writes the page), and a page with no history yet gets only the Version check. An unreadable page history is reported as an issue of its own. Exits `1` on issues. |
 | `ask "<question>"` | `--k <n>`, `--rerank` | Answer a question from the local wiki with a deterministic, citation-backed retrieval pass over the pages. `--k` caps the number of retrieved passages; `--rerank` applies the extra reranking step. |
-| `enrich [<page>]` | `--all`, `--force`, `--list`, `--resume`, `--limit <n>`, `--concurrency <n>`, `--provider <p>`, `--model <m>`, `--dry-run`, `--json` | **Needs a model credential.** Fill draft pages with model-written prose; defaults to drafts only and validates. It never changes a page's `Status`, front matter or changelog: those come back from the original after the model's turn, one changelog entry (`Prose rewritten by keryx wiki enrich`) and a Version bump are added, and a reply wrapped in a ```` ```markdown ```` fence is unwrapped first. A page that would still drop a managed Reference block is not written (`failed`, reason `invariant: …`). Strips a complete `<think>`/`<thinking>` block out of model output before it reaches a page, and rejects (does not write) content that still carries a stray, unclosed tag — both checks ignore a tag shown inside a fenced code block or inline code span, so a page documenting this guard with a `<think>` example keeps it intact instead of having it stripped or the whole page rejected. Supports optional RLM mode via `.metaproject/wiki.config.json` (set `rlm.enabled: true`): classifies pages as skip/light/deep based on staleness and graph metrics; deep pages receive a graph-aware model call; batching and staleness-skipping apply automatically; budget-exhausted pages fall back to the template. The exception among the model commands: without a credential it exits `0` and marks the affected pages skipped rather than failing. |
+| `enrich [<page>]` | `--page <p>`, `--pages <list\|file>`, `--all`, `--force`, `--list`, `--resume`, `--limit <n>`, `--concurrency <n>`, `--group related`, `--group-size <min>-<max>`, `--provider <p>`, `--model <m>`, `--dry-run`, `--json` | **Needs a model credential.** Fill draft pages with model-written prose; defaults to drafts only and validates. `--concurrency` is the number of workers, capped at 16; a larger request is clamped and the run says so on stderr and in `--json` (`concurrencyClamped`, `notices`). `--group related` partitions the selected pages into groups of related pages — linked to each other, backlinked, or citing the same source files or directories — sized by `--group-size` (default `10-20`; every page lands in exactly one group, no group is larger than the maximum, and only leftovers that cannot be shared out may come in under the minimum). Each worker takes one whole group, page by page, and every page's prompt lists its group mates with a link relative to that page; `--concurrency` is then the number of groups at a time, so `--all --group related --group-size 10-20 --concurrency 10` runs ten groups of 10–20 related pages at once. `--list --group related [--json]` prints the groups and runs nothing. `--pages` enriches exactly the named pages (comma list, or a file with one name per line or a JSON array; any status) as one group in one worker — the unit to hand a background task or an external agent; a name that matches no page is reported as `failed`. A native `spawn_subagent` child has no shell, so a shell agent asked for waves of subagents should run `--group related` in one process rather than spawn children to call enrich. It never changes a page's `Status`, front matter or changelog: those come back from the original after the model's turn, one changelog entry (`Prose rewritten by keryx wiki enrich`) and a Version bump are added, and a reply wrapped in a ```` ```markdown ```` fence is unwrapped first. A page that would still drop a managed Reference block is not written (`failed`, reason `invariant: …`). Strips a complete `<think>`/`<thinking>` block out of model output before it reaches a page, and rejects (does not write) content that still carries a stray, unclosed tag — both checks ignore a tag shown inside a fenced code block or inline code span, so a page documenting this guard with a `<think>` example keeps it intact instead of having it stripped or the whole page rejected. Supports optional RLM mode via `.metaproject/wiki.config.json` (set `rlm.enabled: true`): classifies pages as skip/light/deep based on staleness and graph metrics; deep pages receive a graph-aware model call; batching and staleness-skipping apply automatically; budget-exhausted pages fall back to the template. The exception among the model commands: without a credential it exits `0` and marks the affected pages skipped rather than failing. |
 | `context` | — | Emit the bounded wiki-index portion of the turn-start orientation block. |
 | `backlinks <target>` | — | For a wiki page or code file, print wiki pages linking to the target and graph dependents when the target is a graphed code file. |
 | `freshness` | — | Read-only backlog: which pages the code has moved under since each was last verified, classified and ordered by how far behind. Writes only its own report, never a page. Always exits `0` — a report, not a gate. |
@@ -3594,6 +4436,7 @@ keryx skills resolve-context --files <file>[,<file>...] --for implement|test|rev
     [--task-type <type>] [--task-text <text>] [--max-bytes <n>] [--out <path>] [--json]
 keryx skills references check [--json]
 keryx skills references suggest
+keryx skills cost <skill> [--days N] [--subagents] [--json]
 keryx skills catalog [--profile recommended]
 keryx skills install [--profile recommended]
 keryx skills install --profile <manifest-profile> [--with <component>]... [--without <component>]...
@@ -3632,6 +4475,7 @@ keryx skills stocktake [--scope bundled|all] [--quick] [--json]
 | `resolve-context` | `--files <file>[,<file>...]` (required), `--for implement\|test\|review` (required), `--task-type <type>`, `--task-text <text>`, `--max-bytes <n>`, `--out <path>`, `--json` | Resolve, deterministically and project first, which rules, project skills and referenced project contracts an implementer, test writer or reviewer must read for the given files. Each entry carries `path`, `sha256`, `bytes`, `reason` (`glob:<g>`, `always`, `task-type:<t>`, `replaces-bundled`, `route`, `bundled-default`, `referenced-by:<path>`, `declared`, `condition:glob:<g>`, `condition:keyword:<k>`), `tier` (`must_read` or `on_demand`) and, for a project rule that replaces a bundled one, `shadows`. Project entries come first, bundled ones after; a bundled rule a project rule of the same name replaces is dropped, whether that rule is `rules/project/<name>.mdc` or `rules/project/core/<name>.mdc`. An `alwaysApply` rule above 30,720 bytes is listed as an `on_demand` index. `must_read` bytes are counted against the cap (`--max-bytes`, else `gdskills.projectContext.maxBytes` in `tasks.config.json`, default 131072); the remainder is listed `on_demand` and `budget.exceeded` is set with one stderr warning — rules are never cut and the exit code stays `0`. A link-mode rule is read from its origin only while its sha256 equals the registry's. `--out` must be inside the project. The last result is recorded in `.metaproject/data/skills/project-context/last.json`. A missing `--for` or `--files` exits `1`. The three reasons added by flow 462 come from `.metaproject/rules/project/references.json` (see below): `declared` is a declared document no condition matched (`on_demand`), and `condition:glob:<g>` or `condition:keyword:<k>` is one a condition promoted to `must_read`. A glob is matched against `--files`; a keyword is matched, ignoring case and as a whole word, against `--task-text`, which is cut to 4000 characters before matching (a cut with keyword declarations present adds a warning); `last.json` records only the length of the text given and whether it was cut, never the text. A promoted entry counts only its anchored section in the cap, and the cap never moves it back to `on_demand` (it warns). The result gains `undeclared`, the `.md` document paths outside the rules folder that a project rule names and that have no declaration, when a `references.json` exists. |
 | `references check` | `--json` | Check `.metaproject/rules/project/references.json` and the project rules that cite documents. Errors (exit `1`): `invalid-file` (also two entries for one document), `document-missing`, `document-outside-root`, `document-not-file`, `document-too-large`, `document-unreadable`, `anchor-not-found`. Warnings: `description-short` (under 20 characters), `keyword-short` (under 4), `unused-declaration`, `undeclared-citation`, `rule-unreadable`. Ends with `N errors, M warnings`. A missing `references.json` is not an error. Citations are backticked `X.md` names (`X.md#heading` cites `X.md`) in `.metaproject/rules/project/`; a rule imported with `--link` is scanned at its origin. |
 | `references suggest` | — | Print a JSON skeleton (`schema`, `references[]` with `path`, `bytes`, `anchorCandidates`, empty `description` and `when`) for every cited document with no declaration. Writes no file. Copy entries into `references.json` by hand and remove `bytes`, `anchorCandidates` and empty lists first: the loader rejects unknown properties and empty `globs`/`keywords`. Exits `1` when the existing `references.json` is invalid. |
+| `cost <skill>` | `--days N` (default `21`), `--subagents`, `--json` | What the runs of a bundled skill spend, by step, read from this project's Claude Code transcripts (the main checkout and its `.claude/worktrees`, under `CLAUDE_CONFIG_DIR` or `~/.claude`). Writes nothing. A run starts at the turn that loads the skill (a `Skill` call, or a `Read`, `cat`, `head`, `tail`, `less`, `sed` or `keryx ctx read` of its `SKILL.md`, also under `keryx ctx run --`, inside `$(…)` and `bash`/`sh`/`zsh -c`) and ends with the session; a relative path is resolved against an earlier `cd` on the same line; a read whose standard output goes into a file does not count; reading the skill's source under `src/gdskills/bundled/` does not start one. `--days` is decided per session: if any of its files changed in the period, all of them are read. A transcript changed in the last 60 minutes is left out as still running and counted: a subagent by its own file, the main session also when any of its subagent files changed. Prints runs, median turns and context, the spend split (re-reading context, new context, input, output), the context carried into the run, and per step: turns per run, share of spend, a verdict (`code`, `batch`, `ai`) from checked-in tables, and removable turns (an estimate: turns after the first in a row whose calls are all `code` or all `batch`; `ai` turns and mixed turns are not counted). `--subagents` adds one table per subagent role. Figures are weights, not money: input 1, cache write 1.25 for the 5-minute lifetime and 2 for the 1-hour one (1.25 when the transcript does not record it), cache read 0.1, output 5. Damaged lines, unreadable files and folders, runs without usage and running sessions are counted and left out of the averages. No prompt, file content, command argument or path from a transcript is printed. `--json` prints `{ schemaVersion, outcome, skill, days, main, subagents?, skipped, caveats }`, with `outcome` one of `ok`, `no-runs`, `no-usable-runs` and `main: null` when there is nothing to average. Exit `0` for a report or for `no-runs` with nothing left out, `1` for a refused argument or a name that is not a bundled skill, `2` for `no-usable-runs` (no usable run while something was left out or could not be read) or a failed scan. Known limits: a skill loaded only inside a subagent is not found; reading an installed `SKILL.md` only to inspect it counts as a run; a skill started by typing its slash command may leave no tool call and then is not counted; project paths that differ only in punctuation share one transcript folder name, so their sessions are counted together; a very long project path, which Claude Code may store under a shortened folder name, is not found; an hour without a write does not prove a session ended; a message id that appears in more than one session file is counted in each; a redirect on a `( … )` group, `{ …; }` block or loop is not applied to the commands inside it, so `{ cat SKILL.md; } > copy` still counts as a load; only Claude Code transcripts are read. |
 | `catalog` | `--profile minimal\|recommended\|full\|custom` | Print the bundled catalog for a profile. |
 | `install` | `--profile <profile>` | Install bundled skills, catalog, manifest, and contracts. Requires `.metaproject/`. |
 | `install --profile <manifest-profile>` | `--with <component>` (repeatable), `--without <component>` (repeatable), `--target <harness>`, `--include-deprecated`, `--dry-run`, `--json`, `--force` | Flow 325 (W1): resolve and apply a profile→modules/components install-manifest plan instead of the legacy profile copy. Triggered by any manifest flag, or a non-legacy `--profile` id (e.g. `core`, `react`, `nestjs`, `python`) — the four legacy ids (`minimal\|recommended\|full\|custom`) with no manifest flags still run the pre-309 behavior above. `--dry-run` prints the resolved plan without writing, and its `Apply this plan:` hint repeats every `--with`, `--without`, `--include-deprecated`, `--target` and `--profile` that was passed. A `--with`/`--without` id that is unknown, or that cannot change the plan for the chosen profile (judged by effect: the id must change the set of modules the profile selects, so `--profile full --without framework:react` and `--profile react --with framework:react` are refused as no-ops), exits non-zero and lists the ids that would change the plan. Reads `.metaproject/data/stack/stack.json` (from `keryx stack detect`) when present to bias module selection; absent or unreadable fails open. `--force` overwrites drifted files; without it, a drifted/unrecorded existing file is skipped, not overwritten. v1 install destinations exist only for `--target claude` and `--target keryx-shell`. |
@@ -4869,7 +5713,7 @@ keryx agents external enable [--json]
 keryx agents external disable [--json]
 keryx agents external list [--json] [--no-probe]
 keryx agents external probe <id> [--json]
-keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json]
+keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
 keryx agents external review <run-id>
 keryx agents external apply <run-id> [--allow-flagged]
 keryx agents external discard <run-id>
@@ -4885,7 +5729,7 @@ Wherever an agent `<id>` is taken (and in `/delegate`, and in a `spawn_subagent`
 | `disable` | `--json` | Reverse exactly what `enable` wrote. In the shell: `/external-agents off`. |
 | `list` | `--json`, `--no-probe` | Print every registered agent with its detected availability, transport (`line-stream` or `acp`), sandbox modes, and streaming/resume/cost facts, plus the capability gate's verdict. `--no-probe` skips detection entirely and reports every entry as `not probed`. |
 | `probe` | `<id>`, `--json` | The same report for one agent id (`codex-cli`, `claude-cli`, `antigravity-cli`, `gemini-acp`). An unknown id lists the known ones and exits `1`. |
-| `run` | `<id>`, `--task`, `--unattended`, `--write`, `--timeout`, `--json` | Drive one registry agent, either transport, in a disposable git worktree: a **line-stream** (codec) agent (`codex-cli`, `claude-cli`, `antigravity-cli`) through its own argv/parse/classify codec, or an **ACP** agent (today `gemini-acp`, which starts `gemini --experimental-acp`) with keryx as its ACP **client**. Guarded by the same `externalAgents` capability (hard-disabled in CI and under a remote transport) and per-agent config as every external run, plus — for an agent the `/external` block-list or the one-time-consent set names (today `antigravity-cli`) — the block-list check and, TTY only, a one-time consent prompt (`consent-required` without a TTY and no recorded consent). Without a TTY, or with `--unattended`, every ACP permission that would need a human is refused; a line-stream agent has no permission bridge to refuse into. `--write` advertises `fs.writeTextFile` for an ACP agent, or requests `worktree-write` sandbox for a line-stream one — supported for `claude-cli` (tools `Read Grep Glob Edit Write`, no shell) and `codex-cli` (its OS sandbox: writes confined to the worktree, network closed as far as measured, read-only `.git`, but a shell that can read any file you can read; needs `codex` 0.159.2 or newer but older than 0.160.0), with the diff stored for `review`/`apply`/`discard` below, see [Let an external agent write](guides/external-agent-write.md); `antigravity-cli` refuses it with `not-implemented` (its edit tool writes outside the worktree). For an ACP run, prints the permission mode, whether keryx's MCP server was offered, the permission and fs counts, the patch path and the session id; for a line-stream run, prints the conversation/resume id, cost (if reported) and the count of unrecognised transcript lines. Exits `1` unless the run is `Completed`. See the [ACP client guide](guides/acp-client.md) and [the harness page](./harness.md#external-children-a-vendor-cli-as-a-child-agent). |
+| `run` | `<id>`, `--task`, `--unattended`, `--write`, `--timeout`, `--json`, `--summary` | Drive one registry agent, either transport, in a disposable git worktree: a **line-stream** (codec) agent (`codex-cli`, `claude-cli`, `antigravity-cli`) through its own argv/parse/classify codec, or an **ACP** agent (today `gemini-acp`, which starts `gemini --experimental-acp`) with keryx as its ACP **client**. Guarded by the same `externalAgents` capability (hard-disabled in CI and under a remote transport) and per-agent config as every external run, plus — for an agent the `/external` block-list or the one-time-consent set names (today `antigravity-cli`) — the block-list check and, TTY only, a one-time consent prompt (`consent-required` without a TTY and no recorded consent). Without a TTY, or with `--unattended`, every ACP permission that would need a human is refused; a line-stream agent has no permission bridge to refuse into. `--write` advertises `fs.writeTextFile` for an ACP agent, or requests `worktree-write` sandbox for a line-stream one — supported for `claude-cli` (tools `Read Grep Glob Edit Write`, no shell) and `codex-cli` (its OS sandbox: writes confined to the worktree, network closed as far as measured, read-only `.git`, but a shell that can read any file you can read; needs `codex` 0.159.2 or newer but older than 0.160.0), with the diff stored for `review`/`apply`/`discard` below, see [Let an external agent write](guides/external-agent-write.md); `antigravity-cli` refuses it with `not-implemented` (its edit tool writes outside the worktree). For an ACP run, prints the permission mode, whether keryx's MCP server was offered, the permission and fs counts, the patch path and the session id; for a line-stream run, prints the conversation/resume id, cost (if reported) and the count of unrecognised transcript lines. `--summary` prints a short plain-text result instead (status, the agent's answer capped at 4,000 characters, changed files, and the path of the full JSON saved under `<data dir>/external-runs/`); use it whenever an agent or script reads the output. Exits `1` unless the run is `Completed`. See the [ACP client guide](guides/acp-client.md) and [the harness page](./harness.md#external-children-a-vendor-cli-as-a-child-agent). |
 | `review` | `<run-id>` | Show one stored claude write run: run id, agent, base commit, run status and patch hash, then the **flagged paths first** (repo plumbing, CI, hooks, agent config), the file list with status (binary files marked), and the redacted patch. Changes nothing. Exits `1` when the run is not found; a run refused at capture (a symlink pointing outside the worktree) is described and can only be discarded. |
 | `apply` | `<run-id>`, `--allow-flagged` | Land a stored write run as the new local branch `external/<run-id>`: one commit cut from the recorded base commit in a second throwaway worktree, with your own git identity and no trailers. Needs a terminal on stdin **and** stdout, prints the review, then asks you to type the first 12 characters of the patch hash; anything else cancels. There is no flag or environment variable that answers for you. Refused, landing nothing, when the patch changed since capture, was altered by redaction, carries a binary file, touches flagged paths without `--allow-flagged`, or the branch already exists. Your current branch, index and working tree are never touched. A run is decided once. |
 | `discard` | `<run-id>` | Record a discard decision for a stored write run and delete its patch. A landed or already discarded run cannot be discarded. |
@@ -4989,7 +5833,183 @@ rules or memories instead. Unknown runtimes exit `1` without modifying config.
 
 ---
 
+## issues
+
+Browse GitHub issues across repositories using an account connected in Settings → Integrations.
+Use `viewer` with an empty request object to verify the account identity. List, detail and comments read as the explicitly selected account. The current directory does not restrict the personal queue.
+
+```bash
+keryx issues list --login LOGIN --request '{"source":"assigned","state":"open"}' --json
+keryx issues list --login LOGIN --request '{"source":"repository","state":"open"}' --json
+```
+
+Use `assigned`, `created`, `mentioned` or `subscribed` for the source. The `repository` source lists the issues of the project's GitHub repository instead, resolved from the current directory's GitHub.com fetch remotes with the origin repository first. Pull requests are left out. If a page holds only pull requests, Keryx reads up to three pages in one request. The request fails with a `configuration:` error when the directory has no GitHub.com remote or GitHub has Issues turned off for the repository. Pass an opaque `nextCursor` as `cursor` on the next call with the same account and filters. Use the returned issue `ref` in a `detail` or `comments` request. `project` reads a selected GitHub Project by owner and number or node ID. `move` explicitly updates the selected item’s Status after checking its current value and rereads it. Project reads and writes require matching Projects permissions.
+
+Use `origin` to resolve an existing Flow or session’s issue as the selected viewer. Use `workspace` to inspect an issue’s local checkout, session and Flow. `open-session` and `prepare-flow` resume or create the linked work in the matching checkout. A failed access check means the selected account or its permissions need attention. Reconnect the account and refresh. If the Desktop reports an incompatible CLI, choose the bundled Keryx CLI in Settings.
+
 ## review
+
+The Desktop Review board reads the current project’s GitHub pull requests with
+`keryx review board --json`. Select a connected remote using `--repo owner/name`,
+filter history with `--state open|closed|merged|all`, or read one pull request’s
+discussion and checks with `--number N`. A partial list includes warnings.
+`keryx review board --json --repositories` lists the configured GitHub.com fetch
+remotes without contacting GitHub, with the origin repository first.
+
+`keryx review reviews --json [--repo owner/name] [--include-closed]` lists the selected account's local
+Reviews of a connected repository: one per pull request, newest activity first. Each
+Review carries its pull request card (`null` when it could not be read), its state
+(`queued`, `running`, `needs_answer`, `stopped`, `ready`, `published` or `closed`), its
+freshness, the range its newest finished reviewed attempt covered (`reviewed`, or
+`null`), its rounds newest first with their attempts, the findings of the latest
+reviewed round, the publication outcome, the source, the linked Flow and the total
+tokens. Freshness has three kinds: `current`; `behind`, with the number of new commits
+(`commits`, `null` when the count is unknown) and whether the branch was rewritten
+(`rewritten`); and `unknown`, when the pull request's head cannot be read (its card was
+not loaded, or GitHub did not return the pull request). Reports and reviewer sessions
+are not included. Deleted attempts, and requests superseded before they started, are
+left out. Archived attempts stay in the rounds with `archived: true` and do not decide
+the state, findings or publication; a Review whose attempts are all archived is listed
+with `archived: true`. An interrupted attempt awaiting recovery reads as `failed`.
+Pull request cards are not read for Reviews closed locally (their `card` is `null`)
+unless `--include-closed` is given; Desktop passes it while **Show closed** is on. Commit counts are read for
+the first 25 Reviews behind their pull request in list order, within 60 seconds in all;
+the rest, any comparison GitHub refuses and any not answered in time show an unknown
+count and a warning. Without a local review store the list is empty and no store is
+created. An existing store is opened for writing, so a store that predates Reviews is
+migrated (attempts placed into Reviews and rounds) by the first list read.
+
+`keryx review session-context [--limit <tokens>] [--target <pull request URL or ref>] [--json]`
+measures the context of the Claude Code session that runs it, before a review round starts
+there. It reads the end of that session's transcript (`CLAUDE_CODE_SESSION_ID`, under
+`CLAUDE_CONFIG_DIR` or `~/.claude`): input, cache read and cache write tokens of the last
+model turn. It writes nothing and prints nothing from the transcript but that number.
+The verdict is `small` (at or under `--limit`, 250000 by default), `large` (over it) or
+`unknown`, with a `reason`: `no-session-id` (not a Claude Code session),
+`invalid-session-id`, `no-transcript`, `no-usage` or `unreadable`. For `large` with
+`--target` it also prints a prompt for a new session, made of the target and the checkout
+path. `--json` prints `{ schemaVersion: 1, verdict, tokens, limit, reason, handoff }`,
+with `null` where a field does not apply. All three verdicts exit 0; refused arguments
+exit 1. The `review-orchestrator` skill runs it before each round (Preflight 1a).
+
+A round is one answer to the author: until it is published or skipped, a new head is a
+new **pass** of the same round (`catch-up`); after that, a new head or a new review request
+opens the next round (`advance`). A move of the base alone is not a new revision.
+
+`keryx review catch-up --repo owner/name --number N [--json] [--session] [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA]`
+catches the latest unpublished round up to the pull request's current head. The round
+number, Review and finding ids stay. The pass is a delta from the previous pass's head, or
+a full review with the round's findings in context when history was rewritten
+(`fallback-first`). It takes the round's launch settings (the attempt's, else
+`review.json`'s settings key), never automatic publication. `--id` names the pass or round
+you read; `--base`/`--head` (given together) refuse the request when the pull request has
+moved again; `--repository-id` and `--viewer` refuse it when the account or repository
+changed. Without `--session` the pass runs through the Desktop dispatch path. With
+`--session` nothing starts: the pass is a turn in the round's own session, and the output
+names that session and the commands the turn runs.
+
+With `--json`, success is `{ version: 1, ok: true, action, round, pass, prRound?, from, to, ... }`,
+where `from` and `to` are `{ baseSha, headSha }`. `action: "started"` adds `options?` and
+`snapshot`; `action: "session-turn"` adds `sessionId`, `commands: { state, plan }` and
+`prompt`. A refusal prints `{ version: 1, ok: false, code, message, hint? }` and exits 1:
+
+| Code | Meaning |
+|---|---|
+| `round-published` | The round was published or skipped: a new round is `keryx review advance`. |
+| `head-current` | The last pass already reviews the head (a base-only move is not a new revision). |
+| `pass-exists` | `--id` names a pass or round that is no longer the last one. |
+| `pr-closed` | The pull request is closed or merged. |
+| `no-review` | The pull request has no review. |
+| `no-session` | `--session` on a round no agent session owns. |
+
+`keryx review advance --json --repo owner/name --number N [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA] [--requested-at ISO]`
+opens the next round of the pull request's Review, only when the latest round is published
+or skipped **and** the author has answered since with a new head or a new review request for
+this account. A discussion comment is not an answer, and the published verdict does not
+change the condition. The new round is a delta from the published head, with the round's
+recorded settings except automatic publication. `--requested-at` is the time of a review
+request made after the publication or skip, as a full UTC ISO timestamp such as
+`2026-01-01T12:00:00.000Z`; a new head needs none. `--id` names the attempt to update from
+(the Review's latest round by default); `--base`/`--head` and `--repository-id`/`--viewer`
+work as in `catch-up`. A refusal prints the same `ok: false` JSON and exits 1:
+`round-unpublished` (use `catch-up`, or publish first), `awaiting-author`, `pr-closed`,
+`pass-exists` (a later round already exists) or `no-review`. The review-orchestrator
+skill's "Head moved" procedure calls both commands. Desktop's **New round** applies the
+same checks (`src/review/review-advance.ts`) and sends the round to the pull request's
+session as a turn.
+
+`keryx review desk-publish` treats a base-only move as current. When the head moved, the
+preview offers the catch-up pass first and publishing as is (a Comment) second.
+
+A pull request review package a session finishes with `keryx review complete` or publishes
+with `keryx review publish` is registered as an attempt with source `session` of that
+pull request's Review, so `keryx review reviews` lists it and `desk-publish` can publish it.
+Both publish paths share the receipt and the hidden duplicate marker, so a review posted
+by one is refused by the other.
+
+`keryx review accounts list --json` lists local GitHub CLI accounts and their status.
+`keryx review accounts project --json` shows the current project's selection.
+Use `keryx review accounts bind --login LOGIN --json` to verify and select an account
+for the project and its linked worktrees. Add `--repo owner/name` to check a connected
+remote other than the default. The board, private review fetch and local watcher
+use the selected account. So do `keryx review`, `flow`, `shell`, `ci` and `conform` commands run in the project
+(unless `GH_TOKEN` or `GITHUB_TOKEN` is already exported) and, in Desktop, the terminals and agents opened in it,
+whichever account `gh` has active globally. `keryx review accounts env --json` prints the selected account's
+`GH_TOKEN` for that. The credentials stay in GitHub CLI.
+Use `keryx review accounts bind --skip --json` to continue without a connection.
+Changing or removing a connection pauses the project's watchers. Enable the
+watcher manually after choosing an account.
+
+`keryx review desk-run start --json --repo owner/name --repository-id ID --viewer LOGIN --number N --base SHA --head SHA`
+requests review of a card’s displayed revision. With the same repository, viewer and PR flags, use
+`status` to read progress and history, or `cancel --id UUID` to stop a specific attempt.
+Manual reviews start without a token limit. For scheduled reviews, omit `budgetTokens` or set it to `null` for unlimited tokens. A positive integer sets the per-run cap, including values above 250,000. Saved rules retain their explicit limits. The time limit is configured independently.
+
+Load a deferred report with `status --id UUID`. A retry creates a fresh attempt after an interrupted review. Keryx stores results locally. A later review can send excerpts from earlier reports and linked Flow evidence to the configured model provider as context.
+
+`keryx review desk-publish --json --repo owner/name --repository-id ID --viewer LOGIN --number N --request <JSON>`
+prepares the publication form for a local review attempt. Use `kind: preview` with
+the attempt UUID to read the draft, or `kind: save` with settings to keep the draft
+locally. Use `--request-file <path>` for a request supplied in a local JSON file.
+Submitting requires the settings and digest of the exact preview. Direct
+submission from the CLI also requires explicit confirmation in an interactive
+terminal. Keryx checks the pull request revision and the effective GitHub
+account before submitting.
+
+Agents can read the same project context that a manual or scheduled reviewer receives in its private checkout.
+
+```sh
+keryx review pr-context --pr https://github.com/owner/name/pull/42 --json
+keryx review pr-context --flow 042 --search "migration" --json
+```
+
+The command checks GitHub access to the connected repository. It resolves explicit PR links in the primary checkout and current worktree. The result includes matching Flows, excerpts of plans, tasks, acceptance evidence and journal, and recent reviews with their requested and reviewed revisions, findings counts and reports. A PR without a linked Flow still has its own revision and review history. Search returns matching excerpts within these artifacts. The private review checkout receives the same data as a read-only evidence snapshot at `.keryx-review-context.json`.
+
+On macOS, use the following commands from the project to manage its local PR watcher.
+Take the repository ID and viewer from the board response. The interval ranges from
+1 to 1440 minutes and defaults to 5. The user launch agent polls even after Desktop exits.
+
+```bash
+keryx review watch enable --repo owner/name --repository-id ID --viewer LOGIN --interval-minutes 5 --json
+keryx review watch status --repo owner/name --repository-id ID --viewer LOGIN --json
+keryx review watch pause --repo owner/name --repository-id ID --viewer LOGIN --json
+keryx review watch resume --repo owner/name --repository-id ID --viewer LOGIN --json
+```
+
+Inspect the same rule configuration and activity as Desktop with
+`keryx review rules --repo owner/name --repository-id ID --viewer LOGIN --json`.
+Pass `--request '{"kind":"status","number":42}'` to include that PR’s saved mode and
+recent activity. A card override can also be set with
+`--request '{"kind":"mode","number":42,"choice":{"mode":"manual"}}'`.
+`--request '{"kind":"follow","number":42,"follow":true}'` follows that PR's review
+(`"follow":false` stops): the watcher then keeps your existing Keryx review of the PR
+current with passes and new rounds that do not publish
+([Keep your review of a PR current](./desktop-app.md#keep-your-review-of-a-pr-current)).
+A follow (from the card, or a Review whose stored `on_head_move` is `follow`) queues a
+pass for an unpublished round whose head moved, after any running pass finishes, and a new
+round for a published or skipped one once the author pushes or requests a review again.
+`ask` and `ignore` queue nothing, and a base-only move queues nothing.
+Rule settings are local to the project, repository and verified GitHub account.
 
 Create and manage durable review packages. Managed reviews preserve target
 identity, reviewer coverage, findings, decisions, learning candidates, and an
@@ -5017,7 +6037,7 @@ keryx review agents result --run-dir <dir> --dispatch <id>
 keryx review attach --flow <id> --target <kind> --target-ref <ref> [--head <sha>]
                     [--reviewers a,b] [--report <path>] [--automatic]
 keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>] [--style] [--with-role <role>]
-                   [--memory-query "<query>"] [--automatic]
+                   [--memory-query "<query>"] [--automatic] [--max-rounds <n>]
 keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>] [--automatic]
                     [--verifications <file|->] [--verification-mode off|annotate|filter]
                     [--premises <file|->]...
@@ -5073,7 +6093,7 @@ keryx review severity-audit --package <review-dir> [--dry-run] [--json]
 keryx review context-collect --repo <owner/repo> --pr <n> --package <review-dir> [--self <login>] [--checks <gh-checks.json>] [--json]
 keryx review compare-reference --reference <report.md> --package <review-dir> [--input <dir>] [--json]
 keryx review estimate --package <review-dir> [--manifest <slices/manifest.json>] [--confirm --quote "<words>"] [--json]
-keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--json]
+keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--json]
 keryx review plan-eval --diff <file|base..head> [--findings <file>] [--roles a,b] [--json]
 keryx review verdict <review-id-or-path> [--raw <dir>] [--json]
 keryx review confirm-plan --package <review-dir> [--answered-by <source>:<ref> --answer-text "<words>" --question-text "<question>"]
@@ -5085,6 +6105,8 @@ keryx review override-reviewers --package <review-dir> --reason "<why>" [--answe
 keryx review decide-premise --package <review-dir> --finding <id> --answer uphold|dismiss --reason "<why>" [--answered-by <source>:<ref> --answer-text "<words>" --question-text "<question>"]
                                                                                      (terminal or host question; card review_decide_premise)
 keryx review verify-run --package <review-dir> --finding <id> [--timeout <s>] -- <command…>
+keryx review checkouts [--remove] [--include-open] [--include-remnants] [--idle-days <n>] [--json]
+keryx review checkouts --schedule daily [--idle-days <n>] | --unschedule
 keryx review import --from <package-dir|tree> [--only <glob>]... [--dry-run] [--force] [--allow-flagged] [--json]
 keryx review scope [--ref <base>] [--diff <file|->] [--path a,b] [--context <n>] [--json|--scoped-diff] [--append <file>]
 keryx review floor [--ref <base>] [--diff <file|->] [--context <n>] [--json] [--report-only]
@@ -5095,7 +6117,7 @@ keryx review slice [--ref <base>] [--diff <file|->] [--context <n>] [--max-bytes
 keryx review dispatch-check --payload <file|-> [--manifest <file>] [--max-bytes <n>] [--package <review-dir>] [--json]
 keryx review retry-plan --manifest <file> [--result <file|->] [--reviewer <id>] [--slices a,b] [--covered a,b] [--next-wave]
                         [--state <file>] [--dry-run] [--json]
-keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
 keryx review ledger build <input-dir> [--package <review-dir>] [--mode all|diff] [--findings <file>] [--dispositions <file>] [--out <file>] [--dry-run] [--json]
 keryx review layers refresh --package <review-dir> [--head <sha>] [--base <ref>] [--write-wiki] [--force] [--json]
 keryx review layers status  --package <review-dir> [--json]
@@ -5105,6 +6127,9 @@ keryx review coverage --package <review-dir> [--json]
 keryx review complete ... [--waive-coverage "<operator quote>"] [--head <sha>] [--waive <item> "<operator quote>"]...   (card review_complete)
 keryx review readiness <review-id-or-path> [--json]
 keryx review publish <review-id-or-path> [--event COMMENT|REQUEST_CHANGES|APPROVE] [--partial] [--yes]
+keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]
+keryx review state open|round|publish|skip|mark|note|show|list ... [--json] [--cwd <dir>]
+keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--exit-zero] [--cwd <dir>]
 ```
 
 Review V3 uses one foreground owner process for ordinary terminals and external harnesses. `serve` prints an explicit
@@ -5159,6 +6184,7 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `publish` | Post a package to its pull request as a GitHub review (`keryx review publish <review-id-or-path> [--event COMMENT\|REQUEST_CHANGES\|APPROVE] [--partial] [--yes]`). It refuses a package that is not READY. `--partial` posts it anyway under a "Partial review" header and never approves. The keryx shell guard refuses a raw `gh pr review` or `gh api` review post for a package that is not READY; a publisher outside the keryx shell (CI, another agent, a script file) is not stopped. |
 | `report-parity` | Print the Markdown to paste into `report.md` so the leftovers of a round are named (`keryx review report-parity <review-id-or-path>`): a `## Review parity` block with one line each for `Not run: <n> candidates`, `Held severity:` and `Not verified:`; with nothing to carry it says so and prints no block. It reads the package and writes nothing. `review complete` adds a warning, never a refusal, for each kind of leftover the report does not name (a line that opens with `Not run`, `Held severity` or `Not verified`, or one that mentions the mutant or obligation id). `/review parity` in the shell, the readline `/reviews` and the sidebar show the same counts from the same projection. In an automatic review, `report-parity <this review>` runs without a prompt. |
 | `complete` | Validate the package, record what became of its findings, write the learning note for anything dismissed as incorrect, and mark it complete only when required artifacts exist. See below. |
+| `session-context` | How large the current Claude Code session's context is, before a round starts in it. Read-only. See above. |
 | `lightweight` | Confirm report-only mode; creates no managed artifacts. |
 | `scope` | Build the bounded review scope deterministically. See below. |
 | `floor` | Report the edits in a diff that lower the bar: a threshold moved the weakening way, a disabled test, a test region that checks fewer things, a new suppression. Exits 1 when it finds any. See below. |
@@ -5185,15 +6211,85 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `mutate` | Run the reviewers' proposed mutants against the tests (`keryx review mutate --test "<command>" --package <review-dir>`). Each mutant is one exact-text replacement in a scratch copy of the worktree; the worktree is never written, and the baseline must pass first or no mutant runs. A mutant is `killed` (the tests failed), `survived` (they passed: no assertion pins that behaviour), `invalid` (the anchor is missing or not unique) or `timeout`. When `--test` is a plain `bun test <paths>` command, each mutant runs with `--bail` (the first red test ends the run; the baseline still runs in full, and any other command shape runs as given); `--no-bail` turns that off and takes no value. One verdict can move: a mutant that fails an early test and would hang in a later one is `killed` with bail and `timeout` without it. The record carries `bail: true` when the bail was applied; always `startedAt`, `loadavg` (sampled at the start of the pass), `provenanceMs`, `copyMs` and `mutantsMs`; `sweptScratch` and `sweepMs` only when the pass removed leftover scratch; and `head` and `treeHash` only when the worktree is the root of a git checkout and the size and time limits of that step held. The copy leaves out linked worktrees (such as those under `.claude/worktrees/` and `.worktrees/`); submodules and embedded clones are copied, and the repository's own mutate-scratch never is, also with `--scratch tmp`. Before copying, a pass removes the operator's own `keryx-mutate-*` directories whose owner died (no heartbeat for two minutes) or stopped refreshing its marker for ten minutes, and unmarked ones older than six hours. `treeHash` covers the tracked changes against HEAD and the untracked, non-ignored files; it leaves out the review packages under `.metaproject/reviews`, ignored files, the inside of an untracked nested repository, and the content of an untracked file over 10 MiB (counted by size only). A mutant may carry `"kind": "behavior"` (the default; it changes what the code does) or `"presentation"` (it changes only how something looks or reads: copy, class names, the order of display rows); any other `kind` is refused when the spec is read. `--cap <n>` runs the first `<n>` candidates only: the record gets `cap` and `not_reached` (the candidates it was given but did not run), the table prints `Not run: <n> candidates (cap <c>)`, and those candidates stay pending, so they still block `review complete` for an attended run exactly as a candidate nobody ran does. Without `--cap` the pass runs every candidate and the record has neither field. The testing reviewers propose a `mutant_candidates` entry for every changed branch, and on a shell host, where a reviewer cannot write, the main session writes them to `mutants.json` unchanged. The default spec is `<review-dir>/research-evidence/mutants.json`; results go to `research-evidence/mutation-<n>.json` and `.md`. For an attended run, `review complete` refuses a package with proposed mutants no pass has run, unless `dispatch.mutationWaiver` carries `operatorQuote` and `reason`; a spec with `"runnable": false` says the tests cannot be run here. |
 | `severity-audit` | Check the severity of findings against what the mutation pass proved (`keryx review severity-audit --package <review-dir> [--dry-run] [--json]`). A finding that cites `mutant:<id>` in its `evidence` is raised to `major` when that mutant survived a recorded run on a file the review changed, no mutant in that file was `killed` or `timeout` in any recorded pass, and the finding was rated `minor`, `nit`, `info` or `low`; the change is recorded as `severity_audit`. A survivor in a file where another mutant was killed is a gap in covered code, and a survivor of kind `presentation` changes no behaviour: in both cases the severity is held, the finding gets `severity_audit.held` (`mutant`, `kind` `covered` or `presentation`, `evidence`, `reason`; a covered note names the kill count), and the command prints `[held]` and counts it apart (`<n> held (survivor does not show wrong behaviour)`); a mutant with no `kind`, and a record written before the field existed, reads as `behavior`. A cited mutant no run executed leaves the finding as it is, labelled `unproven`. It never deletes a finding, and it is separate from the verifier. |
 | `context-collect` | Collect what a reviewer cannot get from the diff (`keryx review context-collect --repo <owner/repo> --pr <n> --package <review-dir>`): every review comment in full, the round-1 intent, the CI status and the backend pins the pull request names, written to `pr-context.json` and `pr-context.md`. Comments by `--self` are left out. A pull-request review dispatches with `pr_context` set to the `.md`, and `dispatch-check --pr-context` refuses a payload without it. |
-| `estimate` | Print the plan's reviewer dispatches and minutes from the slice manifest and roles, and flag a plan over the threshold: `dispatch-check` and `ledger` refuse such a plan until the operator confirms it (`confirm-plan` or `estimate --confirm --quote` at a terminal, or the `review_confirm_plan` card in keryx shell). Limits: `routing.config.json` `reviewPlan.maxDispatches` (default 40) and `reviewPlan.maxMinutes` (default 90). |
-| `plan` | The round plan in one command, without dispatching (`keryx review plan --target <pr-url\|branch> [--ref <base>] [--head <sha>] [--host <host>] [--json]`): `review start` (which finds the previous round of the target in the local packages, git history, the PR's round block and comments, and the flow, and writes `round.json`), `scope`, `blast-radius --package`, `slice --package` (a delta round slices only prevHead..head; the lines in a fix hunk are cut apart from every other changed line, even in the same file; a slice of fix lines is `kind: fix` with its `findingIds`, read deep by review-logic, review-regression, the reviewers that authored those findings, review-security-code when one is a security finding, and the roles its own changed lines route by content (review-security-code for a fix that spawns a process); every other slice is `kind: new`, routed as in round 1), `required --depth auto --scope --package` and `estimate`. Writes `<review-dir>/plan.json` (round, slices by kind, roster, dispatches, minutes, `overThreshold`, `next`: `dispatch`, or confirm the plan with the `review_confirm_plan` card / `keryx review confirm-plan`) and prints a short summary. A fix slice is covered once every reviewer on its roster read it and every finding attached to it has a disposition (`closed`, `open`, `partial`, `regressed` or `withdrawn`, in the `prior_dispositions` of a finished result of that roster); findings carried over from the previous round keep their recorded disposition but cover no fix slice. A previous round is cut from only when it is ours and finished — a round block from our own login, or a package with completion evidence (published.json, a scopeReviewed ledger, a closed status) that no commit of merge-base..head added or changed; anything else is a full round with its findings as context. `--memory-query` and `--unattended` are passed to `review start`. |
+| `estimate` | Estimate reviewer dispatches and elapsed minutes for the actual slices and roles. The default confirmation thresholds are 160 dispatches and 400 minutes. Desktop Auto can approve an expansion on the pinned revision, up to 800 dispatches and 1,200 estimated minutes. Set `reviewPlan.autoApprove` to `false` to disable automatic approval on Desktop. Other hosts opt in with `true` in the project's `routing.config.json`. Explicit `maxDispatches` and `maxMinutes` constrain automatic approval. `autoMaxDispatches` and `autoMaxMinutes` can lower its upper bounds. Manual confirmation uses the `review_confirm_plan` card or `confirm-plan`. |
+| `plan` | The round plan in one command, without dispatching (`keryx review plan --target <pr-url\|branch> [--ref <base>] [--head <sha>] [--host <host>] [--pass] [--json]`; `--pass`, also on `review start`, plans a later pass of the previous package's round, so `round.json` keeps its number): `review start` (which finds the previous round of the target in the local packages, git history, the PR's round block and comments, and the flow, and writes `round.json`), `scope`, `blast-radius --package`, `slice --package` (a delta round slices only prevHead..head; the lines in a fix hunk are cut apart from every other changed line, even in the same file; a slice of fix lines is `kind: fix` with its `findingIds`, read deep by review-logic, review-regression, the reviewers that authored those findings, review-security-code when one is a security finding, and the roles its own changed lines route by content (review-security-code for a fix that spawns a process); every other slice is `kind: new`, routed as in round 1), `required --depth auto --scope --package` and `estimate`. Writes `<review-dir>/plan.json` (round, slices by kind, roster, dispatches, minutes, `overThreshold`, `next`: `dispatch`, or confirm the plan with the `review_confirm_plan` card / `keryx review confirm-plan`) and prints a short summary. A fix slice is covered once every reviewer on its roster read it and every finding attached to it has a disposition (`closed`, `open`, `partial`, `regressed` or `withdrawn`, in the `prior_dispositions` of a finished result of that roster); findings carried over from the previous round keep their recorded disposition but cover no fix slice. A previous round is cut from only when it is ours and finished — a round block from our own login, or a package with completion evidence (published.json, a scopeReviewed ledger, a closed status) that no commit of merge-base..head added or changed; anything else is a full round with its findings as context. `--memory-query` and `--unattended` are passed to `review start`. |
 | `plan-eval` | Compare the old and the new slicing plan offline for a diff (`--diff <file\|base..head>`): dispatches, chunks, and, with `--findings`, whether every ground-truth blocker/major lands in a slice its reviewer or a deep pass reads. Writes nothing. |
 | `verdict` | Print the round's verdict as it stands: finding counts by severity, verified vs unverified (refuted excluded), open blockers and majors, and reviewers that have not reported. Reads the ingested `findings.json`, else the raw replies in `--raw <dir>` (default `<package>/raw`); writes `verdict-interim.md` into the package. |
 | `confirm-plan`, `waive-mutation`, `override-reviewers` | Record the operator's own decision (plan confirmation, mutation-pass waiver, smaller reviewer set) in the package. Asks at the terminal and is refused without a TTY, unless `--answered-by <source>:<ref> --answer-text "<words>" --question-text "<question>"` records the operator's answer to a host question (`confirmedVia: "host-question"`, weaker than a card); inside keryx shell the agent calls the `review_confirm_plan`, `review_waive_mutation` or `review_override_reviewers` card instead, the stronger path, and never sends the operator to a terminal. |
 | `decide-premise` | Answer the premise question on a finding the `review-premise` judge held (`challenged` or `owner-decision`): `--answer uphold` returns it to kept at its original severity, `--answer dismiss` records it `dismissed-incorrect` with your `--reason` as the evidence. Refused for an unknown finding, a finding that is not held and a missing reason. Asks at the terminal and is refused without a TTY, unless `--answered-by <source>:<ref> --answer-text "<words>" --question-text "<question>"` records the operator's answer to a host question (`uphold` or `dismiss`; `confirmedVia: "host-question"`, weaker than a card); inside keryx shell the agent calls the `review_decide_premise` card, the stronger path, and never sends the operator to a terminal. |
 | `verify-run` | Run a verification command in the parent session and save its stdout, stderr and exit status to `<review-dir>/research-evidence/verify-<id>-<n>.txt`, for the verifier to cite as executed evidence. |
+| `checkouts` | List the scratch checkouts review rounds left behind: linked worktrees of this project inside its review packages (`.metaproject/reviews/<package>/…`) and copies of such checkouts in Keryx Desktop's attempt store. It removes nothing unless `--remove` is passed. `--remove` deletes the checkouts of closed rounds and every attempt copy; a package checkout goes through `keryx worktree remove`, so git forgets it too. `--include-open` (with `--remove`) also deletes the checkouts of rounds that are not closed, which may still be reading them. The round's report, findings and evidence are not touched. Uncommitted and untracked files in a removed checkout are discarded with it, and removal is not undone. Closing a round already removes its own checkout; this command is for what earlier versions left and for rounds that were never closed. `--idle-days <n>` (with `--remove` or `--schedule`) also deletes the checkout of a round that is not closed once nothing at the top of its package changed for `<n>` days. `--schedule daily` hands the removal to a running `keryx serve`: once per UTC day it deletes, with no further question, what `--remove` deletes plus what `--idle-days` allows, for this project and the attempt store. Nothing runs while `keryx serve` is stopped, and a day whose pass failed is not retried until the next day. Stopping `keryx serve` during a pass ends it after the checkout it is on, and the next `keryx serve` that day removes the rest. If the process dies during a pass, a `keryx serve` started later on the same machine runs that day's pass again, once; a serve on another machine or in another container that shares the directory cannot tell whether the first is still running and leaves the day alone. A removal writes down the checkout it is deleting before it starts, so what a removal that was cut off leaves behind is listed as such and deleted by the next removal, whatever the round's state. A directory at the top of a package or of an attempt's package that git does not list and no removal recorded, but that holds part of this project's committed tree (entries named like its top level, nothing else beyond what the project's ignore rules cover, and at least five files in their committed places; when less is left, a few files all in their committed places, or only directories the committed tree has) is listed as looking like what is left of a checkout: a removal cut off under an earlier version leaves that. `--include-remnants` (with `--remove`) deletes such directories; without it they are kept, and the daily removal never deletes them. The entry is a file in `.metaproject/data/review-checkouts/` that git does not track; an entry git tracks is ignored. `--unschedule` stops it. With a schedule set, the listing also says what the last pass did. |
 | `compare-reference` | Compare a reference report's items with a package (`keryx review compare-reference --reference <report.md> --package <review-dir> [--input <dir>] [--json]`), per item: **A** the role that would find it was not run, **B** the role ran and nothing matches, **C** it was seen and lost after the answer (`--input` supplies the raw reviewer replies), **D** it was kept, with its severity, **E** the reference ran a mutant and this package has no mutation pass. |
 | `import` | The review-shaped spelling of `keryx skills import --module review`: same importer, same rules, module implied (`keryx review import --from <package-dir\|tree> [--only <glob>]... [--dry-run] [--force] [--allow-flagged] [--json]`). A tree of several packages is refused, with the candidate list, until `--only <glob>` (repeatable, matched against the package directory name as it is on disk; an empty value is an error) says which ones: every package in module `review` is dispatched as a reviewer. The package is written under the slug of its directory name, and two selected directories that slug to one destination are refused. A `deprecated: true` package is skipped in a tree import, a bundled name is skipped unless `--force`, and a reviewer with no path trigger — no `metadata.paths` and no glob in its description; a lone literal file path is not one — is imported with a `paths: none` warning. More warnings can follow a row: a `metadata.flags` entry dropped as not a flag; a flag that exactly one existing project reviewer carries, which becomes a family flag for both; and, on a `--force` overwrite, a family flag the new version drops that leaves one other reviewer its only carrier. A package directory with no letter or digit is refused, and so is any destination behind a symlink that resolves outside the project — before anything is written, `--dry-run` included. Also copies the `<dir>/<name>.mdc` rules the skills cite from the overlay's `rules/`: a rule the project lacks goes to `.metaproject/rules/<dir>/<name>.mdc`; one whose reference is already answered by a file with other content, or a `core/` rule keryx ships under the same name, goes to the reference's project slot `.metaproject/rules/project/<dir>/<name>.mdc` (statuses `differs`, `imported-project`; `core/x.mdc` → `rules/project/core/x.mdc`), which a reviewer's reference resolves to first. `rules/core` is rewritten by `keryx init`, `keryx update` and the legacy-profile `keryx skills install` (the manifest form with `--target keryx-shell` skips an existing file it did not record unless `--force`); `rules/project` is written by none of them. A file lying directly in `rules/project/` answers only a literal `project/<name>.mdc` citation. Re-run it over an existing import to fetch only the rules. The security gate runs on every `SKILL.md` and rule while the import is planned, `--dry-run` included: a secret is redacted and the row says so, and a file with a prompt-injection finding is `refused` (`would-refuse` on a dry run), writes nothing and leaves the rest of the import going, unless `--allow-flagged` is passed after you have read it (see [`skills import`](#skills)). That holds with the security module disabled too (the import runs the injection detector itself). A rule cited only by refused packages is not written (`skipped — cited only by a refused package`). A real run with any `refused` row prints every row and exits `1`; a dry run exits `0`. Undo with `keryx skills remove review/<name>`. |
+
+### Desktop review state, release and doctor
+
+A Desktop or session review of a pull request keeps its own record, `review.json` and `journal.md` under
+`.metaproject/reviews/pr/<review-id>/`, next to the review package. The commands below read and change that record.
+
+**One round number.** `review.json` carries the pull request's round as `prRound`, the number in the package's
+`round.json`. Desktop, `desk-run status` and `review doctor` show that number. `review.json` also counts its own rounds;
+when the two differ, `state show` prints both: `round 1 (PR round 6)`.
+
+`keryx review state <verb> ... [--json] [--cwd <dir>]` verbs:
+
+| Verb | Description |
+|---|---|
+| `open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>] [--source desktop\|session\|scheduled] [--on-head-move ask\|follow\|ignore] [--reopen] [--fresh] [--requested-at <UTC timestamp>]` | Opens a round. The first call opens round 1. The same base, head and settings key (an unknown key matches any) keeps the round and records the new session. Another range on an unpublished round opens the round's next pass (action `passed`; the number stays). A closed (published or skipped) round opens round N+1 on a new head; its own head opens one only with `--requested-at`, the time of a review request made after the closure. An expired time budget on the same range restarts the same round and pass. `--fresh` abandons the last round when it has the same base and head and is not published or skipped (round state `abandoned`), then opens the next round on them, so a paused or stuck round restarts clean. On another range `--fresh` changes nothing. `--session` defaults to `KERYX_REVIEW_SESSION_ID`. |
+| `round --review <id> [--round <n>] [--pass --base <sha> --head <sha>] [--state planning\|dispatching\|reconciling\|ready\|paused] [--package <dir>] [--session <id>] ...` | Updates a round. `--pass --base --head` first opens the current round's next pass on that range (refused once the round is published; the same range as the last pass opens nothing), then applies the other fields to it; the round number does not grow. `--package` also records the package's `round.json` number as the round's `prRound`. A `ready` round takes only `--verdict`, `--findings` and `--usage`. |
+| `skip --review <id> [--round <n>] [--head <sha>]` | Records that the operator skipped publishing a round (the current one by default). A skipped round is closed like a published one: no further pass, and the next round opens on a new head or with `--requested-at` later than the skip. A repeated skip records nothing. |
+| `publish`, `mark`, `note` | Record a published verdict, mark the review `stale`, `closed` or `ready`, or add a journal note. |
+| `show --review <id> \| --pr <url> [--viewer <login>]`, `list [--pr <url>]` | Print one review or list them. `--json` prints `{ version: 1, review, round?, action? }`. |
+
+Errors print one `error: ...` line. Exit 1 is a refusal; exit 2 means `review.json` is of another schema or version, or
+unreadable. In both cases the file is left unchanged.
+
+**Write access after a release.** The session listed in a review's current round may write that round's package even
+after its binding was released (`review release`, or a binding lost to a crash). It does not need a new package or a new
+`review start`. A closed package stays read-only whatever the round says.
+
+`keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]` unbinds a session from an
+unfinished review so the shell completion gate stops holding its turn. It does not close or delete the package: the
+package stays `draft`. The argument is a package (id or path) or the id of a Desktop review (the id `review state list`
+prints, such as `<owner>-<repo>-<pr>-<viewer>`). A Desktop round that never got a package is released by that id, and
+the command prints `the round has no package; nothing was closed`. The session is `--session`, else
+`KERYX_REVIEW_SESSION_ID` (a Desktop or ACP shell sets it). At the operator's terminal, with neither, it releases every
+session bound to the review: those whose binding names the package, and the sessions of the Desktop review's current
+round. `--session` takes a UUID.
+
+`keryx review desk-run decide` with `close`, `archive` or `delete` on a session attempt also abandons that attempt's
+`review.json` round, so the next Desktop launch on the same head opens a new round instead of reusing the one you
+dismissed. The decision's record says what happened: `abandoned round 2 of <id>`, `unchanged: <why>` or
+`failed: <why>`. A failure never undoes the decision. `complete` and `restore` do not touch the round.
+
+**Round limit.** keryx enforces the number of rounds of one pull request, not the agent. `keryx review start` and
+`keryx review plan` refuse a round whose number is over the limit before any package is created, with one line starting
+`Round limit reached:` that names the round, the limit and how to raise it. `--max-rounds <n>` sets the limit; `0` means
+no limit. Without the flag the limit is the `maxRounds` launch setting of the Desktop review the command runs in
+(default 5, `0` = none), else 5. `review plan` passes the flag to `review start` and stops with the same line.
+
+**`keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--exit-zero] [--cwd <dir>]`** reads
+every store that holds a piece of a review (`review.json`, the Desktop attempt store, the review packages, the session
+bindings and release stamps, stray `.metaproject` directories) and lists what disagrees, each finding with its severity
+(`error`, `warning` or `info`) and the one command that fixes it.
+
+- `--pr <url>` diagnoses one pull request; a bare number (`42` or `#42`) takes the repository from the project's GitHub
+  remote. Without `--pr` it summarises every pull request that has a `review.json` in the project (current round, state,
+  findings by severity), then the findings per pull request and the project's own.
+- Findings include: `round-number-drift` (the stores number the current round differently), `state-disagree`
+  (`review.json` and the Desktop attempt disagree about the round), `attempt-stuck-cancelling`, `round-package-unusable`,
+  `binding-dangling`, `stray-metaproject`, `no-review-json` and `nothing-found`. `session-released-unbound` is an `info`
+  note: a released session of the current round still writes through `review.json`, so nothing needs doing.
+- Without `--repair` nothing is written. `--repair` applies only safe, reversible fixes and prints each: it moves a stray
+  `.metaproject` aside, removes a binding that names a missing or closed package, and settles a `cancelling` session
+  attempt to `partial`. It never deletes a package, never changes `review.json` and never calls GitHub.
+- Exit 0 when no warning or error remains, 1 otherwise; `info` notes do not count. `--exit-zero` exits 0 whatever it
+  found, for a runner that reads a non-zero exit as the command failing. `--json` prints the same data
+  (`version: 1`).
+
+The same diagnosis is available as `/review doctor [<pull request url> | <number>] [--repair] [--viewer <login>] [--json]`
+in the keryx shell and the Desktop composer, as **Run > Check > Review doctor** in Desktop (every reviewed pull request),
+and as the **Diagnose** button on a session review's card and in the Reviews panel (one pull request).
 
 Target kinds are validated by the runtime. Review packages are stored under the
 linked flow when attached, or in the managed standalone review location selected
@@ -5671,7 +6767,7 @@ The blast radius keeps at most 40 files per pass; the rest are `dropped`. `revie
 
 What a pass finds is not left in `chunk-pass.json`. `chunks merge` prints each finding (id, severity, `file:line`, chunk) and the line `N chunk-pass findings not in round`, counting the ones `findings.json` does not hold at the same `file:line`; with `--json` the result adds `notInRound`. A pass that found nothing prints exactly the one summary line it always did. `review ingest --review-id <id>` (the id of the package where the chunks ran) reads the live pass and records each finding the report does not already hold as a round finding under the reviewer `review-regression/<chunk>` (the `source` field is an enum, so the origin lives in the reviewer name), with the id `<chunk>-<id>`. The scope-B screen does not apply `outside-set` or `no-link-to-change` to these findings, and says so in `scope.md` and on the terminal (`exempted`); the severity floor still applies, so a minor pass finding is dropped and listed under `rejected`. A major or blocker needs a `class_scope`: the pass's own is kept when it gave a valid one, otherwise the finding carries a placeholder whose `enumeration_method` begins `NOT ENUMERATED` and names the pass, because the pass named one site and did not enumerate the class. Ingesting again does not add a finding twice. `review complete` does not refuse on a pass finding that `findings.json` lacks: it prints a warning naming the count and the ids and writes a `## Chunk pass findings not in the round` section into `report.md`, which a later close removes once the finding is in.
 
-`chunks estimate` states the chunk count, the files, the estimated tokens and cost at the middle tier, and the duration before a run. The ceiling is **25 passes of 40 files (1,000 files)**; `reviewChunks.maxPasses` in `routing.config.json` moves it. In automatic mode a run at or under the ceiling goes through without a question and a run over it asks once; in interactive mode a run over it waits for `--answer yes --quote "<words>"`. The estimate and the answer are recorded in `<dir>/chunk-estimate.json`.
+`chunks estimate` states the chunk count, the files, the estimated tokens and cost at the middle tier, and the duration before a run. The default ceiling is **100 passes of 40 files (4,000 files)**. Set `reviewChunks.maxPasses` in `routing.config.json` to change it. Set `reviewChunks.autoApprovePasses` to preapprove a larger number of passes in automatic mode, up to 400. Above the applicable limit, an operator can approve the recorded estimate. The package records the policy decision and any human answer separately in `chunk-estimate.json`.
 
 `review coverage` writes `<dir>/coverage.json` and prints four counts for the changed files and the blast radius together: in scope, covered, covered by a named omission (with the reasons), and uncovered. Every changed file lands in a slice or under a named omission, and `coverage.json` lists each omitted file with its reason. **`review complete` refuses while any in-scope file is uncovered**: it names the count, the first files and the command that runs the missing chunks. The only way past is `--waive-coverage "<operator quote>"`, which records the quote, the time and the files not reviewed in the dispatch record and shows the waiver in the report and the panel. The waiver needs an interactive terminal (a command run from a script or an agent is refused), its quote must be at least 8 characters with a letter or digit once the flag text is removed, and the command asks for confirmation in every permission mode. There is no "unchecked remainder" outcome.
 
@@ -5781,7 +6877,8 @@ once, so the orchestrator runs it after each batch instead of polling `retry-pla
 reviewer (a Claude Code review of a 151-file PR made 132 such polls, mostly with no
 change). It reads the manifest and its routing, `raw/` (every valid reply of each
 reviewer), the late results the drivers name and the retry state, and decides every
-reviewer with `retry-plan`'s own logic. A reviewer's replies are counted in wave order
+reviewer with `retry-plan`'s own logic. While dispatches are left and the pull request is
+merged, it adds a `notice` line (a field in `--json`). A reviewer's replies are counted in wave order
 (the number in `-w<n>`, or the driver's `wave`; the file mtime only orders replies with no
 number), so a slice covered in `-w1` stays covered when `-w2` is the newer file, and a
 major finding in an older reply still escalates its slice. Files matching `*.prev*.txt`
@@ -5802,6 +6899,22 @@ as a clean pass. Without `--apply` it changes one file only, `tool-calls/wave-ev
 (below); `--apply` writes what it decided (re-cut slice files, the escalated manifest, the
 retry state). A reply it already counted is remembered by hash, so asking again spends no
 attempt. `--reviewers a,b` limits the answer; `--json` prints the whole result.
+
+`--run` also dispatches the wave (it implies `--apply`). keryx builds each reviewer input from its driver and the slice
+manifest, validates it against `reviewer-input.schema.json`, writes it to `<package>/inputs/<reviewer>-w<n>.json`, fills
+each driver's `model` from `review tier`, and runs every reviewer as a read-only `keryx shell --print` child, at most
+`maxParallel` at once (`plan.json` `launchOptions.maxParallel`, else the Desktop or session review options, else 10).
+Each reply is saved to the driver's `result`: the reviewer's final text, then a `KERYX_USAGE` line with its token use,
+which `review ledger build` adds up. A reviewer's session is temporary, so it does not appear among the project's
+sessions or on the agent bus. An empty or rate-limited reviewer is retried once after a wait, and a
+failing reviewer does not stop the others. Then `next` runs again. With `--json`, `--run` prints `{schemaVersion,
+package, maxParallel, results, notRun, next}`; each entry of `results` has `reviewer` and `status` (`ok`, `empty`,
+`rate_limited` or `failed`). It exits 1 when a reviewer failed, was empty or was rate-limited, or when the plan is not
+confirmed; in the last case nothing is spawned. `--run` needs the session model, which `review tier` routes every
+reviewer's model from. keryx shell and Desktop name it for the commands they run; from a plain terminal set
+`KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL`, otherwise `--run` says so once, spawns nothing and exits 1
+(`outcome: "blocked"` with `--json`). Inside keryx shell the `review_dispatch` tool does the same through
+`spawn_subagent`.
 
 When the plan covers what is dispatched (`keryx review estimate` asks for no confirmation, or
 a confirmation is recorded for this plan) and there is something to dispatch, `next` adds a
@@ -7821,6 +8934,59 @@ trail is read whether or not this verb is typed.
 
 ---
 
+## worktree
+
+Get a linked git worktree ready to work in, and carry what it learned out
+before it is removed. Every command refuses outside a git repository, and none
+runs `git stash`, `git add`, a commit or a push.
+
+```bash
+keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--json]
+keryx worktree prepare [--only env,deps,ports,indexes] [--json] [--force]
+keryx worktree promote [--store memory,learning] [--dry-run] [--entry <id-or-path>]... [--json]
+keryx worktree env
+keryx worktree exec -- <command> [args...]
+keryx worktree status [--json]
+keryx worktree remove <name> [--keep-branch] [--force]
+```
+
+`create` runs `git worktree add` on a new branch (default name: `<name>`, default
+start point: `origin/main`, default path: `<main checkout>/.claude/worktrees/<name>`)
+and then `prepare`. If prepare fails the worktree is kept and the failure is
+reported; fix the cause and run `prepare` inside it.
+
+`prepare` is idempotent and refuses the main checkout. It copies the configured
+`.env` files from the main checkout (only files git ignores in the worktree; an
+existing file is kept unless `--force`), prepares each dependency directory
+(skip when the lock files are unchanged, otherwise a copy-on-write clone and
+then install only if needed), allocates one port per configured name, and
+rebuilds the memory index from the worktree's own files. It reports names, never
+file contents. Everything it records about the worktree lives in the worktree's
+own git directory, so the working copy stays clean.
+
+`promote` lists the worktree's uncommitted memory entries and its accepted
+project-scope learning entries; `--dry-run` only lists. Without a terminal only
+`--dry-run` works. Memory entries are copied into the user memory area under a
+file lock and tagged with the source project and branch; learning entries go
+through `keryx learn promote`, which still asks for a typed confirmation.
+
+`env` prints `export` lines for the worktree's ports (`eval "$(keryx worktree env)"`),
+and `exec` runs one command, without a shell, with those ports in its
+environment.
+
+`status` shows the checkout label, ports, dependency state, the names of the
+env files present, the last prepare, and unpromoted entries.
+
+`remove` finds the worktree by directory name, branch or path. It refuses, unless
+`--force`, when the worktree holds unpromoted entries or uncommitted changes. It
+frees the worktree's ports, runs `git worktree remove`, and deletes the branch
+with `git branch -d` unless `--keep-branch` (with `--force`, `-D`).
+
+Settings live in `.metaproject/worktree.config.json` (optional): `envFiles`,
+`dependencies`, `ports`, `prepare.rebuildIndexes`.
+
+---
+
 ## workspace
 
 Shared Agent Context operator surface. Thin argv adapter over `src/sac/`
@@ -7896,6 +9062,7 @@ Team Hub prototype for canonical project context, immutable code snapshots and h
 ```bash
 keryx hub serve
 keryx hub status
+keryx hub session-sync [off|manual|auto]
 keryx hub update [version] [--check|--dry-run] [--install-dir path] [--yes]
 keryx hub mcp --url https://hub.example.com/mcp [--token-env NAME]
 keryx hub connect --url http://127.0.0.1:7331 --project <id> [--token-env NAME]
@@ -7908,13 +9075,15 @@ keryx hub fetch --delivery <id> [--token-env NAME]
 
 `serve` uses the `KERYX_HUB_*` server environment. Client credentials use `KERYX_HUB_TOKEN` or the named environment variable; they are never saved in the checkout. `connect` explicitly binds each checkout with a distinct identity and records the authoritative binding in permission-restricted user configuration outside the repository. HTTPS is required for non-loopback URLs.
 
-`status` reads only this checkout's authoritative local binding and prints `url`, `projectId` and `checkoutId`. It requires no token, makes no HTTP requests and does not change project/configuration files or Git state. An unconnected checkout prints a clear message; a malformed or unreadable binding fails with a sanitized error. The repository mirror is never used as a fallback.
+`status` reads only this checkout's authoritative local binding and prints one JSON document with `url`, `projectId` and `checkoutId` and a `syncedHistory` sentence stating that synced session history is private to its author by default, that a session shared with the project can be read by everyone with access to the project (agents and shared tokens included), that it is stored on the Hub without application-level encryption and that whoever runs the Hub can read all of it. The sentence is the same whatever the session sync mode. It requires no token, makes no HTTP requests and does not change project/configuration files or Git state. An unconnected checkout prints a clear message; a malformed or unreadable binding fails with a sanitized error. The repository mirror is never used as a fallback.
+
+`session-sync` shows or sets whether this checkout's interactive sessions sync to the Hub: `off` (the default), `manual` (history is sent only on command) or `auto` (after every completed turn). Without an argument it prints the current mode; with a mode it stores it in the checkout's Hub binding (both copies) and prints it. A binding value that is not exactly `manual` or `auto` counts as `off`. Re-connecting the checkout to the same Hub and project keeps the mode, and a checkout that is not connected refuses the change. For `manual` and `auto` the command also states that synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator, and that it needs a personal token in the environment variable the binding names. The command needs no network and no token, and `status` output does not depend on the mode.
 
 `update` operates on a release-installed Hub on this computer, outside the checkout. Run it on the Hub server, for example through an existing SSH session. The default installation is `~/keryx-team-hub`; choose another with `--install-dir`. An omitted version means the latest stable published release; explicit stable versions accept an optional `v` prefix. `--check` reports release availability and `--dry-run` validates/previews without changing the installation, data or services. Normal update delegates to the installation-owned `hubctl` with its lock, artifact verification, consistent backup, copied-data trial and health checks. It inherits the terminal so the tool can request confirmation; `--yes` is the explicit noninteractive confirmation and cannot be combined with check/dry-run. CI builds the image; the server does not pull source or rebuild a checkout. A legacy source-build installation is refused until migrated. The tool and installation directories must be owned by root or the invoking Unix user and must not be writable by other users; root does not implicitly trust another account's executable. No project binding, Hub bearer or MCP privilege authorizes an update; the operator needs local installation/Docker access. The installed tool's failure status is preserved. Use `keryx hub update --help` for the complete syntax.
 
 `mcp` is a local stdio bridge to the shared Hub MCP endpoint. It needs no checkout or local binding. The agent key comes from `KERYX_HUB_TOKEN` or `--token-env NAME`; optional Cloudflare Service Auth uses both `KERYX_CF_ACCESS_CLIENT_ID` and `KERYX_CF_ACCESS_CLIENT_SECRET`. Credentials are never accepted as raw flags. Remote URLs require HTTPS; loopback HTTP is allowed for local testing. Redirects are refused, stdout contains only MCP messages, and network failures do not automatically retry writes. See [Hub MCP clients](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-mcp/clients.md) for configuration and compatibility limits.
 
-`import` reads bounded OpenSpec/wiki Markdown without executing OpenSpec, and batches larger imports; imported content does not grant approval. `sync` refreshes shared project context under XDG cache and preserves existing index/wiki content, adding only a managed index block and backup.
+`import` reads bounded Markdown without executing OpenSpec and batches larger imports; imported content does not grant approval. It uploads six document kinds from fixed checkout roots: `spec` (`openspec/specs`, `openspec/changes`), `decision` (`.metaproject/wiki/decisions`), `wiki` (the rest of `.metaproject/wiki`), `memory` (`.metaproject/memory`), `rule` (`.metaproject/rules` and `.metaproject/skills/project-rules`, `.md` and `.mdc`) and `skill` (the rest of `.metaproject/skills`, and `.metaproject/project-skills`). Generated and machine-local data under `.metaproject/data`, flow state, configuration JSON and non-Markdown skill files are not uploaded, so a skill arrives as its Markdown instructions only. A document's kind is fixed at its first import. Before upload every document is scanned for secrets on this computer: a document with a secret finding, or one whose scan fails, is withheld, listed under `withheld` in the JSON result (path, kind, reason, policy ids — never the matched value) and on standard error, while the other documents are imported and the exit code stays 0. The secrets policy is on for this scan whatever the project's security configuration says; the entropy detector follows the project's configuration. The scan covers `keryx hub import` only: documents sent through the Hub web import form or directly to the Hub API are not scanned. A symlink is never followed: one at a path no kind would import is skipped, while a symlink at an importable path or any symlinked directory stops the import with an error naming the path. Update the Hub before any client; a Hub on the previous build refuses the new kinds with `invalid-kind` and nothing is stored. `sync` refreshes shared project context of every kind under XDG cache and preserves existing index/wiki content, adding only a managed index block and backup. Synced rules and skills stay in that cache; nothing installs them into the checkout's `.metaproject`.
 
 `submit` sends tracked regular file bytes/modes and subsequent updates/deletions. Symlinks, submodules and unsafe/over-quota snapshots are refused. `pull` previews selected or named revision changes; `--apply` requires safe local state, refuses staged/local/untracked collisions and active Git operations, and records original bytes in a recovery checkpoint before writes. HEAD/index remain unchanged. An unchanged previously applied Hub snapshot can receive another selected revision; subsequent local edits are refused.
 
@@ -7926,7 +9095,7 @@ An older globally installed CLI may not have `hub`; use the prototype source/rel
 bun --no-env-file --config=/dev/null /absolute/path/to/keryx/src/hub/client-main.ts --help
 ```
 
-The standalone context client has no `update` or `machine` subcommands; use the full Keryx CLI on the appropriate host. Machine commands are described next.
+The standalone context client has no `update`, `machine` or `import` subcommands; use the full Keryx CLI on the appropriate host. `import` is refused there because the secret scan it requires is part of the full installation. Machine commands are described next.
 
 ### hub machine
 
@@ -7957,10 +9126,40 @@ keryx hub machine unpair [--hub <hub-id>]
 | `--action` | Flags | What it does |
 |---|---|---|
 | `inspect` (default) | `--session` (optional) | Prints sessions, unresolved commands, recovery claims and uncertain runs as JSON, and changes nothing. Without a running `keryx serve` it prints only the unresolved commands and recovery claims from the durable ledger. |
-| `release-expired-idle` | `--session`, `--native-session`, `--controller-lease`, `--controller-version`, `--session-version`, `--history-version`, `--workspace-baseline`, `--request-id` | Closes an expired, idle session so a person can take over its controller in the Hub. Every pin must match the live session. |
+| `release-expired-idle` | `--session`, `--native-session`, `--controller-lease`, `--controller-version`, `--session-version`, `--history-version`, `--workspace-baseline`, `--request-id` | Closes an expired, idle session so a person can take over its controller in the Hub. Every pin must match the live session. Refuses while the Hub waits for the machine's answer or shows unfinished work of the session. |
 | `release-stale-daemon` | _(none)_ | Runs offline. Removes the daemon lock that a crashed `keryx serve` left, only if that daemon is proven gone. |
 | `confirm-run-absence` | `--run`, `--request-id` | Checks that a crashed run's processes are gone and reports it to the Hub. Releases nothing. |
 | `release-resolved-run` | `--run`, `--reconciliation`, `--request-id` | After a person resolved the run in the Hub, releases that run's local fences. |
-| `settle-crashed-command` | `--command`, `--request-id` | Records what is known about a session command a crash left unresolved, and sends the receipt to the Hub. |
+| `settle-crashed-command` | `--command`, `--request-id` | Records what is known about a session command whose effect is not known (after a crash, or when the machine could not tell), and sends the receipt to the Hub, which then takes changes of the session again. |
 
 Every action except `inspect` and `release-stale-daemon` needs `--request-id`, a new id you keep: repeating it returns the recorded result, and reusing it with other flags is `payload-conflict`. The pins and every refusal code are in the [recovery runbook](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-remote-sessions/recovery-runbook.md).
+
+## openspec
+
+Browse OpenSpec in the current checkout. Specs show current requirements and scenarios. Changes and archives show proposals, supporting artifacts, and requirement deltas.
+
+```bash
+keryx openspec list --kind <spec|change|archive> [--cursor <cursor>] [--json]
+keryx openspec show <path> [--artifact <path>] [--section <id> --expected-digest <sha256>] [--json]
+keryx openspec search <query> [--scope <all|spec|change|archive>] [--cursor <cursor>] [--json]
+```
+
+Use a repository-relative entry path returned by `list` or `search`. For a section, pass its ID and source digest from the search result. Use the returned cursor to continue a list or search against the same snapshot. JSON output carries `schemaVersion: 2`. Exit code 1 indicates invalid input, a missing entry, or a stale section or snapshot. Exit code 2 indicates the source could not be read.
+
+## metaproject-explorer
+
+Read a bounded catalog, node detail, search results, or a neighborhood from the current project for Desktop. The command returns a versioned JSON object and does not rebuild the graph. Its snapshot ID is a change detector, not an atomic snapshot while graph or wiki files are being written.
+
+```bash
+keryx metaproject-explorer --request '{"action":"catalog"}'
+```
+
+The snapshot ID covers the graph, wiki and OpenSpec data a response is read from. Graph freshness is separate. Only a `catalog` response checks it and reports it as `graph` and `graphReason`; `detail`, `search` and `neighbors` skip the check. An untracked or edited file can therefore turn `graph` to `stale` while the snapshot ID, pinned requests and cursors stay valid.
+
+A version 2 client starts with the `capabilities` probe, which lists the actions this CLI serves without reading the checkout.
+
+```bash
+keryx metaproject-explorer --request '{"version":2,"action":"capabilities"}'
+```
+
+Require the actions you send and ignore the others. A later CLI can list more actions, and Desktop accepts any CLI whose list includes the actions it requires, and uses an optional action such as `tree` only when the CLI lists it.

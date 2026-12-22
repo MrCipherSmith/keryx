@@ -35,8 +35,10 @@ import { harnessAdapterIds, doctorIntegration } from "../integrations/service";
 import { checkGraphStaleness } from "../gdgraph/service";
 import { readWikiFreshnessMetric } from "../health/service";
 import { resolveMainCheckoutRoot } from "../lib/git-worktrees";
+import { worktreeStatus } from "../worktree/status";
 import { gitToplevel } from "../lib/clone-scope";
 import { claudeHooksExpected, inspectEntrypoints, rulesBlockFix, rulesBlockKeptReason, type EntrypointInspection } from "../rules/entrypoint-inspection";
+import { COMMIT_MSG_HOOK_DISABLED_DETAIL, inspectCommitMsgHook } from "../lib/managed-git-hook";
 import { CODEX_PROJECT_DOC_MAX_BYTES } from "../rules/entrypoint-writers";
 
 export type DoctorStatus = "ok" | "warn" | "fail";
@@ -91,6 +93,39 @@ async function registeredWorktrees(cwd: string): Promise<Set<string>> {
  * the directory this check reads needs to change.
  */
 async function checkWorktrees(cwd: string): Promise<DoctorCheck> {
+  const check = await checkWorktreeEntries(cwd);
+  const own = await describeOwnCheckout(cwd);
+  return own === undefined ? check : { ...check, detail: `${check.detail}; ${own}` };
+}
+
+/**
+ * When `cwd` is a linked worktree: its checkout label, ports, prepare state and
+ * unpromoted-entry count (names and counts only; spec §8). Informational — it never
+ * changes the check's status. `undefined` for the main checkout and outside git.
+ */
+async function describeOwnCheckout(cwd: string): Promise<string | undefined> {
+  try {
+    const status = await worktreeStatus(cwd);
+    if (status.main) return undefined;
+    const ports = Object.entries(status.ports).map(([name, value]) => `${name}=${value}`);
+    const failed = Object.entries(status.prepare?.steps ?? {}).filter(([, outcome]) => outcome === "failed").map(([step]) => step);
+    const prepared =
+      status.prepare === undefined
+        ? "not prepared (keryx worktree prepare)"
+        : `prepared ${status.prepare.at}${failed.length > 0 ? `, failed steps: ${failed.join(", ")}` : ""}`;
+    const unpromoted = status.unpromoted.memory.length + status.unpromoted.learning.length;
+    return [
+      `this checkout is a linked worktree, checkoutId ${status.checkout?.checkoutId ?? "none"}`,
+      `ports ${ports.length > 0 ? ports.join(" ") : "none"}`,
+      prepared,
+      `${unpromoted} unpromoted entr${unpromoted === 1 ? "y" : "ies"}`,
+    ].join(", ");
+  } catch {
+    return undefined;
+  }
+}
+
+async function checkWorktreeEntries(cwd: string): Promise<DoctorCheck> {
   const mainRoot = (await resolveMainCheckoutRoot(cwd)) ?? cwd;
   const worktreesDir = path.join(mainRoot, ".claude", "worktrees");
   let entries: string[];
@@ -466,6 +501,48 @@ function describeEntrypoints(inspection: EntrypointInspection): string {
   return parts.length > 0 ? parts.join("; ") : "no managed entrypoint content to check";
 }
 
+/**
+ * ADR-0001 D3: the keryx commit-msg check only protects commits when git
+ * actually runs it. Warns when it is absent, or present but inactive: a
+ * foreign commit-msg hook that does not call it (the fix is the exact line to
+ * add), a `core.hooksPath` pointing git elsewhere, or git unable to confirm.
+ */
+export async function checkCommitMsgHook(cwd: string): Promise<DoctorCheck> {
+  const projectRoot = resolveProjectRoot(cwd);
+  let result: Awaited<ReturnType<typeof inspectCommitMsgHook>>;
+  try {
+    result = await inspectCommitMsgHook(projectRoot);
+  } catch (error) {
+    return {
+      id: "commit-msg-hook",
+      status: "warn",
+      detail: `could not inspect the commit-msg hook: ${error instanceof Error ? error.message : String(error)}`,
+      fix: UPDATE_FIX,
+    };
+  }
+  switch (result.state) {
+    case "no-git":
+      return { id: "commit-msg-hook", status: "ok", detail: "not a git repository — no commit-msg hook to check" };
+    case "disabled":
+      return { id: "commit-msg-hook", status: "ok", detail: COMMIT_MSG_HOOK_DISABLED_DETAIL };
+    case "setting-invalid":
+      return { id: "commit-msg-hook", status: "warn", detail: result.reason, fix: "fix .metaproject/metaproject.json (hooks.commitMsg must be true or false)" };
+    case "unverified":
+      return { id: "commit-msg-hook", status: "warn", detail: `the keryx commit-msg check is ${result.reason}`, fix: result.fix };
+    case "missing":
+      return { id: "commit-msg-hook", status: "warn", detail: "the keryx commit-msg hook (refuses AI Co-Authored-By and Generated-by lines) is not installed", fix: UPDATE_FIX };
+    case "inactive":
+      return {
+        id: "commit-msg-hook",
+        status: "warn",
+        detail: `the keryx commit-msg hook is inactive: ${result.reason}`,
+        fix: result.fix ?? UPDATE_FIX,
+      };
+    case "active":
+      return { id: "commit-msg-hook", status: "ok", detail: "commit-msg hook installed and active" };
+  }
+}
+
 async function checkGraphFreshness(cwd: string): Promise<DoctorCheck> {
   const result = await checkGraphStaleness(cwd);
   if (result.status === "fresh") {
@@ -638,6 +715,7 @@ export async function buildDoctorReport(
     checkIntegrations(cwd),
     checkStandard(cwd),
     checkEntrypoints(cwd),
+    checkCommitMsgHook(cwd),
     checkWorktrees(cwd),
     checkGraphFreshness(cwd),
     checkWikiFreshness(cwd),

@@ -1,0 +1,962 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "518",
+  "slug": "desktop-metaproject-sidebar-tree",
+  "title": "Desktop Metaproject: tree navigation in the sidebar",
+  "status": "done",
+  "createdAt": "2026-11-23T20:02:01.811Z",
+  "updatedAt": "2026-11-24T11:16:43.849Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-11-24T11:03:19.926Z",
+      "note": "exec bun test src/integrations/metaproject-explorer-tree.test.ts src/integrations/metaproject-explorer.test.ts: 31 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca); CI Core tests green"
+    },
+    "AC2": {
+      "at": "2026-11-24T11:03:20.128Z",
+      "note": "same command as AC1: 31 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca) (invalid-input, not-found, stale-snapshot, capabilities, v1 cases)"
+    },
+    "AC3": {
+      "at": "2026-11-24T11:03:20.328Z",
+      "note": "cargo test --locked in Desktop check workflow: success on f77f86dca (no local Rust toolchain; CI evidence)"
+    },
+    "AC4": {
+      "at": "2026-11-24T11:03:20.526Z",
+      "note": "exec cd apps/desktop && bun test src (includes platform/metaproject.test.ts, MetaprojectView.dom.test.tsx): 1022 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca)"
+    },
+    "AC5": {
+      "at": "2026-11-24T11:03:20.721Z",
+      "note": "exec cd apps/desktop && bun test src (includes MetaprojectTree.dom.test.tsx): 1022 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca)"
+    },
+    "AC6": {
+      "at": "2026-11-24T11:03:20.917Z",
+      "note": "exec cd apps/desktop && bun test src (includes MetaprojectView.dom.test.tsx): 1022 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca)"
+    },
+    "AC7": {
+      "at": "2026-11-24T11:03:21.120Z",
+      "note": "exec cd apps/desktop && bunx tsc --noEmit && bun test src: exit 0, 1022 pass at merge 93fe66b3c (= PR head f77f86dca)"
+    },
+    "AC8": {
+      "at": "2026-11-24T11:03:21.306Z",
+      "note": "exec bun run lint && bun run typecheck: exit 0 at merge 93fe66b3c (= PR head f77f86dca)"
+    },
+    "AC9": {
+      "at": "2026-11-24T11:03:21.496Z",
+      "note": "exec bun run docs:check: exit 0 at merge 93fe66b3c (= PR head f77f86dca); guide docs/docs/guides/desktop-metaproject.md describes the tree"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1301"
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "origin": {
+    "kind": "human-request",
+    "quote": "теперь смотри что по плану дальше, заводи фло в новой ворктри и реализуй следующий этап",
+    "source": "Claude Code session of 2026-11-24, after flows 512 and 514 were recorded; the tree is the owner's third complaint deferred by flow 515"
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "Context collected by the orchestrator: gdctx searches and reads of the contract, v2 service, Rust command, platform transport and MetaprojectView; findings in context.md"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Generic init task replaced by the specific tasks T5-T11 of this plan"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Generic init task replaced by the specific tasks T5-T11 of this plan"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Generic init task replaced by the specific tasks T5-T11 of this plan"
+    },
+    {
+      "id": "T5",
+      "title": "Core: tree action in contract, service and capabilities, with tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-23T20:05:38.865Z",
+            "outcome": "started",
+            "detail": "518-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Transport: Rust RequestV2 tree variant and Desktop platform capability exposure, with tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-23T20:26:56.305Z",
+            "outcome": "started",
+            "detail": "518-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Desktop: MetaprojectTree component and explorer integration, with tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-23T20:33:40.322Z",
+            "outcome": "started",
+            "detail": "518-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Docs: describe the tree in the Desktop Metaproject guide",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-23T20:53:06.658Z",
+            "outcome": "started",
+            "detail": "518-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Verify: core tests, lint, typecheck; Desktop tsc and full suite; docs check",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T7",
+        "T8"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lint, typecheck, core integration tests, Desktop tsc and full suite, docs check and health all pass; numbers in journal.md"
+    },
+    {
+      "id": "T10",
+      "title": "Verify: Rust tests and all required checks green in GitHub CI on the PR",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T9"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "CI on PR head f77f86dca: 29 checks success, 1 skipped (Pages); Desktop check incl. cargo test --locked success on f77f86dca, 0d6df2937, 3ad918b66"
+    },
+    {
+      "id": "T11",
+      "title": "Review: managed review rounds on the PR until clean",
+      "kind": "review",
+      "status": "done",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "Five managed review rounds (cap); rounds 1-4 fixed in T12-T15, round 5 (0 blocker/major, 4 minor) fixed in T16; packages pull-1301 .. pull-1301-r04 closed READY"
+    },
+    {
+      "id": "T12",
+      "title": "Fix round 1: review findings of PR 1301 (3 major, 19 minor)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-23T21:31:29.571Z",
+            "outcome": "started",
+            "detail": "518-T12 fix round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Fix round 2: review round 2 findings of PR 1301 (9 minor in code)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-24T07:31:46.127Z",
+            "outcome": "started",
+            "detail": "518-T13 fix round 2"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Fix round 3: review round 3 findings of PR 1301 (1 major, 6 minor)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-24T08:21:35.580Z",
+            "outcome": "started",
+            "detail": "518-T14 fix round 3"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Fix round 4: review round 4 findings of PR 1301 (6 minor in code)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-24T09:20:54.516Z",
+            "outcome": "started",
+            "detail": "518-T15 fix round 4"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T16",
+      "title": "Fix round 5: review round 5 findings of PR 1301 (4 minor)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-11-24T09:53:02.338Z",
+            "outcome": "started",
+            "detail": "518-T16 fix round 5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-11-23T20:02:01.811Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-11-23T20:04:59.726Z",
+      "event": "task-added",
+      "detail": "T5: Core: tree action in contract, service and capabilities, with tests"
+    },
+    {
+      "at": "2026-11-23T20:05:00.015Z",
+      "event": "task-added",
+      "detail": "T6: Transport: Rust RequestV2 tree variant and Desktop platform capability exposure, with tests"
+    },
+    {
+      "at": "2026-11-23T20:05:00.313Z",
+      "event": "task-added",
+      "detail": "T7: Desktop: MetaprojectTree component and explorer integration, with tests"
+    },
+    {
+      "at": "2026-11-23T20:05:00.616Z",
+      "event": "task-added",
+      "detail": "T8: Docs: describe the tree in the Desktop Metaproject guide"
+    },
+    {
+      "at": "2026-11-23T20:05:00.958Z",
+      "event": "task-added",
+      "detail": "T9: Verify: core tests, lint, typecheck; Desktop tsc and full suite; docs check"
+    },
+    {
+      "at": "2026-11-23T20:05:01.344Z",
+      "event": "task-added",
+      "detail": "T10: Verify: Rust tests and all required checks green in GitHub CI on the PR"
+    },
+    {
+      "at": "2026-11-23T20:05:01.659Z",
+      "event": "task-added",
+      "detail": "T11: Review: managed review rounds on the PR until clean"
+    },
+    {
+      "at": "2026-11-23T20:05:02.023Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-11-23T20:05:02.367Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-11-23T20:05:02.729Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-11-23T20:05:03.029Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-11-23T20:05:10.115Z",
+      "event": "frozen",
+      "detail": "9 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-11-23T20:05:10.432Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-11-23T20:05:38.865Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 518-T5"
+    },
+    {
+      "at": "2026-11-23T20:26:36.792Z",
+      "event": "task-done",
+      "detail": "T5: Core: tree action in contract, service and capabilities, with tests"
+    },
+    {
+      "at": "2026-11-23T20:26:56.305Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 518-T6"
+    },
+    {
+      "at": "2026-11-23T20:33:14.698Z",
+      "event": "task-done",
+      "detail": "T6: Transport: Rust RequestV2 tree variant and Desktop platform capability exposure, with tests"
+    },
+    {
+      "at": "2026-11-23T20:33:40.322Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 518-T7"
+    },
+    {
+      "at": "2026-11-23T20:52:53.486Z",
+      "event": "task-done",
+      "detail": "T7: Desktop: MetaprojectTree component and explorer integration, with tests"
+    },
+    {
+      "at": "2026-11-23T20:53:06.658Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 518-T8"
+    },
+    {
+      "at": "2026-11-23T20:54:47.803Z",
+      "event": "task-done",
+      "detail": "T8: Docs: describe the tree in the Desktop Metaproject guide"
+    },
+    {
+      "at": "2026-11-23T20:56:48.820Z",
+      "event": "task-done",
+      "detail": "T9: Verify: core tests, lint, typecheck; Desktop tsc and full suite; docs check"
+    },
+    {
+      "at": "2026-11-23T21:31:28.859Z",
+      "event": "task-added",
+      "detail": "T12: Fix round 1: review findings of PR 1301 (3 major, 19 minor)"
+    },
+    {
+      "at": "2026-11-23T21:31:29.571Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 518-T12 fix round 1"
+    },
+    {
+      "at": "2026-11-24T05:09:34.959Z",
+      "event": "task-done",
+      "detail": "T12: Fix round 1: review findings of PR 1301 (3 major, 19 minor)"
+    },
+    {
+      "at": "2026-11-24T07:31:25.961Z",
+      "event": "task-added",
+      "detail": "T13: Fix round 2: review round 2 findings of PR 1301 (9 minor in code)"
+    },
+    {
+      "at": "2026-11-24T07:31:46.127Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 518-T13 fix round 2"
+    },
+    {
+      "at": "2026-11-24T07:38:01.554Z",
+      "event": "task-done",
+      "detail": "T13: Fix round 2: review round 2 findings of PR 1301 (9 minor in code)"
+    },
+    {
+      "at": "2026-11-24T08:21:34.937Z",
+      "event": "task-added",
+      "detail": "T14: Fix round 3: review round 3 findings of PR 1301 (1 major, 6 minor)"
+    },
+    {
+      "at": "2026-11-24T08:21:35.580Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 518-T14 fix round 3"
+    },
+    {
+      "at": "2026-11-24T08:29:38.651Z",
+      "event": "task-done",
+      "detail": "T14: Fix round 3: review round 3 findings of PR 1301 (1 major, 6 minor)"
+    },
+    {
+      "at": "2026-11-24T09:20:33.706Z",
+      "event": "task-added",
+      "detail": "T15: Fix round 4: review round 4 findings of PR 1301 (6 minor in code)"
+    },
+    {
+      "at": "2026-11-24T09:20:54.516Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 518-T15 fix round 4"
+    },
+    {
+      "at": "2026-11-24T09:27:37.501Z",
+      "event": "task-done",
+      "detail": "T15: Fix round 4: review round 4 findings of PR 1301 (6 minor in code)"
+    },
+    {
+      "at": "2026-11-24T09:53:01.580Z",
+      "event": "task-added",
+      "detail": "T16: Fix round 5: review round 5 findings of PR 1301 (4 minor)"
+    },
+    {
+      "at": "2026-11-24T09:53:02.338Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 518-T16 fix round 5"
+    },
+    {
+      "at": "2026-11-24T09:56:25.874Z",
+      "event": "task-done",
+      "detail": "T16: Fix round 5: review round 5 findings of PR 1301 (4 minor)"
+    },
+    {
+      "at": "2026-11-24T11:03:08.954Z",
+      "event": "task-done",
+      "detail": "T10: Verify: Rust tests and all required checks green in GitHub CI on the PR"
+    },
+    {
+      "at": "2026-11-24T11:03:09.133Z",
+      "event": "task-done",
+      "detail": "T11: Review: managed review rounds on the PR until clean"
+    },
+    {
+      "at": "2026-11-24T11:03:11.977Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1301 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-11-24T11:03:19.926Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: exec bun test src/integrations/metaproject-explorer-tree.test.ts src/integrations/metaproject-explorer.test.ts: 31 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca); CI Core tests green (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:20.128Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: same command as AC1: 31 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca) (invalid-input, not-found, stale-snapshot, capabilities, v1 cases) (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:20.328Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: cargo test --locked in Desktop check workflow: success on f77f86dca (no local Rust toolchain; CI evidence) (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:20.526Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: exec cd apps/desktop && bun test src (includes platform/metaproject.test.ts, MetaprojectView.dom.test.tsx): 1022 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca) (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:20.721Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: exec cd apps/desktop && bun test src (includes MetaprojectTree.dom.test.tsx): 1022 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca) (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:20.918Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: exec cd apps/desktop && bun test src (includes MetaprojectView.dom.test.tsx): 1022 pass, 0 fail at merge 93fe66b3c (= PR head f77f86dca) (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:21.120Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: exec cd apps/desktop && bunx tsc --noEmit && bun test src: exit 0, 1022 pass at merge 93fe66b3c (= PR head f77f86dca) (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:21.306Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: exec bun run lint && bun run typecheck: exit 0 at merge 93fe66b3c (= PR head f77f86dca) (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:03:21.496Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: exec bun run docs:check: exit 0 at merge 93fe66b3c (= PR head f77f86dca); guide docs/docs/guides/desktop-metaproject.md describes the tree (signed: 147050692+aleksandr-tsaitler@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-11-24T11:07:30.696Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-11-24T11:16:43.841Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-11-24T11:16:43.849Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:terminal-dispositions: 51 blocking finding(s) are not terminal (at or above `minor`, or held by the premise judge at any severity): 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#highload-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#logic-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#pr-contract-w2-PC-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F1 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F2 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F3 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F4 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F5 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F6 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F7 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-003 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-004 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-frontend-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-highload-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-logic-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-performance-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) but its evidence names no commit SHA | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-style-w2-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-ui-ux-w2-UX-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-architecture-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-logic-w5-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-regression-w1-F-001 (major, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-frontend-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-logic-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-style-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F2 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing; reason: Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5; operator: yes | review:head-commit: the latest round ran against 0d6df293794fe1b4582463544f9ad21f5ce202d2, but the PR head is f77f86dcadec92f022a407bd35346f741993b9fb. A clean round against a stale SHA proves nothing about what will merge — re-run the round.; reason: Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5; operator: yes | review:verifier-stats: round `2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04` ran with `verification_mode: annotate` and received 0 claims while retaining 4 finding(s) at or above `minor` (2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3). The mode says a verifier was meant to run; the claim count says nothing was checked. Pass the verifier's output with `keryx review ingest --verifications <file|->`.; reason: Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5; operator: yes"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/integrations/metaproject-explorer-tree.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/integrations/metaproject-explorer-tree.test.ts src/integrations/metaproject-explorer.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "cd apps/desktop/src-tauri && cargo test --locked metaproject"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/platform/metaproject.test.ts src/metaproject/MetaprojectView.dom.test.tsx",
+      "sensitivity": "failure-scenario"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/metaproject/MetaprojectTree.dom.test.tsx",
+      "sensitivity": "failure-scenario"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/metaproject/MetaprojectView.dom.test.tsx"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bunx tsc --noEmit && bun test src"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun run lint && bun run typecheck"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun run docs:check"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-11-24T11:03:19.926Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:20.128Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:20.328Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:20.526Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:20.721Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:20.917Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:21.120Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:21.306Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:03:21.496Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41"
+    },
+    {
+      "at": "2026-11-24T11:16:43.849Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "51 blocking finding(s) are not terminal (at or above `minor`, or held by the premise judge at any severity): 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#highload-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#logic-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#pr-contract-w2-PC-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F1 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F2 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F3 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F4 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F5 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F6 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F7 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-003 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-004 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-frontend-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-highload-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-logic-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-performance-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) but its evidence names no commit SHA | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-style-w2-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-ui-ux-w2-UX-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-architecture-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-logic-w5-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-regression-w1-F-001 (major, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-frontend-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-logic-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-style-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F2 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing",
+          "reason": "Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-11-24T11:16:43.840Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "the latest round ran against 0d6df293794fe1b4582463544f9ad21f5ce202d2, but the PR head is f77f86dcadec92f022a407bd35346f741993b9fb. A clean round against a stale SHA proves nothing about what will merge — re-run the round.",
+          "reason": "Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-11-24T11:16:43.840Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "round `2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04` ran with `verification_mode: annotate` and received 0 claims while retaining 4 finding(s) at or above `minor` (2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3). The mode says a verifier was meant to run; the claim count says nothing was checked. Pass the verifier's output with `keryx review ingest --verifications <file|->`.",
+          "reason": "Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-11-24T11:16:43.840Z"
+        }
+      ],
+      "identity": {
+        "value": "147050692+aleksandr-tsaitler@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41",
+      "headCommit": "93fe66b3cb286aeab0edf478bdac725b3bb4568e"
+    }
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-11-24T11:16:43.841Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "9 confirmed"
+        },
+        {
+          "name": "main-merge",
+          "status": "pass",
+          "detail": "93fe66b3cb286aeab0edf478bdac725b3bb4568e is contained in origin/main"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "93fe66b3cb286aeab0edf478bdac725b3bb4568e is contained in origin/main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "16 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "518-2026-11-23-desktop-metaproject-sidebar-tree is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "3 of 5 conditions failed — terminal-dispositions (violated): 51 blocking finding(s) are not terminal (at or above `minor`, or held by the premise judge at any severity): 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#highload-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#logic-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#pr-contract-w2-PC-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F1 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F2 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F3 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F4 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F5 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F6 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F7 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-003 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-004 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-frontend-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-highload-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-logic-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-performance-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) but its evidence names no commit SHA | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-style-w2-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-ui-ux-w2-UX-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-architecture-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-logic-w5-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-regression-w1-F-001 (major, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-frontend-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-logic-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-style-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F2 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | head-commit (violated): the latest round ran against 0d6df293794fe1b4582463544f9ad21f5ce202d2, but the PR head is f77f86dcadec92f022a407bd35346f741993b9fb. A clean round against a stale SHA proves nothing about what will merge — re-run the round. | verifier-stats (violated): round `2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04` ran with `verification_mode: annotate` and received 0 claims while retaining 4 finding(s) at or above `minor` (2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3). The mode says a verifier was meant to run; the claim count says nothing was checked. Pass the verifier's output with `keryx review ingest --verifications <file|->`. The round cap (5) is reached with the gate unsatisfied: the flow stays in-progress and the decision is the operator's. Completing here would reintroduce the leak this gate closes.",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "pass",
+              "detail": "5 of 5 round(s) ingested; latest is `2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04`"
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "violated",
+              "detail": "51 blocking finding(s) are not terminal (at or above `minor`, or held by the premise judge at any severity): 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#highload-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#logic-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#pr-contract-w2-PC-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F1 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F2 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F3 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F4 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F5 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F6 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F7 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-003 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-004 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-frontend-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-highload-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-logic-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-performance-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) but its evidence names no commit SHA | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-style-w2-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-ui-ux-w2-UX-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-architecture-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-logic-w5-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-regression-w1-F-001 (major, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-frontend-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-logic-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-style-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F2 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing"
+            },
+            {
+              "id": "head-commit",
+              "status": "violated",
+              "detail": "the latest round ran against 0d6df293794fe1b4582463544f9ad21f5ce202d2, but the PR head is f77f86dcadec92f022a407bd35346f741993b9fb. A clean round against a stale SHA proves nothing about what will merge — re-run the round."
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1301: 0 comment(s) collected over 5 round(s) up to the PR head f77f86dcadec92f022a407bd35346f741993b9fb (round 5), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "violated",
+              "detail": "round `2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04` ran with `verification_mode: annotate` and received 0 claims while retaining 4 finding(s) at or above `minor` (2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3). The mode says a verifier was meant to run; the claim count says nothing was checked. Pass the verifier's output with `keryx review ingest --verifications <file|->`."
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:6967eb6b3ab4713dfc3c8f19fcf5fa9f32c2e8a1a949da12507ceb10e2a87c41",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "51 blocking finding(s) are not terminal (at or above `minor`, or held by the premise judge at any severity): 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#highload-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#logic-w1-F-001 (major, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#architecture-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#degradation-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#frontend-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w1-F-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#performance-w2-F-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#pr-contract-w2-PC-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F1 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F2 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F3 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F4 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F5 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F6 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#testing-practices-w1-F7 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-001 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-002 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-003 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301#ui-ux-w1-UX-004 (minor, round 2026-11-23-review-flow-github-com-mrciphersmith-keryx-pull-1301): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-frontend-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-highload-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-logic-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-performance-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) but its evidence names no commit SHA | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-style-w2-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301#r2-ui-ux-w2-UX-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-architecture-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w1-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-logic-w5-F-002 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-regression-w1-F-001 (major, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-testing-practices-w2-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02#r3-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r02): no disposition recorded | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-frontend-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-logic-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-style-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F1 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F2 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03#r4-testing-practices-w1-F3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r03): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing | 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3 (minor, round 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04): marked fixed (`acted-on`) with no verifier verdict of `refuted` — a finding that is not re-checked after the fix is a finding nobody showed had stopped reproducing",
+          "reason": "Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-11-24T11:16:43.840Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "the latest round ran against 0d6df293794fe1b4582463544f9ad21f5ce202d2, but the PR head is f77f86dcadec92f022a407bd35346f741993b9fb. A clean round against a stale SHA proves nothing about what will merge — re-run the round.",
+          "reason": "Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-11-24T11:16:43.840Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "round `2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04` ran with `verification_mode: annotate` and received 0 claims while retaining 4 finding(s) at or above `minor` (2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-clean-code-w2-F-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w1-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-pr-contract-w2-PC-001, 2026-11-24-review-flow-github-com-mrciphersmith-keryx-pull-1301-r04#r5-testing-practices-w1-M3). The mode says a verifier was meant to run; the claim count says nothing was checked. Pass the verifier's output with `keryx review ingest --verifications <file|->`.",
+          "reason": "Five managed review rounds (cap reached); every finding was fixed in T12-T16 or by documented orchestrator edits, merged in 93fe66b3c; no verifier pass per fix and no round after fix round 5",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-11-24T11:16:43.840Z"
+        }
+      ]
+    }
+  ],
+  "merged": {
+    "commit": "93fe66b3cb286aeab0edf478bdac725b3bb4568e",
+    "ref": "origin/main",
+    "at": "2026-11-24T11:16:43.849Z"
+  }
+}

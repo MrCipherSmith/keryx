@@ -1,3 +1,4 @@
+import { withoutGithubCredentials } from "./github-cli";
 // The autonomous review runner: `keryx review run --autonomous`.
 //
 // It starts `keryx shell --print` in the review-autonomous profile as a child with no stdin and
@@ -7,8 +8,10 @@
 // the record.
 
 import { execFile, spawn as nodeSpawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { invocationArgv, resolveKeryxInvocation } from "../trigger/schedule";
 import { ARBITER_LOG_NAME, ENV_ARBITER_LOG, copyArbiterLogToPackage } from "./arbiter-log";
 import { ENV_AUTONOMOUS_ANSWERS_FILE, readAutoAnswers } from "./autonomous-answers";
 import {
@@ -21,10 +24,14 @@ import {
   type AutonomousStatus,
   type AutonomousTarget,
 } from "./autonomous-profile";
+import { mergeRunUsage, type ReviewRunUsage } from "./run-usage";
+import { ReviewerActivityRecorder } from "./reviewer-activity";
+import type { DeskReviewerSession } from "./desk-run-types";
 import { createEventTail, type Progress } from "./autonomous-progress";
-import { countFindings, validateSummary, writeSummary, type AutonomousSummary } from "./autonomous-summary";
+import { countFindings, knownFindingList, validateSummary, writeSummary, type AutonomousSummary } from "./autonomous-summary";
 import { reviewsRoot } from "./package-location";
 import { ENV_REVIEW_SYSTEM } from "./review-system";
+import { createRequestBudget, REVIEW_REQUEST_BUDGET, timeLimitReason, tokenThresholdReason } from "./request-budget";
 import type { ManagedReviewManifest, ReviewPackageStatus } from "./types";
 
 export interface ChildSpec {
@@ -41,6 +48,7 @@ export interface ChildSpec {
 }
 
 export interface ChildHandle {
+  readonly pid?: number | undefined;
   readonly exited: Promise<number>;
   kill(signal?: "SIGTERM" | "SIGKILL"): void;
 }
@@ -48,8 +56,15 @@ export interface ChildHandle {
 export type SpawnChild = (spec: ChildSpec) => ChildHandle;
 
 export interface AutonomousRunOptions {
+  readonly deskOptions?: import("./desk-run-options").DeskReviewOptions;
   readonly cwd: string;
   readonly ref: string;
+  /** Immutable PR base for a Desktop attempt. The detached checkout supplies the fixed head. */
+  readonly fixedBase?: string;
+  readonly operatorRunId?: string;
+  readonly resumePackage?: string;
+  readonly guidance?: string;
+  readonly isWaitingForOperator?: () => boolean;
   /** Flow 457: an already parsed target (a local range); default: `ref` parsed as a pull request URL. */
   readonly target?: AutonomousTarget | undefined;
   readonly budgetMinutes?: number | undefined;
@@ -74,16 +89,20 @@ export interface AutonomousRunOptions {
 
 export interface RunProgress {
   readonly state: "running" | AutonomousStatus;
+  readonly reviewerSessions?: DeskReviewerSession[];
   readonly ref: string;
   readonly phase: string;
   readonly rounds: number;
   readonly tokens: number;
+  readonly usage?: ReviewRunUsage;
   readonly startedAt: string;
   readonly pid: number;
   readonly packageId?: string;
   readonly lastAnswer?: { readonly question: string; readonly answer: string; readonly basis: string };
   readonly exitCode?: number;
   readonly reason?: string;
+  /** The coordinator's provider keeps failing and the shell is retrying: attempts so far, since its last good request. */
+  readonly recovering?: { readonly attempt: number; readonly since: string };
 }
 
 export interface AutonomousRunResult {
@@ -107,9 +126,11 @@ export class AutonomousRunLockedError extends Error {
 
 interface RunState {
   head: string | null;
+  fixedBase?: string;
   attempts: number;
   packageId: string | null;
   tokens: number;
+  usage?: ReviewRunUsage;
   rounds: number;
 }
 
@@ -202,22 +223,68 @@ export async function resolveHeadWithGh(target: AutonomousTarget, cwd: string): 
   });
 }
 
-export function defaultSpawn(command?: { readonly execPath: string; readonly script: string }): SpawnChild {
+/** Git populates these variables in hook processes. They may redirect a child
+ * at the caller's index or gitdir even when its cwd is an isolated checkout. */
+export function privateGitEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+}
+
+export function defaultSpawn(command?: { readonly execPath: string; readonly script: string }, childGuard?: string): SpawnChild {
   return (spec) => {
     const execPath = command?.execPath ?? process.execPath;
     const script = command?.script ?? process.argv[1] ?? "";
+    const argv = invocationArgv(resolveKeryxInvocation(script, execPath));
+    const group = Boolean(childGuard) && process.platform !== "win32";
     const log = openSync(spec.logFile, "a");
-    const child = nodeSpawn(execPath, [script, ...spec.argv], {
+    // The detached coordinator and its watchdog share a process group. EOF on
+    // the worker's pipe stops that group even after the PID guard was released.
+    // Only the watchdog reads the pipe; the coordinator starts with no stdin.
+    const start = group
+      ? ["/bin/sh", "-c", `
+          exec 3<&0
+          trap '' HUP INT TERM
+          (
+            while IFS= read -r lease; do :; done
+            kill -KILL 0
+          ) <&3 &
+          trap - HUP INT TERM
+          while [ ! -f "$1" ]; do sleep 0.05; done
+          shift
+          exec "$@" 3<&- </dev/null
+        `,
+          "review-child", childGuard!, ...argv, ...spec.argv]
+      : [...argv, ...spec.argv];
+    const child = nodeSpawn(start[0]!, start.slice(1), {
       cwd: spec.cwd,
-      env: { ...process.env, ...spec.env },
-      stdio: ["ignore", log, log],
+      detached: group,
+      env: childGuard ? withoutGithubCredentials({ ...privateGitEnv(), ...spec.env }) : { ...process.env, ...spec.env },
+      stdio: [group ? "pipe" : "ignore", log, log],
     });
     closeSync(log);
+    // The worker never writes to the watchdog and owns the only write end.
+    child.stdin?.on("error", () => { /* The guarded process may exit before its worker. */ });
+    let closed = false;
     const exited = new Promise<number>((resolve) => {
       child.on("error", () => resolve(127));
-      child.on("close", (code, signal) => resolve(code ?? (signal === null ? 1 : 128)));
+      child.on("close", (code, signal) => {
+        closed = true;
+        // Closing the lease lets the watchdog reap any remaining group
+        // members without signaling a process group ID after close.
+        child.stdin?.destroy();
+        resolve(code ?? (signal === null ? 1 : 128));
+      });
     });
-    return { exited, kill: (signal) => void child.kill(signal ?? "SIGTERM") };
+    return {
+      pid: child.pid,
+      exited,
+      kill(signal = "SIGTERM") {
+        if (closed) return;
+        if (group && child.pid) {
+          try { process.kill(-child.pid, signal); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+        } else child.kill(signal);
+      },
+    };
   };
 }
 
@@ -229,20 +296,22 @@ export async function runAutonomousReview(options: AutonomousRunOptions): Promis
   const runDir = options.out === undefined ? autonomousRunDir(options.cwd, target) : path.resolve(options.cwd, options.out);
   mkdirSync(runDir, { recursive: true });
   const release = acquireLock(runDir);
+  let stopChild: (() => Promise<void>) | undefined;
   try {
-    return await runLocked(options, target, runDir);
+    return await runLocked(options, target, runDir, stop => { stopChild = stop; });
   } finally {
-    release();
+    try { await stopChild?.(); } finally { release(); }
   }
 }
 
-async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget, runDir: string): Promise<AutonomousRunResult> {
+async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget, runDir: string,
+  ownChild: (stop: () => Promise<void>) => void): Promise<AutonomousRunResult> {
   const { cwd } = options;
   const head = await (options.resolveHead ?? resolveHeadWithGh)(target, cwd);
   const stateFile = path.join(runDir, "run.json");
   const summaryFile = path.join(runDir, "summary.json");
   const prior = readJson<RunState>(stateFile);
-  const sameHead = head !== null && prior !== undefined && prior.head === head;
+  const sameHead = head !== null && prior !== undefined && prior.head === head && prior.fixedBase === options.fixedBase;
 
   if (sameHead) {
     const previous = readJson<AutonomousSummary>(summaryFile);
@@ -260,10 +329,10 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
 
   const state: RunState = sameHead
     ? { ...prior, head, attempts: prior.attempts + 1 }
-    : { head, attempts: 1, packageId: null, tokens: 0, rounds: 0 };
+    : { head, ...(options.fixedBase ? { fixedBase: options.fixedBase } : {}), attempts: 1, packageId: null, tokens: 0, rounds: 0 };
 
   const before = new Set(listPackages(cwd, target).map((p) => p.id));
-  let resumePackage: string | undefined;
+  let resumePackage = options.resumePackage;
   if (sameHead && state.packageId !== null) {
     const known = listPackages(cwd, target).find((p) => p.id === state.packageId);
     if (known !== undefined && known.status !== "closed") resumePackage = known.id;
@@ -272,18 +341,39 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
   const eventsFile = path.join(runDir, "events.ndjson");
   const answersFile = path.join(runDir, "answers.ndjson");
   const logFile = path.join(runDir, "child.log");
-  writeFileSync(eventsFile, "");
+  const recorder = options.fixedBase ? new ReviewerActivityRecorder() : undefined;
+  const observe = recorder && ((event: Record<string, unknown>) => recorder.observe(event));
+  let eventStart = sameHead ? fileSize(eventsFile) : 0;
+  if (eventStart > 0) {
+    // A killed writer may have left an incomplete line. Keep its bytes and start the next event on a fresh line.
+    const fd = openSync(eventsFile, "r");
+    try {
+      const last = Buffer.alloc(1);
+      readSync(fd, last, 0, 1, eventStart - 1);
+      if (last[0] !== 10) {
+        writeFileSync(eventsFile, "\n", { flag: "a" });
+        eventStart++;
+      }
+    } finally { closeSync(fd); }
+    if (observe) createEventTail(eventsFile, observe).poll();
+  } else {
+    writeFileSync(eventsFile, "");
+  }
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
+  const budgetMs = options.budgetMinutes === undefined ? undefined : options.budgetMinutes * 60_000;
+  const budget = createRequestBudget(tmpdir(), options.budgetTokens, budgetMs === undefined ? undefined : startedAtMs + budgetMs);
+  if (budget) ownChild(async () => { budget.close(); });
 
   const spec: ChildSpec = {
     argv: buildAutonomousShellArgv({
-      prompt: buildAutonomousPrompt({ ref: target.ref, resumePackage, head, scopeFile: autonomousScopeFile(runDir, cwd), ...(target.kind === "range" ? { base: target.base } : {}) }),
+      prompt: buildAutonomousPrompt({ ...(options.deskOptions ? { deskOptions: options.deskOptions } : {}), desktopOperator: !!options.operatorRunId, fixedBase: options.fixedBase, ref: target.ref, resumePackage, ...(options.guidance && { guidance: options.guidance }), head, scopeFile: autonomousScopeFile(runDir, cwd), ...(target.kind === "range" ? { base: target.base } : {}) }),
       eventsFile,
       provider: options.provider,
       model: options.model,
     }),
-    env: { [ENV_REVIEW_SYSTEM]: AUTONOMOUS_PROFILE.reviewSystem, [ENV_AUTONOMOUS_ANSWERS_FILE]: answersFile, [ENV_ARBITER_LOG]: arbiterLog },
+    env: { KERYX_DESK_OPERATOR_RUN: options.operatorRunId ?? "", [ENV_REVIEW_SYSTEM]: AUTONOMOUS_PROFILE.reviewSystem, [ENV_AUTONOMOUS_ANSWERS_FILE]: answersFile, [ENV_ARBITER_LOG]: arbiterLog,
+      [REVIEW_REQUEST_BUDGET]: budget?.file ?? "" },
     cwd,
     runDir,
     eventsFile,
@@ -294,7 +384,6 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
 
   const pollMs = options.pollMs ?? 1000;
   const stallMs = options.stallMs ?? AUTONOMOUS_PROFILE.stallMinutes * 60_000;
-  const budgetMs = options.budgetMinutes === undefined ? undefined : options.budgetMinutes * 60_000;
   const graceMs = options.budgetGraceMs ?? 30_000;
   const killGraceMs = options.killGraceMs ?? 5000;
 
@@ -308,8 +397,22 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
       exitCode = 1;
     },
   );
+  const terminate = async (): Promise<void> => {
+    if (exitCode !== undefined) return;
+    child.kill("SIGTERM");
+    await Promise.race([child.exited.catch(() => undefined), sleep(killGraceMs)]);
+    if (exitCode === undefined) {
+      child.kill("SIGKILL");
+      await child.exited.catch(() => undefined);
+    }
+  };
+  ownChild(async () => {
+    try { await terminate(); }
+    finally { budget?.close(); }
+  });
 
-  const tail = createEventTail(eventsFile);
+  // RunState already contains usage before this invocation.
+  const tail = createEventTail(eventsFile, observe, eventStart);
   let progress: Progress = tail.poll();
   let lastGrowth = Date.now();
   let lastSeen = -1;
@@ -318,46 +421,65 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
   let budgetReason: string | undefined;
   let budgetHitAt = 0;
   let lastProgressJson = "";
+  let awaitingOperator = false;
 
   const currentPackage = (): FoundPackage | undefined => {
     const all = listPackages(cwd, target);
     return all.find((p) => p.id === resumePackage) ?? all.find((p) => !before.has(p.id));
   };
 
+  const usageSnapshot = (): { usage?: ReviewRunUsage } => {
+    if (!progress.usage) return state.usage ? { usage: state.usage } : {};
+    const priorUsage = state.usage ?? (state.tokens > 0
+      ? { total: { totalTokens: state.tokens }, coordinator: {}, reviewers: [], partial: true } : undefined);
+    return { usage: mergeRunUsage(priorUsage, progress.usage) };
+  };
+
+  function reachedBudget(now: number, final = false): string | undefined {
+    if (budgetMs !== undefined && now - startedAtMs >= budgetMs) return timeLimitReason(options.budgetMinutes!);
+    if (options.budgetTokens !== undefined) {
+      let used = progress.tokens;
+      if (final && budget && used < options.budgetTokens) {
+        try { used = Math.max(used, budget.reportedTokens()); }
+        catch { /* The durable event stream remains usable if the live gate was lost. */ }
+      }
+      if (used >= options.budgetTokens) return tokenThresholdReason(options.budgetTokens, used);
+    }
+  }
+
   const publish = (stateName: RunProgress["state"], extra: { exitCode?: number; reason?: string } = {}): void => {
     const answers = readAutoAnswers(answersFile);
     const last = answers[answers.length - 1];
     const pkg = currentPackage();
+    const reviewerSessions = recorder?.sessions();
     const snapshot: RunProgress = {
+      ...(reviewerSessions?.length ? { reviewerSessions } : {}),
       state: stateName,
       ref: target.ref,
-      phase: progress.phase,
+      phase: awaitingOperator && stateName === "running" ? "Awaiting your answer" : progress.phase,
       rounds: state.rounds + progress.rounds,
       tokens: state.tokens + progress.tokens,
+      ...usageSnapshot(),
       startedAt,
       pid: process.pid,
       ...(pkg === undefined ? {} : { packageId: pkg.id }),
       ...(last === undefined ? {} : { lastAnswer: { question: last.question, answer: last.answer, basis: last.basis } }),
+      ...(progress.recovering === undefined || stateName !== "running" ? {} : { recovering: progress.recovering }),
       ...extra,
     };
     const json = JSON.stringify(snapshot);
     if (json === lastProgressJson) return;
-    lastProgressJson = json;
     try {
       writeJson(path.join(runDir, "progress.json"), { ...snapshot, updatedAt: new Date().toISOString() });
     } catch {
       // progress is an observation
     }
-    options.onProgress?.(snapshot);
-  };
-
-  const terminate = async (): Promise<void> => {
-    if (exitCode !== undefined) return;
-    child.kill("SIGTERM");
-    await Promise.race([child.exited.catch(() => undefined), sleep(killGraceMs)]);
-    if (exitCode === undefined) {
-      child.kill("SIGKILL");
-      await Promise.race([child.exited.catch(() => undefined), sleep(2000)]);
+    try {
+      options.onProgress?.(snapshot);
+      lastProgressJson = json;
+    } catch {
+      // A busy downstream checkpoint must not unwind the child monitor.
+      // Without advancing the published cursor the next poll retries it.
     }
   };
 
@@ -367,7 +489,12 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
     progress = tail.poll();
     const seen = tail.bytesSeen() + fileSize(answersFile);
     const now = Date.now();
-    if (seen !== lastSeen) {
+    // A reviewer can wait inside spawn_subagent while other reviewers continue using tools.
+    if (options.isWaitingForOperator) {
+      try { awaitingOperator = options.isWaitingForOperator(); }
+      catch { /* A busy Desktop store retries on the next poll. The wall-clock budget stays in force. */ }
+    } else awaitingOperator = false;
+    if (awaitingOperator || seen !== lastSeen) {
       lastSeen = seen;
       lastGrowth = now;
     }
@@ -384,11 +511,7 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
       break;
     }
     if (budgetReason === undefined) {
-      if (budgetMs !== undefined && now - startedAtMs >= budgetMs) {
-        budgetReason = `wall-clock minute budget ${options.budgetMinutes} exceeded`;
-      } else if (options.budgetTokens !== undefined && progress.tokens >= options.budgetTokens) {
-        budgetReason = `token budget ${options.budgetTokens} reached (${progress.tokens} used)`;
-      }
+      budgetReason = reachedBudget(now);
       if (budgetReason !== undefined) budgetHitAt = now;
     }
     if (budgetReason !== undefined && (progress.openCalls === 0 || now - budgetHitAt >= graceMs)) {
@@ -397,6 +520,9 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
     }
   }
   progress = tail.poll();
+  // The child can close immediately after its last receipt or an admission
+  // refusal, without waiting for the parent's next poll.
+  budgetReason ??= reachedBudget(Date.now(), true);
 
   const found = currentPackage();
   const answers = readAutoAnswers(answersFile);
@@ -408,7 +534,7 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
   if (found?.status === "closed") {
     status = "complete";
     reason = `package ${found.id} closed`;
-  } else if (stopped) {
+  } else if (stopped || options.signal?.aborted) {
     status = "incomplete";
     reason = `stopped by the operator; last phase: ${progress.phase}${found === undefined ? "" : `; package ${found.id} kept at ${found.status}`}`;
   } else if (stalled) {
@@ -448,8 +574,10 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
     attempts: state.attempts,
     rounds: state.rounds + progress.rounds,
     tokens: state.tokens + progress.tokens,
+    ...usageSnapshot(),
     package: found === undefined ? null : { id: found.id, status: found.status, path: path.relative(cwd, found.dir) },
     findings: countFindings(findings),
+    findingsKnown: knownFindingList(findings),
     floorRefusals: progress.floorRefusals.length,
     autoAnswers: {
       count: answers.length,
@@ -463,8 +591,10 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
   writeJson(stateFile, {
     head,
     attempts: state.attempts,
+    ...(options.fixedBase ? { fixedBase: options.fixedBase } : {}),
     packageId: found?.id ?? state.packageId,
     tokens: summary.tokens,
+    ...(summary.usage ? { usage: summary.usage } : {}),
     rounds: summary.rounds,
   } satisfies RunState);
   publish(status, { exitCode: summary.exitCode, reason });

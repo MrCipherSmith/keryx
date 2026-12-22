@@ -65,6 +65,13 @@ const OPTION_ALLOW_ALWAYS: AcpPermissionOption = Object.freeze({
   kind: "allow_always" as AcpPermissionOptionKind,
 });
 
+/** Trust grant for an MCP tool, for the rest of the session (the shell's `trustMcpTool`). */
+const OPTION_ALLOW_SESSION: AcpPermissionOption = Object.freeze({
+  optionId: ACP_PERMISSION_OPTION_IDS.allowAlways,
+  name: "Allow for this session",
+  kind: "allow_always" as AcpPermissionOptionKind,
+});
+
 const OPTION_REJECT_ONCE: AcpPermissionOption = Object.freeze({
   optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce,
   name: "Reject",
@@ -102,11 +109,69 @@ export function permissionIsEscalated(meta?: ApprovalMeta): boolean {
     meta?.publishLease === true ||
     meta?.untrustedOrigin === true ||
     meta?.hookAsk === true ||
+    // A subagent's call in a linked project: a client's `allow_always` would answer for that repository.
+    meta?.foreignRoot !== undefined ||
     // Flow 486: an `hc run` of an agent is granted per session by the agent loop, never by the client, and
     // `alwaysAsk` is a call only a person may confirm (`hc keys`, `flow confirm`).
     meta?.hcLaunch !== undefined ||
     meta?.alwaysAsk === true
   );
+}
+
+/**
+ * Why keryx asks about one call, as the shell profile sends it on the
+ * permission request (`toolCall._meta.keryx.reasons`, PR #1213 review
+ * security-code-w7 SEC-W7R3-001). Only the reasons that hold are present; an
+ * empty object is a routine ask (a gated call in `ask` mode).
+ */
+export interface AcpPermissionReasons {
+  untrustedOrigin?: true;
+  credentials?: true;
+  destructive?: true;
+  publishLease?: true;
+  /** `held by @name — "reason"`, when the lease's holder is known. */
+  publishLeaseDetail?: string;
+  hcLaunch?: true;
+  hookAsk?: true;
+  alwaysAsk?: true;
+  /** The linked-project folder a subagent's call runs in (`ApprovalMeta.foreignRoot`). */
+  foreignRoot?: string;
+}
+
+/** The escalation reasons `meta` carries — the same fields {@link permissionIsEscalated} reads. */
+export function acpPermissionReasons(meta?: ApprovalMeta): AcpPermissionReasons {
+  const reasons: AcpPermissionReasons = {};
+  if (meta === undefined) return reasons;
+  if (meta.untrustedOrigin === true) reasons.untrustedOrigin = true;
+  if (meta.credentials === true) reasons.credentials = true;
+  if (meta.destructive) reasons.destructive = true;
+  if (meta.publishLease === true) {
+    reasons.publishLease = true;
+    if (meta.publishLeaseDetail !== undefined && meta.publishLeaseDetail.length > 0) {
+      reasons.publishLeaseDetail = meta.publishLeaseDetail;
+    }
+  }
+  if (meta.hcLaunch !== undefined) reasons.hcLaunch = true;
+  if (meta.hookAsk === true) reasons.hookAsk = true;
+  if (meta.alwaysAsk === true) reasons.alwaysAsk = true;
+  if (meta.foreignRoot !== undefined) reasons.foreignRoot = meta.foreignRoot;
+  return reasons;
+}
+
+/**
+ * An operator-confirmed card as the shell profile sends it on the permission request
+ * (`toolCall._meta.keryx.card`): the yes/no question and the decision lines, exactly as keryx built them from the
+ * state on disk. A client that declared `operatorCards` shows this text, not the model's arguments.
+ */
+export interface AcpOperatorCard {
+  title: string;
+  lines: string[];
+}
+
+/** `ApprovalMeta.card` (title first when it leads the lines) as an {@link AcpOperatorCard}. */
+export function acpOperatorCard(card: readonly string[], title?: string): AcpOperatorCard {
+  const heading = title ?? card[0] ?? "";
+  return { title: heading, lines: card[0] === heading ? card.slice(1) : [...card] };
 }
 
 /**
@@ -116,6 +181,13 @@ export function permissionIsEscalated(meta?: ApprovalMeta): boolean {
  * no way to say yes, and a request with no options is unrenderable.
  */
 export function permissionOptionsFor(meta?: ApprovalMeta): readonly AcpPermissionOption[] {
+  // An MCP call keryx may trust for the session (`mcpTrustAvailable`: trust
+  // mode, no untrusted content, not annotated destructive) offers that grant.
+  // keryx keeps it (`trustedMcpTools`), bound to the tool's definition; the
+  // client remembers nothing.
+  if (meta?.mcpTrustAvailable === true) {
+    return [OPTION_ALLOW_ONCE, OPTION_ALLOW_SESSION, OPTION_REJECT_ONCE, OPTION_REJECT_ALWAYS];
+  }
   return permissionIsEscalated(meta)
     ? [OPTION_ALLOW_ONCE, OPTION_REJECT_ONCE, OPTION_REJECT_ALWAYS]
     : [OPTION_ALLOW_ONCE, OPTION_ALLOW_ALWAYS, OPTION_REJECT_ONCE, OPTION_REJECT_ALWAYS];
@@ -151,6 +223,8 @@ export function approvalFromPermissionResponse(
   response: AcpRequestPermissionResponse,
   options: readonly AcpPermissionOption[],
   fingerprint?: string,
+  /** The call offered the MCP session grant: `allow_always` then means `trustMcpTool`. */
+  mcpTrustOffered = false,
 ): ApprovalResponse {
   // Typed as `unknown` first on purpose: this value came off a wire, and the
   // declared type is what keryx HOPES arrived, not what it can rely on. A
@@ -169,6 +243,7 @@ export function approvalFromPermissionResponse(
     case "allow_once":
       return true;
     case "allow_always":
+      if (mcpTrustOffered && fingerprint !== undefined) return { approved: true, fingerprint, trustMcpTool: true };
       return fingerprint === undefined ? true : { approved: true, fingerprint };
     default:
       // Both rejections, and an `optionId` keryx never offered: a client that

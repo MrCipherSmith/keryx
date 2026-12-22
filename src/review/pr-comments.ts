@@ -50,6 +50,7 @@
  * it contains no logic: it shells to `gh api` and parses the result.
  */
 
+import { githubEnv } from "../lib/github-env-scope";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../lib/fs";
@@ -194,10 +195,13 @@ async function ghSpawn(
   argv: string[],
   stdin?: string,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  // Inside a project card, the project's GitHub account (../lib/github-env-scope.ts); elsewhere this process's environment.
+  const env = githubEnv();
   const proc = Bun.spawn(argv, {
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",
+    ...(env === undefined ? {} : { env: env as Record<string, string> }),
   });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),

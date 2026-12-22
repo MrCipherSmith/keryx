@@ -1,9 +1,12 @@
 import type { TrackerAdapter, TrackerRef } from "../types";
+import { githubEnv } from "../../lib/github-env-scope";
 
 // GitHub tracker adapter backed by the `gh` CLI (spec section 10).
 
 async function gh(args: string[]): Promise<{ stdout: string; exitCode: number }> {
-  const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
+  // Inside a project card the project's account (./lib/github-env-scope.ts); elsewhere this process's environment.
+  const env = githubEnv();
+  const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe", ...(env === undefined ? {} : { env: env as Record<string, string> }) });
   const [stdout, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
     proc.exited,
@@ -141,7 +144,8 @@ export async function githubPostReview(url: string, event: "COMMENT" | "REQUEST_
   try {
     if (!Bun.which("gh")) return { ok: false, detail: "gh is not installed" };
     const flag = event === "APPROVE" ? "--approve" : event === "REQUEST_CHANGES" ? "--request-changes" : "--comment";
-    const proc = Bun.spawn(["gh", "pr", "review", url, flag, "--body-file", "-"], { stdin: new Blob([body]), stdout: "pipe", stderr: "pipe" });
+    const env = githubEnv();
+    const proc = Bun.spawn(["gh", "pr", "review", url, flag, "--body-file", "-"], { stdin: new Blob([body]), stdout: "pipe", stderr: "pipe", ...(env === undefined ? {} : { env: env as Record<string, string> }) });
     const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     return { ok: exitCode === 0, detail: (stderr.trim() || stdout.trim() || `gh exited ${exitCode}`).split("\n")[0]! };
   } catch (error) {

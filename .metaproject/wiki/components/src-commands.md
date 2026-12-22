@@ -24,74 +24,45 @@ Depends on `src/lib` (117 imports), `src/gdskills` (17 imports), `src/session` (
 
 ## Overview
 
-`src/commands` is the CLI command layer of keryx: it owns the implementations of every top-level `keryx <subcommand>` entry point, the interactive shell/agent driver, and user-facing side effects such as writing `.metaproject/` workspace files, installing git hooks, and printing the setup wizard. The two most connected files — `init.ts` (imported by 9, imports 27) and `update.ts` (imported by 3, imports 21) — together scaffold and refresh the entire metaproject workspace. Capability command files (`gdgraph.ts`, `skills.ts`, `security.ts`, `ctx.ts`) front individual modules, while `shell.ts` and `agent.ts` run the interactive provider and tool-call loop.
+`src/commands` holds the implementation behind each top-level `keryx` subcommand. `initCommand` (`init.ts:249`) and `updateCommand` (`update.ts:225`) create and refresh the `.metaproject/` workspace, and `runAgentTurn` (`agent.ts:2641`) runs one turn of the interactive agent. Most other files parse their arguments and hand the work to a domain module in `src/lib`, `src/review`, `src/session` and similar modules.
 
 ## How it works
 
-Each command file exports one or two public functions (e.g. `initCommand`, `updateCommand`, `buildDashboard`) that are called from the top-level CLI entry point in `src/`. Command files share no internal abstractions with each other; they are peer implementations, each responsible for a different CLI surface area.
+Each file exports one or more entry points that the top-level CLI in `src/` calls, for example `initCommand`, `updateCommand`, `dashboardCommand` (`dashboard.ts:12`), `reviewCommand` (`review.ts:813`) and `runGoalCommand` (`goal-command.ts:862`).
 
-The two lifecycle commands form the conceptual core. `init.ts` is the workspace constructor: it orchestrates an interactive or `--yes`-driven wizard that collects per-module enable/disable choices, then calls a cascade of `create*Structure`, `install*Hook`, and `writeText*`/`writeJson*` helpers to materialize the entire `.metaproject/` directory tree, write the `metaproject.json` manifest via `buildManifest`, sync agent-entrypoint rule files, register opt-in capabilities, and emit next-step guidance to the user. It distinguishes between "write only if missing" (user-authored files such as `wiki/index.md`) and "write if changed" (managed service files such as `skills/gdgraph/SKILL.md`) to avoid clobbering user edits. `update.ts` is the workspace refresher: it reads the existing manifest via `readManifest` (which can also infer module state from directory presence when the manifest is absent or corrupt), then re-writes all managed service files, re-installs git hooks that the manifest records, backfills modules added after initial setup (e.g. the task manager), reconciles security hook drift between manifest and disk, and regenerates the dashboard HTML via `buildDashboard`. Both commands use the same `installManagedHook` primitive to write or replace keryx-owned sentinel blocks inside `.git/hooks/post-commit` and `.git/hooks/pre-push` without disturbing user content.
+The workspace commands write `.metaproject/` files. `initCommand` builds the workspace and writes the `metaproject.json` manifest. `updateCommand` reads the existing manifest and calls `refreshServiceFiles` (`update.ts:498`), which rewrites the managed service files. Git hooks are installed through `installManagedHookOrWarn` from `src/lib/managed-git-hook.ts`, which owns a keryx block inside a hook file and leaves the rest of the hook alone. `buildDashboard` (`update.ts:881`) produces the dashboard data that `dashboardCommand` displays.
 
-The capability-specific command files (`gdgraph.ts`, `ctx.ts`, `skills.ts`, `security.ts`) are thin CLI adapters: they parse subcommands and flags from `args[]`, delegate to domain services in `src/gdgraph`, `src/ctx`, `src/gdskills`, and `src/security`, and format the results for the terminal using helpers from `src/lib/ui`.
-
-`agent.ts` is a separate deterministic interactive driver used by both TUI and readline agent mode. Each user turn may span multiple provider rounds. Tool calls are validated, classified by risk, executed through injected `InteractiveTool` implementations, appended as `role: "tool"` history, and fed back to the provider. Loop safety uses three nested unique-signature pools: `48` total, `40` read, and `8` non-read/unknown-risk. The explicit `maxToolCalls` override remains the total hard ceiling, so the side worker's configured value of `4` still limits read calls as well.
+`agent.ts` runs the interactive agent turn. `runAgentTurn` (`agent.ts:2641`) calls `runAgentTurnCore` (`agent.ts:3379`) for one user message. `runAgentTurnCore` runs the provider round loop: each round may return tool calls, and their results are appended to the history as `role: "tool"` messages before the next round. The round cap comes from `round-limit.ts`. `resolveAgentMaxRounds` reads the `ENV_AGENT_MAX_ROUNDS` override (`KERYX_AGENT_MAX_ROUNDS`), clamps it to `MAX_AGENT_MAX_ROUNDS` (200), and without a valid override returns `DEFAULT_MAX_ROUNDS` (40) in ask mode, `TRUST_MAX_ROUNDS` (200) in trust mode, and `MAX_AGENT_MAX_ROUNDS` in auto mode or for an automatic review.
 
 ## Key concepts
 
-- **MetaprojectManifest**: the typed representation of `metaproject.json`. `init.ts` builds it via `buildManifest`; `update.ts` reads and reconciles it. The manifest is the single source of truth for which modules are enabled and which git hooks are registered.
-- **ModuleConfig**: a discriminated union (`enabled: true | false`) used within the manifest for each module entry. The `enabled: true` branch carries per-module paths, commands, optional hooks, capabilities, and profile fields.
-- **Managed hook block**: a named region inside a git hook file delimited by `# keryx:<blockId>:begin` / `# keryx:<blockId>:end` sentinel comments. `installManagedHook` writes or replaces these regions idempotently; `removeManagedHook` strips them without touching other content.
-- **InitOptions / UpdateOptions**: per-command option structs parsed directly from `process.argv` slices by `parseInitArgs` / `parseUpdateArgs`, one boolean field per flag. Keeps argument parsing purely functional and testable.
-- **writeTextIfChanged / writeTextIfMissing / writeJsonIfChanged**: the three write primitives that enforce the "managed vs. user-owned" contract. Managed service files (skills, manifests, README docs) use `IfChanged`; user-authored scaffolds (wiki index, memory templates) use `IfMissing`.
-- **DashboardBuildResult**: the exported type from `update.ts` that wraps the generated dashboard HTML path and the structured data object collected by `collectDashboardData`.
-- **GdskillsProfile**: the install profile (minimal, recommended, full, custom) chosen at `init` time and preserved in the manifest; `update.ts` reads it back when reinstalling bundled skills.
-- **Agent tool budget**: per-user-turn loop protection keyed by normalized `tool name + input`. Read and non-read signatures consume their risk pool and the total pool. Identical calls may retry three times in one unique slot; unknown risks are conservatively non-read.
+- **Manifest**: `metaproject.json`, the workspace record that `initCommand` writes and `updateCommand` reads. It records which modules are enabled and which hooks keryx installed.
+- **Managed hook block**: a keryx-owned region inside a git hook file, written by `installManagedHook` and removed by `removeManagedHook` (both in `src/lib/managed-git-hook.ts`). Content outside the block is left as it is.
+- **Round limit**: the number of provider rounds one turn may use. `DEFAULT_MAX_ROUNDS`, `TRUST_MAX_ROUNDS`, `MAX_AGENT_MAX_ROUNDS` and `ENV_AGENT_MAX_ROUNDS` set it, and `resolveAgentMaxRounds` applies the environment override.
+- **AgentIO / AgentDeps**: the I/O and dependencies a turn is given by its caller, so the turn does not reach for them itself.
+- **ApprovalMeta / ApprovalResponse**: the request and answer types for a tool call that needs approval.
+- **ReviewCommandSeams**: the optional dependencies `reviewCommand` accepts in place of its defaults.
 
 ## Main flows
 
-**Flow 1 — First-time workspace setup (`keryx init`)**
+**Flow 1 — Workspace setup (`keryx init`)**
 
-1. `initCommand` in `init.ts` receives raw CLI args
-2. `parseInitArgs` converts args to an `InitOptions` struct
-3. If `--yes` is absent, an interactive module selection wizard runs using `confirm` and `choice` from `src/lib/prompt`
-4. `createBaseStructure` creates the `.metaproject/` directory tree
-5. Per-module `create*Structure` helpers add module subdirectories
-6. `syncAgentRules` writes or updates `AGENTS.md`/`CLAUDE.md` imports
-7. `installGdskills` unpacks bundled skills
-8. Each enabled module's managed service files are written via `writeTextIfChanged` / `writeTextIfMissing`
-9. Git hooks that the user opted into are installed with `installManagedHook`
-10. `buildManifest` assembles the `MetaprojectManifest` object
-11. `writeJsonIfChanged` writes the manifest to `metaproject.json`
-12. `nextSteps` prints post-init guidance
+1. `initCommand` (`init.ts:249`) reads its flags from the CLI arguments.
+2. It writes the `.metaproject/` workspace files and the `metaproject.json` manifest.
+3. It installs the git hooks the user chose through `installManagedHookOrWarn` (`src/lib/managed-git-hook.ts`).
 
-**Flow 2 — Workspace refresh after pulling changes (`keryx update`)**
+**Flow 2 — Workspace refresh (`keryx update`)**
 
-1. `updateCommand` in `update.ts` calls `readManifest`
-2. `readManifest` returns either the parsed manifest or one inferred from filesystem presence (recovery path)
-3. `refreshServiceFiles` iterates enabled modules, calling `writeTextIfChanged` for all managed files
-4. `installManagedHook` re-invokes each hook recorded in the manifest
-5. Security hook drift is resolved by comparing manifest entries against on-disk sentinel presence
-6. If a hook is no longer in the manifest but still on disk, `removeManagedHook` / `uninstallSecurityAgentHooks` removes it
-7. If the task manager module is absent from an older manifest, it is backfilled via `enableTasksInManifest`
+1. `updateCommand` (`update.ts:225`) reads the existing manifest.
+2. It calls `refreshServiceFiles` (`update.ts:498`), which rewrites the managed service files.
+3. The dashboard data is built by `buildDashboard` (`update.ts:881`), which `dashboardCommand` (`dashboard.ts:12`) uses.
 
-**Flow 3 — Dashboard rebuild (`buildDashboard`)**
+**Flow 3 — Agent turn (`runAgentTurn`)**
 
-1. The exported `buildDashboard` function in `update.ts` is called by post-commit hooks and the `keryx update` path
-2. It reads the manifest
-3. `collectDashboardData` gathers structured data from health JSON artifacts, gdgraph JSONL storage, testing artifacts, and wiki/memory markdown files
-4. The combined data object is passed to `renderMetaprojectDashboardHtml` from `src/lib/templates`
-5. `writeTextIfChanged` writes the result to `keryx-dashboard.html`
-
-**Flow 4 — Interactive agent tool loop (`runAgentTurn`)**
-
-1. The shell submits a provider request with registered tools
-2. Returned tool calls are validated and classified by risk
-3. Calls are executed through injected `InteractiveTool` implementations
-4. Results are appended as `role: "tool"` history and fed back to the provider
-5. The loop repeats with accumulated tool results
-6. Reaching a budget exactly does not end the turn: the model receives one normal round to answer from the newest result
-7. A tool-free wrap-up is requested only when the model asks for a new signature beyond the total/read/non-read pool, or when a round makes no progress because it only repeats exhausted signatures
-8. The wrap-up identifies the exhausted pool
+1. `runAgentTurn` (`agent.ts:2641`) calls `runAgentTurnCore` (`agent.ts:3379`) for one user message.
+2. `runAgentTurnCore` resolves the round limit with `resolveAgentMaxRounds` (`agent.ts:3412`) from the environment and the permission mode.
+3. Each round's tool calls are executed, and their results are appended as `role: "tool"` messages.
+4. The next round starts with the accumulated results, until the model stops calling tools or the round limit is reached.
 
 ---
 

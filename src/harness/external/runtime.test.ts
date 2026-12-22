@@ -475,6 +475,7 @@ describe("regressions found by the live smoke (T19)", () => {
       baseDeps({ spawn: fakeSpawn(transcript("claude-cli", "success.stdout.jsonl")).port }),
     );
     expect(result.costUnits).toBeGreaterThan(0);
+    expect(result.usage).toMatchObject({ inputTokens: 5120, outputTokens: 4, cacheReadTokens: 5118, cost: { amount: result.costUnits, currency: "USD" } });
   });
 
   test("an agent that reports no cost still reports none, not zero", async () => {
@@ -483,6 +484,17 @@ describe("regressions found by the live smoke (T19)", () => {
       baseInput(),
       baseDeps({ spawn: fakeSpawn(transcript("codex-cli", "success.stdout.jsonl")).port }),
     );
+    expect(result.costUnits).toBeUndefined();
+    expect(result.usage).toMatchObject({ inputTokens: 34063, outputTokens: 5 });
+    expect(result.usage?.cost).toBeUndefined();
+  });
+
+  test("Antigravity's repeated usage preserves explicit zero cache reads", async () => {
+    const result = await runExternalChild(
+      baseInput({ runtime: { kind: "external", agent: "antigravity-cli", sandbox: "read-only" } }),
+      baseDeps({ spawn: fakeSpawn(transcript("live/antigravity-cli/2026-09-28", "read-only-ok.stream.jsonl")).port }),
+    );
+    expect(result.usage).toEqual({ inputTokens: 13166, outputTokens: 31, cacheReadTokens: 0 });
     expect(result.costUnits).toBeUndefined();
   });
 
@@ -679,6 +691,16 @@ describe("structured result validation (AC13)", () => {
     expect(result.status).toBe("Completed");
     expect(result.isError).toBe(false);
     expect(JSON.parse(result.output)).toEqual(VALID_RESULT);
+  });
+
+  test("a result whose timestamp_utc has no offset still completes (date-time is not asserted here)", async () => {
+    for (const timestamp_utc of ["2026-12-07T10:00:00", "2026-12-07 10:00:00"]) {
+      const text = JSON.stringify({ ...VALID_RESULT, timestamp_utc });
+      const result = await runExternalChild(baseInput(), baseDeps({ spawn: fakeSpawn(codexTranscript(text)).port }));
+      expect(result.status).toBe("Completed");
+      expect(result.isError).toBe(false);
+      expect(JSON.parse(result.output).timestamp_utc).toBe(timestamp_utc);
+    }
   });
 
   test("syntactically valid JSON missing required subagent-result fields is Error, not a silent downgrade", async () => {

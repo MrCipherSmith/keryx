@@ -45,6 +45,9 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, rm, symlink } from "node:fs/promises";
+import { worktreeAgentBlock } from "../worktree/agent-lines";
+import { createWorktree } from "../worktree/create";
+import { METAPROJECT_DIR, NOT_BOUND } from "../worktree/metaproject";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -56,10 +59,12 @@ import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/buil
 import { makeCommandRunner, shellExecTool, type CommandRunner } from "../harness/tool/builtin/shell-exec-tool";
 import { makeProvider } from "../harness/provider/make-provider";
 import { FakeProvider } from "../harness/provider/fake-provider";
+import { wrapProvider } from "../lib/wrap-provider";
 import type { NormalizedEvent, NormalizedMessage, NormalizedUsage, ProviderPort } from "../harness/provider/types";
 import { planUnattendedSandbox, type UnattendedSandboxInput, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
 import { ensureScratchParent } from "./unattended-scratch";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
+import { providerTypeOf } from "../lib/provider-accounts";
 import {
   cachedRoutingProviders,
   resolveUnattendedRouting,
@@ -157,6 +162,28 @@ export function dispatchLockPath(projectRoot: string, flow: string): string {
   return path.join(keryxLocksDir(projectRoot), `dispatch-${flow.replace(/[^A-Za-z0-9._-]/g, "_")}.lock`);
 }
 
+/**
+ * How many attempts a task has had. Its log holds one entry when an attempt starts and another when it ends, and
+ * `attempts.count` counts entries, so one run counted twice against `dispatch.maxAttempts`. An attempt is a `started`
+ * entry together with the entry that closes it, or a closing entry recorded on its own.
+ */
+function attemptsOf(task: Pick<FlowTask, "attempts">): number {
+  const log = task.attempts?.log;
+  if (!Array.isArray(log) || log.length === 0) return task.attempts?.count ?? 0;
+  let attempts = 0;
+  let open = false;
+  for (const entry of log) {
+    if (entry.outcome === "started") {
+      attempts += 1;
+      open = true;
+    } else {
+      if (!open) attempts += 1;
+      open = false;
+    }
+  }
+  return attempts;
+}
+
 export function triggerBranchName(flow: string, task: string): string {
   return `trigger/${flow}-${task}`.replace(/[^A-Za-z0-9/._-]/g, "-");
 }
@@ -204,9 +231,21 @@ function refusal(
  * confirmed, and never guessed here). Anything else is refused: a run whose
  * cost cannot be counted cannot be held to a ceiling.
  */
-export function providerReportsUsage(provider: string): boolean {
-  if (provider === "anthropic" || provider === "openai" || provider === "gemini") return true;
-  return providerByName(provider)?.streamUsage === true;
+export function providerReportsUsage(provider: string, dir?: string): boolean {
+  // An account (`anthropic-2`, `grok-2`) reports usage exactly as its type does.
+  const type = providerTypeOf(provider, dir);
+  if (type === "anthropic" || type === "openai" || type === "gemini") return true;
+  return providerByName(provider, dir)?.streamUsage === true;
+}
+
+/** The one provider construction every dispatch path shares; `dir` is the config dir an account id is resolved in (the user dir when omitted). */
+function buildDispatchProvider(dispatch: Pick<TriggerDispatch, "provider" | "model" | "baseUrl">, dir?: string): ProviderPort {
+  return makeProvider(dispatch.provider, dispatch.model, {
+    fetch: globalThis.fetch,
+    env: envWithSavedApiKeys(process.env, dir),
+    ...(dir !== undefined ? { configDir: dir } : {}),
+    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
+  });
 }
 
 /** `provider !== "fake"` and construction fell back to the offline `FakeProvider` — the one credential problem both `defaultMakeProvider` and `providerHasUsableCredential` report. */
@@ -232,13 +271,9 @@ function credentialProblem(providerName: string, provider: ProviderPort): string
  */
 export function providerHasUsableCredential(
   dispatch: Pick<TriggerDispatch, "provider" | "model" | "baseUrl">,
+  dir?: string,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-  const env = envWithSavedApiKeys(process.env);
-  const provider = makeProvider(dispatch.provider, dispatch.model, {
-    fetch: globalThis.fetch,
-    env,
-    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
-  });
+  const provider = buildDispatchProvider(dispatch, dir);
   const reason = credentialProblem(dispatch.provider, provider);
   return reason === undefined ? { ok: true } : { ok: false, reason };
 }
@@ -248,9 +283,26 @@ function routingDecisionFailure(decision: Exclude<RoutingDecision, { readonly st
   return `routing refused the explicit unattended provider/model pin: ${reason} (decision ${decision.decisionId})`;
 }
 
-/** Default provider construction: fails closed on a missing credential and on unknown usage reporting. */
-export function defaultMakeProvider(dispatch: TriggerDispatch): ProviderPort | { error: string; code?: DispatchRefusalCode } {
-  if (!providerReportsUsage(dispatch.provider)) {
+/**
+ * Provider construction for a SCHEDULE (`agent-task`, the digest summary): fails closed on a missing
+ * credential only. A provider that does not report token usage is allowed — the run's cost is then
+ * reported as "cost unknown" (owner decision 2026-11-18: cost is reported, never a gate).
+ */
+export function makeScheduleProvider(dispatch: TriggerDispatch, dir?: string): ProviderPort | { error: string; code?: DispatchRefusalCode } {
+  const provider = buildDispatchProvider(dispatch, dir);
+  const reason = credentialProblem(dispatch.provider, provider);
+  if (reason !== undefined) return { error: reason };
+  return provider;
+}
+
+/**
+ * Default provider construction for a `flow-next` dispatch: fails closed on a
+ * missing credential and on unknown usage reporting. `dir` is the config dir an
+ * account id is resolved in, for the usage rule and the credential alike
+ * (`DispatchDeps.routingConfigDir` on the dispatch path); the user dir when omitted.
+ */
+export function defaultMakeProvider(dispatch: TriggerDispatch, dir?: string): ProviderPort | { error: string; code?: DispatchRefusalCode } {
+  if (!providerReportsUsage(dispatch.provider, dir)) {
     return {
       code: "provider-usage-unknown",
       error:
@@ -259,12 +311,7 @@ export function defaultMakeProvider(dispatch: TriggerDispatch): ProviderPort | {
         "provider whose registry entry sets streamUsage.",
     };
   }
-  const env = envWithSavedApiKeys(process.env);
-  const provider = makeProvider(dispatch.provider, dispatch.model, {
-    fetch: globalThis.fetch,
-    env,
-    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
-  });
+  const provider = buildDispatchProvider(dispatch, dir);
   const reason = credentialProblem(dispatch.provider, provider);
   if (reason !== undefined) return { error: reason };
   return provider;
@@ -276,8 +323,7 @@ export function defaultMakeProvider(dispatch: TriggerDispatch): ProviderPort | {
  * a response whose tokens were never reported cannot be priced.
  */
 export function guardUsage(inner: ProviderPort, onMissing: () => void): ProviderPort {
-  return {
-    describe: () => inner.describe(),
+  return wrapProvider(inner, {
     stream: (request, opts) =>
       (async function* (): AsyncGenerator<NormalizedEvent> {
         let sawUsage = false;
@@ -294,7 +340,7 @@ export function guardUsage(inner: ProviderPort, onMissing: () => void): Provider
           if (ended && !sawUsage && !errored) onMissing();
         }
       })(),
-  };
+  });
 }
 
 /** The package root (the nearest ancestor holding a package.json) of `file`, or its directory. */
@@ -472,9 +518,15 @@ export async function recoverStaleWorktree(
 
 /**
  * Flow 295 (C4): the spend meter both unattended dispatches (`flow-next` and
- * `agent-task`) price their tokens with. It stops the run (`abort`) once the
- * priced cost reaches the reservation. A response without usage is charged the
- * whole reservation, because it cannot be priced (AC14 of flow 290).
+ * `agent-task`) price their tokens with.
+ *
+ * With a `reservedUsd` (a `flow-next` dispatch) it GATES: it stops the run (`abort`) once the priced
+ * cost reaches the reservation, and a response without usage is charged the whole reservation,
+ * because it cannot be priced (AC14 of flow 290).
+ *
+ * With `reservedUsd` undefined (a schedule, owner decision 2026-11-18) it only MEASURES: it never
+ * aborts, and a response without usage, or a run with no rates, reports "cost unknown" instead of
+ * a number.
  */
 export interface SpendMeter {
   readonly tokens: { input: number; output: number };
@@ -485,35 +537,48 @@ export interface SpendMeter {
   readonly state: { spendStopped: boolean; usageMissing: boolean };
 }
 
-export function createSpendMeter(dispatch: TriggerDispatch, reservedUsd: number, abort: () => void): SpendMeter {
+export function createSpendMeter(dispatch: Pick<TriggerDispatch, "rates">, reservedUsd: number | undefined, abort: () => void): SpendMeter {
   const tokens = { input: 0, output: 0 };
   const state = { spendStopped: false, usageMissing: false };
+  const rates = dispatch.rates;
   const priced = (): number =>
-    state.usageMissing
+    state.usageMissing && reservedUsd !== undefined
       ? reservedUsd
-      : spendFromTokens({
-          inputTokens: tokens.input,
-          outputTokens: tokens.output,
-          inputRatePerMillion: dispatch.rates.inputUsdPerMTok,
-          outputRatePerMillion: dispatch.rates.outputUsdPerMTok,
-        });
+      : rates === undefined
+        ? 0
+        : spendFromTokens({
+            inputTokens: tokens.input,
+            outputTokens: tokens.output,
+            inputRatePerMillion: rates.inputUsdPerMTok,
+            outputRatePerMillion: rates.outputUsdPerMTok,
+          });
+  const cost = (): TriggerRunCost => {
+    if (reservedUsd === undefined && (state.usageMissing || rates === undefined)) {
+      return {
+        recorded: false,
+        reason: state.usageMissing ? "cost unknown: the provider does not report token usage" : "cost unknown: no rates were given for this schedule",
+        tokens: { input: tokens.input, output: tokens.output },
+      };
+    }
+    return { recorded: true, usd: priced(), tokens: { input: tokens.input, output: tokens.output } };
+  };
   return {
     tokens,
     state,
     priced,
-    cost: () => ({ recorded: true, usd: priced(), tokens: { input: tokens.input, output: tokens.output } }),
+    cost,
     onUsage: (usage) => {
       const t = usageTokens(usage);
       tokens.input += t.input;
       tokens.output += t.output;
-      if (!state.spendStopped && priced() >= reservedUsd) {
+      if (reservedUsd !== undefined && !state.spendStopped && priced() >= reservedUsd) {
         state.spendStopped = true;
         abort();
       }
     },
     markUsageMissing: () => {
       state.usageMissing = true;
-      abort();
+      if (reservedUsd !== undefined) abort();
     },
   };
 }
@@ -633,7 +698,7 @@ async function dispatchLocked(
       task,
     );
   }
-  const attemptsSoFar = task.attempts?.count ?? 0;
+  const attemptsSoFar = attemptsOf(task);
   if (attemptsSoFar >= dispatch.maxAttempts) {
     return refusal(
       runId,
@@ -672,7 +737,12 @@ async function dispatchLocked(
       };
     }
   }
-  const worktree = path.join(parent, `${flow}-${task.id}-${runId}`.replace(/[^A-Za-z0-9._-]/g, "-"));
+  // The sandbox below is planned before the worktree exists, and it can only canonicalize paths that exist. Its
+  // rules then name the worktree as spelled here, while the kernel checks the real path: on macOS `$TMPDIR` is
+  // `/var/folders/…`, a link to `/private/var/folders/…`, so every write in the worktree, the agent's commands and
+  // the health gate alike, was refused. The parent exists from here on, so the worktree is named under its real path.
+  await mkdir(parent, { recursive: true });
+  const worktree = path.join(realOr(parent), `${flow}-${task.id}-${runId}`.replace(/[^A-Za-z0-9._-]/g, "-"));
   const scratchHome = `${worktree}-home`;
   const invocation = keryxInvocation();
   const gitCommon = await git(projectRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "");
@@ -701,11 +771,12 @@ async function dispatchLocked(
     );
   }
   const sandboxNote = sandbox.ok
-    ? `hardened bwrap sandbox, network ${dispatch.network ? `ON — ${NETWORK_ON_WARNING}` : "off"}`
+    ? `hardened ${sandbox.label} sandbox, network ${dispatch.network ? `ON — ${NETWORK_ON_WARNING}` : "off"}`
     : `none (${sandbox.reason}) — "ask" mode, every shell_exec refused`;
 
   // --- 4. provider (AC14) ------------------------------------------------------
-  const built = (deps.makeProvider ?? defaultMakeProvider)(dispatch);
+  const makeDispatchProvider = deps.makeProvider ?? ((entry: TriggerDispatch) => defaultMakeProvider(entry, deps.routingConfigDir));
+  const built = makeDispatchProvider(dispatch);
   if ("error" in built) {
     if (built.code !== undefined) return refusal(runId, flow, built.code, built.error, task);
     return {
@@ -719,10 +790,10 @@ async function dispatchLocked(
 
   const baselineProvider: ProviderPort = built;
   const routingTools = [...buildUnattendedRoster(worktree, unattendedRunner(worktree, sandbox)), ...(deps.extraTools ?? [])];
-  const providerFor = cachedRoutingProviders(dispatch, baselineProvider, deps.makeProvider ?? defaultMakeProvider);
+  const providerFor = cachedRoutingProviders(dispatch, baselineProvider, makeDispatchProvider);
   const flowDir = (await service.list({ cwd: projectRoot })).find((candidate) => candidate.id === state.id)?.dir;
   const taskPrompt = buildTaskPrompt(state.id, state.title, flowDir, task);
-  const currentBudget = await evaluateTriggerBudget(projectRoot, "flow-next", {}, { name: triggerName, ceilingUsd: dispatch.ceilingUsd });
+  const currentBudget = await evaluateTriggerBudget(projectRoot, "flow-next", {}, dispatch.ceilingUsd === undefined ? undefined : { name: triggerName, ceilingUsd: dispatch.ceilingUsd });
   if (!currentBudget.allowed) {
     return {
       outcome: "budget-refused",
@@ -769,7 +840,7 @@ async function dispatchLocked(
     trigger: triggerName,
     firedBy: entry.fire,
     action: entry.action,
-    perTrigger: { name: triggerName, ceilingUsd: dispatch.ceilingUsd },
+    perTrigger: dispatch.ceilingUsd === undefined ? undefined : { name: triggerName, ceilingUsd: dispatch.ceilingUsd },
     now,
     // Flow 297 (AC2): the reservation itself is attributable to the flow it
     // is working, not only the closing record that resolves it.
@@ -811,12 +882,26 @@ async function dispatchLocked(
     if (!recovery.ok) {
       return { ...refusal(runId, flow, "worktree-conflict", recovery.reason, task), cost: costNow() };
     }
+    let preparedBy: Awaited<ReturnType<typeof createWorktree>>["prepare"] | undefined;
     try {
-      if (await branchExists(projectRoot, branch)) {
-        await git(projectRoot, ["worktree", "add", "--quiet", worktree, branch]);
-      } else {
-        await git(projectRoot, ["worktree", "add", "--quiet", "-b", branch, worktree, "HEAD"]);
-      }
+      // Created and prepared through `src/worktree` (spec §8): an existing branch is
+      // reused as before, a new one starts from HEAD (not `origin/main`).
+      const created = await createWorktree({
+        cwd: projectRoot,
+        name: path.basename(worktree),
+        branch,
+        path: worktree,
+        base: "HEAD",
+        existingBranch: await branchExists(projectRoot, branch),
+        // `metaproject`: the run works by the project's Metaproject like any other worktree. In a
+        // project that keeps it out of git the step copies the main checkout's in, and the commit
+        // below leaves that copy out (`copiedMetaproject`).
+        // No `indexes`: the dispatcher commits everything the run left in the tree, and a
+        // derived index must never ride into that commit in a project that does not ignore it.
+        // No `env` either: an unattended run never gets the owner's git-ignored `.env*` files.
+        only: ["metaproject", "deps", "ports"],
+      });
+      preparedBy = created.prepare;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
@@ -830,9 +915,24 @@ async function dispatchLocked(
     await mkdir(scratchHome, { recursive: true });
     const recoveredNote = recovery.recovered !== undefined ? `; recovered a stale worktree at ${recovery.recovered}` : "";
     const startTip = await git(worktree, ["rev-parse", "HEAD"]);
-    // A JS project's health gate needs its dependencies; a fresh worktree has none.
+    // The top-level Metaproject entries this worktree holds as a copy of the main checkout's
+    // (the project does not track its Metaproject). They are the owner's working state, not the
+    // run's work, so they never enter the trigger commit: not in a project that does not ignore
+    // `.metaproject`, and not where a copied file replaced a tracked one.
+    const copiedMetaproject = preparedBy?.metaproject?.state === "copied"
+      ? preparedBy.metaproject.entries.map((name) => `${METAPROJECT_DIR}/${name}`)
+      : [];
+    // A failed prepare step never stops the run (the worktree is usable); name it for the operator.
+    for (const line of preparedBy?.errors ?? []) console.error(`worktree prepare: ${line}`);
+    // A JS project's health gate needs its dependencies. `prepare` provides them when the
+    // project configures a dependency directory; otherwise fall back to the main checkout's.
     const mainModules = path.join(projectRoot, "node_modules");
     const wtModules = path.join(worktree, "node_modules");
+    // A failed or timed-out dependency step may leave a partial directory in this fresh worktree;
+    // drop it so the cheap symlink fallback below applies.
+    if ((preparedBy?.errors ?? []).some((line) => line.startsWith("deps:"))) {
+      await rm(wtModules, { recursive: true, force: true }).catch(() => {});
+    }
     if (existsSync(mainModules) && !existsSync(wtModules)) {
       await symlink(mainModules, wtModules, "dir").catch(() => {});
     }
@@ -847,7 +947,8 @@ async function dispatchLocked(
         outcome: "started",
         detail: `trigger ${triggerName} run ${runId} on branch ${branch}`,
       });
-      attemptNumber = after.tasks.find((t) => t.id === task.id)?.attempts?.count ?? attemptNumber;
+      const updated = after.tasks.find((t) => t.id === task.id);
+      attemptNumber = updated === undefined ? attemptNumber : attemptsOf(updated);
     } catch (error) {
       await cleanup();
       throw error;
@@ -856,6 +957,8 @@ async function dispatchLocked(
     const denials: UnattendedDenial[] = [];
     let timedOut = false;
     let providerError: string | undefined;
+    // A policy hook that refused the prompt: the model was never called, so the run must not read as "changed nothing".
+    let promptRefused: string | undefined;
     let terminal: string | undefined;
     let finishReason: string | undefined;
     let crashed: string | undefined;
@@ -919,6 +1022,7 @@ async function dispatchLocked(
         write: () => {},
         onSystem: (text) => {
           if (/\[error\]/.test(text)) providerError ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
+          if (/\[blocked\]/.test(text)) promptRefused ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
         },
         onUsage: (usage) => {
           if (routing.execution === undefined) meter.onUsage(usage);
@@ -940,7 +1044,9 @@ async function dispatchLocked(
         },
       };
       const history: NormalizedMessage[] = [];
-      const result = await runAgentTurn(io, agentDeps, history, taskPrompt, {
+      // Spec 5.3: the agent starts knowing its absolute worktree root and index path.
+      const worktreeBlock = await worktreeAgentBlock(worktree);
+      const result = await runAgentTurn(io, agentDeps, history, worktreeBlock.length === 0 ? taskPrompt : `${taskPrompt}\n\n${worktreeBlock}`, {
         signal: controller.signal,
         automaticReview: false,
       });
@@ -966,6 +1072,7 @@ async function dispatchLocked(
     const normal =
       crashed === undefined &&
       providerError === undefined &&
+      promptRefused === undefined &&
       !timedOut &&
       !spendStopped &&
       !usageMissing &&
@@ -983,6 +1090,26 @@ async function dispatchLocked(
       // here with the operator's full rights — so this commit runs no hooks.
       const noHooks = ["-c", "core.hooksPath=/dev/null"];
       await git(worktree, [...noHooks, "add", "-A", "--", ".", ":(exclude)node_modules"]);
+      // Unstaged after the add, not excluded from it: `git add` exits non-zero when one of its pathspecs names an
+      // ignored path, and a project that ignores `.metaproject` is the usual case. Two kinds never enter the commit:
+      // - keryx's own working state (`.metaproject/data`, `runtime`, `reports`, …), which keryx's hooks write during
+      //   the run. Committed, it made a run in which the model did nothing look like one that changed something;
+      // - the Metaproject entries copied from the main checkout.
+      // `literal`: an entry name is a directory listing's, never a pattern.
+      const notTheRunsWork = [...[...NOT_BOUND].map((entry) => `${METAPROJECT_DIR}/${entry}`), ...copiedMetaproject];
+      await git(worktree, ["reset", "-q", "--", ...notTheRunsWork.map((entry) => `:(literal)${entry}`)]);
+      if (copiedMetaproject.length > 0) {
+        // A tracked file under a copied entry that still differs was left out with the copy.
+        // The worktree is removed after the run, so say it rather than lose it silently.
+        const leftOut = (await git(worktree, ["diff", "--name-only", "--", ...copiedMetaproject.map((entry) => `:(literal)${entry}`)]))
+          .split("\n").filter((line) => line.length > 0);
+        if (leftOut.length > 0) {
+          console.error(
+            `trigger commit: ${leftOut.length} tracked Metaproject file(s) differ in the worktree and are not committed ` +
+            `(its Metaproject is a copy of the main checkout's): ${leftOut.slice(0, 5).join(", ")}${leftOut.length > 5 ? ", …" : ""}`,
+          );
+        }
+      }
       const staged = await git(worktree, ["diff", "--cached", "--name-only"]);
       if (staged.length > 0) {
         await git(
@@ -1015,7 +1142,7 @@ async function dispatchLocked(
     }
 
     // --- 10. exactly one closing fact (AC2) ----------------------------------
-    const why = closingReason({ crashed, providerError, timedOut, spendStopped, usageMissing, finishReason, terminal, committed, gate, dispatch, commitNote });
+    const why = closingReason({ crashed, providerError, promptRefused, timedOut, spendStopped, usageMissing, finishReason, terminal, committed, gate, dispatch, commitNote });
     const done = normal && committed && gate?.pass === true;
     let closing: "done" | "failed" | "blocked";
     let closingNote = "";
@@ -1091,6 +1218,7 @@ async function dispatchLocked(
 function closingReason(input: {
   crashed: string | undefined;
   providerError: string | undefined;
+  promptRefused: string | undefined;
   timedOut: boolean;
   spendStopped: boolean;
   usageMissing: boolean;
@@ -1110,6 +1238,7 @@ function closingReason(input: {
   }
   if (input.crashed !== undefined) return `the agent run threw: ${input.crashed}`;
   if (input.providerError !== undefined) return `provider error: ${input.providerError}`;
+  if (input.promptRefused !== undefined) return `the prompt never reached the model: ${input.promptRefused}`;
   if (input.terminal !== undefined) return `the turn stopped unattended (${input.terminal})`;
   if (input.finishReason !== undefined) return `the turn was cut short (${input.finishReason})`;
   if (!input.committed) return `the run changed nothing on the trigger branch${input.commitNote}`;

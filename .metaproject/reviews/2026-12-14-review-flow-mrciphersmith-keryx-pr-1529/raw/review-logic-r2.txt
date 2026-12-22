@@ -1,0 +1,114 @@
+STATUS: DONE_WITH_CONCERNS
+
+```REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Delta review (round 2) of the fixes after round 1 (commits e60838927 and 7a6ef693f; delta.diff read in full, 2339 lines, plus the docs that the commit touched but the delta file leaves out). All seven round-1 majors are fixed as reported, with one exception. For a permission, the 'never Allow what was not shown in full' rule holds, because the leg's 16 000-character cap is above DETAIL_MAX. For a question it does not hold: the session leg silently cuts option labels to 200 characters and descriptions to 500 before the row is written. renderEscalation then measures the already-cut row, finds it fits, and offers Allow on an option whose text the operator never saw in full. The other fixes check out: verb gating across escalation, callbacks and the leg; the live allowlist; telegramViewOf; the atomic link publish; the deadline re-check; journalUndelivered; the poll guard; and the Desktop close on an assistant answer. One minor gap: two isGlobalView sibling sites were not migrated. Three info items.",
+  "slices": ["delta-r2"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/acp/assistant-leg.ts",
+      "line": 187,
+      "quote": "            options: ask.options.map((o) => ({ id: o.id, label: clip(o.label, 200), description: clip(o.description, 500), recommended: o.recommended === true })),",
+      "problem": "The round-1 fix for 'truncated request vs Allow' (SEC-W3-001) decides `fullyShown` in renderEscalation from the stored row: `full.length <= DETAIL_MAX` (1 500). The question leg cuts each option label to 200 and each description to 500 BEFORE the row is stored. Its `clip` adds no marker (`text.slice(0, max)`). Neither ask_user-tool.ts nor ask-user-contract.ts limits these lengths. Take a question with two options where the recommended option's description is 800 characters. The row holds 500 of them, fullRequestText comes to about 650 characters, fullyShown is true, and the message offers Allow with 'Allow selects: b: ...'. The operator sees a cut description with no '…' and no 'Not shown in full' line. A label over 200 characters is cut the same way in both the options list and the 'Allow selects' line.",
+      "impact": "The fix commit states 'The operator can never allow what they cannot see', and for questions that is false on a named input. Allow can select an option whose consequences are described in the part that was dropped. Floor-class (irreversible) questions are safe because they never get Allow. A non-floor question with a long recommended-option description is not. This is a sibling site of a round-1 major that is recorded as closed.",
+      "suggested_fix": "Make the cut visible to the Allow decision. Either: (a) in askLeg, store a `truncated: true` flag in args when any clip shortened the question, a label or a description; have askArgsOf read it and renderEscalation treat it as not fully shown, so Allow is dropped and the 'Not shown in full' line is added. Or (b) keep the full label and description in the row (capped only above DETAIL_MAX, so any overflow forces fullyShown=false). Add an escalation test: a question whose recommended option has a 600-character description gets no Allow button and verbs ['deny','other'].",
+      "evidence": "assistant-leg.ts:100-102 `function clip(text, max) { return text.length > max ? text.slice(0, max) : text; }` (no marker). assistant-leg.ts:186-187 question clip 2 000, label 200, description 500. escalation.ts renderEscalation: `const full = redactSensitiveText(fullRequestText(request)); const fullyShown = full.length <= DETAIL_MAX;` and `kindVerbs(request).filter((verb) => verb !== \"allow\" || fullyShown)`. fullRequestText prints `${option.id}: ${option.label}${recommended}${description}` from askArgsOf(row). ask-user-tool.ts:75-83 trims the label and keeps the description with no length limit. ask-user-contract.ts has no length constants. callbacks.ts offeredVerbs then accepts the Allow press, and the leg returns the option id.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "src/acp/assistant-leg.ts:187 (label 200, description 500: below DETAIL_MAX, so the cut is invisible: DEFECT)",
+          "src/acp/assistant-leg.ts:186 (question 2 000: above DETAIL_MAX, so any cut forces fullyShown=false: safe)",
+          "src/acp/assistant-leg.ts:149 (permission args 16 000: above DETAIL_MAX: safe)",
+          "src/assistant/escalation.ts renderEscalation (decides fullyShown from the row only)"
+        ],
+        "enumeration_method": "Read every clip( call that builds an AssistantRequest in src/acp/assistant-leg.ts (lines 149, 150, 186, 187, 190; `reason` at 150/190 is not part of fullRequestText). Compared each cap with DETAIL_MAX = 1 500 in escalation.ts. assistant-leg.ts is the only producer of rows (keryx ctx rg 'askViaAssistant' over src: one production caller)."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/App.tsx",
+      "line": 618,
+      "quote": "    if (view === \"settings\") leaveSettings();",
+      "problem": "isGlobalView now governs the rail, the project menu, the side panel, offerGitHub and the rail's active state, so the Assistant view has no side panel (AppShell `side = ... && showRail`). The palette's side-panel and board handlers still leave only Settings: paletteSideGroup (618) and paletteBoard (622). shownBoard (300, `view !== \"settings\"`) also still tests Settings only. In the Assistant view, 'Show session panel' or 'Show changed files' from the palette sets the side-panel preference, but nothing is drawn. A board opened from the palette is drawn over a global view, which the Settings branch deliberately avoids.",
+      "impact": "A palette command chosen in the Assistant view has no visible effect until the operator leaves the view. These are the same sites the isGlobalView refactor was written to cover.",
+      "suggested_fix": "Use isGlobalView at App.tsx:300, 618 and 622. For the Assistant view, call go(workView or 'session') before openSideGroup/openBoard; leaveSettings applies only to Settings.",
+      "evidence": "keryx ctx rg 'view (!==|===) \"settings\"' over apps/desktop/src (non-test): App.tsx:300, 379, 418, 618, 622, 688 remain. 379, 418 and 688 are Settings-specific return bookkeeping and correct as they are. 300, 618 and 622 are global-view rules.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/assistant/escalation.ts",
+      "line": null,
+      "quote": "  if (budgetMs <= 0) return { kind: \"escalate\", reason: \"deadline-near\" };",
+      "problem": "considerWithin returns 'deadline-near' before the provider runs, so a floor-class or rights-never row posted with under SEND_MARGIN_MS left says 'Too little time was left to ask the model for a suggestion'. The model is never asked about those rows anyway. When the budget runs out mid-call, the provider's call keeps running up to its own 30 s timeout; its result is ignored, but the spend still counts.",
+      "impact": "Only the 'Why you are asked' line is wrong in a narrow window, plus model spend on a call nobody reads. The verbs and the outcome are unaffected.",
+      "suggested_fix": "Optionally run decide() for floor and never before the budget check, or pass an AbortSignal into consider() so a late call is aborted.",
+      "evidence": "escalation.ts considerWithin, and the comment 'The provider's own call is not cancelled here'. answer-provider.ts run(): floor/never return before proposeWithTimeout.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/assistant/store.ts",
+      "line": null,
+      "quote": "    linkSync(temp, target);",
+      "problem": "The publish now needs hard links in the config directory. On a filesystem without them (exFAT/FAT, some network or FUSE mounts), linkSync throws EPERM/ENOTSUP, and writeResolution rethrows it. The old O_EXCL create worked there. Every resolve then throws. Callbacks catch it as 'update-failed', so no operator answer can be recorded, and the session falls back only at its deadline. A crash between the temp create and the unlink also leaves a `.tmp-*` file, which listRequestIds ignores.",
+      "impact": "Only uncommon config-dir filesystems are affected. Exactly-once and atomicity hold everywhere else.",
+      "suggested_fix": "On EPERM/ENOTSUP/EXDEV, fall back to the previous O_EXCL create and accept the narrow window there, or document that the directory must support hard links.",
+      "evidence": "store.ts writeResolution: the catch returns false only for EEXIST and rethrows otherwise. callbacks.ts handle(): the catch emits 'update-failed'.",
+      "confidence": "low",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/acceptance-criteria.md",
+      "line": 26,
+      "quote": "a send failure or timeout records `undelivered`",
+      "problem": "Specification §5 (line 88) now says a deadline sets the row `dropped`, and the code and the escalation.ts header agree. AC9 still says a timeout records `undelivered`.",
+      "impact": "The AC text and the shipped status disagree. The round-1 minor (w3 F-001) is settled in the spec but not in the AC.",
+      "suggested_fix": "If the AC is not frozen, amend AC9 to match spec §5. Otherwise record the deviation in the flow's evidence.",
+      "evidence": "keryx ctx rg 'undelivered' over the spec and the AC file: spec:88 'a deadline (`deadlineSeconds`) sets the row `dropped`'; AC9 unchanged.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 3 }
+}
+```
+
+## Logic Review: round 2 (delta)
+
+### Round-1 majors: disposition
+- **Allow hid the recommended option it selects: fixed.** A question message lists every option, marks the recommended one and says "Allow selects: id: label". Allow is offered only when exactly one option is recommended and the question is not floor-class. The closing line names the option.
+- **Buttons did not match what the session acts on (logic w2 F-002): fixed.** The buttons (escalation), the press check (callbacks) and the session leg share `kindVerbs`, `askAllowTarget` and `matchAskText`. A permission offers Allow and Deny only. Question Deny becomes ASK_USER_CANCEL. Other text becomes an option or an own answer, and anything else is refused before the row is written. The verbs are kept with the record, and a pre-upgrade record fails closed on Allow. The tests cover each verb on each kind.
+- **Desktop dialog stayed open after an assistant answer: fixed.** server.ts askClientFor now sends `_keryx/telegram/decision` `closed` when it cancels the desktop ask, which useAcpSession.ts:429 consumes. The permission path already did this.
+- **Telegram lastError missing from the status view (logic w1 F-001): fixed.** telegramViewOf takes the whole TelegramStatus and keeps a classified failure's kind and host. Desktop and Shell both label `config-invalid` as a configuration problem, not a delivery failure.
+- **Allow offered on a cut request summary: partly fixed.** Permissions are safe: the args cap (16 000) is above DETAIL_MAX, so any overflow removes Allow. Questions are not: see F-001 above. The silent 200/500 cut on labels and descriptions sits below the threshold.
+- **Allowlist read once at start: fixed.** `readLiveTelegram` re-reads it on every press, every reply and every escalation tick, and allows nobody when the config cannot be read or the reader throws. set-chat says the change applies immediately.
+- **AC17 docs: fixed.** README, PRD, specification and implementation plan are at 0.2.0 with "A0-A1 implemented; A2-A4 future". The roadmap row is updated and has a 0.29.46 changelog entry.
+
+### New code checked, no defect found
+- Verb gating in callbacks: the check runs after the allow, pending and deadline checks and before any write. The Other reply is re-checked at commit time, and `awaiting` is cleared before a refusal, which matches the "press Other again" text.
+- Escalation rendering: every interpolation goes through escapeHtml. Visible-text worst case is about 3.3k characters, under Telegram's 4096 (see the test). clipSafe does not split surrogate pairs. Redaction runs before the cut.
+- writeResolution: the temp file is created O_EXCL, then `link` returns EEXIST to any later writer. readConfigFile has no nlink guard, so the brief two-link state is readable. Temp names are not `.json`, so listRequestIds ignores them. See F-004 (info) for filesystems without hard links.
+- Model deadline: the budget is the remaining time minus SEND_MARGIN_MS, and the deadline is re-checked after consider(). An expiry at that point is `dropped` and journaled.
+- Journal outcomes: `undelivered` was added to the type, OUTCOMES and journalUndelivered. Record-failed is journaled only when this call closed the row. dropIfStale and settled-by-session now journal. No other consumer switches on the outcome set (rg '"escalated"').
+- AssistantView polling: the inFlight guard is cleared only by the latest read, a hidden window skips ticks, a visibility change refreshes once, and cleanup removes the listener.
+- isGlobalView: rail, menu, side panel, offerGitHub and the rail's active state are migrated. Three sibling sites are not (F-002).
+
+### Stats
+- blocker: 0 | major: 1 | minor: 1 | info: 3
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (not-relevant: bounded delta review with named files; callers found with ctx rg); wiki_used: no (not-relevant: intent came from the round-1 findings and the spec); ctx_used: yes (keryx ctx rg, keryx ctx run); raw_rg_used: no. Two bounded raw reads, `git show --stat` and `sed` windows, were marked keryx:raw.

@@ -1,0 +1,12 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{"status":"DONE","reviewer":"review-frontend","summary":"Wave 5 (slice-10): the TUI shell subscribes to session sync notices and unsubscribes in a finally; the native-command-coverage.json hunk is a mechanical digest refresh. No defects found.","findings":[],"slices":["slice-10"],"stats":{"blocker":0,"major":0,"minor":0,"info":0}}
+
+## Summary
+
+Read slice-10 in full (tui-shell.ts hunks, 63 + 80 digest changes in native-coverage JSON).
+
+- src/tui/tui-shell.ts: `subscribeSessionSyncNotices(() => liveSession.dir, ...)` reads `liveSession` (a reassignable `let`) at each change, so a session switch is followed. The print callback is guarded by `!destroyed`. `try { await done; } finally { stopSessionSyncNotices(); }` releases the subscription on every exit path, and the earlier `catch`/`finally` blocks are unchanged. The subscriber (src/session/sync/status.ts) filters to failing/blocked/stopped plus recovery, and its text is built through `terminalSafe`, so no token or raw record reaches the transcript. No MobX or React surface is touched.
+- output/hub-remote-sessions/native-command-coverage.json: only sha256 source hashes and receiptDigest values change; consistent with the commit "refresh the inventory after the shell sync notices". Nothing to review beyond that.
+- Not verified: the subscription is made after the resume picker and `markReady`, so a status change before that point is not announced (design choice, not a defect). Listed tests were not run (exec budget 0).

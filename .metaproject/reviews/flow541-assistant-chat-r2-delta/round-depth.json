@@ -1,0 +1,6 @@
+{
+  "requested": "auto",
+  "depth": "full",
+  "reason": "auto: no scope file list, so the diff size and risk class are unknown",
+  "head": "77c422b46"
+}

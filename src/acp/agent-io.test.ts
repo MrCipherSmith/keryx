@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createAcpAgentIo, type AcpPermissionRequest } from "./agent-io";
+import { ACP_TOOL_KIND_OTHER_EXCEPTIONS, AcpPermissionUnanswered, createAcpAgentIo, toolKindFor, type AcpPermissionRequest } from "./agent-io";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import type { AcpSessionUpdate } from "./protocol";
 
@@ -121,10 +121,22 @@ describe("createAcpAgentIo", () => {
     }
   });
 
-  test("onSystem streams as an agent_message_chunk", () => {
+  test("onSystem streams as an agent_message_chunk marked as keryx's own note", () => {
     const { updates, io } = collect();
     io.onSystem?.("note to operator");
-    expect(updates).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "note to operator" } }]);
+    expect(updates).toEqual([
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "note to operator" },
+        _meta: { keryx: { system: true } },
+      },
+    ]);
+  });
+
+  test("the model's own text carries no system marker", () => {
+    const { updates, io } = collect();
+    io.write("hello");
+    expect(updates).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } }]);
   });
 
   test("every update carries the session id passed to createAcpAgentIo", () => {
@@ -200,6 +212,24 @@ describe("createAcpAgentIo — a call approved before it is announced", () => {
     expect(results).toHaveLength(1);
     expect(results[0]!.toolCallId).toBe(announcedId);
     expect(results[0]!.status).toBe("completed");
+  });
+
+  test("a subagent's ask gets its own id and is closed after the answer, even when the parent has the same call open", async () => {
+    const input = JSON.stringify({ command: "echo hi" });
+    const { updates, asks, io } = collectGated(ACP_PERMISSION_OPTION_IDS.allowOnce);
+    io.onToolCall?.("shell_exec", input); // the parent's own call, still running
+    const parentId = toolCalls(updates)[0]!.toolCallId;
+    expect(await io.requestApproval?.("shell_exec", input, { fingerprint: "fp", destructive: false, subagent: true })).toBe(true);
+    const childId = asks[0]!.toolCall.toolCallId;
+    expect(childId).not.toBe(parentId);
+    expect(toolResults(updates).filter((u) => u.toolCallId === childId).at(-1)?.status).toBe("completed");
+    // The parent's entry is untouched and still closes on its own result.
+    io.onToolResult?.("shell_exec", { output: "hi", isError: false });
+    expect(toolResults(updates).filter((u) => u.toolCallId === parentId).at(-1)?.status).toBe("completed");
+    // A subagent's auto-approval opens nothing.
+    const before = toolCalls(updates).length;
+    io.onAutoApproved?.("shell_exec", input, { destructive: false, credentials: false, subagent: true });
+    expect(toolCalls(updates)).toHaveLength(before);
   });
 
   test("a denial closes the announced id, with no second announcement (onToolCall never runs on that path)", async () => {
@@ -385,4 +415,107 @@ describe("createAcpAgentIo — the user_prompt pseudo tool_call (never a real to
     // tool's call.
     expect(toolResults(updates)).toHaveLength(0);
   });
+});
+
+describe("createAcpAgentIo — why keryx asks (security-code-w7 SEC-W7R3-001)", () => {
+  function gated(permissionReasons: boolean): { asks: AcpPermissionRequest[]; io: ReturnType<typeof createAcpAgentIo> } {
+    const asks: AcpPermissionRequest[] = [];
+    const io = createAcpAgentIo(
+      "s1",
+      () => {},
+      async (request) => {
+        asks.push(request);
+        return { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce } };
+      },
+      permissionReasons ? { permissionReasons: true } : {},
+    );
+    return { asks, io };
+  }
+
+  test("the shell profile's ask carries only the reasons that hold, as toolCall._meta.keryx.reasons", async () => {
+    const { asks, io } = gated(true);
+    await io.requestApproval?.("shell_exec", "{}", {
+      fingerprint: "fp",
+      destructive: false,
+      untrustedOrigin: true,
+      publishLease: true,
+      publishLeaseDetail: 'held by @peer — "release"',
+      hcLaunch: "claude",
+      credentials: false,
+    });
+    expect(asks[0]?.toolCall._meta).toEqual({
+      keryx: {
+        reasons: { untrustedOrigin: true, publishLease: true, publishLeaseDetail: 'held by @peer — "release"', hcLaunch: true },
+      },
+    });
+  });
+
+  test("an operator card travels with the ask as toolCall._meta.keryx.card, title apart from its lines", async () => {
+    const { asks, io } = gated(true);
+    await io.requestApproval?.("review_complete", "{}", {
+      fingerprint: "fp",
+      destructive: false,
+      alwaysAsk: true,
+      card: ["Close review pkg-1?", "head: abc123", "subject: package pkg-1"],
+      cardTitle: "Close review pkg-1?",
+    });
+    expect(asks[0]?.toolCall._meta).toEqual({
+      keryx: { reasons: { alwaysAsk: true }, card: { title: "Close review pkg-1?", lines: ["head: abc123", "subject: package pkg-1"] } },
+    });
+    // A card is a hard floor: no "always" answer is offered for it.
+    expect(asks[0]?.options.map((option) => option.kind)).toEqual(["allow_once", "reject_once", "reject_always"]);
+  });
+
+  test("a routine ask carries an empty reasons object", async () => {
+    const { asks, io } = gated(true);
+    await io.requestApproval?.("shell_exec", "{}", { fingerprint: "fp", destructive: false });
+    expect(asks[0]?.toolCall._meta).toEqual({ keryx: { reasons: {} } });
+  });
+
+  test("the editor profile's ask is unchanged: no _meta", async () => {
+    const { asks, io } = gated(false);
+    await io.requestApproval?.("shell_exec", "{}", { fingerprint: "fp", destructive: true, credentials: true });
+    expect(asks[0]?.toolCall._meta).toBeUndefined();
+  });
+});
+
+// Flow 542 T10 (ledger follow-up review-ui-ux-w1:fu1): the assistant's `project_session_send` sends text to another
+// project's session; it runs no command, so it must not reach the client as `execute` (a terminal, "run a command").
+describe("createAcpAgentIo — project_session_send is not a command", () => {
+  test("its kind is `other`, listed as a deliberate exception, and the approval asked for it says so", async () => {
+    expect(toolKindFor("project_session_send")).toBe("other");
+    expect(ACP_TOOL_KIND_OTHER_EXCEPTIONS.has("project_session_send")).toBe(true);
+    // The only exceptions, both the assistant's: every other roster tool keeps a kind of its own. `project_request_answer`
+    // answers a project session's request; it reads, edits and runs nothing itself (owner decision 2026-12-18).
+    expect([...ACP_TOOL_KIND_OTHER_EXCEPTIONS]).toEqual(["project_session_send", "project_request_answer", "project_session_set_model"]);
+    expect(toolKindFor("project_request_answer")).toBe("other");
+    const asked: AcpPermissionRequest[] = [];
+    const io = createAcpAgentIo("s1", () => undefined, async (request) => {
+      asked.push(request);
+      return { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } };
+    });
+    await io.requestApproval?.("project_session_send", '{"project":"/work/alpha","text":"run the tests"}');
+    expect(asked[0]?.toolCall.kind).toBe("other");
+    expect(asked[0]?.toolCall.title).toBe("project_session_send");
+  });
+
+  test("project_request_answer's approval is `other` too, and shows keryx's summary of the request it answers", async () => {
+    const asked: AcpPermissionRequest[] = [];
+    const io = createAcpAgentIo("s1", () => undefined, async (request) => {
+      asked.push(request);
+      return { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } };
+    });
+    await io.requestApproval?.("project_request_answer", '{"requestId":"r1","verb":"allow"}', { fingerprint: "f1", destructive: false, summary: "Allow alpha: keryx update" });
+    expect(asked[0]?.toolCall.kind).toBe("other");
+    expect(asked[0]?.toolCall.title).toBe("project_request_answer");
+    expect(JSON.stringify(asked[0]?.toolCall)).toContain("Allow alpha: keryx update");
+  });
+});
+
+test("a request withdrawn unanswered is a denial marked as unanswered; one that could not be asked is a plain denial", async () => {
+  const card = { fingerprint: "fp", destructive: false, alwaysAsk: true, card: ["Accept failing readiness item 3?"] };
+  const timedOut = createAcpAgentIo("s1", () => undefined, async () => new AcpPermissionUnanswered("30 min"));
+  expect(await timedOut.requestApproval?.("review_waive_readiness", "{}", card)).toEqual({ approved: false, unanswered: "30 min" });
+  const notAsked = createAcpAgentIo("s1", () => undefined, async () => undefined);
+  expect(await notAsked.requestApproval?.("review_waive_readiness", "{}", card)).toBe(false);
 });

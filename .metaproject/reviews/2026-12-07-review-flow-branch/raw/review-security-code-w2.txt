@@ -1,0 +1,39 @@
+STATUS: DONE
+
+## Security Review (wave 2: slice-02)
+
+Read in full: HubShareControl.tsx, SessionView.tsx hunks, UserMessage.tsx, hubShare.ts, remoteTurn.ts, reducer.ts, sessionRegistry.ts, useAcpSession.ts, styles.css, docs. Server side checked only where needed to settle a client question (`src/acp/server.ts` 2875-2882, 3438; `src/session/store.ts` 478, 610).
+
+Points checked:
+- Text rendered as text: the note (`hubShareAnswer(r?.text)` or `errMessage(e)`), the state label (from a fixed map keyed by a validated state), and the Hub message all go through React text nodes. No `dangerouslySetInnerHTML`, no `href`, no markup parsing in the new code. `readHubShareState` accepts only the four known states and `readRemoteTurn` only a non-empty string `turnId`. Clean.
+- Sharing without an explicit action: the only caller of `setHubShare` is the switch's `onClick`, guarded by `pending`. Nothing in the effects (the Telegram status effect has no Hub twin), restart, reload or session switch calls it. A restart or release clears `hubShare` and `reg.hubShares`; the state shown comes only from keryx's updates. Clean.
+- Hub message mistaken for a local one: live, a Hub turn marks the message "Via Team Hub" (server sends `started` before the chunk). One gap on replay, see F-001.
+- Docs and fixtures: no credential, personal data or external product name found.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Wave 2 (desktop client, docs): server and Hub text is rendered as text only, and nothing turns the share on except the switch click. One minor: a Hub-origin message loses its 'Via Team Hub' mark when the session is replayed, so it then reads as the user's own.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/reducer.ts",
+      "line": null,
+      "quote": "const source = d.remoteTurn?.source ?? ((c._meta as { keryx?: { source?: string } } | undefined)?.keryx?.source === \"telegram\" ? \"telegram\" : undefined);",
+      "problem": "The 'Via Team Hub' mark exists only while the Hub turn runs (`d.remoteTurn`). On a session/load replay no turn is open and the only recognised stored origin is `source === \"telegram\"`; the server stores and replays a source for Telegram messages only (`src/session/store.ts` keeps `source` only when it is \"telegram\"), and a Hub message is stored without one. After a reload, restart or return to a released session, the Hub's message is drawn as the operator's own message, with the Edit and resend action.",
+      "impact": "Attacker vector: not shown (the Hub sender is someone with access to the mapped project, and the text is the shared conversation's). Trigger: reload of a session that had a Hub turn. Outcome: a message typed in the Hub looks typed locally, so who asked for an action is lost from the transcript, and one click on Edit and resend re-issues it as the local user's. This weakens the owner's constraint that a Hub-origin message is not taken for a local one; it holds only for the live view.",
+      "suggested_fix": "Store the origin of a Hub-origin user line with the message (as for Telegram, `source: \"hub\"` in `src/session/store.ts` and the replay `_meta.keryx.source`) and read it here: `const origin = (c._meta as { keryx?: { source?: string } } | undefined)?.keryx?.source; const source = d.remoteTurn?.source ?? (origin === \"telegram\" || origin === \"hub\" ? origin : undefined);`. If storing it is out of scope for P6a, record the limit in the journal and the user guide.",
+      "evidence": "reducer.ts user_message_chunk branch reads the origin only for \"telegram\"; server.ts 3438-3439 replays `message.source` verbatim; store.ts 478 and 610 persist `source` only when it equals \"telegram\"; server.ts 2878-2881 sends the Hub text as a plain `user_message_chunk` with no `_meta`.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "dedupe_key": "hub-origin-message-unmarked-on-replay",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 },
+  "slices": ["slice-02"]
+}
+```

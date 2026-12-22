@@ -36,6 +36,9 @@ function schema(name: string): Schema {
 const CONTEXT = schema("review-context.schema.json");
 const FINDING = schema("reviewer-finding.schema.json");
 const SKILL = readFileSync(path.join(ORCHESTRATOR, "SKILL.md"), "utf8");
+// The cross-repo procedures (pinning a producer, an unmerged producer) live in the detail document.
+const DETAIL = readFileSync(path.join(ORCHESTRATOR, "SKILL.detail.md"), "utf8");
+const OPEN_PRODUCER = DETAIL.slice(DETAIL.indexOf("## A producer that has not merged yet"));
 
 /** The minimum a `review_context` needs to be valid, so each test varies one thing. */
 function baseContext(extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -282,7 +285,7 @@ describe("the skill states the rules the schemas now carry", () => {
     // colon-joined literal made this a spell-check: a rewrite preserving the
     // meaning exactly — "merge order of `producer_first`" — turned it red, which
     // trains the next author to edit the test instead of thinking about the rule.
-    const section = SKILL.slice(SKILL.indexOf("### A producer that has not merged yet"));
+    const section = OPEN_PRODUCER;
     expect(section).toMatch(/merge_order/);
     expect(section).toMatch(/producer_first/);
     expect(section).toMatch(/state:\s*open|`state: open`|state `open`/);
@@ -321,7 +324,7 @@ describe("the skill states the rules the schemas now carry", () => {
   });
 
   test("an open producer is re-read every round rather than pinned once", () => {
-    const section = SKILL.slice(SKILL.indexOf("### A producer that has not merged yet"));
+    const section = OPEN_PRODUCER;
     expect(section).toContain("revalidated_round");
     expect(section.toLowerCase()).toContain("every round");
   });

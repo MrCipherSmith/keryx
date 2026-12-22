@@ -1,0 +1,49 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, wave 3 (slice-04: src/acp/profile.ts, protocol.ts, server.ts, session-sync-status.ts, src/cli-registry.ts, src/commands/acp.ts, sessions-sync.ts, sessions.ts, shell.ts and their tests). No regression of an existing behaviour was found at the dependents reached from this slice. Read-only round: no test was run (exec_budget_s 0; the round's test output was not available). The blast-radius set was capped: 18 files were dropped and 34 changed files are absent from the code graph, so their radius is unknown, not empty.",
+  "findings": [],
+  "slices": ["slice-04"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 },
+  "follow_ups": [
+    "Run the round's listed tests at the head (not run in this wave): in particular src/acp/hub-share.test.ts, src/acp/shell-profile.test.ts, src/commands/shell-lease.process.test.ts, src/commands/shell-headless-sigint.test.ts, src/commands/acp.process.test.ts and src/cli.test.ts, which exercise the exits and the reply ordering this slice touched."
+  ]
+}
+```
+
+## Summary
+
+No finding. What was checked, by dependency path, and what each rests on:
+
+- **`src/acp/server.ts` -> second `onReplied` on a held `session/load`** (could it replace the Hub-share resend?). No: `onReplied` appends to a list per request id (`afterReply.set(key, [...(afterReply.get(key) ?? []), work])`), so `hubShares.resend` still runs. The new resend sends nothing for a session whose status is `none`, so existing frame sequences after a load are unchanged where no sync record exists.
+- **`src/acp/protocol.ts` -> `AcpSessionUpdate` gained a member** -> `src/harness/external/acp-client.ts` (`foldUpdate` switch) and `src/acp/agent-io.ts` (emit sites only). Neither has an exhaustiveness check that the new member breaks; `agent-io.ts` only constructs known kinds.
+- **`src/acp/profile.ts` -> one more shell-profile extension** -> desktop client. The desktop reducer ignores an update kind it does not know (`default: return false`), and the indicator is drawn only when the extension is advertised; the pinned list in `src/acp/shell-profile.test.ts` was updated in the same change. Searched for other pinned lists with `keryx ctx rg '_keryx/hub_share"'`: none outside the updated tests and fixtures that build their own list.
+- **`apps/desktop/src/session/reducer.ts` / `SessionView.tsx`** -> the 20 desktop dependents in the set. `sessionSync` is optional on `ConvState` and `SessionState`; `SessionView` takes no new prop. No dependent has to change.
+- **`src/commands/shell.ts` -> sender started in `shellCommand`, flush added to three exits** -> `src/commands/issue-workspace.ts`, `fixtures/routing-shell-pty.ts`. `ShellCommandRuntime.startSessionSync` is optional. Every sender timer is unreferenced (`scheduleDrain`, `flush` deadline), so a path that leaves `shellCommand` without `stop()` does not hold the process on a timer. No `return` sits between the sender start and the two guarded blocks (checked lines 4147-4577 and 4700-4822). `makeSignalShutdown` still releases the bus and the lease after `preserve`; the flush is bounded at 3 s and a second signal after 1 s still forces the exit.
+- **`src/commands/acp.ts` -> flush in the `finally`** . The signal handlers are removed after the flush, so a second signal during it still exits at once.
+- **`src/commands/sessions.ts` -> `SYNC` column and `sync` JSON field**. `sessionSyncStatus` never throws (whole body in `try`), `sessionDir` resolves the project root itself, so `sessionDir(cwd, id)` matches the directory `listSessions(cwd)` reads. The JSON field is additive. The one pinned column offset (`slice(69)` in `sessions.fork.test.ts`) was moved to 79 in the same change; `keryx ctx rg 'slice\(69\)|MODEL\s+TITLE'` finds no other.
+- **`src/cli-registry.ts` -> the `sessions` usage line** -> `groupUsage`, `src/cli.test.ts`. The block shape is unchanged (one `keryx sessions` line, one continuation line); the older assertions at `cli.test.ts` (`toContain("keryx sessions list|fork <id>|export <id>|path")`) are substrings of the new text.
+- **`src/hub/connector.ts` -> `HubBinding.sessionSync`** -> `src/lib/hub-machine/context.ts`, `src/tui/quick-start-command.ts`, `src/hub/work/cli.ts`, `src/commands/hub.ts`. Optional field; `status()` and `binding()` signatures are unchanged.
+
+## Not covered, and limits
+
+- The cap dropped 18 files from the set and 34 changed files are not in the code graph (the brief's NOT CHECKED and NOT ANSWERABLE lines). This wave does not cover them.
+- The graph has no runtime edges. Two such edges exist here and were read by hand, not from the set: the process-wide session sync signal (`emitSessionSyncSignal` -> the sender) and the process-wide status feed (`noteSessionSyncOutcome` -> the ACP server and the shells).
+- No test was run. "Verified" above means read in the source at head 9870d1f3f.
+
+## Observations outside scope B (not findings; for scope A reviewers)
+
+- `keryx hub session-sync` stores the mode for `process.cwd()` (`src/hub/client-command.ts`), while the sender and `keryx sessions sync` look the binding up at the project root. Run from a subdirectory the two disagree.
+- At exit every `keryx shell` run, `--print` included, waits for one drain of the outbox of the whole data directory, up to 3 s, when an `auto` checkout has due entries and the Hub is slow.
+- If `refreshSavedGrants` or `resolveTuiStartup` throws in `shellCommand`, the sender is neither flushed nor stopped; an upload in flight at that moment would hold the process until its request ends.
+
+## Routing audit
+
+- graph_used: yes, as supplied (the blast-radius set and the `layers` block of the payload); no extra `keryx gdgraph` query was needed.
+- wiki_used: not-relevant (a regression check over named call sites).
+- ctx_used: yes (`keryx ctx rg`, `keryx ctx run -- git diff`).
+- raw_rg_used: no. One raw `awk` line-range filter over `src/commands/shell.ts`, marked `keryx:raw`, because `rg` cannot bound a search by line range.

@@ -6,6 +6,8 @@
 // OpenAI-compatible, Google, or any other) is imported here. A provider adapter
 // maps its wire protocol onto these neutral shapes; unknown provider fields are
 // preserved (namespaced/redacted) in `unknownExtensions` rather than discarded.
+import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
+import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
 
 /**
  * The 8 documented normalized event kinds (`provider-protocol.md` -> "Normalized
@@ -133,6 +135,15 @@ export interface NormalizedEvent {
   /** `provider_error` payload. */
   error?: NormalizedError;
   /**
+   * `model_end` only: the provider stopped the reply at the request's
+   * output-token ceiling, so what it was writing is cut short. Absent for a
+   * reply that ended on its own. Only the Anthropic adapter reports it today
+   * (`stop_reason: "max_tokens"`), and only the agent turn loop reads it, for a
+   * cut reply that carries no tool call; a cut inside a tool call and the
+   * budget wrap-up round are handled as before.
+   */
+  outputLimitReached?: boolean;
+  /**
    * Provider-specific fields with no neutral mapping, preserved as-is under a
    * namespaced key (e.g. `provider.trace_id`) with sensitive values redacted.
    */
@@ -141,6 +152,8 @@ export interface NormalizedEvent {
 
 /** Normalized token usage. Fields are absent when the provider did not report them. */
 export interface NormalizedUsage {
+  /** Charge reported by the provider for this request. */
+  cost?: { amount: number; currency: string };
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
@@ -192,6 +205,18 @@ export interface ProviderReplayItem {
   providerId: string;
   kind: string;
   data: unknown;
+  /**
+   * The provider type and model id that produced the item (flow 563), set by an adapter
+   * that serves many models under one `providerId` and must send the item back to the
+   * same one only. Absent on an item of an adapter that does not need it, and on items
+   * stored before the field existed.
+   */
+  producer?: { provider: string; model: string };
+  /**
+   * What the item was written after, set for a model whose thinking is tied to it
+   * (`bound-thinking.ts`): a digest of everything before it, and of the thinking block before it.
+   */
+  boundTo?: { prefix: string; previous?: string };
 }
 
 /**
@@ -226,6 +251,13 @@ export interface NormalizedMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   /**
+   * Display provenance of a user message the operator did not type in this session. Store-only. `telegram`: an
+   * authenticated Telegram operator message. `assistant`: a text the operator's assistant chat sent to this session
+   * through Keryx Desktop (flow 542, review r1 F-024); it never names the session. `project`: keryx's prompt that hands
+   * the assistant chat a project session's reply; a replay shows one line naming the project, not the prompt.
+   */
+  source?: "telegram" | "assistant" | "project";
+  /**
    * Trust provenance of the content (trusted policy vs. project/model output).
    *
    * `"harness"` (flow 347 T6, AC9) is distinct from `"project"`: both are
@@ -252,6 +284,18 @@ export interface NormalizedMessage {
    * `isOperatorMessage` in `src/session/compact.ts`.
    */
   injected?: true;
+  /**
+   * Harness-made: the execution plan, or the reminder that it is stale, as the model was shown it
+   * (`src/session/plan-notes.ts`). Stored like `injected`; never shown in a transcript and never
+   * uploaded. `content` holds no control marker: the request adds it.
+   */
+  planNote?: "plan" | "reminder";
+  /**
+   * Request-only: `true` on the wire form of a plan note that does not follow a user message. It
+   * is never stored in history. An adapter whose wire format wants alternating turns merges it
+   * into the preceding user-role turn.
+   */
+  requestNote?: true;
   /**
    * Assistant only: the tool calls this turn emitted.
    *
@@ -306,6 +350,28 @@ export interface NormalizedMessage {
    * every message carrying it instead of appending another. Store-only.
    */
   slateFrame?: true;
+  /**
+   * Flow 523 review AR2-001: user only; `true` on keryx's own continuation line, the user line of a
+   * turn a Run's result started (`RunAgentTurnOptions.origin: "terminal-results"`). Such a line is
+   * `provenance: "harness"` and `injected`, so nothing reads it as the operator's; this marker is what
+   * still makes it a turn boundary (ACP replay, compaction keeps its result notes). Store-only like
+   * `slateFrame`: persisted in `context.jsonl`, never sent to a provider. Read from this field, never
+   * from the text, so a later rewording of the line cannot break replay.
+   */
+  terminalContinuation?: true;
+  /**
+   * Flow 534: `true` on a line that came from a session restored from the Team Hub. Such a line
+   * was uploaded without its reasoning, so it never carries provider replay data, which is what
+   * tells it from a line this machine wrote. Store-only like `slateFrame`: persisted, never sent
+   * to a provider, and never uploaded.
+   */
+  restored?: true;
+  /**
+   * Flow 534: tool only; `true` when the result's spilled output stayed on the machine the
+   * session was written on, so the text is all there is and no file holds the rest. Set by a
+   * restore; store-only, and uploaded again so the line keeps the form the Hub holds.
+   */
+  outputWithheld?: true;
   /**
    * ISO timestamp of when this message first entered history (set at the
    * `history.push(...)` call site, not at whatever checkpoint later flushes
@@ -415,6 +481,17 @@ export interface ProviderDescriptorSummary {
 export interface ProviderDescription {
   capabilities: ProviderCapabilities;
   descriptor: ProviderDescriptorSummary;
+  /**
+   * Flow 534: `true` when the remote API refuses a request that carries tools if an earlier
+   * assistant turn with tool calls comes without the replay data that turn was answered with.
+   * A session restored from the Team Hub has no replay data on any line, so for such a provider
+   * the restored tool rounds are sent as plain text (`simplifyRestoredToolRounds` in
+   * `src/session/restored-history.ts`). Absent means the provider either has no replay data or
+   * accepts a history without it. It is not one of the capability flags: it states a rule of the
+   * remote API, not something the adapter can do. It can differ between the models of one
+   * provider, so a host asks `describe` about the model the request goes to.
+   */
+  requiresToolReplay?: true;
 }
 
 /** Options passed to a single attempt-scoped `stream()` invocation. */
@@ -451,11 +528,23 @@ export interface Attempt {
  * any SDK type across this boundary.
  */
 export interface ProviderPort {
-  /** Advertise capabilities and identity as data. */
-  describe(): ProviderDescription;
+  /**
+   * Advertise capabilities and identity as data. `modelId` asks about requests for that
+   * model; without it the answer is what holds for every model of the provider. A
+   * decorator passes `modelId` on.
+   */
+  describe(modelId?: string): ProviderDescription;
   /**
    * Open an attempt-scoped normalized event stream. Every yielded event carries
    * `opts.attemptId`; `opts.signal` cancels the in-flight request.
    */
   stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent>;
+  /**
+   * What a request for `modelId` whose `options.reasoning` is `requested` puts on the
+   * wire as its reasoning effort (flow 550), decided by the same code `stream` builds
+   * the request with, so `/reasoning` reports what is sent instead of a second guess.
+   * Absent on a provider that cannot say (a test double, the offline stand-in): a
+   * host then reports nothing.
+   */
+  reasoningEffortSent?(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport;
 }

@@ -9,7 +9,8 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { resolveContainedPath, resolveContainedPathSync, resolveProjectRoot } from "./contained-path";
+import { PROJECT_ROOT_PIN_FILE } from "../session/paths";
+import { resolveContainedPath,resolveContainedPathSync, resolveProjectRoot } from "./contained-path";
 
 let root = "";
 let outsideDir = "";
@@ -152,6 +153,21 @@ describe("resolveProjectRoot", () => {
     // Falls back to containing the directory to itself rather than widening
     // silently to the filesystem root.
     expect(resolveProjectRoot(outsideDir)).toBe(outsideDir);
+  });
+
+  // Flow 542 (r1 F-045): the assistant workspace pins itself as a root with `.keryx-root`; a directory
+  // above it that is a git work tree (often `~`) must not capture it for the containment consumers.
+  test("stops at a directory holding the root pin even inside a git work tree", async () => {
+    const home = path.join(path.dirname(root), "pinned-home");
+    const workspace = path.join(home, ".keryx", "assistant");
+    await mkdir(path.join(home, ".git"), { recursive: true });
+    await mkdir(path.join(workspace, "notes"), { recursive: true });
+    await writeFile(path.join(workspace, PROJECT_ROOT_PIN_FILE), "pin\n", "utf8");
+    expect(resolveProjectRoot(workspace)).toBe(workspace);
+    expect(resolveProjectRoot(path.join(workspace, "notes"))).toBe(workspace);
+    // Control: a sibling without the pin still walks up to the git work tree.
+    await mkdir(path.join(home, ".keryx", "other"), { recursive: true });
+    expect(resolveProjectRoot(path.join(home, ".keryx", "other"))).toBe(home);
   });
 });
 

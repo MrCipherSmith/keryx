@@ -1,0 +1,15 @@
+{
+  "grok": "1.0.104",
+  "grokBuild": "c886b8920efa",
+  "os": "darwin",
+  "recordedAt": "2026-12-07",
+  "argv": [
+    "grok",
+    "-p",
+    "<brief + 'End your turn with ONLY one JSON object … that validates against this JSON Schema: <schema>'>",
+    "--output-format",
+    "stream-json"
+  ],
+  "prompt": "Brief as in report-enforced, with the schema in the prompt only.",
+  "notes": "Three turns with the contract in the prompt only. The LAST assistant message validates in 3 of 3; result.result, which joins every assistant message of the run, validates in 0 of 3."
+}

@@ -1,3 +1,4 @@
+import { issueShellSource, startIssueSessionActivity } from "../session/issues/runtime";
 import { executePlanCommand } from "../session/commands/plan-command";
 import { startShellStateExports } from "../session/shell-state-exports";
 import { createHash } from "node:crypto";
@@ -6,6 +7,14 @@ import { requestSessionInterrupt } from "../session/commands/session-control";
 import { startShellStartupTrace } from "../lib/shell-startup-trace";
 import { replayPreservationOutbox, replayProjectPreservationOutboxes } from "../sac/service";
 import { createShellFinalizer, preservationProgress, type ShellFinalizationResult } from "../session/shell-finalizer";
+import { emitSessionSyncSignal } from "../session/sync/signal";
+import { hubApprovalAnswerable, hubApprovalKindEligible } from "../lib/hub-machine/approval-policy";
+import { cachedByFile } from "../lib/file-keyed-cache";
+import { hubSessionLink } from "../session/sync/hub-link";
+import { SESSION_SYNC_STATE_FILE } from "../session/sync/state";
+import { storedCopyOf } from "../session/sync/stored-copy";
+import { sessionSyncNoticesSlot } from "../session/sync/status";
+import { attachFullScreenSyncNotices } from "./session-sync-notices";
 import { fetchOpenAiCodexModels } from "../commands/subscription-models";
 import { resetOperatorDenials } from "../review/review-system";
 import { executeReasoningCommand } from "../session/commands/reasoning";
@@ -50,7 +59,10 @@ import { executeReasoningCommand } from "../session/commands/reasoning";
 // whenever there is no TTY, the package is absent, or the renderer fails to init.
 import { describeAutomaticReviewMode } from "../commands/automatic-review";
 import type { AgentDeps, AgentIO } from "../commands/agent";
+import { beginRewindableTurn } from "../commands/rewindable-turn";
+import { sessionTurnMarker } from "../lib/session-turn-mark";
 import {
+  agentCompactAt,
   agentContextWindow,
   describeReasoningEffortSource,
   describeRoundLimit,
@@ -59,6 +71,7 @@ import {
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
   runAgentTurn,
+  scrubControlNonceFromHistory,
 } from "../commands/agent";
 import { runModelTurn } from "../harness/provider/single-turn";
 import { buildNextStepPrompt, NextStepSuggestionGate, sanitizeNextStepSuggestion } from "./next-step-suggestion";
@@ -96,7 +109,7 @@ import { approvalCauseLine, causeOfMeta, type ApprovalCause } from "../commands/
 import { describeApprovalForTopic, mirrorUndeliveredNote, operatorCardTooLongForTopic, RemoteBridge, type RemoteStatus, TG_SOURCE } from "../remote/shell-bridge";
 import type { LiveShellShare } from "../lib/hub-machine/live-shell-share";
 import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellUsage } from "../remote-control/live-shell";
-import { looksLikeSecret, redactSensitiveText } from "../security/service";
+import { menuDecisionHost, menuToolInput, publishMenuDecision } from "../lib/menu-decisions";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { exportCallerSession } from "../lib/caller-session";
 import { MAX_APPROVAL_TIMEOUT_MS } from "../remote/protocol";
@@ -117,6 +130,7 @@ import {
 import {
   isRemoteControlCommand,
   commandEchoText,
+  hubShareMessages,
   hubShareUsage,
   labelTelegramLine,
   mountRemotePanel,
@@ -174,7 +188,9 @@ import {
   type RemoteDeviceLogin,
   testProviderForRemote,
 } from "./remote-provider-hooks";
-import { loadModelProfiles, profileKey, type ModelProfile, type ProfileRefreshSummary } from "../harness/routing/model-profile";
+import { estimateTurnCostUsd } from "../harness/routing/turn-cost";
+export { estimateTurnCostUsd } from "../harness/routing/turn-cost";
+import type { ProfileRefreshSummary } from "../harness/routing/model-profile";
 import { appendTaskCostRecord } from "../harness/routing/task-cost";
 import { isCiTriageCommand, openCiTriage } from "./ci-triage-inspector";
 import { isConformCommand, openConform } from "./conform-inspector";
@@ -226,7 +242,9 @@ import {
   runExternalAgentsCommand,
 } from "./external-command";
 import { isRenderingCommand, runRenderingCommand } from "./rendering-command";
+import { isRefSlashCommand, runRefSlashLine } from "../commands/ref";
 import { isNotesCommand, isTrailCommand, runNotesCommand, runTrailCommand } from "./working-memory-command";
+import { isAssistantCommand, runAssistantCommand } from "./assistant-command";
 import { isDiagCommand, maybeDumpOnInterrupt, runDiagCommand } from "./diag-command";
 import { resolveExternalSetting, writeUserExternalSetting, type ResolvedExternalSetting } from "../lib/external-switch";
 import { loadExternalProvidersConfig } from "../lib/external-providers";
@@ -311,6 +329,7 @@ import {
   parseDemoteCommand,
   renderCommandHelp,
 } from "../commands/agent-commands";
+import { routeSharedSubcommandLine } from "../commands/shell-subcommand-route";
 // Flow 266 (AC8): the demote EFFECT lives with the registry so both shells
 // dispatch into one rule rather than growing two.
 import { demoteTask } from "../harness/tool/builtin/background-job-registry";
@@ -350,6 +369,7 @@ import {
   fetchOpenAiCompatModelsDetailed,
   formatProfileSummarySuffix,
   modelsFailureLine,
+  modelsForCandidateKey,
   providerByName,
   connectionProviderByName,
   resolveModelsForPicker,
@@ -357,6 +377,9 @@ import {
   testProviderConnection,
 } from "../commands/providers";
 import { loadSessionLimits } from "../commands/model-limits";
+import { withContextWindow } from "../harness/routing/session-capability";
+import { reasoningCommandModelOf, reasoningCommandReport } from "../commands/reasoning-report";
+import { loadModelProfileStatusRows } from "../commands/model-probe-hint";
 import {
   describeCatalogStatus,
   formatCatalogAge,
@@ -374,8 +397,33 @@ import { catalogAllows, catalogMethods, deviceCodeMethodLabel } from "../lib/oau
 import { applyOAuthAccessToEnv, oauthAccessToken } from "../lib/oauth/grants";
 import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
-import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, routedProviderBaseUrl, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
+import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey, validateAccountName } from "../lib/provider-accounts";
+import {
+  customProviderAccountRefusal,
+  isEndpointLockedType,
+} from "../lib/provider-account-rules";
+import {
+  accountRowLabel,
+  addAccountOfferTypes,
+  addAccountRow,
+  addAccountRowType,
+  canRenameAccount,
+  finishAddAccount,
+  hasConnectCredential,
+  heldApiKey,
+  lazyNewAccount,
+  loadAccountIndex,
+  newAccountNameOption,
+  newAccountRow,
+  renameAccountForConnect,
+  stepConnectRowAction,
+  type AccountIndex,
+  type ConnectRowAction,
+  type AddAccountResult,
+  type LazyNewAccount,
+} from "./provider-accounts-flow";
 import {
   allowShellPattern,
   parseShellExecCommand,
@@ -445,6 +493,7 @@ import {
 } from "./tui-session-lease";
 import { DECISION_SOURCES } from "../decisions/service";
 import { raceAskUser } from "./ask-user-race";
+import type { DecisionDialog, JournalAskHost } from "../decisions/service";
 import { askUserSessionId, journaledPick, lastAskUserDecisionId, setAskUserHost, setAskUserNotice } from "./ask-user-bridge";
 import { createHerdrReporter, herdrStateFor } from "./herdr-report";
 import { createAgentHostStatus } from "./agent-host-status";
@@ -452,6 +501,13 @@ import { createHerdrCoreReporter, createStatusWriter, type HerdrCoreAttention } 
 import { ASK_USER_CANCEL, type AskUserAnswer } from "../harness/tool/builtin/ask-user-tool";
 import { choicePasteDecision, setChoicePasteSink, showComposerChoice, showComposerChoiceDetailed, type ChoiceOption, type ComposerChoiceRequest, type ComposerChoiceResult } from "./composer-choice";
 import { mountFilterList } from "./filter-list";
+import { HUB_GROUP_PENDING, RESTORE_ANYWAY_CHOICE, mergeHubPickerOptions, repositoryMismatchChoice } from "./hub-session-picker";
+import { chooseSessionWithHub } from "./hub-session-switch";
+import { shellTurnOrigin } from "./hub-turn-origin";
+import type { LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
+import { hubRestoreModelCheck } from "../commands/hub-restore-model";
+import { mountSessionSwitcherList } from "./session-switcher-list";
+import { hubPickerCheckout, type HubPickerGroup } from "../session/sync/hub-picker";
 import { createShellChrome, createShellRenderer, selectThemeColors, SIDEBAR_TEXT_WIDTH, type ShellChrome } from "./shell-chrome";
 import { createSidebarGeometry, type SidebarGeometry } from "./sidebar-geometry";
 import { shellInnerColumns } from "./shell-frame";
@@ -473,8 +529,8 @@ import {
 } from "./main-queue";
 import { buildMainQueueHelp, buildMainQueueRow } from "./main-queue-view";
 import { createTurnLoop } from "./turn-loop";
-import type { AddNavAction, ConnectNavAction, QueueNavAction } from "./queue-nav";
-import { clampQueueNavIndex, stepAddNavAction, stepConnectNavAction, stepQueueNavAction, stepQueueNavIndex } from "./queue-nav";
+import type { AddNavAction, QueueNavAction } from "./queue-nav";
+import { clampQueueNavIndex, stepAddNavAction, stepQueueNavAction, stepQueueNavIndex } from "./queue-nav";
 
 import { setSubagentFleetListener } from "./subagent-bridge";
 import { openSubagentInspector, paintSubagentSidebar } from "./subagent-inspector";
@@ -781,18 +837,23 @@ export async function filterConnectedDetectedProviders(
 
   const connected: DetectedProvider[] = [];
   for (const prov of detected) {
-    if (prov.name === "openai-codex") {
+    // A further account (flow 542) is connected on ITS credential only: never
+    // the env or the saved slot, which hold the first account's.
+    const type = providerTypeOf(prov.name, options.configDir);
+    const ownKey = (key: string | undefined): string | undefined => heldApiKey(prov.name, key, env, options.configDir);
+    if (type === "openai-codex") {
       if (oauthAccessToken(prov.name, options.configDir) === undefined) continue;
-      const result = await fetchOpenAiCodexModels(fetchFn, { ...(options.configDir !== undefined ? { configDir: options.configDir } : {}) });
+      const result = await fetchOpenAiCodexModels(fetchFn, {
+        ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
+        ...codexAccountOption(prov.name, type),
+      });
       if (result.source === "live" && result.models.length > 0) connected.push({ ...prov, models: result.models });
       continue;
     }
     const registry = providerByName(prov.name, options.configDir);
     if (registry === undefined) {
-      if (prov.name === "anthropic") {
-        const key = prov.envKey ?? "ANTHROPIC_API_KEY";
-        const have = env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key];
-        if (have !== undefined && have.length > 0) connected.push(prov);
+      if (type === "anthropic") {
+        if (ownKey(prov.envKey ?? "ANTHROPIC_API_KEY") !== undefined) connected.push(prov);
         continue;
       }
       connected.push(prov);
@@ -801,8 +862,8 @@ export async function filterConnectedDetectedProviders(
 
     const requiresApiKey = registry.requiresApiKey ?? true;
     const envKey = prov.envKey ?? registry.envKey;
-    const raw = envKey !== undefined ? env[envKey] ?? loadShellConfig(options.configDir).apiKeys?.[envKey] : undefined;
-    if (requiresApiKey && (raw === undefined || raw.length === 0)) {
+    const raw = ownKey(envKey);
+    if (requiresApiKey && raw === undefined) {
       continue;
     }
 
@@ -814,6 +875,8 @@ export async function filterConnectedDetectedProviders(
     };
     const result = await fetchOpenAiCompatModelsDetailed(fetchFn, compat, raw ?? compat.apiKey ?? "", {
       timeoutMs: MODELS_FETCH_TIMEOUT_MS,
+      // Resolves an account id to its type for the request headers (Copilot's).
+      ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
     });
     if (result.source !== "live" || result.models.length === 0) {
       continue;
@@ -959,18 +1022,32 @@ async function promptOptionalNumberStep(
  * caller to persist. Esc at any step backs up one step; Esc at the first step
  * cancels the whole wizard. Invalid input re-opens the same step.
  */
-async function promptCustomProviderWizard(otui: OpenTui, target: StepTarget): Promise<CustomProviderWizardResult | undefined> {
+async function promptCustomProviderWizard(otui: OpenTui, target: StepTarget, configDir?: string): Promise<CustomProviderWizardResult | undefined> {
+  const nameNote = "unique id used in /connect (letters, digits, - _)";
+  let accountRefusal: string | undefined;
   while (true) {
     const nameStep = await promptCustomFieldStep(otui, target, {
       title: "Provider name",
-      note: "unique id used in /connect (letters, digits, - _)",
+      note: accountRefusal === undefined ? nameNote : `${nameNote} · ✗ ${accountRefusal}`,
     });
     if (nameStep.kind === "back") {
       return undefined; // Esc at the first step → cancel the wizard
     }
     const name = nameStep.value;
-    if (name.length === 0 || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) || providerByName(name) !== undefined) {
-      continue; // invalid or colliding with an existing provider → re-prompt
+    if (name.length === 0 || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
+      accountRefusal = undefined;
+      continue; // invalid → re-prompt
+    }
+    // Flow 542: a stored account id, or an id an account could be given
+    // (`deepseek-2`), is refused with the reason. Checked BEFORE the collision
+    // with an existing provider: `providerByName` resolves a stored account id
+    // too, and that branch has no reason to show.
+    accountRefusal = customProviderAccountRefusal(name, configDir);
+    if (accountRefusal !== undefined) {
+      continue;
+    }
+    if (providerByName(name, configDir) !== undefined) {
+      continue; // colliding with an existing provider → re-prompt
     }
     while (true) {
       const urlStep = await promptCustomFieldStep(otui, target, {
@@ -1492,108 +1569,6 @@ export function attachUsageIo(io: AgentIO, chrome: UsageChrome): AgentIO & { res
 }
 
 /**
- * OpenAI's documented flat discount on cache-READ input tokens — 50% of the
- * standard input price, the same fraction across every model that supports
- * prompt caching (research: OpenAI's published Responses/Chat pricing).
- * Applied here rather than as a new per-model `ModelProfile` field: it is a
- * provider-wide constant, not a per-model fact `model-profile.ts` would need
- * to store, refresh, or let an operator override.
- */
-const OPENAI_CACHED_INPUT_DISCOUNT = 0.5;
-
-/**
- * flow 387 T16 — Anthropic prompt-caching multipliers on the base input rate
- * (claude-api skill, Prompt Caching: reads ~0.1x, 5-minute-TTL writes ~1.25x).
- * Provider-wide defaults like the OpenAI constant above; some newest models
- * publish a lower read rate (e.g. Opus 5.5 $0.20 on $4 = 0.05x), so this is a
- * conservative (slightly high) estimate there, never an undercount.
- */
-const ANTHROPIC_CACHE_READ_MULTIPLIER = 0.1;
-const ANTHROPIC_CACHE_WRITE_MULTIPLIER = 1.25;
-
-/**
- * `undefined` when either price is `"unknown"` or `profile` itself is — never
- * a fabricated number, mirroring `NumericProfileField`'s own "unknown, never
- * 0" contract. `cacheReadTokens` (flow 354, L-11) is a SUBSET of
- * `inputTokens` (never additional to it — see `NormalizedUsage.
- * cacheReadTokens`'s own doc), billed at `OPENAI_CACHED_INPUT_DISCOUNT` ONLY
- * for `providerId` `"openai"`/`"openai-codex"` (review r1, item 2): that rate
- * is OpenAI's own documented number. `"anthropic"` (flow 387 T16) bills
- * `cacheReadTokens` at `ANTHROPIC_CACHE_READ_MULTIPLIER` and the disjoint
- * `cacheWriteTokens` subset at `ANTHROPIC_CACHE_WRITE_MULTIPLIER`. Any OTHER
- * provider's cache hit is billed at the FULL input rate until its own rate is
- * researched, never a fabricated guess. Absent/`0` cache counts reproduce the
- * pre-L-11 all-full-price calculation exactly.
- */
-function estimateTaskCostUsd(
-  profile: ModelProfile | undefined,
-  providerId: string,
-  inputTokens: number,
-  outputTokens: number,
-  cacheReadTokens?: number,
-  cacheWriteTokens?: number,
-): number | undefined {
-  if (profile === undefined) return undefined;
-  const priceIn = profile.priceInputPerMillion.value;
-  const priceOut = profile.priceOutputPerMillion.value;
-  if (priceIn === "unknown" || priceOut === "unknown") return undefined;
-  // 1 = full input rate (no discount) — the honest default until a provider's
-  // OWN cached-input rate is researched and named here explicitly.
-  let cacheReadMultiplier = 1;
-  let cacheWriteMultiplier = 1;
-  if (providerId === "openai" || providerId === "openai-codex") {
-    cacheReadMultiplier = OPENAI_CACHED_INPUT_DISCOUNT;
-  } else if (providerId === "anthropic") {
-    // flow 387 T16: Anthropic's adapter folds cache reads AND writes into
-    // `inputTokens` (both subsets), each billed at its own multiple of the
-    // input rate.
-    cacheReadMultiplier = ANTHROPIC_CACHE_READ_MULTIPLIER;
-    cacheWriteMultiplier = ANTHROPIC_CACHE_WRITE_MULTIPLIER;
-  }
-  const cacheRead = cacheReadTokens !== undefined && cacheReadTokens > 0 ? Math.min(cacheReadTokens, inputTokens) : 0;
-  // Reads and writes are disjoint subsets: clamp the write count to what the
-  // reads left over so the pair can never exceed `inputTokens` (no double counting).
-  const cacheWrite = cacheWriteTokens !== undefined && cacheWriteTokens > 0 ? Math.min(cacheWriteTokens, inputTokens - cacheRead) : 0;
-  const fullPriceInputTokens = inputTokens - cacheRead - cacheWrite;
-  const inputCost =
-    (fullPriceInputTokens / 1_000_000) * priceIn +
-    (cacheRead / 1_000_000) * priceIn * cacheReadMultiplier +
-    (cacheWrite / 1_000_000) * priceIn * cacheWriteMultiplier;
-  return inputCost + (outputTokens / 1_000_000) * priceOut;
-}
-
-/**
- * Flow 468 (AC20) — the running cost of a turn for the busy footer: the same
- * estimate `recordTurnTaskCostBestEffort` records, from the operator's stored
- * model-profile pricing. `undefined` when the price is not known (so the footer
- * shows no cost rather than a guess) or the profile store cannot be read.
- */
-export function estimateTurnCostUsd(input: {
-  readonly providerId: string;
-  readonly modelId: string;
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly cacheReadTokens?: number;
-  readonly cacheWriteTokens?: number;
-  readonly userConfigDir?: string;
-}): number | undefined {
-  try {
-    const profile = loadModelProfiles(input.userConfigDir)[profileKey(input.providerId, input.modelId)];
-    return estimateTaskCostUsd(
-      profile,
-      input.providerId,
-      input.inputTokens,
-      input.outputTokens,
-      input.cacheReadTokens,
-      input.cacheWriteTokens,
-    );
-  } catch {
-    // An unreadable profile store means "price unknown", never an error in the turn.
-    return undefined;
-  }
-}
-
-/**
  * Flow 341 (AC3) — one best-effort `TaskCostRecord` for a finished
  * interactive turn: provider/model from the live session, THIS turn's own
  * summed input/output tokens (never the session's cumulative counter), cost
@@ -1632,9 +1607,16 @@ export async function recordTurnTaskCostBestEffort(input: {
 }): Promise<void> {
   if (input.inputTokens === 0 && input.outputTokens === 0) return;
   try {
-    const profiles = loadModelProfiles(input.userConfigDir);
-    const profile = profiles[profileKey(input.providerId, input.modelId)];
-    const costUsd = estimateTaskCostUsd(profile, input.providerId, input.inputTokens, input.outputTokens, input.cacheReadTokens, input.cacheWriteTokens);
+    // The one estimate the busy footer shows too (an unreadable profile store means "no cost", not "no record").
+    const costUsd = estimateTurnCostUsd({
+      providerId: input.providerId,
+      modelId: input.modelId,
+      inputTokens: input.inputTokens,
+      outputTokens: input.outputTokens,
+      ...(input.cacheReadTokens !== undefined ? { cacheReadTokens: input.cacheReadTokens } : {}),
+      ...(input.cacheWriteTokens !== undefined ? { cacheWriteTokens: input.cacheWriteTokens } : {}),
+      ...(input.userConfigDir !== undefined ? { userConfigDir: input.userConfigDir } : {}),
+    });
     await appendTaskCostRecord(
       {
         providerId: input.providerId,
@@ -1673,8 +1655,9 @@ export function isShellApproved(answer: string): boolean {
  * `publishLease`/`credentials` already get) is unit-testable without
  * mounting the whole TUI shell.
  */
-export function shouldAutoApproveReadOnlySpawn(mode: string, hookAsk: boolean | undefined, untrustedOrigin?: boolean): boolean {
-  return mode === "read_only" && hookAsk !== true && untrustedOrigin !== true;
+export function shouldAutoApproveReadOnlySpawn(mode: string, hookAsk: boolean | undefined, untrustedOrigin?: boolean, linkedProject?: boolean): boolean {
+  // A child rooted in a linked project reads another repository: the operator says yes to that once per spawn.
+  return mode === "read_only" && hookAsk !== true && untrustedOrigin !== true && linkedProject !== true;
 }
 
 /**
@@ -1881,6 +1864,7 @@ export async function pickShellApproval(
   credentials = false,
   ui: {
     onOpen?: () => void;
+    registerMenuDecision?: NonNullable<ComposerChoiceRequest["registerMenuDecision"]>;
     onSelectReady?: NonNullable<ComposerChoiceRequest["onSelectReady"]>;
     signal?: AbortSignal;
   } = {},
@@ -1974,6 +1958,7 @@ export async function pickShellApproval(
     ...(context !== undefined ? { context } : {}),
     cancelId: "deny",
     options,
+    ...(ui.registerMenuDecision ? { registerMenuDecision: ui.registerMenuDecision } : {}),
     ...(ui.onOpen !== undefined ? { onOpen: ui.onOpen } : {}),
     ...(ui.onSelectReady !== undefined ? { onSelectReady: ui.onSelectReady } : {}),
     ...(ui.signal !== undefined ? { signal: ui.signal } : {}),
@@ -2953,7 +2938,18 @@ function promptBaseUrlStep(
  * a key); Esc → `back` (return to the previous step). Absolute overlay; removes its
  * key handler on close.
  */
-function promptApiKeyStep(otui: OpenTui, target: StepTarget, opts: { label: string; envKey: string; placeholder?: string; notice?: string }): Promise<KeyStepResult> {
+function promptApiKeyStep(
+  otui: OpenTui,
+  target: StepTarget,
+  opts: {
+    label: string;
+    envKey: string;
+    placeholder?: string;
+    notice?: string;
+    /** Where the key goes, when it is not the env var `envKey` (a further account keeps its own). */
+    storedAs?: string;
+  },
+): Promise<KeyStepResult> {
   const r = stepRenderer(target);
   return new Promise((resolve) => {
     const surface = openStepSurface(otui, target, {
@@ -2979,7 +2975,7 @@ function promptApiKeyStep(otui: OpenTui, target: StepTarget, opts: { label: stri
     box.add(
       new otui.TextRenderable(r, {
         id: "kp-note",
-        content: otui.t`${dimChunk(otui, `Set as ${opts.envKey} · saved to your keryx config dir (owner-only, 0600)`)}`,
+        content: otui.t`${dimChunk(otui, `${opts.storedAs ?? `Set as ${opts.envKey}`} · saved to your keryx config dir (owner-only, 0600)`)}`,
         marginTop: 1,
       }),
     );
@@ -3005,6 +3001,9 @@ function pickAuthMethodStep(
   target: StepTarget,
   providerLabel: string,
   methods: readonly AuthMethodChoice[],
+  /** The provider (or account) id: the device-code label follows its type, not its display name. */
+  provider: string,
+  dir?: string,
 ): Promise<AuthMethodChoice | undefined> {
   const r = stepRenderer(target);
   return new Promise((resolve) => {
@@ -3021,7 +3020,7 @@ function pickAuthMethodStep(
       },
     });
     const descriptions: Record<AuthMethodChoice, string> = {
-      "device-code": deviceCodeMethodLabel(providerLabel === "GitHub Copilot" ? "github-copilot" : providerLabel === "OpenAI" ? "openai" : "grok"),
+      "device-code": deviceCodeMethodLabel(provider, dir),
       "api-key": "Manually enter API Key",
     };
     const select = new otui.SelectRenderable(r, {
@@ -3052,7 +3051,7 @@ function runDeviceLoginInTui(otui: OpenTui, target: StepTarget, provider: string
     const controller = new AbortController();
     const surface = openStepSurface(otui, target, {
       id: "device-login",
-      title: deviceCodeMethodLabel(provider),
+      title: deviceCodeMethodLabel(provider, dir),
       tab: "Device login",
       hint: "(Esc to cancel)",
       footer: [{ key: "esc", label: "cancel" }],
@@ -3203,7 +3202,11 @@ type ProvidersTabAction =
   /** An Add-tab [Connect]: run the connect sequence for this provider. */
   | { kind: "connect"; provider: DetectedProvider }
   /** The Add-tab "Add custom provider" row. */
-  | { kind: "custom" };
+  | { kind: "custom" }
+  /** An Add-tab "another account" row (flow 542): name, create and connect a further account of `typeRow`'s type. */
+  | { kind: "add-account"; typeRow: DetectedProvider }
+  /** A Connected-tab [Rename] (flow 542): rename this account. */
+  | { kind: "rename"; provider: DetectedProvider };
 
 /** A one-line result shown under the tab header (never carries a credential). */
 interface ProvidersNotice {
@@ -3313,12 +3316,14 @@ type StatusContent = string | ReturnType<OpenTui["t"]>;
  * - **Connected** — one row per connected provider, drawn like the queue dock's
  *   rows: a label (Enter/click selects the provider) plus `[Test]` and
  *   `[Disconnect]` buttons built by the SAME `smallActionButton` the queue dock
- *   uses, and an `[Add provider]` button that opens the other tab.
+ *   uses, and an `[Add provider]` button that opens the other tab. A provider
+ *   account (flow 542) reads `name (Type)` and also gets `[Rename]`.
  * - **Add provider** — every detected provider (connected or not) plus "Add
- *   custom provider", each with `[Connect]` and `[Test]`.
+ *   custom provider", each with `[Connect]` and `[Test]`. A connected type that
+ *   can have several accounts is followed by an "Another <type> account" row.
  *
  * Row/action navigation reuses `stepQueueNavIndex`/`clampQueueNavIndex` for
- * up/down and `stepConnectNavAction`/`stepAddNavAction` for left/right. Tabs
+ * up/down and `stepConnectRowAction`/`stepAddNavAction` for left/right. Tabs
  * switch with 1/2, Tab, the mouse and `[Add provider]`/`a`. Long lists scroll in
  * a window sized to the body, so the dialog fits 80x24 with its footer.
  *
@@ -3333,14 +3338,29 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
   const r = stepRenderer(target);
   return new Promise((resolve) => {
     const connected = opts.connected;
-    const addRows = (): DetectedProvider[] => [...opts.all, CUSTOM_ADD_ENTRY];
+    // Flow 542: one read of the account store for this opening of the dialog;
+    // the caller reopens the step after anything that changes it.
+    const accounts: AccountIndex = loadAccountIndex(opts.configDir);
+    const addRows = (): DetectedProvider[] => {
+      const offers = addAccountOfferTypes(opts.all, connected, accounts);
+      const rows: DetectedProvider[] = [];
+      for (const d of opts.all) {
+        rows.push(d);
+        if (offers.has(d.name)) rows.push(addAccountRow(d));
+      }
+      rows.push(CUSTOM_ADD_ENTRY);
+      return rows;
+    };
     const rowsOf = (tabId: ProvidersTabId): readonly DetectedProvider[] => (tabId === "connected" ? connected : addRows());
     const isConnected = (name: string): boolean => connected.some((d) => d.name === name);
+    /** An Add-tab row with only [Connect]: the custom entry and the "another account" rows. */
+    const isSingleActionRow = (name: string): boolean => name === CUSTOM_PROVIDER_ADD_ID || addAccountRowType(name) !== undefined;
+    const renamable = (d: DetectedProvider | undefined): boolean => d !== undefined && canRenameAccount(d.name, accounts);
 
     let tab: ProvidersTabId = connected.length === 0 ? "add" : opts.initialTab;
     const selected: Record<ProvidersTabId, number> = { connected: 0, add: 0 };
     const windowStart: Record<ProvidersTabId, number> = { connected: 0, add: 0 };
-    let connectAction: ConnectNavAction = "label";
+    let connectAction: ConnectRowAction = "label";
     let addAction: AddNavAction = "connect";
     let pendingDisconnect: string | undefined;
     let resolved = false;
@@ -3363,10 +3383,14 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       status: InstanceType<OpenTui["TextRenderable"]>;
       first: { box: Box; setActive: (active: boolean) => void };
       second?: { box: Box; setActive: (active: boolean) => void };
+      /** A Connected account row's [Rename] (flow 542). */
+      third?: { box: Box; setActive: (active: boolean) => void };
     }
     let blocks: RowBlock[] = [];
 
-    const labelOf = (d: DetectedProvider): string => d.label ?? d.name;
+    // An account shows its name and type (flow 542); any other row its own label.
+    const typeLabelOf = (type: string): string | undefined => opts.all.find((d) => d.name === type)?.label;
+    const labelOf = (d: DetectedProvider): string => accountRowLabel(d, typeLabelOf(accounts.typeOf(d.name)), accounts);
     // Flow 309 (AC6): decorate each Connected row with the CACHED catalog's
     // status, balance (when known) and reading age — read once, synchronously,
     // when this step opens. Additive only: it never changes which providers are
@@ -3381,12 +3405,16 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
         entry === undefined
           ? base
           : `${base} · ${describeCatalogStatus(entry.status)}${entry.balance !== undefined ? ` · ${formatBalance(entry.balance)}` : ""} · ${formatCatalogAge(entry.fetchedAt)}`;
-      // [Test] and [Disconnect] take ~22 columns; a narrow dialog (80x24) clips
-      // the note instead of wrapping it into the next line.
-      return clipText(full, bodyWidth - 24 - labelOf(d).length);
+      // [Test] and [Disconnect] take ~22 columns, an inline [Rename] ~9 more; a
+      // narrow dialog (80x24) clips the note instead of wrapping it into the next line.
+      return clipText(full, bodyWidth - (renameInline(d) ? 33 : 24) - labelOf(d).length);
     };
+    // [Rename] sits on the row when the label and some of its note still fit
+    // beside three buttons; otherwise on the row's second line, by its status.
+    const renameInline = (d: DetectedProvider): boolean => renamable(d) && bodyWidth - 33 - labelOf(d).length >= 10;
     const addNoteOf = (d: DetectedProvider): string => {
       if (d.name === CUSTOM_PROVIDER_ADD_ID) return "OpenAI-compatible · name, URL, key, models";
+      if (addAccountRowType(d.name) !== undefined) return clipText(d.note ?? "", bodyWidth - 16 - labelOf(d).length);
       // Buttons (Connect, Test) take ~22 columns; keep the row on one line.
       const room = bodyWidth - 24 - labelOf(d).length - (isConnected(d.name) ? 13 : 0);
       return clipText(d.note ?? `${d.models.length} model(s)`, room);
@@ -3430,6 +3458,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
         if (block.tab === "connected") {
           block.first.setActive(active && connectAction === "test");
           block.second?.setActive(active && connectAction === "disconnect");
+          block.third?.setActive(active && connectAction === "rename");
         } else {
           block.first.setActive(active && (addAction === "connect" || block.second === undefined));
           block.second?.setActive(active && addAction === "test");
@@ -3528,13 +3557,23 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       const total = rowsOf(tab).length;
       selected[tab] = stepQueueNavIndex(selected[tab], total, direction);
       if (addCustomRowSelected()) addAction = "connect";
+      // A row with no [Rename] cannot keep it highlighted.
+      if (tab === "connected" && connectAction === "rename" && !renamable(connected[selected.connected])) connectAction = "label";
       const start = windowStart[tab];
       if (selected[tab] < start || selected[tab] >= start + capacityRows()) paint();
       else applyHighlight();
     }
 
+    /** Whether the highlighted Add-tab row has only [Connect] (the custom entry, an "another account" row). */
     function addCustomRowSelected(): boolean {
-      return tab === "add" && rowsOf("add")[selected.add]?.name === CUSTOM_PROVIDER_ADD_ID;
+      if (tab !== "add") return false;
+      const row = rowsOf("add")[selected.add];
+      return row !== undefined && isSingleActionRow(row.name);
+    }
+
+    /** Step the Connected tab's highlighted action; Rename only on a row that has it. */
+    function stepConnectedAction(direction: "left" | "right"): void {
+      connectAction = stepConnectRowAction(connectAction, direction, renamable(connected[selected.connected]));
     }
 
     function capacityRows(): number {
@@ -3545,6 +3584,12 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
     function runAddSelection(d: DetectedProvider): void {
       if (d.name === CUSTOM_PROVIDER_ADD_ID) {
         finish({ kind: "custom" });
+        return;
+      }
+      const accountType = addAccountRowType(d.name);
+      if (accountType !== undefined) {
+        const typeRow = opts.all.find((row) => row.name === accountType);
+        if (typeRow !== undefined) finish({ kind: "add-account", typeRow });
         return;
       }
       finish({ kind: "connect", provider: d });
@@ -3593,7 +3638,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       const prefix = tab === "connected" ? "cp" : "ap";
       for (let i = start; i < Math.min(rows.length, start + cap); i++) {
         const d = rows[i]!;
-        const isCustom = d.name === CUSTOM_PROVIDER_ADD_ID;
+        const isCustom = isSingleActionRow(d.name);
         const outer = new otui.BoxRenderable(r, { id: `${prefix}-${d.name}`, width: "100%", flexDirection: "column", flexShrink: 0 });
         const row = new otui.BoxRenderable(r, { id: `${prefix}-${d.name}-row`, width: "100%", flexDirection: "row" });
         const base = { tab, index: i, name: d.name };
@@ -3620,6 +3665,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
 
         let first: RowBlock["first"];
         let second: RowBlock["second"];
+        let third: RowBlock["third"];
         if (tab === "connected") {
           first = smallActionButton(otui, r, "Test", `cp-test-${d.name}`, getTheme().focus, () => {
             clearPending();
@@ -3634,6 +3680,14 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
             applyHighlight();
             armOrConfirmDisconnect(d.name);
           });
+          if (renamable(d)) {
+            third = smallActionButton(otui, r, "Rename", `cp-rename-${d.name}`, getTheme().focus, () => {
+              clearPending();
+              selected.connected = i;
+              connectAction = "rename";
+              finish({ kind: "rename", provider: d });
+            });
+          }
         } else {
           first = smallActionButton(otui, r, "Connect", `ap-connect-${d.name}`, getTheme().focus, () => {
             selected.add = i;
@@ -3651,11 +3705,30 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
         }
         row.add(first.box);
         if (second !== undefined) row.add(second.box);
+        const thirdInline = third !== undefined && renameInline(d);
+        if (third !== undefined && thirdInline) row.add(third.box);
         outer.add(row);
-        const status = new otui.TextRenderable(r, { id: `${prefix}-${d.name}-status`, content: statuses.get(statusKey(tab, d.name)) ?? "", marginLeft: 1 });
+        const statusContent = statuses.get(statusKey(tab, d.name)) ?? "";
+        if (third !== undefined && !thirdInline) {
+          // Narrow dialog: the second line carries [Rename], then the status.
+          const line2 = new otui.BoxRenderable(r, { id: `${prefix}-${d.name}-line2`, width: "100%", flexDirection: "row" });
+          third.box.marginLeft = 0;
+          line2.add(third.box);
+          const status = new otui.TextRenderable(r, { id: `${prefix}-${d.name}-status`, content: statusContent, marginLeft: 1, flexGrow: 1, minWidth: 0 });
+          line2.add(status);
+          outer.add(line2);
+          body.add(outer);
+          blocks.push({ tab, index: i, name: d.name, outer, labelText, status, first, ...(second !== undefined ? { second } : {}), third });
+          continue;
+        }
+        const status = new otui.TextRenderable(r, { id: `${prefix}-${d.name}-status`, content: statusContent, marginLeft: 1 });
         outer.add(status);
         body.add(outer);
-        blocks.push({ tab, index: i, name: d.name, outer, labelText, status, first, ...(second !== undefined ? { second } : {}) });
+        blocks.push({
+          tab, index: i, name: d.name, outer, labelText, status, first,
+          ...(second !== undefined ? { second } : {}),
+          ...(third !== undefined ? { third } : {}),
+        });
       }
       applyHighlight();
     }
@@ -3687,7 +3760,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
     }
     const focusApplied = new Set<ProvidersTabId>();
 
-    const rowCount = Math.max(connected.length, opts.all.length + 1);
+    const rowCount = Math.max(connected.length, addRows().length);
     const surface: TabbedSurface | undefined = openTabbedSurface(otui, target, {
       id: "providers",
       title: "Providers",
@@ -3699,7 +3772,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       ownsKeys: () => pendingDisconnect !== undefined,
       onArrowKeys: (key, direction) => {
         if (resolved) return false;
-        if (tab === "connected") connectAction = stepConnectNavAction(connectAction, direction);
+        if (tab === "connected") stepConnectedAction(direction);
         else if (!addCustomRowSelected()) addAction = stepAddNavAction(addAction, direction);
         applyHighlight();
         key.preventDefault();
@@ -3732,7 +3805,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       // left/right to `onArrowKeys` and stops the key there.
       if (key.name === "left" || key.name === "right") {
         clearPending();
-        if (tab === "connected") connectAction = stepConnectNavAction(connectAction, key.name);
+        if (tab === "connected") stepConnectedAction(key.name);
         else if (!addCustomRowSelected()) addAction = stepAddNavAction(addAction, key.name);
         applyHighlight();
         key.preventDefault();
@@ -3749,10 +3822,13 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
           } else if (connectAction === "test") {
             clearPending();
             void runTest("connected", row.name);
+          } else if (connectAction === "rename") {
+            clearPending();
+            if (renamable(row)) finish({ kind: "rename", provider: row });
           } else {
             armOrConfirmDisconnect(row.name);
           }
-        } else if (addAction === "test" && row.name !== CUSTOM_PROVIDER_ADD_ID) {
+        } else if (addAction === "test" && !isSingleActionRow(row.name)) {
           void runTest("add", row.name);
         } else {
           runAddSelection(row);
@@ -3798,6 +3874,26 @@ interface ConnectSequenceDeps {
   configDir?: string;
 }
 
+/** How a connect sequence runs. */
+interface ConnectSequenceOptions {
+  /**
+   * True when the operator may enter a key or edit the endpoint; false only for picking an
+   * already-connected provider, where neither is asked.
+   */
+  setup: boolean;
+  /**
+   * The Add tab's [Connect] (flow 471): a provider that needs a key and still has none after the
+   * key step (the operator skipped it) is not connected, so the sequence stops with a notice.
+   * The startup and chat-shell wizard leave this off: skipping there keeps the curated models.
+   */
+  requireKey?: boolean;
+  /**
+   * A NEW account that does not exist yet (flow 542, SEC-R2-W1-F-001): its key is checked live with
+   * the type's own probe at the endpoint it will have, and the record, key and endpoint are written
+   * only when that check passes. Left out for every other connect.
+   */
+  newAccount?: LazyNewAccount;
+}
 /**
  * One provider's connect sequence, shared by the startup/chat-shell wizard loop
  * (startup, chat shell) and the `/connect` dialog's Add tab: base URL, then
@@ -3820,18 +3916,23 @@ async function runProviderConnectSequence(
   target: StepTarget,
   prov: DetectedProvider,
   deps: ConnectSequenceDeps,
-  setup: boolean,
-  /**
-   * The Add tab's [Connect] (flow 471): a provider that needs a key and still has none after the
-   * key step (the operator skipped it) is not connected, so the sequence stops with a notice.
-   * The startup and chat-shell wizard leave this off: skipping there keeps the curated models.
-   */
-  requireKey = false,
+  options: ConnectSequenceOptions,
 ): Promise<ConnectSequenceResult> {
+  const { setup, requireKey = false, newAccount } = options;
   // Picking a connected provider never edits the endpoint or collects a key.
   // Copilot's API host comes from the token exchange (`endpoints.api`),
   // not from typing api.githubcopilot.com — that origin 404s on /v1/models.
-  const lockDiscoveredHost = ["github-copilot", "openai", "openai-codex"].includes(prov.name);
+  // Decided by TYPE (flow 542): every account of a type locks the same way.
+  const type = newAccount?.type ?? providerTypeOf(prov.name, deps.configDir);
+  const furtherAccount = newAccount !== undefined || isFurtherAccount(prov.name, deps.configDir);
+  // A new account has no record yet, so its endpoint is held until the record is written.
+  const saveBaseUrl = (url: string): void => {
+    if (newAccount !== undefined) newAccount.saveBaseUrl(url);
+    else saveProviderBaseUrl(prov.name, url, deps.configDir);
+  };
+  // The key typed for the new account: checked below, saved only when the check passes.
+  let candidateKey: string | undefined;
+  const lockDiscoveredHost = isEndpointLockedType(type);
   let selectedBaseUrl =
     !setup || prov.baseUrl === undefined || lockDiscoveredHost
       ? prov.baseUrl
@@ -3840,12 +3941,28 @@ async function runProviderConnectSequence(
     return { kind: "back" };
   }
   if (setup && !lockDiscoveredHost && selectedBaseUrl !== undefined) {
-    saveProviderBaseUrl(prov.name, selectedBaseUrl, deps.configDir);
+    saveBaseUrl(selectedBaseUrl);
   }
   let selectedProvider = selectedBaseUrl === undefined ? prov : { ...prov, baseUrl: selectedBaseUrl };
 
   const envKey = prov.envKey;
   const label = prov.label ?? prov.name;
+
+  /** The one place an entered key goes, by the account's lifecycle: a new account holds it as a candidate (written with
+   * the record only after the live check passes), a further account keeps it on its record only (never `apiKeys`, the
+   * first account's slot, never `process.env`: flow 542), the first account persists it (0600) and exports it. */
+  const storeCredential = (key: string, value: string): void => {
+    if (newAccount !== undefined && !newAccount.created()) {
+      candidateKey = value;
+    } else if (furtherAccount) {
+      setProviderAccountKey(prov.name, value, deps.configDir);
+    } else {
+      process.env[key] = value;
+      // Set here, not exported by the operator: `shell_exec` withholds it (K-015).
+      noteSavedCredentialEnv([key]);
+      saveApiKey(key, value, deps.configDir);
+    }
+  };
 
   /**
    * The credential step. `notice` is set only on the retry, where the
@@ -3854,27 +3971,27 @@ async function runProviderConnectSequence(
    * and the operator finally gets asked.
    */
   const collectCredential = async (notice?: string): Promise<"ok" | "back" | "no-key"> => {
-    if (!setup || (envKey === undefined && !catalogAllows(prov.name, "device-code"))) {
+    if (!setup || (envKey === undefined && !catalogAllows(type, "device-code", deps.configDir))) {
       return "ok";
     }
-    if (notice === undefined) {
-      const existingKey = envKey === undefined ? undefined : (deps.env ?? process.env)[envKey] ?? loadShellConfig(deps.configDir).apiKeys?.[envKey];
-      const hasOauth = prov.name !== "openai" && oauthAccessToken(prov.name, deps.configDir) !== undefined;
-      if ((existingKey !== undefined && existingKey.length > 0) || hasOauth) {
-        return "ok";
-      }
+    // THIS account's key or grant (flow 542): a further account never counts
+    // the first account's, so a new one is always asked.
+    if (notice === undefined && newAccount === undefined && hasConnectCredential(prov.name, envKey, deps.env ?? process.env, deps.configDir)) {
+      return "ok";
     }
     const offered: AuthMethodChoice[] = [];
-    if (catalogAllows(prov.name, "device-code")) offered.push("device-code");
-    if (catalogMethods(prov.name).includes("api-key")) offered.push("api-key");
+    if (catalogAllows(type, "device-code", deps.configDir)) offered.push("device-code");
+    if (catalogMethods(type, deps.configDir).includes("api-key")) offered.push("api-key");
     let method: AuthMethodChoice | undefined = offered.length === 1 ? offered[0] : undefined;
     if (offered.length > 1) {
-      method = await pickAuthMethodStep(otui, target, label, offered);
+      method = await pickAuthMethodStep(otui, target, label, offered, type, deps.configDir);
       if (method === undefined) {
         return "back";
       }
     }
     if (method === "device-code") {
+      // The login stores its grant under the account id: the record comes first (no key to leak).
+      newAccount?.create();
       if (!(await runDeviceLoginInTui(otui, target, prov.name, deps.configDir, deps.fetch))) {
         return "back";
       }
@@ -3890,22 +4007,19 @@ async function runProviderConnectSequence(
       label: prov.name === "openai" ? "OpenAI" : label,
       envKey,
       ...(notice === undefined ? {} : { notice }),
+      ...(furtherAccount ? { storedAs: `Kept on account ${prov.name} only` } : {}),
     });
     if (kr.kind === "back") {
       return "back"; // Esc at the key step → nothing saved, back to the list
     }
-    if (kr.kind === "key") {
-      process.env[envKey] = kr.value;
-      // Set here, not exported by the operator: `shell_exec` withholds it (K-015).
-      noteSavedCredentialEnv([envKey]);
-      saveApiKey(envKey, kr.value, deps.configDir); // persist (0600)
-    }
+    if (kr.kind === "key") storeCredential(envKey, kr.value);
     // kind === "skip" → proceed without a key (curated fallback models)
     if (
       kr.kind === "skip" &&
       requireKey &&
-      (connectionProviderByName(prov.name, deps.configDir)?.requiresApiKey ?? true) &&
-      classifyProviderConnection(prov.name, deps.env ?? process.env, deps.configDir).kind === "no-credential"
+      (connectionProviderByName(type, deps.configDir)?.requiresApiKey ?? true) &&
+      (newAccount !== undefined && !newAccount.created() ||
+        classifyProviderConnection(prov.name, deps.env ?? process.env, deps.configDir).kind === "no-credential")
     ) {
       return "no-key";
     }
@@ -3925,8 +4039,15 @@ async function runProviderConnectSequence(
     ...(deps.env === undefined ? {} : { env: deps.env }),
     ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
   };
-  // Fetch AFTER key is available so live GET /models can authenticate.
-  let models = await modelsForPicker(selectedProvider, modelDeps);
+  // Fetch AFTER key is available so live GET /models can authenticate. A new account's key is not
+  // stored yet: it is tried as a candidate on the TYPE row at the endpoint the account will have.
+  const fetchModels = (): Promise<ModelsResolveResult> =>
+    newAccount !== undefined && !newAccount.created() && candidateKey !== undefined
+      ? modelsForCandidateKey(deps.fetch ?? globalThis.fetch, { ...selectedProvider, name: newAccount.type }, candidateKey, deps.env ?? process.env, {
+          ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
+        })
+      : modelsForPicker(selectedProvider, modelDeps);
+  let models = await fetchModels();
   // A refused credential is the one failure that is fixable from right
   // here, and the old code could not offer the fix: the dead value in
   // `env` was itself the reason the key step never ran, so an expired
@@ -3939,7 +4060,7 @@ async function runProviderConnectSequence(
     if (retried === "no-key") {
       return { kind: "back", notice: NO_KEY_ENTERED_TEXT };
     }
-    models = await modelsForPicker(selectedProvider, modelDeps);
+    models = await fetchModels();
   }
   // The endpoint is the other failure fixable from right here — see
   // `endpointMayBeAtFault` for which kinds re-open the URL step and why.
@@ -3949,13 +4070,142 @@ async function runProviderConnectSequence(
       return { kind: "back" }; // Esc at the endpoint step → back to the list
     }
     if (corrected !== selectedProvider.baseUrl) {
-      saveProviderBaseUrl(prov.name, corrected, deps.configDir);
+      saveBaseUrl(corrected);
       selectedBaseUrl = corrected;
       selectedProvider = { ...prov, baseUrl: corrected };
-      models = await modelsForPicker(selectedProvider, modelDeps);
+      models = await fetchModels();
     }
   }
+  // The key of a new account is kept only now: the live check passed, so the record, the key and
+  // the endpoint are written together. Any other outcome leaves nothing of it.
+  if (newAccount !== undefined && !newAccount.created() && candidateKey !== undefined && models.failure === undefined && models.models.length > 0) {
+    newAccount.create(candidateKey);
+  }
   return { kind: "ready", provider: selectedProvider, baseUrl: selectedBaseUrl, models, label };
+}
+
+/** Result of an account-name step: the text entered, or Esc. */
+type AccountNameStepResult = { kind: "value"; value: string } | { kind: "back" };
+
+/**
+ * The name step of adding or renaming a provider account (flow 542): an input
+ * prefilled with `value`, the refusal of the previous attempt above it, as worded.
+ */
+function promptAccountNameStep(
+  otui: OpenTui,
+  target: StepTarget,
+  opts: { title: string; value: string; note: string; refusal?: string },
+): Promise<AccountNameStepResult> {
+  const r = stepRenderer(target);
+  return new Promise((resolve) => {
+    const surface = openStepSurface(otui, target, {
+      id: "account-name-picker",
+      title: opts.title,
+      tab: "Account",
+      hint: "(Enter · Esc to go back)",
+      footer: inputStepFooter("back"),
+      contentRows: opts.refusal !== undefined ? 6 : 4,
+      onEscape: () => {
+        input.blur();
+        resolve({ kind: "back" });
+      },
+    });
+    if (opts.refusal !== undefined) {
+      surface.body.add(new otui.TextRenderable(r, { id: "an-refusal", content: otui.t`${roleChunk(otui, "error", "✗")} ${opts.refusal}`, marginTop: 1 }));
+    }
+    surface.body.add(new otui.TextRenderable(r, { id: "an-note", content: otui.t`${dimChunk(otui, opts.note)}`, marginTop: 1 }));
+    const input = new otui.InputRenderable(r, { id: "an-input", value: opts.value, marginTop: 1 });
+    surface.body.add(input);
+    input.focus();
+    // Blur before detaching, as in `promptCustomFieldStep`.
+    const cleanup = (): void => {
+      input.blur();
+      surface.close();
+    };
+    input.on(otui.InputRenderableEvents.ENTER, () => {
+      const value = input.value;
+      cleanup();
+      resolve({ kind: "value", value });
+    });
+  });
+}
+
+/**
+ * The Add tab's "another account" (flow 542): ask for a name (prefilled with
+ * the id it gets; a refusal is shown and asked again), then run the ordinary
+ * connect sequence for the NEW id. Nothing is written until the key has passed
+ * the live check at the endpoint the account will have (SEC-R2-W1-F-001): then
+ * the record, its key and its endpoint are written together
+ * (`lazyNewAccount`). Only a device login writes the record earlier, without a
+ * key. Backing out, a refused credential the operator gives up on, a failed or
+ * empty model check or a throw removes whatever was written, so nothing is left behind.
+ */
+async function runAddAccountSequence(
+  otui: OpenTui,
+  target: StepTarget,
+  typeRow: DetectedProvider,
+  deps: ConnectSequenceDeps,
+): Promise<AddAccountResult> {
+  const typeLabel = typeRow.label ?? typeRow.name;
+  const suggested = nextAccountId(typeRow.name, deps.configDir);
+  let value = suggested;
+  let refusal: string | undefined;
+  for (;;) {
+    const step = await promptAccountNameStep(otui, target, {
+      title: `Name the new ${typeLabel} account`,
+      value,
+      note: `Shown in /connect and the model pickers · empty = ${suggested}`,
+      ...(refusal !== undefined ? { refusal } : {}),
+    });
+    if (step.kind === "back") return { kind: "back" };
+    const named = newAccountNameOption(step.value, suggested);
+    // A refused name costs nothing: no record exists yet, and no request goes out.
+    const check = named.name === undefined ? undefined : validateAccountName(named.name, deps.configDir);
+    if (check !== undefined && !check.ok) {
+      refusal = check.reason;
+      value = step.value;
+      continue;
+    }
+    const account = lazyNewAccount(typeRow.name, suggested, named, deps.configDir);
+    // A further account always reads `name (Type)`, as `accountRowLabel` words it once the record exists.
+    const label = `${named.name ?? suggested} (${typeLabel})`;
+    let result: ConnectSequenceResult | undefined;
+    let threw: { error: unknown } | undefined;
+    try {
+      result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, suggested, label), deps, { setup: true, requireKey: true, newAccount: account });
+    } catch (error) {
+      threw = { error };
+    }
+    return finishAddAccount(account, { ...(result !== undefined ? { result } : {}), ...(threw !== undefined ? { threw } : {}) }, label, suggested);
+  }
+}
+/** Rename account `provider` from the Connected tab; resolves the notice to show, or `undefined` on Esc. */
+async function runRenameAccountSequence(
+  otui: OpenTui,
+  target: StepTarget,
+  provider: DetectedProvider,
+  typeLabel: string | undefined,
+  configDir: string | undefined,
+): Promise<ProvidersNotice | undefined> {
+  const label = accountRowLabel(provider, typeLabel, loadAccountIndex(configDir));
+  let value = providerAccountName(provider.name, configDir);
+  let refusal: string | undefined;
+  for (;;) {
+    const step = await promptAccountNameStep(otui, target, {
+      title: `Rename ${label}`,
+      value,
+      note: `Shown in /connect and the model pickers · the id stays ${provider.name}`,
+      ...(refusal !== undefined ? { refusal } : {}),
+    });
+    if (step.kind === "back") return undefined;
+    // The prefill accepted as it stands is no rename: it would write a name record for a
+    // never-renamed first account and change its label.
+    if (step.value.trim() === providerAccountName(provider.name, configDir)) return undefined;
+    const renamed = renameAccountForConnect(provider.name, step.value, configDir);
+    if (renamed.ok) return { tone: "ok", text: `${label} renamed to ${renamed.value}` };
+    refusal = renamed.reason;
+    value = step.value;
+  }
 }
 
 /** Persist what the custom-provider wizard collected (into `configDir` when given, never the real home in a test). */
@@ -4021,6 +4271,23 @@ async function runProvidersModal(
   };
   const all = [...detected];
   const connected = await filterConnectedDetectedProviders(detected, deps);
+  // The label the connect sequence and the model picker show for a row: the one `accountRowLabel`
+  // derivation the Connected and Add rows use (flow 542), read off the store now, so a rename shows.
+  const labelledRow = (row: DetectedProvider): DetectedProvider => {
+    const index = loadAccountIndex(deps.configDir);
+    const typeLabel = all.find((d) => d.name === index.typeOf(row.name))?.label;
+    return { ...row, label: accountRowLabel(row, typeLabel, index) };
+  };
+  // Further accounts (flow 542) listed now or added below. Disconnecting one
+  // deletes it, so it leaves the Add tab too; a disconnected provider stays there.
+  const furtherAccounts = new Set(all.filter((d) => isFurtherAccount(d.name, deps.configDir)).map((d) => d.name));
+  const onDisconnected = (name: string, sharedWith: readonly string[]): void => {
+    if (furtherAccounts.delete(name)) {
+      const at = all.findIndex((d) => d.name === name);
+      if (at >= 0) all.splice(at, 1);
+    }
+    options.onDisconnected?.(name, sharedWith);
+  };
   let tab: ProvidersTabId = connected.length > 0 ? "connected" : "add";
   let notice: ProvidersNotice | undefined;
   let focusName: string | undefined;
@@ -4032,14 +4299,41 @@ async function runProvidersModal(
       ...(notice !== undefined ? { notice } : {}),
       ...(focusName !== undefined ? { focusName } : {}),
       ...deps,
-      ...(options.onDisconnected !== undefined ? { onDisconnected: options.onDisconnected } : {}),
+      onDisconnected,
     });
     notice = undefined;
     focusName = undefined;
     if (action.kind === "close") return undefined;
     try {
+      if (action.kind === "add-account") {
+        const added = await runAddAccountSequence(otui, target, action.typeRow, deps);
+        if (added.kind === "connected") {
+          furtherAccounts.add(added.row.name);
+          upsertProvider(all, added.row);
+          upsertProvider(connected, added.row);
+          options.onConnected?.(added.row.name);
+          tab = "connected";
+          focusName = added.row.name;
+          notice = { tone: "ok", text: `${added.label} connected — ${added.modelCount} model(s)` };
+        } else {
+          tab = "add";
+          focusName = action.typeRow.name;
+          if (added.kind === "failed") notice = { tone: "error", text: added.text };
+          else if (added.notice !== undefined) notice = { tone: "error", text: added.notice };
+        }
+        continue;
+      }
+      if (action.kind === "rename") {
+        const typeLabel = all.find((d) => d.name === providerTypeOf(action.provider.name, deps.configDir))?.label;
+        const renamed = await runRenameAccountSequence(otui, target, action.provider, typeLabel, deps.configDir);
+        // No row label is patched: every label is `accountRowLabel`'s, read off the store when shown.
+        if (renamed !== undefined) notice = renamed;
+        tab = "connected";
+        focusName = action.provider.name;
+        continue;
+      }
       if (action.kind === "pick") {
-        const ready = await runProviderConnectSequence(otui, target, action.provider, deps, false);
+        const ready = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, { setup: false });
         if (ready.kind === "ready") {
           const selection = await pickModelForProvider(otui, target, ready, action.provider.name);
           if (selection !== undefined) return selection;
@@ -4049,7 +4343,7 @@ async function runProvidersModal(
         continue;
       }
       if (action.kind === "connect") {
-        const result = await runProviderConnectSequence(otui, target, action.provider, deps, true, true);
+        const result = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, { setup: true, requireKey: true });
         focusName = action.provider.name;
         if (result.kind === "back") {
           tab = "add";
@@ -4072,7 +4366,7 @@ async function runProvidersModal(
       }
       // action.kind === "custom"
       tab = "add";
-      const created = await promptCustomProviderWizard(otui, target);
+      const created = await promptCustomProviderWizard(otui, target, options.configDir);
       if (created === undefined) continue; // Esc in the wizard → back to the list
       const entry = saveCustomProviderFromWizard(created, options.configDir);
       upsertProvider(all, entry);
@@ -4092,7 +4386,7 @@ async function runProvidersModal(
     } catch (error) {
       // A throw from one step must not close the whole dialog: report the kind
       // of failure (never its text, which could echo a request) and carry on.
-      tab = action.kind === "pick" ? "connected" : "add";
+      tab = action.kind === "pick" || action.kind === "rename" ? "connected" : "add";
       notice = { tone: "error", text: `could not finish (${error instanceof Error ? error.name : "unexpected error"}) — try again` };
     }
   }
@@ -4153,14 +4447,14 @@ export function selectProviderModelInTui(
         // Synthetic "add custom provider" entry — run the mini-wizard, persist,
         // and loop back so the fresh provider appears in the picker.
         if (prov.name === CUSTOM_PROVIDER_ADD_ID) {
-          const created = await promptCustomProviderWizard(otui, rOrChrome);
+          const created = await promptCustomProviderWizard(otui, rOrChrome, options.configDir);
           if (created !== undefined) {
             allCandidates.push(saveCustomProviderFromWizard(created, options.configDir));
           }
           continue; // Esc inside the wizard or after a save → re-pick the provider
         }
 
-        const ready = await runProviderConnectSequence(otui, rOrChrome, prov, deps, true);
+        const ready = await runProviderConnectSequence(otui, rOrChrome, prov, deps, { setup: true });
         if (ready.kind === "back") continue;
         const selection = await pickModelForProvider(otui, rOrChrome, ready, prov.name);
         if (selection === undefined) continue; // Esc at the model step → re-pick the provider
@@ -4302,6 +4596,8 @@ export type PickModelOptions = {
 // that file's header) — imported at the top of this file now, alongside the
 // rest of this module's imports.
 
+// The session switcher's rows. Its list is `mountSessionSwitcherList` in
+// `./session-switcher-list`, a copy of the shared filter list with the session-row rules.
 interface SessionPickerOption {
   value: string;
   label: string;
@@ -4379,55 +4675,87 @@ export function pickSessionInTui(
   sessions: SessionSummary[],
   leaseState?: LeaseStateLookup,
   signal?: AbortSignal,
+  /**
+   * The "From Hub" group shown after the local rows (flow 534); a chosen row is read back with `pickedSession`.
+   * Given as a promise, the switcher opens at once with a row that says the list is loading, and takes the group
+   * in when it settles. The full-screen overlay (a bare renderer) shows a group only when it is given loaded.
+   */
+  hubGroup?: HubPickerGroup | Promise<HubPickerGroup>,
 ): Promise<string | undefined> {
   if (signal?.aborted === true) return Promise.resolve(undefined);
   const chrome = isModalChrome(rOrChrome) ? rOrChrome : undefined;
   const r = chrome !== undefined ? (chrome.renderer as Renderer) : (rOrChrome as Renderer);
-  const all: SessionPickerOption[] = sessionPickerOptions(sessions, leaseState);
-  const listSpec = {
-    idPrefix: "sp",
-    items: all,
-    toOption: (row: SessionPickerOption) => ({ name: row.label, description: row.description }),
-    matches: (row: SessionPickerOption, q: string) => row.search.includes(q),
-    emptyLabel: "(no match)",
-    filterHint: (filter: string, shown: number) => `filter: ${filter}  (${shown})`,
-    showDescription: true,
-  };
+  const local = sessionPickerOptions(sessions, leaseState);
+  const awaitedGroup = hubGroup instanceof Promise ? hubGroup : undefined;
+  const all: SessionPickerOption[] = mergeHubPickerOptions(local, awaitedGroup !== undefined ? (chrome !== undefined ? HUB_GROUP_PENDING : undefined) : (hubGroup as HubPickerGroup | undefined));
   // A row with its description line takes two rows.
   const ROWS_PER_SESSION = 2;
 
   if (chrome !== undefined) {
     return new Promise((resolve) => {
       let chosen: string | undefined;
+      let closed = false;
+      let replacing = false;
+      let handle: ModalHandle | undefined;
+      let list: ReturnType<typeof mountSessionSwitcherList> | undefined;
       const abort = (): void => { chosen = undefined; handle?.close(); };
-      const handle = openModal(otui, chrome, {
-        title: "Session Switcher",
-        tabs: [{ id: "sessions", label: "Sessions" }],
-        footer: [
-          { key: "↑/↓", label: "select" },
-          { key: "Enter", label: "open" },
-          { key: "esc", label: "cancel" },
-        ],
-        contentRows: 1 + Math.max(1, all.length) * ROWS_PER_SESSION,
-        renderTab: (_tabId, body, ctx) => {
-          const list = mountFilterList(otui, r, body as Box, {
-            ...listSpec,
-            idleHint: "type to filter · title, id, date",
-            width: "100%",
-            height: adaptiveSelectHeight(all.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
-            onPick: (row) => {
-              chosen = row?.value;
-              handle?.close();
-            },
-          });
-          return onKeypress(r, list.onKey);
-        },
-        onClose: () => { signal?.removeEventListener("abort", abort); resolve(chosen); },
-      });
+      const mount = (rows: SessionPickerOption[]): void => {
+        handle = openModal(otui, chrome, {
+          title: "Session Switcher",
+          tabs: [{ id: "sessions", label: "Sessions" }],
+          footer: [
+            { key: "↑/↓", label: "select" },
+            { key: "Enter", label: "open" },
+            { key: "esc", label: "cancel" },
+          ],
+          contentRows: 1 + Math.max(1, rows.length) * ROWS_PER_SESSION,
+          renderTab: (_tabId, body, ctx) => {
+            const view = list?.view();
+            list = mountSessionSwitcherList(otui, r, body as Box, {
+              idPrefix: "sp",
+              rows,
+              idleHint: "type to filter · title, id, date",
+              width: "100%",
+              height: adaptiveSelectHeight(rows.length, Math.max(1, ctx.height - 1), ROWS_PER_SESSION),
+              ...(view !== undefined ? { view } : {}),
+              onPick: (row) => {
+                chosen = row?.value;
+                handle?.close();
+              },
+            });
+            return onKeypress(r, list.onKey);
+          },
+          onClose: () => {
+            if (replacing) return;
+            closed = true;
+            signal?.removeEventListener("abort", abort);
+            resolve(chosen);
+          },
+        });
+      };
+      const show = (rows: SessionPickerOption[]): void => {
+        // Opening over the open switcher replaces it in place, sized for the new rows; its close is not the person's.
+        // The mark is dropped even when the mount throws: left set, no later close would ever answer.
+        replacing = true;
+        try {
+          mount(rows);
+        } finally {
+          replacing = false;
+        }
+      };
+      show(all);
       if (handle === undefined) {
         resolve(undefined);
-      } else signal?.addEventListener("abort", abort, { once: true });
+        return;
+      }
+      signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted === true) abort();
+      void awaitedGroup?.then((group) => {
+        // Closed, stopped or torn down while the Hub was asked: nothing is painted.
+        if (closed || signal?.aborted === true || r.isDestroyed) return;
+        // Whatever the answer, the switcher stays: with nothing to choose it shows why, and the person closes it.
+        show(mergeHubPickerOptions(local, group));
+      });
     });
   }
 
@@ -4446,8 +4774,9 @@ export function pickSessionInTui(
       r.root.remove(box);
       resolve(row?.value);
     };
-    const list = mountFilterList(otui, r, box, {
-      ...listSpec,
+    const list = mountSessionSwitcherList(otui, r, box, {
+      idPrefix: "sp",
+      rows: all,
       idleHint: "type to filter · ↑/↓ Enter · Esc to cancel",
       width: "100%",
       height: 14,
@@ -4509,6 +4838,7 @@ export function renderRoutingBlockedMessage(reason: string): string {
     "candidate-unverified": "model availability could not be verified; refresh provider detection or choose another model",
     "capability-missing": "no connected model supports the capabilities this turn needs; connect or choose a compatible model",
     "context-insufficient": "no eligible model has enough context for this turn; shorten the conversation or choose a larger-context model",
+    "context-unknown": "the routed model has no known context length; record it with `keryx routing profile set <provider>/<model> --context <tokens>` or route this category to the session model in /routing",
     cooldown: "eligible models are temporarily cooling down; wait briefly and retry",
     "cost-unknown": "model cost is unknown under the current budget policy; add pricing data or allow unknown cost",
     "budget-exceeded": "the routing budget is too low for an eligible model; raise the limit or choose a lower-cost class",
@@ -4627,6 +4957,9 @@ export async function launchTuiAgentShell(opts: {
    * cannot run the same task a second time.
    */
   takeInitialPrompt?: () => string | undefined;
+  admitInitialPrompt?: (prompt: string) => boolean;
+  /** The keryx config directory override, as the readline shell's `configDir`. Absent: the default directory. */
+  configDir?: string;
 }): Promise<boolean> {
   if (!process.stdout.isTTY) {
     return false;
@@ -4646,6 +4979,7 @@ export async function launchTuiAgentShell(opts: {
     resolveDone = resolve;
   });
   let uid = 0;
+  let closeMenuDecision: (() => void) | undefined;
   // Surfaces this pane's lifecycle to a herdr workspace (working/idle/blocked).
   // No-op unless the shell was launched inside a herdr pane.
   const herdr = createHerdrReporter();
@@ -4860,6 +5194,7 @@ export async function launchTuiAgentShell(opts: {
         stopProjectContextFeed?.();
         liveOps?.dispose();
         destroyed = true; // review r1 F6: the in-flight join (if any) must leave(), not paint
+        closeMenuDecision?.();
         void closeHubShare();
         foregroundOperation.cancel("renderer destroyed");
         foregroundOperation.dispose();
@@ -5747,6 +6082,7 @@ export async function launchTuiAgentShell(opts: {
           const preview = request.task.length > 80 ? `${request.task.slice(0, 77)}…` : request.task;
           const id = await chrome.withOverlay(() =>
             showComposerChoice(otui, r, chrome.dock, {
+              registerMenuDecision: menuDecision("permission", `${request.agentId} (sandbox: ${request.sandbox ?? "read-only"})\n${request.task}`),
               title: `Run the external agent ${request.agentId}?`,
               subtitle: preview,
               cancelId: "deny",
@@ -5823,6 +6159,31 @@ export async function launchTuiAgentShell(opts: {
         }
       });
     };
+
+    const showActivityDecision: NonNullable<ComposerChoiceRequest["registerMenuDecision"]> = (request, _answer, focus) =>
+      sidebarCards.showDecision(request.body ?? [request.title, request.subtitle].filter(Boolean).join(" · "), focus);
+
+    // A queued ask or approval gets a unique menu item when it actually owns the dock.
+    function menuDecision(kind: "question" | "permission", context?: string, privateDetails = false, dialog?: DecisionDialog): NonNullable<ComposerChoiceRequest["registerMenuDecision"]> {
+      return (request, answer, focus) => {
+        const closeActivity = showActivityDecision(request, answer, focus);
+        const session = liveSession;
+        if (destroyed || !session || !sessionLease.canPersist()) return closeActivity;
+        const options = request.options.filter(option => kind === "question" ||
+          !["always-exact", "always-prefix", "trust-mcp"].includes(option.id));
+        const detail = [...new Set([request.title, request.body, request.subtitle, context].filter(Boolean))].join("\n");
+        const closeMenu = publishMenuDecision({
+          source: "shell", sessionId: session.summary.id, project: sessionCwd, title: session.summary.title,
+          kind, detail, host: menuDecisionHost(), options, allowFreeform: kind === "question" && !!request.ownAnswer,
+        }, { privateDetails, ...(dialog && { dialog }), onAnswer: value => !destroyed && liveSession.summary.id === session.summary.id && sessionLease.canPersist() && answer(value) });
+        const close = (): void => { closeActivity(); closeMenu(); };
+        closeMenuDecision = close;
+        return () => {
+          if (closeMenuDecision === close) closeMenuDecision = undefined;
+          close();
+        };
+      };
+    }
 
     // Flow 273 (specification §5.1): the bus join's `status()` callback reads
     // these on every heartbeat/poll rather than re-deriving them — the SAME
@@ -6431,6 +6792,7 @@ export async function launchTuiAgentShell(opts: {
       });
       const id = await chrome.withOverlay(() =>
         showComposerChoice(otui, r, chrome.dock, {
+          registerMenuDecision: menuDecision("permission", card.join("\n")),
           title: dialog.title,
           subtitle: cardTitle === undefined ? card[0] ?? "" : card[card.length - 1] ?? "",
           cancelId: dialog.no.id,
@@ -6472,6 +6834,7 @@ export async function launchTuiAgentShell(opts: {
       setMainAgent("blocked", "approval", { kind: "permission", text: card[0] ?? "Send this message to the model?" });
       const id = await chrome.withOverlay(() =>
         showComposerChoice(otui, r, chrome.dock, {
+          registerMenuDecision: menuDecision("permission", card.join("\n")),
           title: "Send this message to the model?",
           subtitle: card[0] ?? "",
           cancelId: "cancel",
@@ -6513,7 +6876,7 @@ export async function launchTuiAgentShell(opts: {
         const before = pendingApprovalCall;
         pendingApprovalCall = describePendingCall(tool, inputJson);
         const localApproval: HubApproval = {
-          id: crypto.randomUUID(), tool, summary: "The terminal is waiting for an approval.",
+          id: crypto.randomUUID(), tool, summary: hubShareMessages("terminal").localApproval,
           reason: approvalCauseLine(causeOfMeta(tool, meta)), canAnswer: false,
         };
         terminalApprovals.add(localApproval);
@@ -6541,19 +6904,34 @@ export async function launchTuiAgentShell(opts: {
           content: otui.t`${dimChunk(otui, approvalCauseLine(causeOfMeta(tool, meta), meta?.hcLaunch))}`,
         }),
       );
+      // A subagent's call in a linked project: say where it runs, since the card shows only the command.
+      const foreignRoot = meta !== undefined && "foreignRoot" in meta ? meta.foreignRoot : undefined;
+      if (typeof foreignRoot === "string") {
+        transcript.add(
+          new otui.TextRenderable(r, {
+            id: `ap${uid++}`,
+            content: otui.t`${roleChunk(otui, "attention", `in linked project ${foreignRoot} — a subagent's call; not remembered`)}`,
+          }),
+        );
+      }
     };
     const requestApprovalLocally: LocalApproval = async (tool, inputJson, meta, race) => {
       closeHistory();
       const dockSignal = race?.signal ?? foregroundOperation.signal;
+      const inputDetail = menuToolInput(inputJson);
+      const approvalDetail = [
+        approvalCauseLine(causeOfMeta(tool, meta), meta?.hcLaunch),
+        ...(meta?.foreignRoot ? [`Linked project: ${meta.foreignRoot}`] : []),
+        ...(meta?.destructive ? ["Destructive action"] : []),
+        ...(meta?.credentials ? ["Touches Keryx permissions or credentials"] : []),
+        tool, inputDetail,
+      ].join("\n");
       const hubControls = (summary: string, allowOption: string, eligible: boolean) => {
         const turnId = currentHubTurn();
         let presented: typeof hubApprovalDock;
         // Share decisions only when Hub can show the entire, unchanged action.
         const canAnswer = eligible && race === undefined && turnId !== undefined &&
-          meta?.alwaysAsk !== true && meta?.untrustedOrigin !== true &&
-          summary.trim().length > 0 && Buffer.byteLength(summary) <= liveShellLimits.approvalSummaryBytes &&
-          !/[\p{Cc}\p{Cf}]/u.test(summary.replace(/[\r\n\t]/g, "")) &&
-          !looksLikeSecret(summary) && redactSensitiveText(summary) === summary;
+          hubApprovalAnswerable(summary, { alwaysAsk: meta?.alwaysAsk, untrustedOrigin: meta?.untrustedOrigin });
         return {
           onSelectReady: (select: (id: string) => boolean) => {
             const share = hubShare;
@@ -6607,14 +6985,16 @@ export async function launchTuiAgentShell(opts: {
       // Multi-agent spawn: auto-allow read_only; ask for general.
       if (tool === "spawn_subagent") {
         let mode = "read_only";
+        let linkedProject: string | undefined;
         let taskPreview = inputJson;
         try {
           const parsed: unknown = JSON.parse(inputJson);
           if (parsed !== null && typeof parsed === "object") {
-            const o = parsed as { mode?: unknown; task?: unknown; label?: unknown };
+            const o = parsed as { mode?: unknown; task?: unknown; label?: unknown; project?: unknown };
             if (o.mode === "general" || o.mode === "read_only") {
               mode = o.mode;
             }
+            if (typeof o.project === "string" && o.project.trim() !== "") linkedProject = o.project.trim();
             if (typeof o.task === "string") {
               taskPreview = o.task.length > 80 ? `${o.task.slice(0, 77)}…` : o.task;
             }
@@ -6628,7 +7008,7 @@ export async function launchTuiAgentShell(opts: {
         // shortcut. A `PreToolUse` hook that tightened THIS read_only spawn to
         // `ask` must actually reach the operator, exactly like the `general`
         // branch below, not be waved through by the read_only fast path.
-        if (shouldAutoApproveReadOnlySpawn(mode, meta?.hookAsk, meta?.untrustedOrigin)) {
+        if (shouldAutoApproveReadOnlySpawn(mode, meta?.hookAsk, meta?.untrustedOrigin, linkedProject !== undefined)) {
           // Auto-approved without a prompt, so the transcript line is the ONLY
           // record that a child was started and at what privilege. It is not
           // dimmed: an auto-approval the user cannot notice is an auto-approval
@@ -6642,14 +7022,18 @@ export async function launchTuiAgentShell(opts: {
           return true;
         }
         chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
+        if (linkedProject !== undefined) taskPreview = `in ${linkedProject}: ${taskPreview}`;
         setMainAgent("blocked", "approval", { kind: "permission", text: `subagent (${mode}): ${taskPreview}` });
         addCauseLine(tool, meta);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title:
               mode === "read_only"
-                ? meta?.hookAsk === true ? "Spawn read-only subagent? (policy hook asked)" : "Spawn read-only subagent? (follows untrusted content)"
-                : "Spawn general subagent?",
+                ? meta?.hookAsk === true ? "Spawn read-only subagent? (policy hook asked)"
+                  : linkedProject !== undefined && meta?.untrustedOrigin !== true ? `Spawn read-only subagent in linked project ${linkedProject}?`
+                  : "Spawn read-only subagent? (follows untrusted content)"
+                : linkedProject !== undefined ? `Spawn general subagent in linked project ${linkedProject}?` : "Spawn general subagent?",
             subtitle: taskPreview,
             cancelId: "deny",
             onOpen: () => {
@@ -6661,7 +7045,9 @@ export async function launchTuiAgentShell(opts: {
               {
                 id: "allow",
                 label: "Allow subagent",
-                description: "Run bounded child (still no shell in v1)",
+                description: mode === "read_only"
+                  ? "Run a bounded child that only reads (no shell, no writes)"
+                  : "Run a bounded child with shell and apply_patch; each of its writes asks as yours would",
                 recommended: true,
               },
               { id: "deny", label: "Deny", description: "Do not spawn" },
@@ -6718,9 +7104,12 @@ export async function launchTuiAgentShell(opts: {
         chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
         setMainAgent("blocked", "approval", { kind: "permission", text: "apply_patch: review the diff" });
         addCauseLine(tool, meta);
-        const hub = hubControls(patch, "allow", meta !== undefined && !meta.destructive && !meta.credentials && !meta.publishLease);
+        const hub = hubControls(patch, "allow", meta !== undefined && hubApprovalKindEligible("patch", {
+          destructive: meta.destructive, credentials: meta.credentials, publishLease: meta.publishLease,
+        }) === true);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title: "Approve apply_patch?",
             subtitle: "Diff shown above · Esc denies",
             cancelId: "deny",
@@ -6806,6 +7195,7 @@ export async function launchTuiAgentShell(opts: {
         addCauseLine(tool, meta);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title: described.title,
             // Names the tool and the server and NOTHING the model supplied,
             // so no payload prefix can occupy the line read first.
@@ -6889,6 +7279,7 @@ export async function launchTuiAgentShell(opts: {
         addCauseLine(tool, meta);
         const id = await chrome.withOverlay(() =>
           showComposerChoice(otui, r, chrome.dock, {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             title: "Approve codex elicitation?",
             subtitle: elicitationSubtitle,
             cancelId: "deny",
@@ -6985,8 +7376,10 @@ export async function launchTuiAgentShell(opts: {
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
       addCauseLine(tool, meta);
       const hub = hubControls(cmd, "once", SHELL_TOOL_NAMES.has(tool) && meta !== undefined &&
-        !destructive && !ev.credentials && !ev.sacReviewConfirmation && !ev.publishLease &&
-        ev.hcLaunch === undefined);
+        hubApprovalKindEligible("shell", {
+          destructive, credentials: ev.credentials, publishLease: ev.publishLease, humanConfirmation: ev.sacReviewConfirmation,
+          hcLaunch: ev.hcLaunch !== undefined, foreignRoot: ev.foreignRoot !== undefined,
+        }) === true);
       const choice = await chrome.withOverlay(() =>
         pickShellApproval(
           otui,
@@ -6997,6 +7390,7 @@ export async function launchTuiAgentShell(opts: {
           destructive,
           meta?.credentials === true,
           {
+            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
             onOpen: () => {
               chrome.blurComposer();
               race?.opened();
@@ -7011,7 +7405,9 @@ export async function launchTuiAgentShell(opts: {
           ev.publishLeaseDetail,
           // Flow 306 (W6 T9): never offer to remember while a `PreToolUse`
           // hook asked about this specific call.
-          ev.hookAsk || ev.untrustedOrigin,
+          // A subagent's call in a linked project is never remembered: a rule saved here would answer
+          // for this project's commands, not that repository's.
+          ev.hookAsk || ev.untrustedOrigin || ev.foreignRoot !== undefined,
           causeOfMeta(tool, meta),
           meta?.hcLaunch,
         ),
@@ -7182,10 +7578,7 @@ export async function launchTuiAgentShell(opts: {
     io.requestApproval = trackApproval(mirrorApprovalToTopic(requestApprovalLocally));
 
     /** Host for ask_user — Claude-style options docked above the composer. */
-    const askUserInteractive = async (req: {
-      question: string;
-      options: Array<{ id: string; label: string; description: string; recommended?: boolean; preselected?: boolean }>;
-    }): Promise<AskUserAnswer> => {
+    const askUserInteractive: JournalAskHost = async (req, dialog): Promise<AskUserAnswer> => {
       closeHistory();
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
       setMainAgent("blocked", "ask", { kind: "question", text: req.question });
@@ -7206,6 +7599,7 @@ export async function launchTuiAgentShell(opts: {
         dock: (dockSignal) =>
           chrome.withOverlay(() =>
             showComposerChoiceDetailed(otui, r, chrome.dock, {
+              registerMenuDecision: menuDecision("question", undefined, false, dialog),
               title: "Question",
               body: req.question,
               subtitle: "Pick an option, or type your own answer · Esc cancels",
@@ -7458,7 +7852,8 @@ export async function launchTuiAgentShell(opts: {
       permissionMode: () => "ask",
       mcpGrantsApply: () => false,
     };
-    let hubTurn: { token: ForegroundOperationToken; id: string; preview: string } | undefined;
+    // `origin`: what started the turn, for a Hub that asks (`shellTurnOrigin`).
+    let hubTurn: { token: ForegroundOperationToken; id: string; preview: string; origin: LiveShellTurnOrigin } | undefined;
     const currentHubTurn = (): string | undefined =>
       hubTurn !== undefined && foregroundOperation.accepts(hubTurn.token) ? hubTurn.id : undefined;
 
@@ -7466,6 +7861,17 @@ export async function launchTuiAgentShell(opts: {
     // paint/save; `!` satisfies TS2454 (assignments inside nested closures are
     // invisible to control-flow analysis).
     let liveSession!: SessionHandle;
+    // Session sync notices for the open session. Subscribed once the shell takes input; until then a switch has nothing to refresh.
+    const sessionSyncNotices = sessionSyncNoticesSlot();
+    // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+    const turnMark = sessionTurnMarker();
+    // The Hub copy of the open session, asked on a timer by the Hub share and the remote-control heartbeat. Its
+    // record changes only when an upload writes it (this process or `keryx sessions sync` in another), so it is
+    // read again only when the record's file changed, or the open session did.
+    const storedCopyOfOpenSession = cachedByFile(
+      () => joinPath(liveSession.dir, SESSION_SYNC_STATE_FILE),
+      () => storedCopyOf(liveSession.dir),
+    );
     let history: NormalizedMessage[] = [];
     let archive: NormalizedMessage[] = [];
     const nativeHistory = (): readonly NormalizedMessage[] => archive.length > 0 ? archive : history;
@@ -7530,7 +7936,7 @@ export async function launchTuiAgentShell(opts: {
       });
       liveSession = persisted.handle;
       paintSessionHeader();
-      io.onSystem?.(`context 85% of window — compacted ${r.removed} messages\n`);
+      io.onSystem?.(`context ${Math.round(agentCompactAt(deps) * 100)}% of window — compacted ${r.removed} messages\n`);
     };
     // Flow 267: attach the callback above to the deps this session already
     // built (`onContextCompaction` needs `history`/`archive`/`liveSession`,
@@ -7609,6 +8015,12 @@ export async function launchTuiAgentShell(opts: {
       resetOperatorDenials();
       history = opened.history;
       archive = opened.archive.length > 0 ? [...opened.archive] : [...opened.history];
+      // A history that enters this running shell may carry the shell's own control nonce (it leaves the
+      // machine inside uploaded lines), so it is scrubbed before any line of it can reach the model. A scrubbed
+      // line differs from the stored one: the next checkpoint rewrites it, and a synced session is then sent
+      // whole again (a replace upload). That is the price of never storing a line the shell would trust.
+      history = scrubControlNonceFromHistory(history, deps.controlNonce);
+      archive = scrubControlNonceFromHistory(archive, deps.controlNonce);
       nextArchiveIndex = history.length;
       refreshRewindSidebar();
       // Flow 273 (specification §6.2, AC8): every path that lands here — the
@@ -7616,21 +8028,29 @@ export async function launchTuiAgentShell(opts: {
       // session switch. Undefined before the bus has joined (every startup
       // call), so this is a safe no-op until then.
       void liveBus?.setSession(opened.handle.summary.id).catch(() => {}); // review r1 F10: setSession never throws, but never trust that from the call site either
+      // Another session is the open one: print the sync problem it has, if any, when it was not printed yet.
+      sessionSyncNotices.sessionChanged();
     };
 
     const pickRecentSession = async (signal?: AbortSignal): Promise<SessionSummary | undefined> => {
       const rows = listSessions(sessionCwd);
-      if (rows.length === 0) {
-        io.onSystem?.("No saved sessions in this project.\n");
-        return undefined;
-      }
       chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
-      const pickId = await chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal));
-      if (signal?.aborted === true) return undefined;
-      input.focus();
-      if (pickId === undefined) {
-        return undefined;
-      }
+      // Flow 534 (hub-session-sync specification 5.4.2): the switcher opens at once with the local rows, and the
+      // "From Hub" group joins it when the Hub answers; a chosen Hub row is restored as a new local session first.
+      // Nothing is awaited before the switcher is up, and `signal` ends the wait and the restore (`hub-session-switch.ts`).
+      const pickId = await chooseSessionWithHub({
+        checkout: hubPickerCheckout(sessionCwd),
+        localCount: rows.length,
+        ...(signal !== undefined ? { signal } : {}),
+        openSwitcher: (hubGroup) => chrome.withOverlay(() => pickSessionInTui(otui, chrome, rows, leaseState, signal, hubGroup)),
+        guard: chrome.withOverlay,
+        askRepositoryMismatch: async (question) =>
+          (await showComposerChoice(otui, r, chrome.dock, { ...repositoryMismatchChoice(question), ...(signal !== undefined ? { signal } : {}) })) === RESTORE_ANYWAY_CHOICE,
+        isModelConfigured: hubRestoreModelCheck(),
+        focusComposer: () => { input.focus(); },
+        notify: (text) => { io.onSystem?.(text); },
+      });
+      if (pickId === undefined) return undefined;
       const found = findSession(sessionCwd, pickId);
       if (found === undefined) {
         io.onSystem?.("Session not found in this project.\n");
@@ -8118,6 +8538,7 @@ export async function launchTuiAgentShell(opts: {
         }
       },
       release: () => {
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
         detachSlateSession(slateSession);
         if (sessionPersistTimer !== undefined) clearTimeout(sessionPersistTimer);
         leaveBusThenRelease({ leaveBus: () => liveBus?.leave(), releaseLease: () => sessionLease.release() });
@@ -8214,6 +8635,8 @@ export async function launchTuiAgentShell(opts: {
         flushSessionCheckpoint();
         await closeSlateSession(slateSession, mintTimestampAttemptId);
         assertCanSwitch();
+        // Last: nothing above can refuse the switch any more, and the outgoing session gets no later turn (`/new`, `/clear`, resume).
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
       });
       sessionLease.hold(opened.lease);
       return opened;
@@ -8261,6 +8684,7 @@ export async function launchTuiAgentShell(opts: {
       if (note !== undefined && note.length > 0) {
         io.onSystem?.(`${note}\n`);
       }
+      sessionSyncNotices.sessionChanged();
       return true;
     };
 
@@ -8338,6 +8762,8 @@ export async function launchTuiAgentShell(opts: {
           model: currentSel.model,
           ...(currentSel.baseUrl !== undefined ? { baseUrl: currentSel.baseUrl } : {}),
         });
+        // The probe above is for the rate limit and balance; the window is the loop's own.
+        const shownLimits = withContextWindow(limits, agentContextWindow(deps));
         const snapshot = buildSessionInfoSnapshot({
           usageTable: formatUsageTable(usageTracker.snapshot()),
           summary: liveSession.summary,
@@ -8345,7 +8771,12 @@ export async function launchTuiAgentShell(opts: {
           version: packageJson.version,
           usage: lastUsage,
           estimateTokens: estimateContextTokens(history),
-          limits,
+          limits: shownLimits,
+          modelProfileRows: loadModelProfileStatusRows({
+            providerId: currentSel.provider,
+            modelId: currentSel.model,
+            contextWindow: shownLimits.contextWindow,
+          }),
           sessionText: history.map((message) => message.content).join("\n"),
           workspaces,
           flows,
@@ -8441,7 +8872,7 @@ export async function launchTuiAgentShell(opts: {
     });
     const telegramPosture = () => loadPosture({ running: runningTelegramPolicy, inForce: telegramModeInForce });
     const runRemotePolicyCommand = (line: string): void => {
-      io.onSystem?.(remotePolicyText(line.trim().slice(REMOTE_POLICY_COMMAND.length), remotePolicyDeps()));
+      trackCommandWork(async () => io.onSystem?.(await remotePolicyText(line.trim().slice(REMOTE_POLICY_COMMAND.length), remotePolicyDeps())));
     };
     const showReviews = (): void => {
       void openReviews(otui, chrome, { cwd: inspectorCwd(), renderer: r, ...inspectorKeys })
@@ -8987,6 +9418,7 @@ export async function launchTuiAgentShell(opts: {
           let blockedByOpenDialog = false;
           const confirmId = await chrome.withOverlay(() =>
             showComposerChoice(otui, r, chrome.dock, {
+              registerMenuDecision: showActivityDecision,
               title: "Switch to auto mode?",
               subtitle:
                 "Skips confirmation for EVERY action, including destructive commands. " +
@@ -9121,13 +9553,18 @@ export async function launchTuiAgentShell(opts: {
       }
     };
     const runReasoningCommand = (wanted: string): void => {
+      // Flow 550: the model, store and provider the next turn uses (`deps` is rebuilt on `/model` and `/connect`).
+      const report = reasoningCommandReport(reasoningCommandModelOf(deps));
       if (wanted.length === 0) {
         const described = describeReasoningEffortSource({
           sessionOverride: reasoningOverride,
           globalEffort: loadShellConfig().reasoningEffort,
+          modelDefault: report.ownDefault(),
         });
+        const support = report.supportLine(described.effort);
         io.onSystem?.(
           `Reasoning effort: ${described.effort} (${described.source})\n` +
+            (support !== undefined ? `${support}\n` : "") +
             `Usage: /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>\n`,
         );
       } else if (!isReasoningEffortLevel(wanted)) {
@@ -9137,16 +9574,11 @@ export async function launchTuiAgentShell(opts: {
           reasoningOverride = effort;
           opts.setReasoningOverride?.(effort);
           deps.reasoningEffort = effort;
+          deps.reasoningEffortSource = "session";
           saveShellConfig({ reasoningEffort: effort });
         } });
         io.onSystem?.(`Reasoning effort: ${wanted}\n`);
-        const compatProvider = providerByName(currentSel.provider);
-        if (currentSel.provider !== "openai" && compatProvider !== undefined && compatProvider.reasoning === undefined) {
-          io.onSystem?.(
-            `Note: ${currentSel.provider} is OpenAI-compatible with no "reasoning" entry — its reasoning ` +
-              "is configured per-provider in llm-providers.json (reasoning.requestParams); this setting has no effect for it.\n",
-          );
-        }
+        for (const line of report.setLines(wanted, { saved: true })) io.onSystem?.(`${line}\n`);
       }
     };
     const applyTheme = (id: ThemeId): void => {
@@ -9176,6 +9608,8 @@ export async function launchTuiAgentShell(opts: {
           routing: routingEnabled,
           thinkDisplay: thinkDisplayMode,
           reasoningOverride,
+          // Flow 550: the row shows what the next turn sends, the model's own default included.
+          reasoningModel: reasoningCommandModelOf(deps),
           ...(() => {
             const running = runningTelegramPolicy();
             const inForce = telegramModeInForce();
@@ -9385,6 +9819,23 @@ export async function launchTuiAgentShell(opts: {
     // A slash command whose work outlives its handler (it returns before the work ends) holds the
     // queue until the work ends, then drains what waited behind it.
     const detachSlashWork = (work: Promise<unknown>): void => drainSites.detach(work);
+    // The text subcommands the modals' keys also have (`/schedules pause <name>`, `/routing set ...`,
+    // `/review accept ...`): the same vocabulary the desktop sends. A destructive or costly one asks on the
+    // operator-card dialog first and never runs unasked; a bare command or an unknown word is not matched
+    // and opens its modal as before. Returns whether the line was one of them.
+    const runSharedSubcommandLine = (line: string): boolean => {
+      const pending = routeSharedSubcommandLine(
+        line,
+        { cwd: inspectorCwd() },
+        {
+          confirm: (question) => confirmOperatorCard(question.split("\n"), undefined, "Run this command?"),
+          print: (text) => io.onSystem?.(text),
+        },
+      );
+      if (pending === undefined) return false;
+      detachSlashWork(pending);
+      return true;
+    };
     const paintMainQueue = (): void => {
       // Remove stale blocks (same "remove stale, rebuild all" strategy as before).
       for (const entry of mainQueueBlocks) {
@@ -9789,6 +10240,8 @@ export async function launchTuiAgentShell(opts: {
         io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
       }
       // AC14 (flow 268): a new turn supersedes the previous next-step suggestion.
+      // Typing only hides a shown suggestion (it returns when the composer is emptied); a turn is what retires it.
+      chrome.clearSuggestion();
       suggestionGate.cancel("new turn started");
       const fromHub = source === "hub";
       if (fromHub) skipSlashRouting = true;
@@ -9973,11 +10426,15 @@ export async function launchTuiAgentShell(opts: {
             return;
           }
           case "review": {
+            // `/review accept|accept-ack|decline <ws> <proposal>` is the modal's own accept, as a line:
+            // allowed here for the same reason the modal is, and asked first like the modal asks.
+            if (runSharedSubcommandLine(line)) return;
             showReview();
             return;
           }
           case "governance":
           case "triggers": {
+            if (runSharedSubcommandLine(line)) return;
             routeOpsCommand(line, true, ops);
             return;
           }
@@ -10002,6 +10459,7 @@ export async function launchTuiAgentShell(opts: {
             return;
           }
           case "schedules": {
+            if (runSharedSubcommandLine(line)) return;
             routeSchedulesCommand(line, true, schedules);
             return;
           }
@@ -10225,6 +10683,9 @@ export async function launchTuiAgentShell(opts: {
             },
             confirm: (card) => confirmOperatorCard(card),
           }));
+          return;
+        }
+        if (runSharedSubcommandLine(line)) {
           return;
         }
         if (command.name === "/goal") {
@@ -10648,6 +11109,12 @@ export async function launchTuiAgentShell(opts: {
           showEditGuard();
           return;
         }
+        if (isRefSlashCommand(command.name)) {
+          // Linked projects (`.metaproject/linked-projects.json`): list, add, remove.
+          const root = opts.session?.cwd ?? process.cwd();
+          trackCommandWork(async () => io.onSystem?.(`${await runRefSlashLine(root, line)}\n`));
+          return;
+        }
         if (isProjectContextCommand(command.name)) {
           const parsed = parseProjectContextCommand(line);
           if (parsed.kind === "invalid") {
@@ -10663,7 +11130,7 @@ export async function launchTuiAgentShell(opts: {
           // flow 395: how Telegram replies are written. Bare prints the mode and what each does;
           // with a mode it saves it, and serve reads it before the next message part.
           const arg = line.trim().split(/\s+/).slice(1).join(" ");
-          io.onSystem?.(runRenderingCommand(arg));
+          trackCommandWork(async () => io.onSystem?.(await runRenderingCommand(arg)));
           return;
         }
         if (isTrailCommand(command.name) || isNotesCommand(command.name)) {
@@ -10673,6 +11140,12 @@ export async function launchTuiAgentShell(opts: {
           trackCommandWork(() =>
             (isTrailCommand(command.name) ? runTrailCommand(arg, dir) : runNotesCommand(arg, dir)).then((text) => io.onSystem?.(text)),
           );
+          return;
+        }
+        if (isAssistantCommand(command.name)) {
+          // flow 540: the operator assistant's status and pending requests, as text.
+          const arg = line.trim().split(/\s+/).slice(1).join(" ");
+          trackCommandWork(() => runAssistantCommand(arg, opts.configDir).then((text) => io.onSystem?.(text)));
           return;
         }
         if (isDiagCommand(command.name)) {
@@ -11141,7 +11614,10 @@ export async function launchTuiAgentShell(opts: {
       sessions.clear();
       deps.resetSubagentBudget?.();
       const operation = foregroundOperation.begin();
-      const sharedTurn = { token: operation, id: crypto.randomUUID(), preview: "" };
+      const sharedTurn = {
+        token: operation, id: crypto.randomUUID(), preview: "",
+        origin: shellTurnOrigin({ origin, source, agentShaped }),
+      };
       hubTurn = sharedTurn;
       // Flow 376: a turn that came from Telegram has its reply, its approvals and its run
       // time limit handled by the bridge; every other turn resets that state.
@@ -11318,9 +11794,10 @@ export async function launchTuiAgentShell(opts: {
                 if (!allowed.ok) return allowed;
                 if (signal.aborted) return { ok: false, reason: "cancelled" };
                 try {
+                  const routedBaseUrl = routedProviderBaseUrl({ providerId: currentSel.provider, baseUrl: currentSel.baseUrl }, target.providerId);
                   const value = target.providerId === sessionDeps.providerId && target.modelId === sessionDeps.modelId
                     ? sessionDeps
-                    : await opts.makeAgentDeps({ provider: target.providerId, model: target.modelId }, liveSlateSession, busClientRef);
+                    : await opts.makeAgentDeps({ provider: target.providerId, model: target.modelId, ...(routedBaseUrl === undefined ? {} : { baseUrl: routedBaseUrl }) }, liveSlateSession, busClientRef);
                   if (value.providerId !== target.providerId || value.modelId !== target.modelId) {
                     return { ok: false, reason: "config-invalid" };
                   }
@@ -11418,9 +11895,29 @@ export async function launchTuiAgentShell(opts: {
           if (foregroundOperation.accepts(operation)) onContextCompaction(result);
         } };
         guardCollector.reset(line);
-        syncArchive();
-        rewindRecorder.beginTurn({ archiveIndex: archive.length, prompt: line });
         const foregroundIo = createForegroundAgentIoFacade(foregroundOperation, operation, io, telegramTurn ? telegramTurnIo : fromHub ? hubTurnIo : {});
+        // The rewind point goes behind the origin note a restored session still owes, so `/rewind` to its first
+        // turn keeps the note. The note is asked for with the origin and the session the turn below is given, and
+        // through the facade of this operation, so a turn that is no longer the accepted one reports nothing. The
+        // first turn of a restored session waits here for the state of the checkout: a turn stopped during that
+        // wait is not run and gets no point.
+        const turnStopped = (): boolean => turnSignal.aborted || !foregroundOperation.accepts(operation);
+        if (!turnStopped()) {
+          await beginRewindableTurn({
+            io: foregroundIo, deps, history, syncArchive, archive: () => archive, recorder: rewindRecorder, prompt: line,
+            cancelled: turnStopped,
+            turn: {
+              ...(agentShaped ? { origin: "agent-message" as const } : origin === "operator" ? {} : { origin }),
+              ...(slateSession !== undefined ? { slateSession } : {}),
+            },
+          });
+        }
+        if (!foregroundOperation.accepts(operation)) {
+          foregroundOperation.settle(operation);
+          if (!foregroundOperation.isDisposed) stopBusy();
+          return;
+        }
+        if (!turnSignal.aborted) turnMark.open(liveSession.dir);
         const onToolCall = foregroundIo.onToolCall;
         foregroundIo.onToolCall = (name, input) => {
           sharedTurn.preview = "";
@@ -11450,23 +11947,33 @@ export async function launchTuiAgentShell(opts: {
         const modelLine = source === undefined
           ? agentShaped && !looksLikeHcMessage(line) ? `${HC_PASTED_HEADER}\n\n${line}` : frameSubmittedLine(line)
           : line;
+        const issueDir = liveSlateSession()?.dir;
+        const externalContext = issueShellSource(issueDir, modelLine, history.some(row => row.role === "user" && !row.injected));
+        const finishIssueActivity = startIssueSessionActivity(issueDir);
+        // A line the operator queued while this turn runs comes before any reminder the managed-review gate would add.
+        deps.hasPendingUserInput = () => turnLoop.queue.length > 0;
         void (turnSignal.aborted ? Promise.resolve() : runAgentTurn(foregroundIo, deps, history, modelLine, {
+        ...(externalContext ? { externalContext } : {}),
         signal: turnSignal,
         recovery: {},
         ...(agentShaped ? { origin: "agent-message" as const } : origin === "operator" ? {} : { origin }),
-        // Flow 387 review r1 F-001: this shell syncs its archive before every history change.
         ...(slateSession !== undefined ? { slateSession, pruneArchive: true } : {}),
       })).finally(() => {
+        finishIssueActivity?.();
         turnUsageSlot.clear(turnUsageSink);
         const accepted = settleForegroundOperation(foregroundOperation, operation);
         if (!accepted) {
+          turnMark.close();
           if (!foregroundOperation.isDisposed) stopBusy();
           return;
         }
         // Flow 376: the reply of a Telegram-originated turn goes back to the topic
         // (a no-op for any other turn). Cancelled and failed turns say so there.
         void remoteQueue.turnSettled({ failed: turnFailed, aborted: turnSignal.aborted });
-        if (foregroundOperation.isDisposed) return;
+        if (foregroundOperation.isDisposed) {
+          turnMark.close();
+          return;
+        }
         refreshRewindSidebar();
         const worked = formatDuration(Date.now() - startedAt);
         stopBusy();
@@ -11536,6 +12043,9 @@ export async function launchTuiAgentShell(opts: {
         } catch {
           // best-effort persist
         }
+        // The settled turn is on disk: from here its files may be copied.
+        turnMark.close();
+        if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "turn-completed", handle: liveSession, surface: "shell-tui", interactive: true });
         transcript.add(
           new otui.TextRenderable(r, { id: `w${uid++}`, content: otui.t`${dimChunk(otui, `worked for ${worked}`)}`, marginTop: 1 }),
         );
@@ -11708,11 +12218,14 @@ export async function launchTuiAgentShell(opts: {
     };
 
     // `/status` as text for the topic: the same snapshot the modal shows, without its provider-limit
-    // lookups (no network call for a status line), plus the mode and the queue.
+    // lookups (no network call for a status line), plus the mode and the queue. The window is the
+    // loop's own, which costs no call.
     const remoteStatusText = async (): Promise<string> => {
       const cwd = inspectorCwd();
       const [workspaces, flows] = await Promise.all([loadInspectorWorkspaces(cwd), loadInspectorFlows(cwd)]);
+      const window = agentContextWindow(deps);
       const snapshot = buildSessionInfoSnapshot({
+        ...(window !== undefined ? { limits: { contextWindow: window } } : {}),
         usageTable: formatUsageTable(usageTracker.snapshot()),
         summary: liveSession.summary,
         selection: currentSel,
@@ -11831,19 +12344,20 @@ export async function launchTuiAgentShell(opts: {
     };
     const handleHubShare = async (action: HubShareAction): Promise<void> => {
       const notice = (message: string): void => { if (!destroyed) io.onSystem?.(`${message}\n`); };
+      const hubText = hubShareMessages("terminal");
       if (action === "usage") { notice(hubShareUsage); return; }
       if (action === "off") {
         void closeHubShare();
-        notice("◇ Hub sharing is off. This shell is still running.");
+        notice(hubText.turnedOff);
         return;
       }
       const connecting = startingHubShare !== undefined || hubShare?.active === true;
       if (action === "status" || connecting) {
-        notice(hubShare?.connected === true ? "◇ Hub sharing is on." : connecting ? "◇ Connecting to Team Hub…" : "◇ Hub sharing is off.");
+        notice(hubShare?.connected === true ? hubText.on : connecting ? hubText.connecting : hubText.off);
         return;
       }
       if (!sessionLease.canPersist()) {
-        notice("◇ This shell no longer owns the session. Reopen it before sharing with Team Hub.");
+        notice(hubText.leaseLost);
         return;
       }
       const pending = new AbortController();
@@ -11854,10 +12368,12 @@ export async function launchTuiAgentShell(opts: {
         hubModels = undefined;
         const share = transport.LiveShellShare.open(sessionCwd, {
           sessionId: () => liveSession.summary.id,
+          storedCopy: storedCopyOfOpenSession,
           history: nativeHistory,
           preview: () => currentHubTurn() !== undefined && !foregroundOperation.signal.aborted ? hubTurn?.preview : undefined,
           isBusy: hubShellBusy,
           turnId: currentHubTurn,
+          turnOrigin: () => (currentHubTurn() !== undefined ? hubTurn?.origin : undefined),
           submit: (text) => {
             if (destroyed || sessionTransferInProgress || !sessionLease.canPersist()) return false;
             runLine(text, "operator", "hub");
@@ -11913,9 +12429,9 @@ export async function launchTuiAgentShell(opts: {
         });
         hubShare = share;
         share.start();
-        notice("◇ Connecting to Team Hub and sharing this shell's recent messages…");
+        notice(hubText.starting);
       } catch {
-        if (!pending.signal.aborted) notice("◇ Hub sharing requires exactly one enrolled working copy for this folder and valid machine credentials.");
+        if (!pending.signal.aborted) notice(hubText.notEnrolled);
       } finally {
         if (startingHubShare === pending) startingHubShare = undefined;
       }
@@ -11924,6 +12440,7 @@ export async function launchTuiAgentShell(opts: {
       host: {
         sessionId: () => liveSession.summary.id,
         project: () => sessionCwd,
+        hubLink: () => hubSessionLink(storedCopyOfOpenSession()),
         isBusy: shellIsBusy,
         // The streaming loop writes the assistant message in place while a turn runs: only then is
         // the newest answer in `history` unfinished. A queued line or another holder of the lease
@@ -12128,11 +12645,19 @@ export async function launchTuiAgentShell(opts: {
     // `hostStatus.markReady()` and any resume picker / held-session choice, with `runLine`
     // defined — through `runLine`, the very function a typed line + Enter reaches.
     const initialPrompt = opts.takeInitialPrompt?.()?.trim();
-    if (initialPrompt !== undefined && initialPrompt.length > 0) {
+    if (initialPrompt !== undefined && initialPrompt.length > 0 && opts.admitInitialPrompt?.(initialPrompt) !== false) {
       runLine(initialPrompt, "operator", undefined, true);
     }
 
-    await done;
+    // Session sync notices for the open session, printed the way the Hub live-share notices are. Subscribing prints
+    // the problem that session already has, so one recorded during the startup picker is not lost.
+    attachFullScreenSyncNotices({
+      slot: sessionSyncNotices,
+      sessionDir: () => liveSession.dir,
+      print: (text) => { io.onSystem?.(text); },
+      destroyed: () => destroyed,
+    });
+    try { await done; } finally { sessionSyncNotices.detach(); }
     return true;
   } catch {
     return false;
@@ -12140,6 +12665,7 @@ export async function launchTuiAgentShell(opts: {
     // herdr-core: remove the status first (sync, never throws, no-op outside a herdr-core pane), so a
     // slow or failing teardown await below cannot leave a stale `working`/`blocked` in the core.
     hostStatus.exit();
+    closeMenuDecision?.();
     const preservation = await finalizeShell?.();
     // Flow 376: closing the shell deregisters from serve, which archives the topic (flow 419).
     // Idempotent: the destroy hook above usually started it already.

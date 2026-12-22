@@ -12,6 +12,7 @@
 // timestamp that stopped moving while serve was down.
 
 import path from "node:path";
+import { isDesktopOwner, parseHubLink, type DesktopOwner } from "./protocol";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { SESSION_LEASE_STALE_MS } from "../session/lease";
 import { nameKey } from "./naming";
@@ -20,6 +21,7 @@ import { ensureRemoteDir, REGISTRY_FILE } from "./paths";
 export type RemoteSessionStatus = "live" | "unavailable";
 
 export interface RemoteSessionRecord {
+  owner?: DesktopOwner;
   name: string;
   sessionId: string;
   project: string;
@@ -32,15 +34,21 @@ export interface RemoteSessionRecord {
   unavailableSince?: number;
   /** The closing note is queued and the topic is being archived; a retry must not queue it again. */
   closing?: boolean;
+  /**
+   * The address of the session in the Hub web application, as the shell last reported it and serve
+   * validated it (`parseHubLink`). Kept on disk so a restarted serve does not announce it again.
+   */
+  hubLink?: string;
 }
 
-const REGISTRY_VERSION = 1;
+const REGISTRY_VERSION = 2;
 
 function parseRecord(value: unknown): RemoteSessionRecord | undefined {
   if (typeof value !== "object" || value === null) {
     return undefined;
   }
   const raw = value as Record<string, unknown>;
+  if (raw.owner !== undefined && !isDesktopOwner(raw.owner)) return undefined;
   const numbers = ["chatId", "threadId", "registeredAt", "lastHeartbeat"] as const;
   if (typeof raw.name !== "string" || typeof raw.sessionId !== "string" || typeof raw.project !== "string") {
     return undefined;
@@ -53,6 +61,11 @@ function parseRecord(value: unknown): RemoteSessionRecord | undefined {
   }
   if (raw.unavailableSince !== undefined && typeof raw.unavailableSince !== "number") {
     return undefined;
+  }
+  // The file can be edited by hand or written by another version: a link that is not a library
+  // address is dropped here, so it can never be written into a message.
+  if (raw.hubLink !== undefined && typeof parseHubLink(raw.hubLink) !== "string") {
+    delete raw.hubLink;
   }
   return raw as unknown as RemoteSessionRecord;
 }

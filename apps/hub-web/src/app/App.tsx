@@ -29,6 +29,9 @@ import {
   X,
   Layers,
   Settings2,
+  KeyRound,
+  Archive,
+  Bell,
 } from "lucide-react";
 import type { Principal, Project } from "../api/types";
 import {
@@ -42,8 +45,10 @@ import {
 } from "../api/client";
 import { useRemoteEvents } from "../api/remote-hooks";
 import { useDraftStore } from "../state/drafts";
-import { HubContext } from "./hub-context";
+import { HubContext, isPerPersonSignIn } from "./hub-context";
+import { DataAccessStatement } from "./data-access";
 import {
+  isPersonalTab,
   navigate,
   resetNavigation,
   tabs,
@@ -60,6 +65,7 @@ import {
 } from "../components/ui";
 import { ThemeSelect } from "../theme";
 import { ProjectDeletion } from "../features/project-deletion";
+import { revokeThisDeviceBeforeSignOut } from "../features/push/api";
 import type { HubPreferences } from "../../../../src/hub/contracts";
 const ManagedWorkView = lazy(() =>
   import("../features/managed-work/view").then((m) => ({
@@ -124,6 +130,21 @@ const SessionsView = lazy(() =>
 const RunsView = lazy(() =>
   import("../features/remote").then((module) => ({ default: module.RunsView })),
 );
+const PersonalTokensView = lazy(() =>
+  import("../features/personal-tokens").then((module) => ({
+    default: module.PersonalTokensView,
+  })),
+);
+const PushSettingsView = lazy(() =>
+  import("../features/push/view").then((module) => ({
+    default: module.PushSettingsView,
+  })),
+);
+const SessionLibraryView = lazy(() =>
+  import("../features/session-library/view").then((module) => ({
+    default: module.SessionLibraryView,
+  })),
+);
 function RemoteUpdates({ projectIds }: { projectIds: string[] }) {
   const online = useRemoteEvents(projectIds);
   const { t } = useTranslation("remote");
@@ -181,12 +202,15 @@ const icons: Record<Tab, typeof LayoutDashboard> = {
   history: History,
   machines: Monitor,
   sessions: MessagesSquare,
+  library: Archive,
   runs: Play,
+  tokens: KeyRound,
+  notifications: Bell,
 };
-function PersonalSettings({ principal }: { principal: Principal }) {
-  const { i18n } = useTranslation();
+function PersonalSettings({ principal, closeMenu }: { principal: Principal; closeMenu: () => void }) {
+  const { i18n, t } = useTranslation();
   const client = useQueryClient();
-  const personal = principal.kind === "human" && !!principal.issuer && !!principal.subject;
+  const personal = isPerPersonSignIn(principal);
   const key = ["personal-settings", principal.id];
   const preferences = useQuery({
     queryKey: key,
@@ -208,6 +232,28 @@ function PersonalSettings({ principal }: { principal: Principal }) {
       <ThemeSelect preferred={preferences.data?.theme} disabled={busy} onSelect={remote ? (theme) => save.mutate({ theme }) : undefined} />
       <Locale disabled={busy} onSelect={remote ? (language) => save.mutate({ language }) : undefined} />
       {save.error ? <span role="alert">{errorMessage(save.error)}</span> : null}
+      <Button
+        variant="secondary"
+        onClick={() => {
+          navigate({ tab: "tokens" });
+          closeMenu();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        <KeyRound size={14} aria-hidden="true" />
+        {t("menu", { ns: "tokens" })}
+      </Button>
+      <Button
+        variant="secondary"
+        onClick={() => {
+          navigate({ tab: "notifications" });
+          closeMenu();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        <Bell size={14} aria-hidden="true" />
+        {t("menu", { ns: "push" })}
+      </Button>
     </>
   );
 }
@@ -239,9 +285,12 @@ function Locale({ onSelect, disabled }: { onSelect?: (language: "ru" | "en") => 
     </div>
   );
 }
-function InterfacePreferences({ children }: { children: React.ReactNode }) {
+function InterfacePreferences({ children }: { children: React.ReactNode | ((close: () => void) => React.ReactNode) }) {
   const { t } = useTranslation("common");
   const disclosure = useRef<HTMLDetailsElement>(null);
+  const close = () => {
+    if (disclosure.current) disclosure.current.open = false;
+  };
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
       const element = disclosure.current;
@@ -264,7 +313,7 @@ function InterfacePreferences({ children }: { children: React.ReactNode }) {
     <summary className="hub-button hub-button-secondary" aria-label={t("interfaceSettings")}>
       <Settings2 size={16} aria-hidden="true" />
     </summary>
-    <div className="workspace-preferences-panel">{children}</div>
+    <div className="workspace-preferences-panel">{typeof children === "function" ? children(close) : children}</div>
   </details>;
 }
 function Brand() {
@@ -339,7 +388,10 @@ function Shell({
     history: <HistoryView />,
     machines: <MachinesView />,
     sessions: <SessionsView />,
+    library: <SessionLibraryView />,
     runs: <RunsView />,
+    tokens: <PersonalTokensView />,
+    notifications: <PushSettingsView />,
   };
   const action = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -361,10 +413,11 @@ function Shell({
     if (menu)
       navRef.current?.querySelector("button")?.focus();
   }, [menu]);
+  const personalPage = isPersonalTab(location.tab);
   const switchProject = (nextProjectId: string | null) => {
     navigate({
       projectId: nextProjectId,
-      tab: location.tab === "machines" || location.tab === "flows" ? location.tab : "overview",
+      tab: location.tab === "machines" || location.tab === "flows" || personalPage ? location.tab : "overview",
       flowId: undefined,
       machineId: undefined,
     });
@@ -379,7 +432,9 @@ function Shell({
         : "Managed work"
       : ["machines", "sessions", "runs"].includes(tab)
         ? t(tab, { ns: "remote" })
-        : t("nav." + tab);
+        : tab === "library"
+          ? t("nav", { ns: "library" })
+          : t("nav." + tab);
   return (
     <HubContext.Provider
       value={{
@@ -441,6 +496,7 @@ function Shell({
                       flowId: undefined,
                       revisionId: undefined,
                       sessionId: undefined,
+                      syncedSessionId: undefined,
                       liveShellId: undefined,
                       runId: undefined,
                       machineId: undefined,
@@ -521,17 +577,20 @@ function Shell({
               <Menu size={18} />
             </button>
             <div className="workspace-breadcrumb">
-              <FolderKanban size={16} aria-hidden="true" />
+              <FolderKanban className="workspace-breadcrumb-lead" size={16} aria-hidden="true" />
+              {/* Below 400 px a selected project needs the room: the label gives way to the icon, the control stays. */}
               <button
                 type="button"
-                className="shrink-0 whitespace-nowrap"
+                className={"shrink-0 whitespace-nowrap" + (active ? " workspace-breadcrumb-root" : "")}
+                aria-label={t("projects")}
                 onClick={() => navigate({ projectId: null, tab: "overview" })}
               >
-                {t("projects")}
+                {active && <FolderKanban className="workspace-breadcrumb-root-icon" size={16} aria-hidden="true" />}
+                <span className="workspace-breadcrumb-root-label">{t("projects")}</span>
               </button>
               {active && (
                 <>
-                  <span>/</span>
+                  <span className="workspace-breadcrumb-separator">/</span>
                   <span className="min-w-0 truncate" title={active.name}>
                     {active.name}
                   </span>
@@ -556,7 +615,8 @@ function Shell({
                   </option>
                 ))}
               </Select>
-              <InterfacePreferences><PersonalSettings key={principal.id} principal={principal} /></InterfacePreferences>
+              <DataAccessStatement />
+              <InterfacePreferences>{close => <PersonalSettings key={principal.id} principal={principal} closeMenu={close} />}</InterfacePreferences>
               <Button
                 variant="secondary"
                 aria-label={t("refresh")}
@@ -572,7 +632,24 @@ function Shell({
               {error != null && (
                 <Notice tone="error">{errorMessage(error, t)}</Notice>
               )}
-              {projects.isPending ? (
+              {personalPage ? (
+                // Personal tokens and notifications are not project-scoped and need nothing from the project list.
+                // Nothing below may replace the tokens page while the tab is open: it holds a value shown once.
+                <>
+                  {projects.error ? (
+                    <Notice tone="error">
+                      {errorMessage(projects.error, t)}{" "}
+                      <Button
+                        variant="secondary"
+                        onClick={() => void projects.refetch()}
+                      >
+                        {t("retry")}
+                      </Button>
+                    </Notice>
+                  ) : null}
+                  <div key={scopeKey + ":" + location.tab}>{views[location.tab]}</div>
+                </>
+              ) : projects.isPending ? (
                 <EmptyState>{t("loading")}</EmptyState>
               ) : projects.error ? (
                 <Notice tone="error">
@@ -599,11 +676,7 @@ function Shell({
                 !["flows", "machines"].includes(location.tab) ? (
                 <ProjectsView />
               ) : (
-                <div
-                  key={
-                    scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab
-                  }
-                >
+                <div key={scopeKey + ":" + (projectId ?? "hub") + ":" + location.tab}>
                   <RemoteUpdates
                     projectIds={
                       projects.data?.projects.map((project) => project.id) ?? []
@@ -680,6 +753,9 @@ export function App() {
     await queryClient.invalidateQueries();
   };
   const logout = async () => {
+    // An explicit sign-out stops notifying this device first; an expired sign-in never comes here.
+    if (principalRef.current && isPerPersonSignIn(principalRef.current))
+      await revokeThisDeviceBeforeSignOut();
     const result = await deleteJson<{ ok: true; logoutUrl?: string }>(
       "/session",
     );

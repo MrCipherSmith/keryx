@@ -163,6 +163,40 @@ export interface ShellConfig {
    * `src/lib/external-switch.ts`'s `resolveExternalSetting`.
    */
   external?: "on" | "off";
+  /**
+   * Flow 542 — further accounts of one provider type, keyed by account id. The
+   * first account of a type keeps the type id (`deepseek`) and has a record here
+   * only once renamed (then `type === id`); every further account has an id
+   * `<type>-<n>` and a record naming its type. `apiKey` is the key of a
+   * non-first account: it lives only here — never in `apiKeys`, never copied
+   * into the process env (`envWithSavedApiKeys`/`applySavedApiKeys` do not read
+   * this field). Owner-only plaintext, same file as `apiKeys`; never logged.
+   * Read and written only through the account layer: `src/lib/provider-accounts.ts`
+   * and its leaf `src/lib/provider-account-records.ts` (record lookups, plus the
+   * key-stripping copy `withoutAccountApiKey`), which look a record up by own
+   * property only. Malformed entries, and ids that would reach
+   * the map's prototype, are dropped on load (best-effort, like every field above).
+   */
+  providerAccounts?: Record<string, ProviderAccountRecord>;
+  /**
+   * Flow 542 — per provider type, the highest account index `n` ever issued as
+   * `<type>-<n>` (operator decision: an account id is never reused). Removing
+   * `deepseek-2` keeps `deepseek: 2` here, so the next account is `deepseek-3`
+   * and never inherits routing pins, tiers, pools, a saved selection or model
+   * profiles stored under the removed id. Absent for a config written before
+   * the counter existed: the account layer then starts from the highest `n`
+   * stored. Written and read only by `src/lib/provider-accounts.ts`, which
+   * ignores an entry that is not a positive safe integer.
+   */
+  providerAccountCounters?: Record<string, number>;
+}
+
+/** One stored provider account (see `ShellConfig.providerAccounts`). */
+export interface ProviderAccountRecord {
+  type: string;
+  name: string;
+  apiKey?: string;
+  createdAt: string;
 }
 
 /**
@@ -210,11 +244,51 @@ function withLegacyKeyMigrated(config: ShellConfig): ShellConfig {
   return { ...rest, apiKeys: { ...(rest.apiKeys ?? {}), OPENROUTER_API_KEY: legacy } };
 }
 
+/** Keys that would reach an object's prototype when assigned on a plain object. */
+const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isProviderAccountRecord(value: unknown): value is ProviderAccountRecord {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  return (
+    typeof r.type === "string" &&
+    r.type.length > 0 &&
+    typeof r.name === "string" &&
+    r.name.length > 0 &&
+    typeof r.createdAt === "string" &&
+    (r.apiKey === undefined || typeof r.apiKey === "string")
+  );
+}
+
+/**
+ * Keep only well-formed `providerAccounts` records; drop the field when it is
+ * not an object. Silent, like every other best-effort read here: a hand-edited
+ * entry that cannot be an account is simply not one.
+ */
+function withProviderAccountsSanitized(config: ShellConfig): ShellConfig {
+  if (!("providerAccounts" in config)) return config;
+  const { providerAccounts: raw, ...rest } = config;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return rest;
+  const kept: Record<string, ProviderAccountRecord> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (id.length === 0 || PROTOTYPE_KEYS.has(id) || !isProviderAccountRecord(value)) continue;
+    kept[id] = {
+      type: value.type,
+      name: value.name,
+      ...(value.apiKey !== undefined ? { apiKey: value.apiKey } : {}),
+      createdAt: value.createdAt,
+    };
+  }
+  return { ...rest, providerAccounts: kept };
+}
+
 function parseShellConfig(read: ConfigReadResult): ShellConfig {
   if (!read.ok) return {};
   try {
     const raw: unknown = JSON.parse(read.text);
-    return raw !== null && typeof raw === "object" && !Array.isArray(raw) ? withLegacyKeyMigrated(raw as ShellConfig) : {};
+    return raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? withProviderAccountsSanitized(withLegacyKeyMigrated(raw as ShellConfig))
+      : {};
   } catch {
     return {};
   }
@@ -305,9 +379,14 @@ export function saveApiKey(envKey: string, value: string, dir?: string): void {
   updateShellConfig((current) => ({ ...current, apiKeys: { ...(current.apiKeys ?? {}), [envKey]: value } }), dir);
 }
 
+/** `config` with `baseUrls[provider]` set: the one statement of where a saved endpoint lives. */
+export function withProviderBaseUrl(config: ShellConfig, provider: string, baseUrl: string): ShellConfig {
+  return { ...config, baseUrls: { ...(config.baseUrls ?? {}), [provider]: baseUrl } };
+}
+
 /** Persist a user-selected endpoint without overwriting other providers. */
 export function saveProviderBaseUrl(provider: string, baseUrl: string, dir?: string): void {
-  updateShellConfig((current) => ({ ...current, baseUrls: { ...(current.baseUrls ?? {}), [provider]: baseUrl } }), dir);
+  updateShellConfig((current) => withProviderBaseUrl(current, provider, baseUrl), dir);
 }
 
 /**
@@ -474,4 +553,43 @@ export function applySavedApiKeys(dir?: string): string[] {
   }
   noteSavedCredentialEnv(applied);
   return applied;
+}
+
+/**
+ * The endpoint saved for one provider (`baseUrls` in `auth.json`), or `undefined` when none is. For a caller that
+ * builds a provider it did not detect: a child or a turn routed to a provider other than the session's own.
+ */
+export function savedProviderBaseUrl(provider: string, dir?: string): string | undefined {
+  const saved = loadShellConfig(dir).baseUrls?.[provider];
+  return typeof saved === "string" && saved.length > 0 ? saved : undefined;
+}
+
+/**
+ * The endpoint work routed away from a session's own model is built with. Another model of the session's provider runs
+ * where the session runs. Another provider runs where a manual switch to it would: the endpoint saved for it (a
+ * plan-specific host from a login, a server on another machine), not the registry default that endpoint replaced.
+ */
+export function routedProviderBaseUrl(
+  session: { readonly providerId: string; readonly baseUrl?: string | undefined },
+  providerId: string,
+  dir?: string,
+): string | undefined {
+  return providerId === session.providerId ? session.baseUrl : savedProviderBaseUrl(providerId, dir);
+}
+
+/**
+ * Overlay the per-provider endpoints `keryx shell` saved (`baseUrls` in
+ * `auth.json` — written by the TUI endpoint picker and by logins that carry a
+ * plan-specific endpoint, e.g. github-copilot's `apiBaseUrl`) onto detected
+ * providers. Here, beside the saved config it reads, so `keryx shell`, `keryx acp` and the
+ * routing catalogue loader apply one rule without importing the shell command (and the TUI behind it).
+ */
+export function withSavedBaseUrls<T extends { name: string; baseUrl?: string }>(
+  detected: readonly T[],
+  savedCfg: { readonly baseUrls?: Readonly<Record<string, string>> | undefined },
+): T[] {
+  return detected.map((provider) => {
+    const savedBaseUrl = savedCfg.baseUrls?.[provider.name];
+    return typeof savedBaseUrl === "string" && savedBaseUrl.length > 0 ? { ...provider, baseUrl: savedBaseUrl } : provider;
+  });
 }

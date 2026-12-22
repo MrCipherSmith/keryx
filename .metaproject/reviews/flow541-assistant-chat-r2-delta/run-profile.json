@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "operatorGate": 1,
+  "mode": "attended",
+  "declaredVia": "default",
+  "host": "claude-code",
+  "callerToken": "f9f89171a9d0359e7a3a8872",
+  "createdAt": "2026-12-16T05:53:06.599Z"
+}

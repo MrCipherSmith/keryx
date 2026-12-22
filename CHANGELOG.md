@@ -5,10 +5,1382 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `keryx review session-context` measures the context of the Claude Code session that runs it (`small`, `large` or `unknown`, against 250,000 tokens) and, for a large one, prints a prompt that starts the review in a new session. In Claude Code `review-orchestrator` now runs it before every round and, when the context is large, asks once: a new session or here. No session is started without your yes, and an unattended run goes on and says so in the report. Run `keryx skills install` in a project to update its review instructions.
+- `keryx skills cost <skill>` shows what the runs of a bundled skill spend, step by step, from this project's Claude Code transcripts: turns, share of spend, which steps code or batching could take over, and with `--subagents` the same per subagent role. A session changed in the last hour is left out as still running. It is read-only and prints no text from a transcript.
+- A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once. From a plain terminal, `--run` needs `KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL` and says so once if they are missing; its reviewers' sessions are temporary and their token use is counted in the round's spend.
+
+### Changed
+
+- Auto mode no longer accepts holes in a review for you. It never waives a failing readiness item or leaves out a required reviewer, accepts at most 20 unreviewed files (and 20% of the scope) and 10 unrun mutants, and dismisses only minor findings the premise judge held. Past that keryx shows you the card, with the reason. What Auto mode did accept is counted in the readiness line and listed at the top of the published review, and is no longer recorded as the operator's decision. A review in Auto mode can therefore wait for your answer. Run `keryx skills install` in a project to update its review instructions.
+- A new PR head before publication is now a pass of the same review round, not a new round: `keryx review catch-up` reviews the delta from the previous pass (the whole range if history was rewritten), with the round's launch settings, and Desktop offers **Catch up to** the new commit in the round's session in place of **Update review**. A move of the base alone no longer blocks publication. (#1741)
+- A new round opens only after the round is published or skipped (**Skip publication** closes it) and the author answers with a new head or a new review request. `keryx review advance` refuses otherwise, with `round-unpublished`, `awaiting-author` or `pr-closed`. (#1741)
+
 ### Fixed
 
 - **A parent turn that stops after its tool calls finish is now visible.** The diagnostics journal records each agent turn's path (`turn.begin`, `turn.phase` with turn, batch and call ids, `turn.end`), and the stall watcher dumps a turn that sits in a bookkeeping step, or keeps waiting on tool calls after none is in flight, as `turn.stall`. Before, a turn whose subagents had all settled but whose results never reached history left a clean journal with no call in flight.
 - **A Shell that stops saving says so.** Losing the session lease, the first refused save after it, and tool outputs skipped for a detached session are journaled; an operator line sent after the lease was lost gets a "Not saved" notice instead of silently not being kept.
+- A review that is still open no longer ends on a "paused" summary. A reply without tool calls is checked by the review gate first: if the review is not complete, it stays an interim message and keryx's reminder follows. A blocked plan item no longer stops the plan while the review is open. When a card Auto mode leaves to you is not confirmed, or nobody answers a review card, the review stays open and the turn ends with what is missing, without a reminder.
+- A permission request in Keryx Desktop no longer waits forever: after 30 minutes it is withdrawn and the call denied (`KERYX_ACP_PERMISSION_TIMEOUT_MS`), the cards Auto mode leaves to you included. The agent is told that nobody answered, not that you refused. The time a subagent's deadline is paused on your answers is capped at 60 minutes (`KERYX_SUBAGENT_MAX_PAUSED_MS`, `0` for no cap).
+- A review published from Desktop is now recorded in the pull request's `review.json`, once per round and head. A post that returned no URL counts as published on the Desktop board too.
+- Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once. A claim with a bare id such as `F-001` is still refused, because every wave numbers its findings from one, but the refusal now lists the full ids it could mean. The review skills now give the verifier that full id: it often starts before the findings are gathered, when the id they asked for did not exist yet. Run `keryx skills install` in a project to get them.
+- A reviewer-input payload saved in a review package's `drivers/` folder is no longer counted as a second dispatch of that reviewer.
+- The "optional roles not run" line keryx adds to a review report is English. The Russian line made every review that skipped an optional role fail the English check at publication; a report that still carries it gets the line replaced.
+- Desktop: a session no longer stops on a passing provider failure (an overloaded 403, a 5xx, a cut-off stream). The turn retries it with backoff for about five minutes and keeps working; cancel stops the wait, and a provider that stays down ends the turn with its error. Before, a long review stopped at each one and waited for you to type "continue".
+- A review of a merged pull request can be published as a Comment again when an imported review package for the same pull request sits in a later round. That package no longer supersedes the round you reviewed, so the publish dialog stops saying the pull request is closed or its revision moved.
+- A review with many findings can be published again. When the body is over GitHub's 60,000-character limit, Desktop shortens it step by step instead of refusing it: first minor, pre-existing and scope findings keep only their claim, then blocker and major findings drop their evidence, and last, minor findings are counted. The body says what was shortened. A body you edited yourself is never shortened.
+
+- A reviewer that answers `COMPLETE`, `COMPLETED` or `FINISHED` instead of `DONE` is counted as finished, no longer as not run. `keryx review chunks record` refuses a status it does not know instead of ending the pass and losing its findings.
+- A review published from Desktop names the blocker and major findings of the dependent-files pass that the round did not record. Before, they appeared only in the local report.
+- `keryx review next` and `review_dispatch` say when the pull request was merged while reviewers are still to be dispatched, so the review asks you whether to go on.
+- `keryx review ingest` without `--review-id` no longer creates a second package while a round of the same pull request is open. It refuses and names the round to record into.
+- When a review is refused because it is not in English, the message quotes the first line that is not.
+
+## [0.7.1] - 2026-12-22
+
+CLI 0.7.1 with Keryx Desktop 0.5.1.
+
+- **Desktop.** A reasoning selector next to the model lists only the levels the model accepts, and a pick is saved like `/reasoning`. Questions in a project session go through the recommendation journal. Two of your messages in a row stay two messages, and a message without an answer has **Retry**.
+- **Assistant.** A message the model never answered is no longer carried out with the next one, and `sessions_list` sees the sessions of every project Keryx Desktop knows.
+- **Schedules.** A digest that could not be queued keeps its changes for the next one, and run notifications defang more hidden links.
+
+Before you update:
+
+- A reasoning level picked in Keryx Desktop, or set with `/reasoning` there, is now saved and applies to new terminal and Desktop sessions too.
+
+### Live check
+
+Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
+
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.7.1 and Keryx Desktop 0.5.1, both built locally from f670c8b9f for Apple Silicon
+- Result: pass, all five steps, plus the reasoning selector (only the model's levels; a pick holds after a restart and in a new session), a Desktop question recorded in the journal with channel `desktop`, and "No reply" with **Retry** on an unanswered message. Not checked: Linux, a real provider outage before a message gets an answer, the signed and x64 Desktop builds, install and upgrade from npm, schedule notifications in Telegram. Known: the Telegram header of an assistant chat card can still show the chat's earlier title
+
+### Added
+
+- Keryx Desktop: a reasoning-effort selector next to the model chip, in session and assistant-chat composers. It lists Off and only the levels the selected model and provider accept, from the model's capability profile, and a pick is the same as `/reasoning <level>` in the terminal: from the next turn, and remembered as keryx shell's `reasoningEffort`, so new sessions start with it (a model's own default effort still wins after a restart, as in the terminal; the assistant chat keeps its level to the session). A model keryx knows no levels for shows no selector. `keryx acp` publishes the levels as a session config option of the ACP category `thought_level`, so any ACP client gets the selector; `session/set_config_option` sets it, `/reasoning <level>` over ACP now saves the level as the terminal's does and also sends `config_option_update`, and a model switch rebuilds the list and clamps a stored level the new model does not accept.
+
+### Changed
+
+- Keryx Desktop questions in a project session now go through the recommendation journal, as TUI questions do: each gets an arm and a journal record (channel `desktop`), and Desktop preselects the recommended answer only in the arm that preselects. A deviation reveals the recommendation as a note in the chat. Questions in the assistant chat are still not journaled.
+
+### Fixed
+
+- A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
+- Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
+- **Assistant chat: `sessions_list` sees the sessions of every project `projects_list` offers.** The session feed now walks Keryx Desktop's local projects as well as the registry and the address book, so a live session in a folder never set up with `keryx init` (no `.metaproject/index.md`) is no longer missing. Such a project is read from keryx's session store only (`session-lease`), never through its folder (#1719).
+- Keryx Desktop: a question with no journal flag (an older CLI, or no journal) opens with the recommended option checked and focused, like the TUI, except on an irreversible question; the 0.7.0 note and the Desktop docs wrongly said Desktop never pre-selects. The Undo toast now pauses while it is hovered or focused and resumes only when it is neither; Alt+Shift+T moves focus to the newest toast's button; the Blocked menu's Unblock reads the block reason and is disabled while another action runs on the flow.
+- **Digest delivery.** A digest whose message could not be queued (the delivery queue's lock stayed busy) no longer marks its changes as reported: the snapshot is kept, the run is recorded as failed with "NOT queued", and the next digest carries the changes. A delivery flush that cannot write back no longer turns a sent digest into a failed run, and a long backlog is claimed in batches of ten so a second flusher cannot send a message twice.
+- Schedule notifications: a host name or IP address wrapped in `_`, `-` or a letter (`_evil.example/c_`, `x_203.0.113.5`) is now link-defanged too; a gate run that finds no work clears the block key, so a recurring block on a gated schedule is told again; an over-long report field is cut after scrubbing instead of dropping the report and its notification (lengths in code points); a queue write that fails records its cause, and a failed state rollback is recorded. Gates: a timeout during the exit grace keeps the real exit code, Python's `HTTP Error 403` / `403 Client Error` count as unreachable, and the failure text loses terminal escapes and invisible characters.
+
+## [0.7.0] - 2026-12-22
+
+CLI 0.7.0 with Keryx Desktop 0.5.0.
+
+- **Assistant.** The project address book is on by default: type `@` to name a project. The assistant can start with Keryx Desktop or at login. Settings → Assistant → Features turns the address book, the chat in the background and stricter approvals on and off. The chat in the background is off by default and cannot send work to project sessions yet.
+- **Models.** `/reasoning` reaches more providers, models that need their earlier reasoning get it back, and Claude sessions no longer stop after keryx shortens their history.
+- **Logins.** A session on a Grok or GitHub Copilot login goes on when the access token expires.
+- **Desktop.** Approvals are a card above the message box instead of a dialog over the window. Kesha updates and its newer speech models install from Settings. A line above the work area says what waits for you, a flow's next step is one button, and moving an issue can be undone.
+- **Schedules.** An agent-task schedule can run a pinned gate command first and call no model when there is no work; each run ends with a short report that can notify you through `keryx serve`.
+- **Team Hub.** One bad event no longer takes a machine offline, and sessions no longer stay busy after a refusal. Update the Hub and the machines.
+
+Before you update:
+
+- The assistant and the remote hub (`/channels`, `keryx serve`) need two different Telegram bots. If both use one bot now, the assistant does not start until you give it another.
+- An older keryx refuses an assistant `config.json` that holds `switches`. Remove that block before you go back to one.
+- A reasoning level you saved earlier now also applies to providers that ignored it before, and some models get more input per request. Both can change what a session costs.
+
+### Live check
+
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.7.0 and Keryx Desktop 0.5.0, both built locally from 88387e17c for Apple Silicon
+- Result: pass, all five steps. Not checked: an old Telegram button being refused (the buttons are gone before one can be pressed), the signed and x64 Desktop builds, install and upgrade from npm, a Copilot login, a Grok session past its token's expiry, the Team Hub, `keryx schedule add --gate`, the run notification in Telegram, and Undo on the Issues board. Known: a new approval or question card can cover the last message until you scroll
+
+### Added
+
+- Assistant address book (on by default): the chat knows every keryx project on this machine, meaning a folder that holds `.metaproject/index.md`, from the project registry, Keryx Desktop's project list, the remote session registry and optional roots in `<config>/assistant/projects.json`. Each project has a short `@handle`; two projects with the same name get their parent folder in it, and an alias pins one. keryx reads nothing else in a project. `keryx assistant projects [--refresh] [--json]` prints the list (ADR-0005).
+- `@` in the assistant chat names a project or a running session. In Keryx Desktop, typing `@` lists the projects, the requests that wait for you and the running sessions. keryx looks the handle up and tells the model which project it names; an ambiguous handle makes the chat ask. With the address book on, the chat asks on a card before it opens a new session in a project, in every permission mode.
+- `keryx assistant capabilities [--json]` lists what the assistant may do: `read` (it does it unasked), `change-with-card` (you confirm it on a card) or `never`. With the switch "Ask me for every shell command and edit" on (off by default), this list and not the command's text decides which project requests the assistant answers itself (ADR-0004).
+- Keryx Desktop can start the assistant when the app opens: Settings → Assistant → Launch, off by default. Nothing happens when the assistant already runs.
+- Keryx Desktop: one line above the work area says what waits for you across reviews, flows and sessions, for example "2 reviews wait for you · 1 flow is blocked · 1 session asks you". Each part opens its filtered view: the reviews part shows the reviews that wait for you, the flows parts show the Flows board filtered to the blocked flows or to the flows waiting for your next step, and a session part opens the next waiting session; a failed reviews refresh drops its part instead of showing a stale count; a part whose data is still loading or failed to load is left out rather than shown as 0, and the line is hidden when nothing waits. The Flows board gets a "Needs you" list above the lanes with the blocked flows and the flows whose next step (freeze or start) is yours (#1699).
+- `keryx schedule add --gate <program> [--gate-arg <arg>]...`: an agent-task schedule can run a command before each model turn to find work. Empty output records `skipped-no-work` and calls no model; each output line is a work item handed to the turn (redacted, at most 50), and a `handled: <item>` line removes that item. The gate is pinned and signed with the schedule — its program and every file an argument names (`/path`, `--flag=/path`, `-f/path`) — so editing it, swapping a file, or a gate rewriting its own argument files refuses the run; an argument may not name the project, a directory or a relative path with `..`. It has a timeout (`--gate-timeout`, default 600 s), a 64 KB output cap and a 1 MB stderr cap, and a process the gate leaves behind never extends the wait. A network or credential failure (an HTTP 401/403, not a bare number) records `gate-unreachable` and starts nothing; any other failure starts one full run at most once per `--gate-fallback-minutes` (default 60), otherwise `gate-failed` (#1693).
+- An agent-task schedule run now ends with a small run report (`did_work`, `summary`, `blocked`, `block_reason`, `notify`), parsed strictly (an unknown key or an over-long field counts as no report). `did_work`, the redacted `summary`, `blocked`, `block_reason` and `notify` are stored in the run record; a missing or malformed report is recorded `report: absent` and never fails the run. When the report sets `notify` or `blocked`, the run queues one notification and the `keryx serve` ticker sends it through serve's Telegram path (so it goes out only while serve runs and covers the project), once per distinct block and at most once per hour per schedule; a block that clears and comes back is told again. The text is redacted, control characters are stripped, every link (URLs, bare domains, IP addresses, `mailto:`/`tel:`) is defanged so nothing is auto-linked or previewed, and it is capped at 400 characters. With no Telegram target configured, or a delivery queue that cannot be written, the request is recorded `notification.status: undelivered` (#1697).
+- Keryx Desktop: moving an issue on the Issues board shows an Undo toast for 10 seconds that moves it back; the 10 seconds pause while the toast is hovered or focused, an Undo pressed while another move is still running waits for it and then runs instead of being dropped, and a newer Undo toast replaces the older one, whose change then stands (#1688).
+- `keryx assistant autostart on|off|status`: the system (launchd on macOS, systemd on Linux) starts the assistant at login and again after a failure. The background assistant now writes a log, `assistant/assistant.log` in the keryx data folder; before, what it reported was lost.
+- `keryx assistant status` and the Status panel show the assistant chat the background process hosts: its state, restarts and how many apps have it open (when the chat runs in the background).
+- Keryx Desktop, Settings → Integrations → Voice, for Kesha Voice Kit 2.12: **Update to x.y.z** when npm has a newer `kesha-cli` (it updates the command, then the engine and every model installed before, which also replaces the old Russian Vosk voice with GigaEdge); install buttons for GigaAM (better Russian and eleven more languages, used for the assistant's voice notes) and, on Apple Silicon, Cohere Transcribe; the voice for Russian and for other text, the speaking rate and the dictation pause. What `kesha status` says needs doing is shown, and an older macOS than Kesha's installer accepts (15) turns the install buttons off (#1683).
+- The turn guard (`/guard`) now also flags a final message that says "I created / wrote / ran / pushed / deleted …" when no tool call in the turn could have done it (a turn with no tool calls is not checked, and a delegated agent backs any claim). Negated, conditional or future wording ("I did not…", "I will…") raises nothing, and it stays advisory (#1691).
+- Settings → Assistant → Features turns three parts of the assistant on and off: the project address book, the chat in the background, and asking you for every shell command and edit. A change applies after the assistant and Keryx Desktop restart. From the CLI: `keryx assistant config set switches.<addressBook|service|capabilities> on|off`; the environment variables still win when set to `1` or `0`.
+
+### Changed
+
+- Keryx Desktop flows: the one step a flow waits on (unblock, freeze the criteria, or start) is a filled button in the detail panel, and the Blocked badge on a board card is a button that opens a popover with the block reason (a failed read of it says so) and an Unblock action that runs once per flow, whether pressed there or in the detail panel (#1690).
+- Keryx Desktop: an approval no longer opens a dialog over the window. It is a card above the message box, in project sessions and in the assistant chat, so the built-in browser, the transcript and other sessions stay usable while it waits; cards only you can decide (close a review round, waive a gate) are shown the same way. The card never takes focus by itself and keys typed in the message box never answer it: click a button, or move focus into the card, where Esc denies and Enter allows once. An approval no longer appears over Settings, Flows or the boards; there the marks in the sidebar say that a session waits. Shortcuts such as ⌘N and ⌘J keep working while an approval waits. Questions marked irreversible still open a dialog. (#1537)
+- `/reasoning` now reaches OpenAI-compatible providers whose docs define it (DeepSeek, Z.AI, Moonshot K3, Groq, Cerebras, MiniMax, OpenRouter via the vendor family), says what the current model gets or that nothing is sent, and a model's own default effort (set by the operator) outranks the global setting. On `grok-4.7` it works from a measurement, since xAI documents the field for another API. A reasoning level saved before this release now reaches those providers too, where they used their own default before.
+- Models that keep their reasoning between tool calls now get it back: Kimi K3, GLM-5.4 and later, the Cerebras models whose docs ask for it, and every OpenRouter model that returns `reasoning_details`. It goes only to the model that wrote it. Requests to these models carry more input than before.
+- Kimi K3, Cerebras `inkling-2-small` and OpenRouter requests carry a session key, so the provider can route a session to the cache that holds its history. Kimi K3 requests no longer send a temperature, which that model fixes itself.
+- Reasoning levels set with `keryx routing profile set` now also reach Anthropic, OpenAI, Codex and Gemini models. A stored cache key field, token-limit field or temperature quirk of an OpenAI-compatible model changes its requests too, and a stored key field is sent even when the gateway refuses fields it does not know, and `--quirk` takes `requires-tool-replay`.
+- Hub panel, session settings: a changed reasoning level is saved as the `/reasoning` command, and the level in force is read only when asked for. The controls follow the session's slot as the Hub reports it. An answer whose reply was lost reads as unknown, not as refused.
+- Hub: `model`, `reasoning` and routing commands can no longer be queued for the idle boundary (409); a configuration change still can. A suspended configuration change can be removed from the queue, from the panel and with `/queue remove`; suspended items now count towards the queue limit.
+- One Telegram bot, one role. The assistant and the remote hub (`/channels`, `keryx serve`) refuse each other's bot when it is configured and when they start; the same bot in both made them stop each other. The refusal says to create a second bot with BotFather; both bots may join the same group.
+- The assistant keeps its topic in its own file (`assistant/topics.json`); the topic itself stays the same, also when the machine's name changes with the network (before, each name got a topic of its own). It no longer answers with a "write to it in" hint in the remote hub's session topics, and the hub refuses service topics named like the assistant's (`... assistant`).
+- The TUI pre-selects a recommended answer only in the journal arm that preselects; in the other arms nothing is selected and one Enter answers nothing. Keryx Desktop can show the same, but its questions do not go through the recommendation journal yet: a recommended answer opens selected there, except on an irreversible question (#1692).
+
+### Fixed
+
+- The assistant no longer loses a request now and then: about one request id in 8,000 looked like a card number, so the inbox refused the request and it never reached Telegram. New ids hold no digits; what the inbox refuses is unchanged.
+- Claude 5.5, Fable 5.1 and later: a session no longer stops on "The block is bound to a different conversation" after keryx prunes or compacts its history, rebuilds the instructions or changes the tools. These models refuse an earlier thinking block when anything before it changed; keryx now leaves such blocks out, also for Claude behind OpenRouter. The text and the tool calls stay. Sessions saved before this release send their old thinking blocks no more; `keryx model show` names the rule as the quirk `thinkingBoundToPrefix`.
+- The cost estimate for grok counts the reasoning tokens, which xAI reports outside the output count; before, it was too low.
+- Hub sessions: one event the Hub could not apply no longer stops its session and keeps the whole machine offline after a dropped connection. The Hub keeps the event, says on the session page what it could not record and why, and the machine goes on; a machine that is already stuck comes back once the Hub is updated.
+- Hub sessions: a refused answer to a confirmation card leaves the session usable, and `/new`, `/clear`, `/sessions resume`, closing the session or cancelling end a command that still waits for its answer, so its run no longer holds the machine's slot.
+- Hub sessions no longer stay busy after a refusal that changed nothing: the machine says why it refused, and the Hub frees the session for every kind of operation except a close and a resume. Update the machine's `keryx` as well: an older one does not send the cause, and there only a refused queue removal is freed.
+- Hub queue: an item whose start was refused is sent again when the cause passes, ends with its cause, or waits for you and says so. Editing a refused queued message sends it again.
+- A confirmation card that goes away without an answer (a new controller, a closed session, a changed mode, a refused answer, a failed disk write) ends the operation it asked about.
+- A session on a saved Grok or GitHub Copilot login no longer stops with HTTP 403 when its access token expires (after some hours): keryx renews the login before a request, not only at start. If it cannot, the error names the command that signs in again. Applies to the shell, Keryx Desktop, the assistant and subagents.
+- Keryx Desktop: when a network refused Kesha's downloads over its certificate, pause detection is now fetched through the local mirror like every other model; the separate download from github.com was for Kesha before 2.10 (#1683).
+- Assistant chat in the background (off by default), found in a live check: a crash of the chat process no longer loses the conversation (the next one waits for the old session lease to lapse, and says so in Telegram if it has to start over); Keryx Desktop attached to the service shows the conversation instead of an empty chat, and "New chat" says there is one chat instead of clearing it.
+
+## [0.6.10] - 2026-12-20
+
+CLI 0.6.10 with Keryx Desktop 0.4.9. The request registry is now on by default: a question or approval card closes through one record, wherever it was answered (`KERYX_REQUEST_REGISTRY=0` restores the old close paths). The assistant service (`KERYX_ASSISTANT_SERVICE=1`) is still off by default.
+
+### Live check
+
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.6.10 at 866848bcd (branch `chore/release-0.6.10`), Keryx Desktop 0.4.9 built from the same commit
+- Result: pass. Step 2's card reads "Answered in the assistant chat", the chat's own place. Step 5: quitting Desktop ends a project session, so its card closed "Closed without an answer" and the command did not run; after reopening, no stale card in the project view or the assistant chat. Both steps are now worded that way in `docs/release/assistant-live-check.md`.
+
+### Added
+
+- Live check before a release (assistant v2, AV-1.4): `docs/release/assistant-live-check.md` lists five steps against a real bot, group and Desktop; every version's CHANGELOG section, which is the release notes, records who ran them, on which build, and the result. `bun run release:tag <version>` refuses a CLI tag while that block is missing, unfilled or failed, or skipped without a reason.
+- `bun run release:tag <version> [--desktop <x.y.z>] [--push]` creates release tags only for a commit on `main` whose `ci.yml` `typecheck-and-tests` run is green, and refuses with the run URL otherwise.
+- Assistant scenario gate (`bun run scenarios:assistant`): end-to-end scenarios of the operator assistant (fake Telegram Bot API, real ACP chat, replayed model) in `test/scenarios/assistant/`; they also run in the full suite on every PR.
+- Assistant scenarios 5–7 (relayed answer with its confirmation card, model switch between turns, `keryx_query` reads vs. confirmation cards) and `bun run scenarios:assistant --record <scenario>`, which re-records a scenario's model rounds from the live provider; a recording that no longer fits the prompts fails naming the scenario and that command.
+- Flaky-test quarantine: `test/quarantine.json` lists tests by name with an owner, reason and expiry; they skip in blocking runs, run in a non-blocking CI job, and an expired entry fails `check:static`.
+- Request registry (assistant v2 P2, behind `KERYX_REQUEST_REGISTRY=1`): the assistant chat's own `ask_user` is one record in an append-only journal (`<config>/assistant/journal/requests.jsonl`) that settles once as answered, withdrawn or expired; Desktop drops the card on the registry's `_keryx/request` update, and a late answer is refused with where and when the question was settled.
+- Request registry, slice 2 (still behind `KERYX_REQUEST_REGISTRY=1`): every profile's `_keryx/ask_user` and `session/request_permission` (a project session's questions and approvals, the chat's own approvals, `/delegate` and external-run approvals) are registry records; each close (answered in Desktop, Telegram, the Hub or the assistant; the wait running out; the turn cancelled; a child stopped) is one transition, Desktop's project view drops the card on `_keryx/request`, and a late answer is refused.
+- Request registry, slice 3 (still behind `KERYX_REQUEST_REGISTRY=1`): a question or approval relayed to the assistant's Telegram topic is linked to the session's own record, which records where the broker's answer was given (Telegram, Desktop, the assistant chat); the Telegram card closes in the record's words ("Answered in Keryx Desktop", "Closed without an answer", "Expired"), a late press is refused naming the state and place, a wait that runs out is recorded `expired`, and a Desktop answer to the vetted format question that came too late to be used is recorded `withdrawn`, not `answered`.
+- Request registry, slice 5: Keryx Desktop catches up after an attach or a load. keryx serves `_keryx/requests` (registry on): the registry state of a session's requests named by client request id, this process's records only. The assistant chat (after a view takes it over, or reloads) and a project view (after a session load) ask about the requests behind their open cards and drop the settled ones as a live `_keryx/request` update would; a keryx without the registry answers -32601 and the cards stay.
+- Request registry, slice 4: the registry is **on by default**; `KERYX_REQUEST_REGISTRY=0` turns it off and restores the v1 close paths. With it on, a closed question or approval card reaches the client as the registry's `_keryx/request` update (with ACP's `$/cancel_request`) instead of the `_keryx/telegram/decision` `closed` update; a Team Hub answer is recorded as answered by the owner in the Hub.
+- `keryx model probe <provider>/<model>` measures an OpenAI-compatible model on the wire (about a dozen short requests, real tokens, only when typed): the `reasoning_effort` values it accepts, cache reads on a repeated request with and without `prompt_cache_key`, whether it refuses an unknown body field or wants `max_completion_tokens`, and whether the Responses API answers. Conclusive results are stored in `model-profiles.json` with source `measured`, a `/models` window as `reported`; the API is reported, never stored. `keryx model show <provider>/<model>` prints the resolved capability profile with every field's source.
+- `keryx routing profile set` writes the capability profile fields: `--api`, `--max-output`, `--compact-at`, `--effort-default`, `--effort-levels`, `--cache-mode`, `--cache-read-ratio`, `--cache-write-ratio`, `--quirk <name>=<value>` and `--capability <path>=<json>`, several in one call, each checked against the profile schema before anything is written.
+- Assistant service (assistant v2 P3 slice 1, behind `KERYX_ASSISTANT_SERVICE=1`, off by default): the assistant daemon runs the assistant chat (`keryx acp --profile assistant`) as a supervised child process, so Telegram messages are answered with Keryx Desktop closed. The chat's questions and approvals reach Telegram and expire at the existing wait. A crashed chat process restarts with backoff while Telegram keeps taking messages, and a turn a restart cut off is dropped and reported in Telegram. The session id and the turn queue are kept on disk (`<config>/assistant/service-chat.json`), so history and model survive a daemon restart. While the service runs, the chat Keryx Desktop starts refuses to open; attaching Desktop to the service comes in a later slice. See `docs/decisions/assistant-v2/ADR-0002-assistant-service.md`.
+- Assistant service, slice 2 (behind `KERYX_ASSISTANT_SERVICE=1`): Keryx Desktop attaches to the assistant chat the daemon runs instead of starting its own. `keryx assistant attach` pipes an ACP client to the service's socket (`<config>/assistant/service.sock`, owner-only); Desktop starts it when its login environment has the flag and the service listens, and starts the chat itself otherwise. Attaching and detaching never end the chat. An app that attaches during a turn sees the turn so far and its open questions instead of a busy refusal; a question shown in two apps, or in an app and Telegram, is settled by the first answer and withdrawn from the others. Desktop's "New chat" opens the one hosted chat, and a project send from the attached Desktop is not available yet (ADR-0002, decisions 5–12).
+- `/status` shows the selected model's profile (API, effort levels, window, compaction point, cache mode, each with its source) and, when a field the probe can measure is unknown for an OpenAI-compatible provider, the `keryx model probe` command. `/status` itself sends nothing.
+- Shell audit journal, subagents (assistant v2 P4 slice 2): a `shell_exec` a `general` subagent of the assistant chat runs under the chat's gate is written to the same journal, naming the subagent (label, worker id, mode, the `spawn_subagent` call) and the chat turn; every record now carries the turn id. `keryx assistant audit --from chat|subagent|<label>` filters by who ran it. Project sessions' subagents stay out (ADR-0003).
+- Shell audit journal (assistant v2 P4, AV-4.3): every `shell_exec` the assistant chat runs is written to `<config>/assistant/journal/shell-audit.jsonl` (append-only, owner-only): the command (redacted, clipped), its folder, the permission mode, how it was let run (by the mode, or on a card, with the request registry record, where it was answered and the decision), start and end time, and how it ended (exit code, killed or timed out, left running as a task, refused), with the output's byte count and a redacted tail, never the whole output. `keryx assistant audit [--since <iso|30m|24h|7d>] [--project <folder|name>] [--json]` lists them newest first. Project sessions are not audited, and a journal that cannot be written never fails the command (ADR-0003).
+
+### Changed
+
+- The context window, compaction point, history-rewrite ratio and turn-cost estimate come from the resolved model capability profile. A model whose window the profile knows is now compacted at 85% of it, also in ACP, trigger, scheduled and subagent runs; an ACP client is told how many messages were compacted. A model with an unknown window behaves as before.
+- Model facts: added grok-4.7, DeepSeek `deepseek-flash` / `deepseek-v4-pro` and Z.AI glm-5.3. Corrected Claude: `claude-sonnet-5`, `claude-opus-4-8`, `claude-sonnet-5-5` and `claude-opus-5-5` have a 1M window (was 200k), and the Claude prices are current. A stored profile column copied from the built-in table now follows the table.
+- OpenAI model facts: added `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra` and `gpt-6-luna` to the built-in table and the OpenAI API picker; `gpt-6.2-sol` is now that provider's default model (was `gpt-5.6`), and automatic selection still never picks Astra. Corrected `gpt-5.6`, `gpt-5.6-terra` and `gpt-5.6-luna`: a 1.05M window (was 400k/300k/200k), current prices and cache ratios. `openai-codex` `gpt-6.1-sol` has a 500k window. The double price above 272k input tokens is not modelled, so cost estimates for longer requests are low.
+
+### Fixed
+
+- The release live check's steps 2 and 5 describe what Desktop shows: the chat's own question closes "Answered in the assistant chat", and quitting Desktop closes a project session's open approval without an answer.
+- `keryx assistant audit` and `keryx assistant answer` work from the command line again: the CLI router refused both as unknown commands although the assistant command handles them. A test now holds the router's list equal to the command's dispatch.
+- Subagent "allow always": a `general` subagent's call that the person answered with "allow always" (Keryx Desktop's `allow_always`, or any approver that echoes the call's fingerprint) was treated as a refusal and did not run. It now runs as the same answer does for the chat's own call: the subagent's gate still checks that the answer names this call, and an answer that arrives after the subagent was abandoned is still refused. The assistant chat's shell audit journal records it as allowed (ADR-0003).
+- Assistant Telegram card: a permission answered in Keryx Desktop, Telegram, the Hub or through the assistant now reads "Allowed in Keryx Desktop" / "Denied in Telegram" (the registry record keeps the decision) instead of "Answered in Keryx Desktop", and a late press is told "Already denied in Keryx Desktop". A Telegram press that wins the card after the session settled the request another way (a Desktop deny it heard first, a cancel) no longer leaves "Allowed" on the card: the next sweep puts the record's words there.
+- A Desktop permission answer that the Telegram/Hub/assistant race could not use (the turn ended between the answer and its claim) is recorded `withdrawn`, not `answered`.
+- `/status` shows the context window the running agent session uses, and the remote topic's `/status` shows it too.
+- The Telegram card of an assistant question that ended with no answer (declined, timed out) now says "closed in Keryx Desktop without an answer" instead of claiming it was answered in the app.
+- Assistant chat: a project session's question handed to the chat is no longer asked again with the chat's own `ask_user`. The hand-over text says the operator already sees it, and an `ask_user` repeating it opens no second card and tells the model the question is already in front of the operator.
+- Desktop: the Assistant Status panel reads again as soon as the chat beside it hears something (a message, a turn starting or ending), not only on its poll; a project session's reply in the assistant chat no longer offers Edit.
+- Prompt cache: a change to the execution plan no longer rewrites the system instruction, which lost the cached prefix on every revision. The plan is now appended to the history as a hidden harness message; transcript replay, export and Team Hub upload skip it.
+
+## [0.6.9] - 2026-12-19
+
+The CLI release of the 0.6.8 changes (0.6.8 was tagged but never published: its release run failed on a test whose worker could exit before it was killed). Keryx Desktop 0.4.8 already carries them.
+
+### Fixed
+
+- Tests: the worker the resume-handoff test kills with SIGKILL is kept alive until the signal lands.
+
+## [0.6.8] - 2026-12-19
+
+**Keryx Desktop 0.4.8** bundles Keryx CLI 0.6.8. The assistant is hardened for daily use: a security floor for what it may read and answer, bounded waits, a Telegram daemon that survives repeats and outages, and recovery in the Desktop chat.
+
+### Added
+
+- `keryx agents external run --summary` prints a compact result with the agent's summary instead of the whole transcript (a structured answer is reduced to its summary); the full result is still saved.
+- The assistant chat's list tools (`projects_list`, `sessions_list`, `project_requests_list`) return at most 25 rows and 16 KB, with `total`, `shown` and `truncated`, take a `filter`, and `project_requests_list` looks up one `requestId`. One turn's tool output is capped at 120 KB (`KERYX_ASSISTANT_TURN_OUTPUT_KB`, 16 to 1024).
+- The assistant guide has a day-to-day runbook: starting and stopping the daemon, what to do when Telegram is down, a 409 conflict, and the limits that remain.
+
+### Fixed
+
+- Assistant chat: a question or approval keryx settled elsewhere (its wait ran out, it was answered in Telegram or through the assistant) no longer leaves its card pinned above the composer. keryx now withdraws the request with `$/cancel_request` as well as the closed decision update, and the assistant chat drops the card on either.
+- Assistant chat: paths a read-only command or an answer names are placed on disk through links and must stay inside the project; anything that cannot be placed is refused. Every operand of a read-only shell command is checked, and recursive `grep -R` / `diff -r` are no longer read-only.
+- Assistant chat: edits to agent configuration (`.claude/`, `.codex/`, `.cursor/`, `.vscode` tasks/settings/launch, `.envrc`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.metaproject/*.json` and its hooks) stay with you. The keryx commands it may answer are an explicit list of reading verbs.
+- Assistant chat: a project request belongs to the chat only in the same project folder and when the task matches closely (at least 20 characters, 40 for a clipped one); a finished task is forgotten and tasks expire after 6 hours.
+- Assistant chat: the 5-minute wait applies to every turn nobody watches (follow-ups and Telegram turns), `ask_user` included; a send to a project the app does not confirm in 30 s is withdrawn; follow-up retries are counted per session.
+- Assistant chat: `project_session_set_model` is offered only to a Desktop that advertises it.
+- Telegram daemon: an update seen again after a restart is skipped (the last 500 ids are kept for 24 hours) and a message queued twice is taken once. A card that fails to send is retried on 429, 5xx and network errors with backoff, up to 5 tries or 10 minutes. A 409 conflict is retried every minute, a topic is created once even when two posts race, and an HTML 5xx without a proxy is no longer reported as a proxy block. The daemon checks a pid's command line before trusting it.
+- Telegram: a card too long to show whole says to answer it in Keryx Desktop.
+- Desktop: a failed assistant send can be edited and sent again; the reply draft survives New chat; New chat waits while the assistant is busy; a chat whose session failed to load offers Restart instead of silently starting a new one; banners can be dismissed and are announced.
+- Desktop: Run on a code block leaves the Assistant screen for the terminal tab it opened; the welcome Assistant shows no Run buttons.
+- `keryx issues`: a GitHub token missing the `project` scope is reported with the command that adds it.
+
+## [0.6.7] - 2026-12-18
+
+**Keryx Desktop 0.4.7** bundles Keryx CLI 0.6.7. The assistant chat gets read access to a project's keryx state, answers project questions by option, and is mirrored per session in Telegram.
+
+### Added
+
+- Assistant chat in Telegram: each project session the chat drives gets a topic of its own, "<project> · <session title>". Its cards and the replies about it are posted in the machine topic and copied there; both copies of a card stay in step, and the first answer counts. A message written in a session topic reaches the chat with the session named. General and topics the assistant does not read get a hint, the machine topic gets a pinned "write here" message, and topics whose project folder is gone are renamed "(gone)" and closed. Project topics of the earlier design get no new posts.
+- Telegram: a question card has one button per option (at most six, the label clipped to 40 characters, ★ on the recommended one), also for the questions that only you may answer. A press answers with exactly that option; keryx checks the button still names the option it showed. A button's label is redacted like the message, and a question only you may answer whose text had to be shortened says so above its buttons. The card lists every option whole (a long question's body is cut, never the list); **Other answer** appears only when the question takes your own words, and Deny reads **Cancel question**. Buttons are left out when an option could not be shown whole or holds hidden characters. The first answer wins and the Desktop card closes with it.
+- The assistant chat's new `project_requests_list` tool lists the pending requests of the project sessions it sent work to: request id, project, session, kind, the question and its numbered options (id, label, recommended), whether it takes own words, and `mayAnswer` with the reason when it may not.
+- `project_request_answer` takes `option` (an option's id, exact label or number), separate from `text`, which is now only for your own words and is refused when the question takes none. The result names the option chosen.
+- An answer you tell the assistant chat for a request it may not answer itself (a dangerous one, or one raised by a turn you typed) is relayed through an approval card, "Answer <id: label> to <request>?", which shows the option resolved (id, label and description) and the request's full text, always asks you, in every mode, and is recorded as your answer (`assistant-chat-confirmed`). Declined, nothing is answered. A request cut before keryx saw it whole can only be denied this way. In Telegram the same card shows the same lines, not the call's raw input.
+- The assistant chat's new `project_session_set_model` tool switches the provider and model of an open project session it sent work to (`{project, session?, model: "provider/model"}`), for that session only: the saved default never changes. Only between turns: it is refused while the session runs a turn, has a queued prompt, or waits on a question or permission card. It asks for approval as `project_session_send` does; the result is `{applied, model, sessionId, reason?}`, and Keryx Desktop marks the session with "Model set to … by the assistant", and holds the session from its checks until the switch returns, so nothing you send slips in between.
+- The assistant chat's new `keryx_query` tool reads a project's keryx state (`{project, argv}`): flows, review status, the code graph, wiki and memory search, related tests, health and governance reports, schedules, OpenSpec. Only an allowlist of read-only commands and options runs (`src/assistant/keryx-allowlist.ts`); anything else, a word with shell syntax or a path outside the project is refused. It runs without a shell in the project's folder, without credentials in its environment, for at most 60 s, with output cut at about 16 KB; its result is untrusted.
+- The assistant chat's new card tools `project_flow_start`, `project_flow_block` and `project_gdgraph_build` run `keryx flow init --title`, `keryx flow block --reason` and `keryx gdgraph build` in a project after you confirm a card naming the exact command and project, in every permission mode.
+- `keryx assistant pending --session <id>` lists one session's requests; `keryx assistant answer <request-id> option <id|label|number>` answers a question with one of its options (at a terminal or from Keryx Desktop only, as before).
+
+### Fixed
+
+- Assistant chat in Telegram: a failed model call no longer shows as a turn that ended without a reply. The status ends with ❌, the topic gets "The model call failed: <error>" (redacted), and keryx writes the error to stderr. Several follow-up turns in a row that end without a reply give one notice per topic, not one each.
+- Assistant chat: a Telegram message the app accepted is no longer lost when a turn keryx started itself (a project session's reply) takes the chat first. A follow-up waits a moment after a turn ends so a queued message goes first, Desktop retries a send refused as busy for about five minutes, and when it gives up the topic gets "Not delivered, send it again."
+- Assistant chat: an approval nobody answers in a turn a project session's request started is denied after 5 minutes (`KERYX_ASSISTANT_PERMISSION_WAIT_SEC`) and reported in the chat and Telegram, instead of holding the chat busy for hours.
+- A question raised in a project session the assistant chat sent work to no longer stalls the chat: requests of every turn of such a session are listed to it, also when its text went into the session's queue. Those of turns the chat started are its to answer (matched by the turn's task, exactly or by its clipped form); those of turns you typed, or whose task is not known, stay yours unless you confirm the chat's relay. Requests raised before the chat's first send to a session are not listed.
+- `project_session_send` no longer queues a text behind a question or permission card of the session it would go to (the one of that project the chat last sent to): it sends nothing and returns `sent: false, queued: false` with the pending requests (by id and kind), so the assistant answers the card first. `force: true` queues it anyway. A card of another session, or a send that opens a new session, holds nothing.
+- In a project-request turn the assistant may read without asking you: `project_requests_list` and read-only shell commands (`ls`, `git status`, `git log`, `keryx flow status`, …, judged by the fail-closed rule) run unasked in trust and auto. Its instructions now tell it to answer from the attached options or ask you, not to investigate.
+- The assistant chat now sees the projects Keryx Desktop knows. `projects_list` and `project_session_send` read Desktop's local projects (recent and saved ones, which Desktop sends with the new `_keryx/assistant/desktop_projects` notification) beside keryx's project registry; a project need not be set up with keryx to be listed or sent to. Registry entries whose folder is gone are no longer offered (the list counts them as `missingFolders`; the registry file is left as it is). Projects Desktop opens over SSH are not listed: their keryx runs on the remote host.
+- A new project session the assistant chat opens no longer falls to whatever model the project's keryx happened to start on. It runs on a `model` the assistant names; otherwise on the saved default model (keryx shell's saved provider and model, read at each send, so a project kept on a local model on purpose stays on it); and on the chat's own model only when no default is saved. The switch is for that session only (`session/set_config_option` with `_meta.keryx.rememberModel: false`). The tool result names the model and why (`modelSource`: `requested`, `project-default` or `chat`); when the project cannot run it, or no model could be sent, it says `model: "default"` with the reason in `modelNote`.
+- One send to a project the assistant opened left two "New session" entries: the empty session the project window opened on start, and the one the send opened beside it. The send now takes that session while it is untouched: nothing said, typed or queued in it and no mode or model you set. It is held for the send (its composer waits) and checked again before each step; if you start using it meanwhile, the text goes to a new session of its own.
+- A project reached by two paths (a symlink, `/tmp` and `/private/tmp`, or another letter case) is listed once.
+- The assistant chat's operator cards (`review_*`, `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_pause`/`resume`/`run`/`remove`), `schedule_create`, `schedule_list` and `search_code` acted on the chat's own workspace (`~/.keryx/assistant`) instead of a project. In the assistant chat they now take a required `project` and act on that project's folder; a call without a known project is refused before you are asked.
+- The assistant chat no longer answers `keryx update` in a project session it drives: it rewrites the project's Keryx files, so you answer it. Verbs keryx does not have (`gdgraph status`, `wiki show`, `health report`, `flow show`, …) were dropped from the list of keryx commands the chat may allow.
+
+## [0.6.6] - 2026-12-18
+
+**Keryx Desktop 0.4.6** bundles Keryx CLI 0.6.6. The composer's model menu gets a search box and a "Free only" filter, and `/model` opens it.
+
+### Added
+
+- Keryx Desktop: the composer's model menu has a text search (every word must match) and a **Free only** checkbox; free models carry a `free` hint, and the list stays narrowed to the selected provider. A bare `/model` opens that menu instead of printing the list as text; `/model <name>` is unchanged.
+- The CLI marks a model free when the same `/models` response prices input and output at zero, or the id ends in `:free`, and sends `_meta.keryx.free` on the ACP model option, with no extra request. With an older bundled CLI, Desktop falls back to the `:free` suffix.
+
+## [0.6.5] - 2026-12-18
+
+**Keryx Desktop 0.4.5** bundles Keryx CLI 0.6.5. The assistant chat now drives its project sessions: it answers their requests, and new sessions start in the chat's mode.
+
+### Added
+
+- The assistant chat now handles the requests of the project sessions it gives tasks to. While it waits for a session's reply, a permission request or question from that session comes to the chat as a turn of its own, and the assistant answers it with the new `project_request_answer` tool. It may allow only ordinary project work (`keryx update`, tests, installs, everyday git), by a fail-closed rule: anything that deletes or overwrites files, pushes, rewrites history, forces, runs inline code, reaches outside the project or cannot be read plainly stays yours, and a request cut before the assistant saw it whole may only be denied. The rule checks each program's options too (an unknown option is yours), allows a package script only when its own command passes, and leaves you the edits that decide what runs next (`.git/`, `package.json`, build scripts, package-manager config). You can answer first in Desktop or Telegram; the first answer wins.
+- Keryx Desktop: the Assistant view's Status panel lists pending requests as live cards with Allow, Deny or the question's options, and a dialog with the full request. `keryx assistant answer <request-id> allow|deny|answer` answers a pending request from a terminal (only at a terminal or from Desktop; an agent's `shell_exec` of it asks in every mode); the Telegram card then closes as answered by you in Keryx Desktop.
+
+### Changed
+
+- A new project session the assistant chat opens starts in the chat's mode (trust by default, ask when the chat is in ask), so a task no longer stops on every tool call. Sessions that are already open keep their own mode.
+- The assistant's history and journal name who answered: you in Telegram, you in Keryx Desktop, or the assistant for a session it drove.
+
+### Fixed
+
+- Keryx Desktop: picking a project in the rail, the palette or the recent list always shows that project's sessions; an Assistant view left open in that project no longer comes back with it. Clicking the Assistant button opens the chat, and re-focusing the window keeps it.
+
+## [0.6.4] - 2026-12-18
+
+**Keryx Desktop 0.4.4** bundles Keryx CLI 0.6.4. A small fix for the assistant chat: a project session's reply replays correctly after a reload.
+
+### Fixed
+
+- Keryx Desktop: a project session's reply in the assistant chat, read back after the chat reloads, shows as "Reply from <project>" again, not as keryx's prompt with a "Cannot resend" note under it.
+
+## [0.6.3] - 2026-12-17
+
+**Keryx Desktop 0.4.3** bundles Keryx CLI 0.6.3. The headline is the assistant chat's follow-ups: replies from project sessions come back to the assistant, Telegram replies are threaded, a live status message follows each turn, and the Desktop chat trusts by default. Guide: `docs/docs/guides/assistant-chat.md`.
+
+### Added
+
+- When the assistant sends a task to a project session, that session's reply comes back to the assistant as a follow-up turn and is passed on to you in the chat and in Telegram; a failed, stopped or closed session turn comes back as a short note instead of silence.
+- The assistant's Telegram replies, voice notes and recaps are threaded as replies to your message (or to its "You · in the app" copy) instead of quoting the topic root, and a spoken recap that only repeats the reply is not quoted again.
+- The assistant chat starts in trust mode; a mode you pick is remembered. A turn that holds untrusted content still asks.
+- Each assistant-chat turn mirrored to Telegram gets a live status message, pinned while it runs and sent as a reply to your message: elapsed time, output tokens, whether it is thinking, running a tool or writing, and its last steps (`$ gh pr list`, `Read a.ts`, the first line of its reasoning), ending as ✅, ❌ or ⏹ with the time, tokens and tool count above the reply.
+
+## [0.6.2] - 2026-12-17
+
+**Keryx Desktop 0.4.2** bundles Keryx CLI 0.6.2. The headline is the assistant chat in Telegram (both ways, project topics, voice, reactions, quieter cards), several accounts per provider type, and the full-width review of agent changes in Desktop. Guide: `docs/docs/guides/assistant-chat.md`.
+
+### Added
+
+- **Several accounts per provider type.** Connect two ChatGPT subscriptions, two DeepSeek keys and so on, each with a name, and switch between them without reconnecting. The first account of a type keeps the plain type id and works as before, with no migration; further accounts are `<type>-<n>` (`openai-codex-2`) with a record in `auth.json` `providerAccounts`. A further account's key lives only on its record, never in the environment, and with no credential of its own it never falls back to the first account's key. New: `keryx providers add <type> [--name] [--key-stdin]`, `keryx providers rename <id> <name>`, `keryx auth login <type> --new [--name]`, and account ids in `auth login|logout|status`, `providers list|status|test|remove`. Keryx Desktop shows a row per account with Rename, Reconnect and Disconnect, an "Add another account" action and the account name on the Composer's provider chip; the TUI `/connect` has "+ Another <Type> account". The `keryx external` block list blocks every account of a listed type. A rejected key, or a cancelled or failed login, leaves no account behind. (#1546)
+- Keryx Desktop: **Review changes**, a full-width review of the agent's changes in place of the transcript (⌘⇧D, Esc to return). Three bases (local, branch, PR) with a suggested default, a file tree, F7/⇧F7 change navigation, unified or side-by-side diff, an opt-in blame column, line comments that carry their side and revision, "Ask" on a selection, an "Affected" panel from the code graph, a "Not viewed" mark on sessions with ⌘J to jump to the next, a detachable review window, and SSH projects reviewed on the host. (#1596)
+- The assistant's Telegram messages start with an icon and a bold header (👤 You, 🤖 Assistant, 🔐 Allow?, ❓ Question); long details and the tail of a long reply fold into an expandable quote; Allow and Deny buttons are green and red, a short shell command gets a 📋 Copy button, and a closed request's header shows its outcome (✅ Allowed, ❌ Denied, ⏰ Expired, ↩️ Answered in the app).
+- Voice messages in the assistant's Telegram topics are transcribed locally with `kesha` and handled like text; a turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote).
+- A message in a project's Telegram topic reaches the assistant chat with that project named as the target, so it can send the work there or start a new session. A taken message gets 👀, and 👍 once the app has accepted it.
+- Keryx Desktop: the assistant chat has the voice controls of a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
+- **The desktop assistant chat is in Telegram too.** What you type and what the assistant replies are posted to the
+  machine topic, and a message an allowed user writes in that topic is sent into the same chat, shown in the app and
+  answered in the topic. **The chat's text then leaves the machine for Telegram**, redacted like other outgoing text;
+  stopping the background assistant or `KERYX_ASSISTANT=0` turns it off. Keryx Desktop must be running with the chat
+  opened; otherwise the bot says so and queues nothing.
+- **Keryx Desktop sessions can now be answered from Telegram.** Their permission requests and questions are handed
+  to the assistant and posted to its Telegram topic; the card in the app stays, and the first answer wins. **Request
+  text (the command or question, the project and session names) now leaves this machine for Telegram** (and for the
+  model that writes the suggestion) whenever the assistant is running with Telegram set up. The setting is on by
+  default. Turn it off in Settings → Assistant → "Send requests from app sessions to Telegram", with `keryx assistant
+  config set relayDesktopSessions false`, or with `KERYX_ASSISTANT=0` in the environment of the app.
+- `keryx assistant history [--json]`: the last requests the assistant relayed, newest first — project, session title, the command or question, how it ended and where it was answered.
+- Keryx Desktop, Assistant view: a **History** section in the status column shows the same list.
+- Keryx Desktop, Settings → Integrations: a card above Telegram names the assistant's own bot, shows its state and opens Settings → Assistant.
+
+### Changed
+
+- The assistant's Telegram messages are quieter: its replies carry no "Assistant" header (the bot's name says who speaks), and the transcript of a voice note is folded.
+- A request the assistant relays from a session shows, folded, what that session's turn was asked to do ("Working on"), redacted and cut to one short line, so the card says where it comes from. This text leaves the machine for Telegram with the rest of the card.
+- Keryx Desktop: a message that came from Telegram shows a Telegram mark, the topic name and a mic for a voice note, instead of the bracketed origin the model reads.
+- A project gets its Telegram topic as soon as one of its sessions is opened in the desktop app, not only at its first
+  request. Temporary folders are left out.
+- The background assistant has no answer deadline by default: a request relayed to Telegram stays answerable until it
+  is answered or its session settles it, and a request whose session process is gone is closed. `deadlineSeconds` 0
+  means none (the new default); 1–3600 still sets one. A `config.json` that names a number keeps it.
+- **The assistant keeps one Telegram topic per project.** A relayed request is posted to a topic named after its
+  project, created on first use and recreated if deleted in Telegram. Worktrees of one repository share it. The
+  machine topic stays for the assistant's own chat and for anything without a project. Buttons and "Other answer"
+  replies work in every topic. The bot needs the right to manage topics, as before.
+- The assistant's Telegram message starts with the project and the session title, shows the command or path without JSON wrapping (other arguments in their own block), and ends with the class and full path; the request id and session id are no longer shown. A closed request is cut to one line: project, request, outcome.
+
+### Fixed
+
+- A voice note sent to the assistant in Telegram tells the model that its reply is spoken back, so it no longer answers that it cannot reply by voice.
+- A message written in the assistant's Telegram topic is delivered to the desktop chat once. The app's answer was
+  read at the wrong level, so an accepted message stayed waiting and was sent again every second.
+- Hidden key input (`keryx providers add`, `keryx auth`): a stray Esc no longer swallows the next key, so Enter, Ctrl+C and the key's first character work after it, and Backspace removes a whole character instead of half of an emoji or other astral character.
+- Desktop review: an untracked file whose added lines were not counted (over the size, file-count or time bound, local or over SSH) shows "+?" in the file tree instead of "+0", so it no longer reads as empty.
+- Desktop review: two quick clicks on Detach open one review window, not two, and a base picked while the bases were still loading no longer switches in later after that base was reported unavailable.
+- A request settled in the session (desktop card, chat card, cancel) has its Telegram message edited on the assistant's next poll, so its buttons no longer stay until pressed.
+- ACP sessions pass their title to the assistant, so it no longer names a session by its id.
+- Keryx Desktop: the Assistant status column no longer cuts off badges and labels at narrow widths with large text.
+- A compiled `keryx` (the one bundled with Keryx Desktop) starts its own background processes again: `assistant start`
+  no longer fails with "did not report ready in time", and the same fault is fixed for the shell's debug watcher,
+  auto-review and review-layers refresh.
+- A reopened ACP session shows a refused or failed tool call as failed, not as completed.
+- Keryx Desktop: bringing a project to the front takes the assistant chat back instead of leaving its last state
+  with "open in another window".
+- A request from an opted-in session (`KERYX_ASSISTANT=1`) is no longer dropped because its project path has a
+  digit-only folder name, which the redactor read as a phone number. A request the assistant inbox does refuse now
+  leaves an `undelivered` line with the reason in the assistant journal.
+- `keryx assistant start` run from source reports ready: the child starts with the Bun safe flags, so it no longer
+  re-execs itself under a different pid than the one `start` waits for.
+
+## [0.6.1] - 2026-12-17
+
+**Keryx Desktop 0.4.1** bundles Keryx CLI 0.6.1. The headline is the assistant chat follow-ups: text sent to a project is marked as the assistant's, late answers reach the chat as a system note, chat-model and rights edits are safer, and every non-read-only tool asks the operator after `sessions_list`. Guide: `docs/docs/guides/assistant-chat.md`.
+
+### Added
+
+- `bench/rules-ab` suite `ux`: a small back-office app with 28 planted usability, accessibility, deceptive-pattern and AI-UX defects across a sign-up form, an orders table and an AI assistant panel, each tagged with the `ux-guidelines` IDs it breaks, plus a clean control. Measures recall, valid extras, noise and decoys for `review-ui-ux`; the answer key lives on the research branch.
+- Assistant chat: text the assistant sends to a project session is marked "From the assistant" on that session's row and in its composer queue, live and after a reload, and never names or retitles the session. (#1586)
+- `keryx assistant status --json` carries `projects`: every registered project and live session's project, raw and sorted — the keys a per-project rights override matches — or `null` when the project registry could not be read. (#1586)
+- Assistant chat: a `send_to_project` answer that reaches keryx after it stopped waiting (its wait ran out, or the turn was stopped) is written into the assistant chat as a system note — the session the text reached, why nothing was sent, or that the outcome is unknown. The note is for the operator; the model does not see it. (#1586)
+- `initialize` from the assistant chat states Desktop's send-to-project bound (`clientCapabilities._meta.keryx.assistantSendToProjectAnswerMs`, 75 s: 30 s to open the project, 45 s for its session); keryx waits that bound plus 5 s. A client that states no bound keeps the 60 s default. (#1586)
+- Guide: `docs/docs/guides/assistant-chat.md` — the assistant chat, sending to a project, its approvals and Settings → Assistant.
+- Guide: "The progress comment on the pull request" in `docs/docs/guides/review-with-a-record.md` — the comment's statuses (`partial` included), the stages a Desktop run and a session review write, the coordinator-retry stage line, when it is skipped, and what it may do on GitHub.
+
+### Changed
+
+- `ux-guidelines` build mode reads `DESIGN.md` and `ui-anti-slop.mdc` before the corpus, and `review-ui-ux` names the full install path of the checklists it loads.
+- Assistant chat: **New chat** asks for confirmation when the chat has messages; messages still queued move to the new chat, paused. (#1586)
+- `keryx assistant config set chat.provider` or `chat.model` alone is refused with a pointer to `config set-chat-model`, which writes the pair in one locked edit. Settings → Assistant, the dev bridge and the Desktop host refuse a lone chat key with the same wording. (#1586)
+- Assistant chat: after `sessions_list` in a turn, every tool that is not read-only asks the operator for the rest of that turn, in every permission mode, `project_session_send` included — session names are other processes' text. (#1586)
+- Assistant chat: `project_session_send` is an ACP tool call of kind `other`, and Desktop asks "send a message to a project?" instead of "run a command?". (#1586)
+- Assistant profile: `hub_sessions`, `hub_session_pull` and `routing get|set` use the assistant workspace (`~/.keryx/assistant`) and ignore the client's `cwd`; the `shell` profile is unchanged. (#1586)
+- Settings → Assistant: a per-project rights override is picked from the projects Desktop and keryx know; an override for an unknown path is shown marked and can be removed. The rights editor reads the project catalog only when the app hands no list down, and says when a list failed to load. (#1586)
+- Settings → Assistant: the status section is "Background assistant" and its process row reads "Daemon (Telegram, inbox)"; the tab shows the Keryx mark. (#1586)
+- Desktop project windows send the Desktop package version as `initialize` `clientInfo` instead of a fixed "0.2.5". (#1586)
+
+### Fixed
+
+- Assistant config and rights locks are broken only when the process that holds them is dead on this host, never by age alone. (#1586)
+- `keryx assistant rights set` drops a `revision` given in the input and reports "Rights written but not verified" when the read-back after the rename fails, instead of "Nothing was written". (#1586)
+- A Desktop `ask_user` decline no longer settles the assistant's approval relay leg; only an answer does. (#1586)
+- The assistant's Telegram callbacks sweep reads each escalation record once and keeps its retry count; the poller no longer reports its loop `active` over a tick that found Telegram not configured. (#1586)
+- An existing assistant workspace that is a symlink or owned by another user is refused, and a failed `chmod` on it is reported. (#1586)
+- Assistant `project_session_send` prefers an exact project path, and two matches that differ only in control characters are ambiguous; withdrawn requests are cleared when the session closes and expire. (#1586)
+- Desktop assistant chat host: agent lines are parsed outside the lock; ownership follows the newest start and an older `assistant_acp_start` that arrives later fails instead of taking the chat back; a reloaded page's delivery is settled; answers are keyed to the process generation; the bot token is redacted in `Debug`; the owner view is kept, and views over the window cap are evicted under the chat lock. (#1586)
+- Settings → Assistant status badges no longer wrap at 320 px. (#1586)
+
+### Known gaps
+
+- Assistant: Hub session sync keeps only the "telegram" source mark and drops "assistant"; the model does not see the late-delivery note; the chat-model save waits (bounded) on the config lock inside the ACP handler; when the window showing the assistant chat is also showing a project, text sent to that project still goes to the project session behind it. None of this was run against real Telegram — only the in-process fake Bot API.
+
+## [Desktop 0.4.1] - 2026-12-17
+
+**Keryx Desktop 0.4.1** bundles Keryx CLI 0.6.1.
+
+### Changed
+
+- Assistant chat: text the assistant sends to a project session is marked "From the assistant" on that session's row and in its composer queue, live and after a reload. (#1586)
+- Assistant chat: **New chat** asks for confirmation when the chat has messages; queued messages move to the new chat, paused. (#1586)
+- Sending text to a project from the assistant asks "send a message to a project?" instead of "run a command?". (#1586)
+- Settings → Assistant: a per-project rights override is picked from the known projects, an override for an unknown path is marked and can be removed, and the status section is "Background assistant". (#1586)
+- Project windows send the Desktop package version as `initialize` `clientInfo` instead of a fixed "0.2.5". (#1586)
+
+### Fixed
+
+- Assistant chat host: ownership follows the newest start, a reloaded page's delivery is settled, answers are keyed to the process generation, and the bot token is redacted in `Debug`. (#1586)
+- An `ask_user` decline no longer settles the assistant's approval relay leg. (#1586)
+- The rights editor reads the project catalog only when the app hands no list down, and says when a list failed to load. (#1586)
+- Settings → Assistant status badges no longer wrap at 320 px. (#1586)
+
+## [0.6.0] - 2026-12-16
+
+**Keryx Desktop 0.4.0** bundles Keryx CLI 0.6.0. The headline is review control: a review started from a Desktop session can now be started, stopped, continued, restarted and repaired without dead ends. The analysis behind it is `docs/analysis/desktop-review-control/report.md`; the guide is `docs/docs/guides/review-with-a-record.md`.
+
+### Added
+
+- `keryx review doctor [--pr <url|number>] [--repair] [--json] [--exit-zero]` reads `review.json`, the Desktop attempt store, review packages, session bindings, release stamps and stray `.metaproject` directories, and lists what disagrees with the command that fixes each finding. `--repair` applies only safe, reversible fixes. Also available as `/review doctor` in the shell and the Desktop composer. (#1553, #1556)
+- `keryx review state open --fresh` closes the latest round as `abandoned` and opens the next one on the same head. (#1548)
+- A round limit is a launch setting (`maxRounds`, `--max-rounds`, default 5, 0 for none); at the limit the operator can allow one more round. (#1555)
+- `keryx review release` accepts a Desktop review id, a round without a package and `--session <id>`, and releases every session bound to a finished review. (#1545)
+- Assistant chat agent above projects, with its own Settings tab, running `keryx acp --profile assistant`. (#1542)
+- `ux-guidelines` skill: 250 UX guidelines from Nielsen Norman Group research, most cross-checked against GOV.UK, Material, Apple HIG, Baymard, WCAG 2.2, Microsoft HAX and Google PAIR, each with an ID, build values, a review check, evidence links and a confidence level. Modes `build`, `review` and `lookup`, with checklists for forms, collections, dashboards, navigation, onboarding, AI features and marketing pages. Guide: `docs/docs/guides/build-and-review-ui.md`; requirements: `docs/requirements/keryx-ux-skill/`.
+
+### Changed
+
+- `review-ui-ux` maps each usability finding to a `ux-guidelines` ID and states the limits of an agent-only review; `ui-craft` builds from the guideline set for the screen and reports IDs left unmet; `ui-direction` takes app-screen states and navigation from the same checklists. Severities are unchanged: they still come from `ui-anti-slop.mdc` and the review orchestrator's rubric.
+- One review state: `review.json` is the source of truth for session reviews; `desk-run decide close/archive/delete` finishes the round there too, and the PR round number (`prRound`) is shown next to the store's round. (#1554)
+- The ctx guard lets read-only `git diff` / `git log` / `git show` with summary flags and `git rev-parse` through; the review skill's preflight uses `keryx ctx diff`. (#1559)
+
+### Fixed
+
+- Model routing runs work on the provider and review tier the settings name, instead of running it on the session model or refusing it. (#1541)
+- A session that opened a Desktop review is no longer refused "not authorized to mutate" when a stray `.metaproject` directory sits under `.metaproject/reviews/`: the project root is taken from the package's location. `--review-id` accepts one path segment only, and review commands warn about stray `.metaproject` directories. (#1545)
+- An authorization refusal stops the review completion gate with one message and the release command, instead of asking the agent to retry with other flags. (#1545)
+- `desk-run continue` and `cancel` answer honestly for session-started reviews instead of reporting "stale" or leaving `cancelling`. (#1545)
+- The session named in a review's current round keeps write access to its package; a closed package is refused. (#1547, #1551)
+- The KER-18 PR progress comment is updated for session reviews and stalled desk runs, and after a resume. (#1544, #1551)
+- `slate_write_seed` without an open slate answers without an error; terminal and delegate result notes keep their arrival time. (#1558)
+- A signal during a mutation pass removes its scratch copy once. (#1563)
+
+## [Desktop 0.4.0] - 2026-12-16
+
+**Keryx Desktop 0.4.0** bundles Keryx CLI 0.6.0.
+
+### Added
+
+- Stop, Continue and Restart review for reviews started from a session; Restart offers an editable round limit, also without saved review settings. (#1550, #1561)
+- Review doctor in Run > Check and a Diagnose button on a pull request; `/review doctor --repair` in the composer asks for confirmation first. (#1556, #1561)
+- Assistant chat at the bottom of the sidebar, with a Settings tab. (#1542)
+
+### Fixed
+
+- "A review is already starting" appears only while a launch is really in progress: the launch reservation is cleared after the turn is accepted, with a 60-second timeout. (#1551)
+- Continue keeps the review's launch settings. (#1551)
+- `telegram_serve` tests no longer leak self-spawned processes. (#1549)
+
+## [Desktop 0.3.8] - 2026-12-16
+
+**Keryx Desktop 0.3.8** bundles Keryx CLI 0.5.9. The CLI is not re-released: its only changes since 0.5.9 are a lockfile bump (`semver` 7.8.6, GHSA-rfgr-cjwv-66j6) and a CI audit-config cleanup. (#1539, #1540)
+
+### Added
+
+- The sessions sidebar that slides out from the window's left edge while collapsed has a Pin button in place of Hide; it docks the sidebar again. (#1538)
+
+## [0.5.9] - 2026-12-15
+
+**Keryx Desktop 0.3.7** bundles Keryx CLI 0.5.9.
+
+### Added
+
+- Operator assistant: `keryx assistant`, `/assistant` in the Shell, and a read-only Desktop view, with suggest-only answers and Telegram escalation. (#1529)
+- Managed review posts a PR progress comment when a review starts, then updates stage ticks and terminal statuses on that comment. (#1534, #1535)
+
+### Fixed
+
+- Nested interactive `keryx shell` inherits the parent session's permission mode. (#1533)
+- Managed-review completion gate no longer burns tokens re-asking the same unchanged refusal. (#1532)
+
+## [Desktop 0.3.7] - 2026-12-15
+
+**Keryx Desktop 0.3.7** bundles Keryx CLI 0.5.9.
+
+### Added
+
+- Agent questions dock to the session; a Side surface holds additional questions. (#1526)
+- Flows and Pull requests share one details layout. (#1528)
+- Read-only Operator assistant view. (#1529)
+
+### Changed
+
+- Browser and terminal tabs are scoped to the session that opened them; trashing a session closes its tabs. (#1527)
+
+### Fixed
+
+- Telegram session Close dismisses the overlay reliably (including SSR-safe layout). (#1524)
+
+## [0.5.8] - 2026-12-14
+
+Keryx Desktop is unchanged at 0.3.6 (already published). `v0.5.7` was tagged but never published to npm (release suite exit 130); this is the first npm cut of the 0.5.7 changelog plus the suite fix.
+
+### Fixed
+
+- Release `bun run check` no longer exits 130 when external-agent / auth tests simulate Ctrl-C: those tests invoke the production SIGINT listener directly instead of `process.emit("SIGINT")`. (#1521)
+
+## [0.5.7] - 2026-12-14
+
+**Keryx Desktop 0.3.6** bundles Keryx CLI 0.5.7.
+
+### Added
+
+- `keryx review consolidate` deduplicates saved reviewer findings using the same rules as ingest, preserves existing dispositions, and leaves unfinished follow-ups open. (#1516)
+
+### Fixed
+
+- Managed review reminders require a session-owned package or Desktop review round. Diagnostic commands no longer trigger reminders, and closing one package does not hide another explicitly named open package. (#1516)
+
+## [Desktop 0.3.6] - 2026-12-14
+
+**Keryx Desktop 0.3.6** bundles Keryx CLI 0.5.7.
+
+### Fixed
+
+- Restored conversations no longer display internal control reminders as messages from the operator. Managed review state is resolved in the session's own project root. (#1516)
+
+## [0.5.6] - 2026-12-14
+
+**Keryx Desktop 0.3.5** bundles Keryx CLI 0.5.6.
+
+### Added
+
+- Desktop: a nested interactive `keryx shell` started from a parent session via `shell_exec` (for example `cd .keryx-flow-025 && keryx shell`) opens in the built-in terminal and appears under +agents as a **terminal** child, not as an ordinary sidebar chat session; selecting it focuses the terminal tab. (#1517)
+
+## [Desktop 0.3.5] - 2026-12-14
+
+**Keryx Desktop 0.3.5** bundles Keryx CLI 0.5.6.
+
+### Added
+
+- Nested interactive `keryx shell` from `shell_exec` registers under +agents as a terminal child and focuses the terminal tab when selected. (#1517)
+
+## [0.5.5] - 2026-12-14
+
+Keryx Desktop is unchanged at 0.3.4 (still bundles CLI 0.5.3 until the next Desktop cut).
+
+### Fixed
+
+- Managed review: orchestrator-log tool calls are attributed only to the session that owns the package binding, so another session in the same project no longer writes into a foreign review journal via the project-wide `active-review` pointer. (#1514)
+- Managed review: with a session id set, package mutations (`complete`, `review next` / wave-events) require that session's active-review binding or a matching caller token — path alone is not enough. (#1514)
+
+## [0.5.4] - 2026-12-14
+
+Keryx Desktop is unchanged at 0.3.4 (still bundles CLI 0.5.3 until the next Desktop cut).
+
+### Fixed
+
+- Managed-review completion gate: `keryx review loop` on Flow resume no longer arms the gate, and a review package opened by another session in the same project is not selected by manifest mtime or a fresh `active-review` pointer alone — only packages this session named (path or review id) are gated. (#1511)
+
+## [Desktop 0.3.4] - 2026-12-14
+
+**Keryx Desktop 0.3.4** bundles Keryx CLI 0.5.3. The CLI and the Team Hub are unchanged.
+
+### Changed
+
+- Desktop: the project window's menu is now Sessions, Flows, Reviews and Metaproject, so ⌘4 opens Metaproject and ⌘5 and ⌘6 no longer open anything. Pull requests and Issues left the menu for the **GitHub** group, the last button of the side-panel rail, shown while the project's GitHub account is connected: compact lists in sections (waiting on you, yours, others; assigned to you, others) with the shown session's pull request or issue pinned on top, and **Expand** opens the full board over the window. The palette has Open pull requests, Open issues, Open pull request board and Open issue board while GitHub is connected, and the Pull requests indicator is on the GitHub button. Reviews now says why it has nothing to show: the project has no GitHub repository; GitHub is not connected, with **Choose an account**, now also for a project with no account chosen and no active `gh` account; or the SSH host's account cannot be read. Its **Choose a pull request** opens the GitHub group on Pull requests. On an SSH project the title's account button is on Reviews only; Project Settings stays in the project menu. (#1507, #1509)
+- Keryx Desktop's browser panel keeps one browser storage for every local project by default, so a sign-in made in one project holds in all of them. **Settings → Browser panel → Sign-ins** brings back a storage per project; an SSH project always keeps its own. With the Chromium engine one Chrome serves every project on the same storage and stops when the last of them closes. Sign-ins made before this change are not carried over to the shared storage; they stay on disk, and choosing **Per project** brings them back unchanged. (#1496)
+
+### Added
+
+- The browser panel offers Chrome's sign-in when the open page's site is signed in in Google Chrome but not in the panel: **Use Chrome's sign-in** copies that site's cookies and reloads the page. Deciding whether to offer reads only cookie names and hosts from Chrome, never values, and asks for no Keychain access; the copy itself asks as the cookie import does. (#1496)
+- An **Open in Chrome** button in the browser panel's address bar opens the page in Google Chrome, where the user's own sign-ins are. (#1496)
+- The agent can work in the user's own Google Chrome, signed in as them, for sites that need their sign-in. This takes two steps by the user:
+  - turn on remote debugging at `chrome://inspect/#remote-debugging` in Chrome 144 or later;
+  - connect with the new button by the browser panel's address bar, and allow the connection when Chrome asks.
+
+  The agent then has `chrome_*` twins of its `browser_*` tools.
+  - Each project's agent works only on tabs it opened there, its first in a window of its own.
+  - Every site it opens, reads or acts on asks the user first, with grants kept apart from the panel browser's.
+  - Once the turn has seen untrusted content, its actions there (open, click, type, keys, hover) also need the operator's approval, as terminal commands do.
+  - Disconnecting drops the connection and leaves Chrome and its tabs as they are. (#1506)
+- The browser panel's Chromium engine now shows what its screencast used to leave out (#1502):
+  - A page's select opens as a menu over the page, and arrows, typed letters, Enter and Esc work in it.
+  - The cursor follows the page, for example a pointer over links and a text cursor over fields.
+  - A file input opens the system's file picker.
+  - A color input, or the picker button of a date or time input, opens a picker drawn by the app: WebKit's calendar or the system color panel. The chosen value goes to the page's field, and typing into the field works as before.
+  - An alert, confirm or prompt that the user's own action opened is asked in the app; unanswered, it is dismissed after two minutes. Dialogs opened by the agent's actions are still dismissed at once and logged for the agent.
+- Cmd+C and Cmd+X on a page in the browser panel put the selection on the Mac's clipboard. Before, the text stayed inside the panel's Chrome. (#1502)
+- A right click on a page in the browser panel opens a context menu, unless the page has a menu of its own. It offers, depending on what is under the pointer (#1502):
+  - for a link: open it in a new tab or in Chrome, or copy its address;
+  - for selected text: copy it, or cut it in a text field;
+  - always: back, forward, reload, and picking an element for the chat.
+- The browser panel saves a file to the Downloads folder when the user's own action on that tab, or on the tab that opened it, started the download. A line under the address bar then offers **Show in Finder**. Chrome first writes every download into a private folder of the panel's browser profile. A download started by the agent's actions, or by the page on its own, never leaves that folder, which is removed when the browser stops. Before, every download was refused. (#1502)
+
+### Fixed
+
+- Sites no longer see the browser panel's Chromium as a bot: it sends an ordinary Chrome user agent instead of `HeadlessChrome/…`, and `navigator.webdriver` is false. Sign-in pages and bot checks refused it before. (#1502)
+- When Chrome cannot start, the browser panel now says why and offers **Try Chrome again**. Before, the project silently switched to WebKit until the app quit. (#1502)
+- Cmd+A, Cmd+C, Cmd+X and Cmd+Z now work on a page in the browser panel with any keyboard layout, including Russian. (#1502)
+
+## [Desktop 0.3.3] - 2026-12-13
+
+**Keryx Desktop 0.3.3** bundles Keryx CLI 0.5.3. The CLI and the Team Hub are unchanged.
+
+### Changed
+
+- Desktop: the side panel opens from a strip of group buttons at the window's right edge (Session, Code, Terminal, Browser) instead of the title-bar toggles, which are gone. Session has Overview, Agents, Tasks and Schedules tabs (schedule runs are listed under Schedules), Code has Changes and Files, and the panel remembers the open group and each group's tab; older saved panel choices carry over. The strip is hidden in Settings. (#1501)
+
+## [0.5.3] - 2026-12-13
+
+**Keryx Desktop 0.3.2** bundles Keryx CLI 0.5.3.
+
+### Upgrading
+
+- Keryx Desktop 0.3.0 and older update through the keryx they run, so they get the password dialog of 0.5.2 only from a keryx of 0.5.2 or later. With the default **Automatic** source that is the `keryx` on your `PATH`: install or update it first (`npm i -g @mrciphersmith/keryx@latest`) and restart the app. An app set to the **Bundled** source still runs its old updater; switch it to **Automatic**, or update once from a terminal with `sudo keryx app update`.
+- A `Keryx.app` installed earlier through `sudo` stays owned by uid 501 until the next update replaces it.
+
+### Added
+
+- Desktop: every finished turn gets a row under it: copy the reply, hear its spoken recap with a button (Stop while it is written or read), and see what the turn spent — input, output and prompt-cache tokens, with when it ended. A recap, once written, stays under its turn as a collapsed quote and is read again without asking the model a second time. Reading every reply aloud as it finishes stays the choice of the composer's speaker button, off by default. keryx now reports the turn's prompt-cache reads and writes in its usage updates (parts of the input, as `keryx shell` shows them). Tokens appear for turns run in the open window; a session loaded from history shows the buttons only.
+- Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application. (#1490)
+- Review: the card of an open pull request you review (not your own) has a **Follow review** toggle. While it is on, the PR watcher keeps your Keryx review of that PR current: for each new base/head range it runs one update round (`keryx review advance`) once no attempt of the review is queued or running. Update rounds do not publish; publishing stays manual. `keryx review rules` takes the same setting as a `follow` action. Following updates an existing review only: a PR with no Keryx review yet is not reviewed automatically. (#1486)
+- Desktop: a pull request or issue opened from a session (the linked PR, **Open source issue**, a Flow card's source issue) opens in a window over the current screen instead of switching to the Pull requests or Issues screen. The window has **Open on GitHub**, **Copy link** and **Mention in chat**, a pull request shows the same panel as the board, ↑/↓ step through the list it was opened from, and Esc returns focus to where you started. (#1500)
+- Desktop: the **Run** menu has **Setup** scenarios (Init, Refresh, Repair) that run a scenario's required steps in one terminal tab, plus Project, Check and Wiki entries for graph build, sync, status, doctor and the wiki commands. Repair's diagnostic steps carry on after a non-zero exit that reports findings. (#1489)
+
+### Fixed
+
+- A Team Hub sync could fail with `index-update-failed` when it ran in the same millisecond as an earlier sync whose index write was cancelled: both kept the old `.metaproject/index.md` under one `index.md.pre-hub-<ms>` name, and the second backup refused to overwrite the first. A taken name now moves to the next suffix. This entry was listed under 0.5.2 by mistake; the fix landed after that release. (#1494)
+- Desktop: the pull request / issue window keeps its focus trap while you step through a list, leaves the arrow keys to text fields and nested dialogs, reads an issue that is not in the current list on demand (with Retry on failure) and shows the source issue's title and link in its header. (#1503)
+
+### Documentation
+
+- New page [Team Hub: how it works](docs/docs/team-hub.md), with a Russian version ([Team Hub: как он устроен](docs/docs/team-hub.ru.md)): what the Hub stores and never runs, the topology, keys and roles, machine pairing, remote sessions and approvals, session sync, phone access and notifications, operations, the security model, common tasks and a command map, with diagrams. The architecture page, the documentation index and the Team Hub guides link to it.
+
+## [0.5.2] - 2026-12-12
+
+**Keryx Desktop 0.3.1** bundles Keryx CLI 0.5.2.
+
+### Fixed
+
+- A delegate result note (the answer of an external CLI agent run from the Desktop terminal) could no longer be read back from the stored history about once in 275 notes: its envelope nonce was plain random hex, and an all-digit one reads as a phone number to the history's redaction, which then masked the tag. It now takes the letter-first nonce a terminal result note already uses.
+- **Update and relaunch** in Keryx Desktop now works for an account outside the admin group, which cannot write `/Applications`. Before, `keryx app update` failed with `EACCES` after the app had already quit, and the old app came back with the error only in `app-update.log`. When the install folder is not writable, the update now asks for your password in a dialog and installs through `sudo` (`--elevate`, implied by the app's `--wait-pid`), and the app reopens as you, not as root. A Desktop app with this fix stays open until the download is verified and the password given, and shows a failure in its card instead of relaunching (`--ready-file`, `updateProtocol` 2 in `keryx app status --json`). After the app quits, the update now also waits up to 10 s for the app's helper processes to exit. A terminal `keryx app update` into such a folder now says to use `sudo` instead of failing with `EACCES`. (#1485)
+- A `sudo keryx app install`/`update` no longer leaves `Keryx.app` owned by uid 501, which is some other account on many Macs. Unpacking drops the owner recorded in the archive, and release archives now record `root:wheel`. (#1485)
+
+## [0.5.1] - 2026-12-11
+
+### Changed
+
+- Team Hub web: a card on the **Machines** page lists sessions that need recovery or are busy first, folds closed sessions into a collapsed group with their count, and shows the session controller as **You** or a shortened id, with the full id on hover. Sessions still opening stay listed, at the bottom. (#1481)
+
+### Fixed
+
+- A machine paired again with the same Hub now connects. Before, `keryx hub machine unpair` followed by `pair` left `keryx serve` retrying `machine-disconnected` forever, because the new machine reused the old one's local ledger. `pair` now keeps the used ledger as `control.<ledger-id>.sqlite`, prints its path and starts a new one, and a ledger with an unfinished launch is refused with `recovery-required`. A refused connection now reports the Hub's reason as `hub-refused-<code>`. A machine already stuck on 0.5.0 needs one more `unpair` and `pair` after updating. (#1482)
+
+## [0.5.0] - 2026-12-11
+
+**Keryx Desktop 0.2.42** bundles Keryx CLI 0.5.0.
+
+**Keryx Desktop 0.3.0** is a version number change only: the same code as 0.2.42, bundling Keryx CLI 0.5.0.
+
+This release adds session sync to the Team Hub, more shared project knowledge and a phone client. All of it has been verified by automated tests and CI only: it has not yet been run against a deployed Hub, from a second machine, on a real phone or against a real push service, or with real Telegram.
+
+### Upgrading
+
+- Update the Team Hub before any client: an older Hub refuses the new document kinds. Import `memory`, `rule`, `skill` and `decision` documents only after every client that syncs the project is updated, because older clients reject a context that holds them. (#1384)
+- Pair every machine again. A shared session of a machine paired before this release can be read but not controlled from the Hub until then ([Pairing and re-pairing](docs/docs/team-hub-deployment.md#pairing-and-re-pairing-machines)). (#1422, #1425)
+- Only the author of a shared session can now control it from the Hub; before, any operator could claim control. Everyone else who can open the project reads only. (#1422, #1424)
+- Session sync and notifications need a per-person sign-in, which is the Cloudflare SSO setup; notifications also need a public `https` address. A server behind an egress firewall must allow the browsers' push services. (#1385, #1406)
+- No new setting is required. Push settings and session size limits are optional, in `secrets/hub.env`. The Hub's database, and so its backups, now holds synced conversation history, personal-token digests and, with notifications on, the push key pair and device subscriptions. See the [upgrade notes](docs/docs/team-hub-deployment.md#upgrade-notes-for-the-session-sync-release).
+
+### Added
+
+- Session sync: copy your interactive sessions to a Team Hub. It is off until you turn it on for a checkout with `keryx hub session-sync manual|auto`; `auto` sends in the background after each completed turn, `keryx sessions sync` sends now, and `keryx sessions list` shows the state of each session. History is redacted before it is sent, and reasoning, rewind snapshots, spilled tool outputs and uncommitted file changes are never uploaded. The Hub stores copies and never runs them. See the [session sync guide](docs/docs/guides/team-hub-session-sync.md). (#1383, #1385, #1396)
+- Continue a session on another machine: `keryx sessions list --hub` and `keryx sessions pull <id>` restore a Hub copy as a new local session, and `/resume`, `/sessions` and Desktop's session list gain a **From Hub** group. A restore into a different repository asks first. File changes, rewind data and earlier reasoning do not come along. (#1407)
+- Session sharing: a synced session is private to its author until shared with the project, with `keryx sessions share <id> --project|--private` or in the web app; `keryx sessions forget` deletes the Hub copy. Sync history is not encrypted by the application, so whoever runs the Hub can read all of it, private sessions included. (#1385, #1397, #1407)
+- Team Hub web: a **Session library** to read, share and delete synced sessions, and a **Personal tokens** page for the tokens the command-line client sends history with. A Hub operator can switch sync off per Hub or per project, set a retention period and set size limits. (#1385, #1397)
+- Team Hub web can be installed on a phone's home screen and its session views work at phone width. It caches only the application itself, never session data. (#1386)
+- Web Push notifications when a shared session waits for an approval or an answer, when a turn finishes, or when a live share is lost. A notification carries no session text, title, machine or project name, and an approval is never answered from it. (#1406)
+- Telegram: the topic of a session that has a copy on the Hub carries an **Open on the Hub** link to it, and a live shell in the web app offers **Open in session library**. (#1403)
+- Desktop: a switch in the session header shares the session live with your Team Hub, off by default. Everyone who can open the project can read it; its author can also send messages, stop a turn and answer shell and patch approvals from the Hub. The switch has not yet been looked at in the running application. (#1387)
+- `keryx hub import` and context sync carry shared `memory`, `rule`, `skill` and `decision` documents next to `wiki` and `spec`. Every document, wiki and spec included, is now scanned for secrets before upload; one with a finding is not sent and is reported by path. Imported rules and skills are served as unreviewed, and nothing installs or runs them. (#1384)
+
+### Fixed
+
+- Two `keryx` processes changing a checkout's Hub connection at once could lose each other's fields. A write now waits for the other process. (#1422)
+- Desktop: a prompt sent while a turn started by a child agent's message was running was sent anyway and refused as busy, and queued prompts were lost the same way. That turn now counts as running. (#1450)
+- Desktop: an ordinary tool approval whose arguments held a `child` key could be shown as a child agent's request, which hid the untrusted-origin warning. Only the marker Keryx itself sets does that now. (#1450)
+- An external child run no longer fails because its result has a timestamp without a time zone offset. The strict date-time check applies to managed child contracts only. (#1452)
+
+## [0.4.77] - 2026-12-11
+
+**Keryx Desktop 0.2.41** bundles Keryx CLI 0.4.77.
+
+### Changed
+
+- An agent session in the `auto` permission mode (a Desktop review launched in Auto) no longer stops for the review's local decisions. `review_confirm_plan`, `review_chunks_answer`, `review_waive_coverage`, `review_waive_readiness`, `review_waive_mutation`, `review_override_reviewers`, `review_decide_premise` and `review_complete` are answered by the mode itself and recorded with `confirmedVia: "auto-mode"` and a quote ending in "(Auto mode)", so the record shows no person pressed them. `review_publish` and `review_comments_reply`, the GitHub writes, still ask in every mode, and so does a hook's ask. The `trust` and `ask` modes are unchanged.
+- In the `auto` mode a routine command or a working-memory note after untrusted content is no longer held by the untrusted-content latch, as in `trust` and review-auto; the mode's own approver judges it. A command outside the routine table, or chained to a risky one, still meets the latch.
+- In the `auto` mode `spawn_subagent` counts no children and no review waves: the turn has one pool of 24 hours of child runtime instead of 32 children per turn or wave and 80 minutes per pool. The run's own time budget and the operator's cancel are the limits; the depth cap stays. Other modes keep the counted caps.
+- The review-orchestrator skill tells an Auto review to take the recommended option at every question, to publish with `review_publish` (COMMENT, partial when readiness fails) only when the launch settings say `publish automatically`, and otherwise to leave the draft for Desktop without asking.
+- Desktop: buttons, banners and badges are drawn by shared components, so they keep one size and one look for each state; the composer's round buttons are now the same circle. `bun run dev:kit` shows every one of them in both themes and `apps/desktop/DESIGN.md` describes the design system. A control that is off shows the not-allowed cursor. Not yet looked at in the running application. (#1477)
+
+### Fixed
+
+- Desktop publication no longer refuses a review because the pull request's base branch moved forward. A review stayed bound to the base tip it ran on, so any later commit on the base branch blocked it with "The pull request is closed or its revision moved". When the head is unchanged and GitHub reports the current base ahead of the reviewed one, the review publishes as reviewed, inline comments included. A retargeted or rewritten base still refuses.
+- A review of a pull request that was merged at another commit than the reviewed one can now be published as a post-merge Comment. It is a general comment only, pinned to the merged head, and its first line names both commits. A pull request closed without a merge still refuses.
+- Desktop: a web link in a message now opens in your browser. Only links to pull requests did; any other link (an issue, a commit, documentation) looked like a link and did nothing. The pointer shows which links open, and hovering one shows its address. Not yet checked in the running application. (#1477)
+- Desktop: the Edit button of a sent message says why it is off while keryx is working or the session is not ready, instead of only looking dimmed. (#1477)
+
+## [0.4.76] - 2026-12-11
+
+**Keryx Desktop 0.2.40** bundles Keryx CLI 0.4.76.
+
+### Fixed
+
+- A review that runs every wave inside one turn (a Desktop or automatic review) no longer has its later reviewer waves refused once the first ones spent the turn's 80-minute subagent runtime pool: each review wave now reserves from a pool of its own. `keryx review next` prints the `review_wave` each dispatch passes (`reviewWave` in `--json`), so a round's waves are told apart; before, the skill named every reviewer of a round `round`, one wave. Ten review sessions between 2026-11-17 and 2026-12-10 met 48 such refusals. (#1473)
+- A Desktop review run in an agent session records its reviewers' token usage, read from the host's usage lines in the package's `raw/` replies; it recorded none before. The orchestrating session's own tokens are still not counted, so the usage is marked partial. (#1473)
+- A review published from an agent session (the `review_publish` card) went out under whichever account `gh` had active globally, not the project's selected GitHub account, so a private repository answered HTTP 404 and nothing was posted. The card, its readiness reads and `review_comments_reply` now run with the project's account, and a 404 names the account GitHub answered as. (#1473)
+- When an operator card fails after the operator's yes, the card only closed and the agent asked the same card again, so the operator saw the same form with no error. The agent is now told to give the operator the reason first and not to repeat the card until the cause is fixed. (#1473)
+- `review_waive_readiness` on a readiness item that already passes, or is already waived, now names the next step (`review_complete`, or the items still failing) instead of only refusing. (#1473)
+
+## [0.4.75] - 2026-12-11
+
+**Keryx Desktop 0.2.39** bundles Keryx CLI 0.4.75.
+
+### Changed
+
+- Desktop (voice prototype): a dictation now shows what it is doing. A line under the message says whether the microphone is being prepared, is listening (with a clock) or a phrase is being written down, and the microphone button is red with a stop mark while it runs. With Kesha's VAD model installed (`kesha install --vad`) each phrase is added to the draft at the pause that ends it instead of all at once when you finish; nothing is heard while a phrase is being written down. Not yet tried in the running application. (#1472)
+- Desktop (voice prototype): turning the speaker button on reads the reply already on screen, so the button answers at once and not only at the end of the next turn. (#1472)
+- Desktop (voice prototype): a longer reply is no longer read word for word. The session's own model retells it in two to eight spoken sentences without code, paths or links, and that recap is read. This costs one extra model request per spoken reply, on the model the session runs on; its tokens are added to the session's total. A reply with under 200 characters of prose is read as written. The recap comes from the new `_keryx/voice_recap` request of `keryx acp` (shell profile), which takes a finished reply and leaves the session's history untouched. Not yet tried in the running application. (#1472)
+
+### Fixed
+
+- Desktop (voice prototype): the microphone and speaker buttons no longer look switched off under the pointer while they are on. (#1472)
+
+## [0.4.74] - 2026-12-10
+
+**Keryx Desktop 0.2.38** bundles Keryx CLI 0.4.74.
+
+### Added
+
+- Desktop (prototype): dictate a message and hear the reply. The composer gains a microphone button and a speaker button that work through a [Kesha Voice Kit](https://github.com/drakulavich/kesha-voice-kit) you installed yourself; without `kesha` on your login shell's PATH they do not appear, and Keryx neither bundles nor downloads it. The microphone button records until you press it again and adds the transcript to the end of the draft (Apple Silicon only). With the speaker on, the closing message of each finished turn is read aloud without its code blocks, tables and link addresses (macOS only). The app now asks for microphone access. Neither recording nor playback has been tried in the running application yet. (#1469)
+
+### Fixed
+
+- A `spawn_subagent` refusal from the turn's subagent runtime pool now says what to do next: the largest timeout that still fits, to wait for running children, or that the pool is spent and refills only on the operator's next message. A managed review stops at a spent pool instead of nudging the agent into more refused dispatches.
+
+## [0.4.73] - 2026-12-10
+
+**Keryx Desktop 0.2.37** bundles Keryx CLI 0.4.73.
+
+### Added
+
+- Desktop: the general comment of a review can be edited in **Publish to GitHub** before it is published (**Edit**, **Reset to generated**). An agent can make the same edit when you ask it to, with the new `edit` request of `keryx review desk-publish`; it publishes nothing. The dialog has not yet been looked at in the running application. (#1467)
+
+### Fixed
+
+- A Desktop review whose visible text passed the security output check could still be withheld: the check also read the generated `keryx:findings` block, whose ids and hashes look like phone numbers and secrets. It now reads the text a person reads. (#1467)
+- `keryx trigger run` works on macOS again. In a project that keeps `.metaproject` in `.gitignore`, the trigger commit failed and the run's work was lost; this came in with 0.4.72. Independently, every dispatch on macOS ended before the model was called, because the prompt hook crashed in the sandbox, and the agent's commands and the health gate could not write in the worktree. The temp folder there is a link (`/var/folders` to `/private/var/folders`), and the sandbox now gets the real path. A prompt that a policy hook refuses is reported as such instead of "the run changed nothing". (#1466)
+- Desktop: closing a terminal tab whose shell has already exited no longer signals the shell's process id. That id is free by then and may belong to another process, or be another shell's process group; what the exited shell left running in its session is still stopped. Not yet checked in the running application. (#1461)
+- The worktree readiness requirements describe the `metaproject` prepare step, the copy a worktree gets when the project keeps `.metaproject` out of git, and what `keryx trigger run` leaves out of its commit. (#1458)
+
+## [0.4.72] - 2026-12-10
+
+**Keryx Desktop 0.2.36** bundles Keryx CLI 0.4.72.
+
+### Added
+
+- Behaviour scenarios for `keryx skills eval` and `keryx skills judge-check` for the `task-implementer` skill. (#1446)
+
+### Changed
+
+- `task-implementer` gives one answer where it gave two: a branch mismatch is `NEEDS_CONTEXT`, a missing target file is `BLOCKED` and names the path, and unclear acceptance criteria are implemented with `DONE_WITH_CONCERNS` when one reading fits the code and stopped with `NEEDS_CONTEXT` otherwise. (#1447)
+
+### Fixed
+
+- Desktop: **Settings → Routing** reads and saves with no session, through the new `_keryx/routing/get` and `_keryx/routing/set` requests. A running turn no longer answers the tab with `main is busy: command deferred`, and the **Save routing** button is shown only once the settings are loaded. With no session the tab shows the saved tiers and the switch, but offers no models to add. The tab has not yet been looked at in the running application. (#1455)
+- A managed child's worktree always gets the Metaproject, whatever `externalAgents.managed.prepare` names, and the worktrees of a learning probe get it too, without `memory`. In a project that keeps `.metaproject` out of git they started with no index, rules or skills. (#1454)
+- `keryx trigger run` gives its worktree the Metaproject. When that is a copy of the main checkout's, the copied entries are left out of the trigger commit. (#1456)
+- The worktree lines an agent is given no longer name a `.metaproject/index.md` that is not there: they say there is none and which command gives one. (#1454)
+
+## [0.4.71] - 2026-12-09
+
+**Keryx Desktop 0.2.35** bundles Keryx CLI 0.4.71.
+
+### Added
+
+- Desktop: the Review panel has a Findings section above Rounds. It lists what is open on the latest reviewed head by severity, what a later round found fixed and what did not stand, and says for each finding whether it is new in the latest round, was re-checked in a later one or is carried without a re-check. A group shows ten findings before Show more. The section has not yet been looked at in the running application. (#1442)
+- Desktop: model routing is set in **Settings → Routing**: the automatic routing switch (the same as `/route on|off`) and the Strong / Middle / Light tiers. `/routing` without arguments and **Check model routing** in Reviews open this tab; the dialog is removed. The tab needs a shown session. (#1433)
+- Desktop: when the pull request took new commits after a session review, the publication dialog opened from the session's card offers **Update review to `<sha>`** for the session's current round. (#1437)
+- Behaviour scenarios for `keryx skills eval` and `keryx skills judge-check` for five core skills: `flow-orchestrator`, `job-orchestrator`, `review-orchestrator`, `review-pr-feedback` and `context-collector`. (#1428, #1434, #1436, #1443)
+
+### Changed
+
+- A session is named from your request as its first turn starts, not when the turn ends. A Desktop review session is titled `Review #<PR> · <request or repository>`. The sidebar row's tooltip is the request; the date is the tooltip of the row's time. (#1438)
+- A review package of a pull request is named `<owner>-<repo>-pr-<number>`, so two pull requests of one repository no longer share a package name. (#1431)
+- `job-orchestrator`, `review-orchestrator`, `review-pr-feedback` and `context-collector` keep the procedures of single steps and conditional sections in `SKILL.detail.md`, and `SKILL.md` names the section to read and when. (#1426)
+- `review-orchestrator` sends a lone reviewer's blocker and major findings to `review-verifier` instead of leaving them unverified. (#1434)
+- `context-collector` and `feature-analyzer` no longer tell a dispatched subagent to stop, and `context-collector` reports a partial context as `DONE_WITH_CONCERNS`. `job-orchestrator` runs `interview` in its own session. (#1440)
+
+### Fixed
+
+- The security pre-push hook picks the files to scan with one git read instead of a loop over every branch of the remote: 9.8 s instead of 210.9 s on a remote with 757 branch tips, and no `printf: write error: Broken pipe` lines. A path with a blank in its name and a very large push are scanned without the filter. A hook already installed in a project changes when keryx installs its hooks again. (#1441)
+- A session review of one pull request no longer loses the finished round of another: the `review-orchestrator` skill forbids removing a review package, a finished attempt keeps its row when a later round reuses its number at another head, the round number never falls below the one `review.json` records, and a draft that a new round replaces is closed as cancelled. (#1431, #1439)
+- A pull request that moves while its review runs keeps its Review. Completion, the `review_complete` card and publication read the head with `git ls-remote` when the tracker gives no answer; a reviewer you left out by a recorded decision no longer turns the update round into a full review; Desktop's **Update review** plans the delta from the reviewed head and reports the earlier findings as fixed, still open or new. (#1442)
+- A Desktop review that runs in a live session keeps the model pools of its launch when the project's copy of the `review-orchestrator` skill is old: a reviewer started with `model_tier` and no `expected_model` takes the pool of that tier. (#1435)
+- Desktop: the Reviews panel shows a finished session review's report and its **Review publication** button. (#1429)
+- Desktop: a round of a session review is one card in the session. It stays pinned above the composer while the round runs and shows when the round started and finished, its time limit and its state. (#1432, #1437)
+- Desktop: the Send button stays on the composer's row. The send shortcut is in the button's tooltip, and a long reason why sending is off no longer pushes the button to a new line. (#1432, #1437)
+- `keryx skills eval` and `keryx skills judge-check` grade a judge reply that writes its reasoning before the verdict object, and say when a reply was cut off at the output limit. (#1430)
+
+## [0.4.70] - 2026-12-08
+
+**Keryx Desktop 0.2.34** bundles Keryx CLI 0.4.70.
+
+### Added
+
+- **Managed external agents (experimental).** In a Keryx Desktop session the agent can start up to ten external agents (`claude`, `codex`, `agy`, Grok Build) as managed children with `spawn_subagent` and `runtime.managed: true`, keep working while they run, and send each a follow-up (`child_send`), wait for them (`child_wait`), list them (`child_list`) or stop one (`child_stop`). In Keryx Desktop it is on by default: it is off only when `externalAgents.enabled` is set to `false` (`/external-agents off`). A managed start is refused in `ask` mode, so it needs a session in `trust` or `auto`. It has run end to end with real `claude`, `codex` and Grok Build children through a script client; it has not yet been run in the Desktop application, and `agy` has not been run as a child. (#1392, #1401, #1404, #1405, #1409, #1410, #1412)
+- A managed child runs headless, one turn at a time, in its own git worktree and branch. It is started with a structured brief and ends every turn with a structured report; keryx adds what it measured itself and continues a healthy child without involving the parent. A turn reaches the parent when the child is done, has questions, is blocked, failed, changed nothing for several turns, or repeated itself. An idle parent is woken for it, up to the automatic wake limit. (#1392, #1401, #1405)
+- keryx commits a managed child's work after every turn that changed files, one commit per turn on the child's branch, after a secret check. The commit holds only the child's own changes, names no agent, and runs none of the project's commit hooks. The parent merges a child's branch with its own git commands. (#1401, #1410, #1413)
+- A managed child's permission requests are decided by keryx. `claude` and `codex` children ask keryx for each command, and a request that needs you appears in Desktop with the child's name. `agy` and Grok Build children can read and edit files in their worktree and run no command that changes anything. No child can publish (`git push`, releases, package publishing), write git history, or touch a path outside its worktree, in any permission mode. A `codex` child writes its worktree on the write-verified versions and on 0.169.0, and is read-only on any other version. (#1404, #1413)
+- After the parent merges a child's branch, a publish command needs your approval in every permission mode, `auto` included, until a pull-request review covers the merged commits. (#1409)
+- Desktop shows a managed child in the session tree with its name, permission tier and branch state. The Subagents tab shows its brief, its last report as a criteria table, signals, turns and feed, with a message box, a stop button, older feed entries on request and "Continue in terminal" for a stopped child. (#1400, #1411)
+- Grok Build is a registered external agent, `grok-build`. (#1393)
+- `keryx worktree create` and `prepare` bind every worktree to the project's Metaproject. A project that does not track `.metaproject` gets a copy of the main checkout's instructions, refreshed on each `prepare`; working state such as reviews and data is never copied. `keryx worktree create <name> --detach --base <commit>` checks out one commit with no branch. (#1389)
+- `keryx review checkouts` lists what a checkout removal cut off under an earlier version left behind, including one with only a few files or only directories. `--remove --include-remnants` deletes such a remnant; nothing else does. (#1402, #1408)
+
+### Changed
+
+- `spawn_subagent` refuses a `cwd` in a worktree of this repository that has no Metaproject when the project has one, and names the fix. (#1389)
+
+### Fixed
+
+- A reply that Anthropic cuts off at the output-token limit before any tool call no longer ends the turn as if it were finished. The shell prints `[output limit]` and asks the model to carry on in smaller steps, at most twice in a row. After that a `[warning]` says the reply was not completed and names the setting to raise. At the round limit there is no nudge, only the warning. (#1390, #1395)
+- Claude models with adaptive thinking get room for thinking on top of the output budget, so thinking no longer uses up the budget before the answer starts. The room never raises the request above 24192 output tokens and is not added to a budget of 1024 or less. (#1390, #1395)
+- In `auto` mode, when a question from the model is answered without asking you, the model is told to carry on with that choice instead of repeating the question in its reply, and to name it in its final report as a choice you can overrule. (#1390)
+- A review of a pull request merged at the reviewed commit can be published as a Comment, from Desktop and from the session. Approve and Request changes stay refused there. (#1388)
+- A session's current review round stays pinned while it needs you, the Reviews list no longer shows one round twice, and the managed-review reminder no longer fires for another session's review. (#1388)
+- When a project directory is shared with another machine, the daily checkout removal is no longer run a second time because the first machine's process looked gone. (#1408)
+- The agent no longer refuses to call a tool that takes no input. (#1410)
+
+## [0.4.69] - 2026-12-05
+
+**Keryx Desktop 0.2.33** bundles Keryx CLI 0.4.69.
+
+### Added
+
+- Activity shows questions and command approvals waiting in the current session.
+- The macOS menu bar lists pending questions and approvals from standalone Keryx sessions. Select a request to open its terminal session or answer it in Desktop.
+- Optional explanations can be answered or skipped in the same place as the question.
+
+### Fixed
+
+- iTerm2 focus is retried once after a timeout before Desktop opens the request.
+- Resolving a question or approval removes only its own entry, including when several sessions share a project.
+
+## [0.4.68] - 2026-12-04
+
+**Keryx Desktop 0.2.32** bundles Keryx CLI 0.4.68.
+
+### Added
+
+- The macOS menu bar shows active sessions, outstanding questions and approvals. Select a session to open it, quit Desktop from the menu, or update and relaunch when a newer Desktop release is available.
+- Desktop Info shows session attention, agent settings, connection and Git details, and Desktop and CLI versions. The shell CLI now reports the effective reasoning effort to Desktop when a session opens and when you change it with `/reasoning`.
+- Desktop can unlock a passphrase-protected SSH key while adding a remote project.
+
+## [0.4.67] - 2026-12-03
+
+**Keryx Desktop 0.2.31** bundles Keryx CLI 0.4.67.
+
+### Added
+
+- Manage local and SSH projects in Settings → Projects or from the title-bar project menu. Open, configure, rename, and remove saved projects. Removing a project preserves its folder and saved sessions.
+
+### Fixed
+
+- SSH projects can browse Issues and Pull requests using a GitHub account on the computer running Desktop. Select an account in Project Settings even when repository discovery fails. SSH aliases are resolved on the server, and a repository can be entered manually.
+
+## [0.4.66] - 2026-12-03
+
+**Keryx Desktop 0.2.30** bundles Keryx CLI 0.4.66. This release contains Desktop fixes.
+
+### Fixed
+
+- SSH projects use one GitHub account selected in Project Settings across Issues, Pull requests, and Reviews. Each tab shows the effective account and its SSH host. If the selected account becomes unavailable, all three tabs prompt for recovery in Project Settings. (#1371)
+- Issue and pull request actions keep their linked work in view. Opening an Issue from a session preserves the originating session, Flow actions return to the corresponding board, and an active review links to its session. (#1370)
+- The welcome screen groups recent projects in one collapsible list and lets you remove entries or clear the list. The composer centers the Send and Stop icons, and its footer shows the Desktop and active CLI versions. These changes first shipped in Desktop 0.2.29. (#1369)
+
+## [0.4.65] - 2026-12-02
+
+**Keryx Desktop 0.2.28** bundles Keryx 0.4.65.
+
+### Added
+
+- Desktop opens SSH projects from a remote folder chooser. Remote and local projects share the same workspace views, with an SSH badge on remote projects. (#1313, #1351)
+- Review watcher supports a user systemd timer on Linux. Desktop shows the watcher host, backend, interval, and latest poll. (#1363)
+
+### Fixed
+
+- Agent shells use the GitHub account selected for the project. Desktop keeps Issue, Flow, PR, and session actions in the originating checkout, even when multiple checkouts match. (#1347, #1361, #1363)
+- Reviews and Pull requests offer actions for the current review state. Resume retains the original round, range, and deadline. The review preview distinguishes the Desktop round from the package round. (#1348, #1360, #1362, #1365)
+- A saved single-reviewer verdict ends the turn. Desktop clarifies review coverage, history, and budget controls and reports when an interrupted review's selected model is unavailable. (#1352, #1364, #1365)
+- Desktop dismisses stale permission prompts on local or SSH ACP exit, including when a remote child still holds the SSH channel. Issue preparation can resume from its saved session. (#1362, #1367)
+- Desktop preserves drafts, queue edits, and handoff targets. Files and Changes refresh after an agent modifies the worktree, and browser tabs keep their matching page and visible address bar when switching projects. (#1350, #1354, #1363, #1364, #1365)
+- Providers report timeouts and offer Retry. Custom provider forms validate names and URLs. Telegram setup explains how to recover when the local service is incompatible. (#1349, #1367)
+- Desktop restores session and review search and filters, makes closed Issues discoverable, and distinguishes completion checks from PR merge state. Session close actions explain their effect, and windows identify the project, view, and SSH host. (#1349, #1358, #1364, #1365)
+- Desktop accepts absolute project paths, improves inspector and Flow board actions, and reports clipboard failures. (#1350, #1360)
+- Desktop adds a built-in chooser for local project and reference folders and keeps the system picker available. Workspace tabs wrap when a side panel narrows the window, and the Telegram session dialog retains keyboard focus when its attachment changes.
+- OpenAI Responses tools preserve omitted optional arguments. (#1357)
+- Linux review auto-fix works with Git 2.43. Standalone CLI and desktop bundles ship the graph and reviewer schema assets needed to initialize, update, and plan a review. (#1367)
+
+## [0.4.64] - 2026-11-30
+
+**Keryx Desktop 0.2.27** bundles Keryx 0.4.64.
+
+### Changed
+
+- Desktop: the expanded review card in a session names the review it follows (pull request, attempt and round, range, stage, start) and has **Open in Reviews**. (#1344)
+
+### Fixed
+
+- A review running in a session no longer shows as an "Existing review" with a Partial result: a package the session registered as an attempt is not imported a second time, and an own attempt still running on a range outranks an imported package of it. The board no longer reads Ready / Waiting on you while the review runs. (#1344)
+- Desktop: a session that started the same review more than once (a retry after a refused command) shows one review card instead of one per attempt. (#1344)
+
+## [0.4.63] - 2026-11-30
+
+**Keryx Desktop 0.2.26** bundles Keryx 0.4.63.
+
+### Added
+
+- `plan_update` takes an `updates` list that moves several plan items in one revision, all or none; the one-`in_progress` rule is checked on the result. The single `itemId`/`status` form is unchanged. (#1340)
+- When an open plan has not changed for 6 model rounds in a turn, the plan snapshot in the system instruction carries one catch-up note. (#1340)
+- Desktop: a PR card on the board shows "Reviewed · Approved / Changes requested / Commented" when the Keryx review of its current range is published and no review runs. Every publisher now records the posted event in the publication receipt, so a `keryx review publish` from a session shows its verdict too. (#1339)
+- Desktop: the plan card says `not updated for N min` when the agent is working and the plan has an open step that has not changed for 3 minutes. (#1340)
+
+### Changed
+
+- Desktop: "Update review" on a moved head sends the next round to the pull request's session as a turn instead of a detached worker. It keeps the reviewed attempt's settings without automatic publication, raises the session to that attempt's review mode (Trust when it recorded none), and reopens a Review that was closed. (#1339)
+- Desktop: an external subagent the model starts (`spawn_subagent` with an external runtime) runs headless in keryx's read-only sandbox instead of an interactive terminal tab, so no vendor permission prompt waits unanswered; its events stream into the Subagents tab. A human `/delegate` keeps its terminal tab. External subagents carry a tinted badge. (#1341)
+- Desktop: the review card in a session has one header row (number, state pill, round summary) and folds like the Plan card, with a chevron and a click on the header; its plan summary has its own styling and a GitHub-style file list. The composer no longer shows "esc to stop" beside the stop button. (#1339, #1340)
+- Desktop turns see the session plan, as the shells' turns do. (#1340)
+- Desktop: the Review panel of the Reviews tab is resizable. (#1339)
+
+### Fixed
+
+- Desktop Reviews tab: an update round no longer reads Closed while it runs, and an imported copy of a finished review no longer shows as "Partial" beside the result it copies. (#1339)
+- Desktop: the token usage table keeps its agent column readable instead of one letter per line. (#1339)
+- Desktop: a publication draft can no longer be saved after the review was published. (#1339)
+
+## [0.4.62] - 2026-11-26
+
+**Keryx Desktop 0.2.25** bundles Keryx 0.4.62.
+
+### Added
+
+- Linked projects: a project can organise several repositories, such as an organiser folder beside the frontend and backend repositories. The list lives in `.metaproject/linked-projects.json`, with paths relative to the project root. Manage it with `keryx ref list|add|remove`, with `/ref` in the shell (aliases `/ref-list`, `/add-ref`, `/ref-remove`), or in Desktop under Project Settings → **Linked projects**. (#1336)
+- The agent's system prompt names each linked project with its path, the first paragraph of its README, its stack, and where its `.metaproject/index.md`, `CLAUDE.md` and `AGENTS.md` are. (#1336)
+- `spawn_subagent` takes `project: "<name>"` and starts the subagent in that linked project, under that folder's own rules. Starting one there always asks, even a `read_only` one. (#1336)
+- Sessions show as a tree: `keryx sessions list` and the Desktop sidebar list a forked or started session under its parent, and ACP `session/list` reports `parentSessionId`. (#1336)
+- In Desktop, the **Run** button on a shell block the agent proposed opens the command in its own terminal tab, and its result (exit code, duration and the last lines of output) goes back to the session, so the agent continues on its own. The run card in the transcript shows its state and has **Show tab** and **Send output now**. (#1316)
+
+### Changed
+
+- A `general` subagent now gets `shell_exec` and `apply_patch` when its parent session has an approver. Every mutating call it makes is asked through the parent's own gate: the same permission mode, plan posture, publish leases and `/rewind` checkpoint, and a parent that read untrusted content passes that on. A `read_only` subagent is unchanged. (#1336)
+- A subagent's command in a linked project names the folder it runs in. No saved shell rule answers it, and "always allow" is not offered for it. (#1336)
+
+### Fixed
+
+- The secret detector masks the PEM key lines above an `-----END … PRIVATE KEY-----` line that has no header before it, including in numbered, indented and unified-diff output. (#1316)
+
+## [0.4.61] - 2026-11-26
+
+**Keryx Desktop 0.2.24** bundles Keryx 0.4.61. The review projects use the reviewer, premise and orchestrator skills they have installed: run `keryx skills install` (or update) in a project to get this release's review instructions there.
+
+### Added
+
+- Issues in Desktop: the Author and Assignee filters are lists of the people on the loaded issues, with checkboxes, instead of typed logins. A **My issues** button keeps the issues assigned to you; press it again to show all. Both filter the loaded pages. (#1330)
+- A message you queue in a Desktop session while a turn runs is a row in a queue panel, as in `keryx shell`: **Send now** stops the turn and sends it next, **Edit** moves it back into the message box, and the cross deletes it. (#1330)
+
+### Changed
+
+- A review asks you about a finding only when the premise judge gives a reason it can cite: a line of the PR, the code or a commit, or a named rule. An owner decision without one is not held, and the finding stays as reported. The judge writes the question and the answers you choose from; the review keeps them word for word. (#1332)
+- A posted review no longer carries keryx's machine data: the `keryx:findings` and similar blocks stay in the review package. The findings still waiting for your answer, and the ones you answered, are listed from the package when the review is posted, so the posted text matches your answers. The token spend says it covers the reviewer runs only. (#1332)
+- Running a review again on a revision whose review is already published starts a new round in Desktop instead of reusing the published one. (#1332)
+- A Desktop review session runs in Auto permission mode (Manual: at least Trust), so it does not stop on every approval. A session where you typed `/review` keeps the mode you chose. (#1329)
+
+### Fixed
+
+- A reviewer's result that carries its status only on the `STATUS:` line is read. Before, every such reply was refused and the review stalled until the orchestrator repaired the files. (#1332)
+- A review started from the session shows on the Reviews tab while it runs and when it finishes. (#1329)
+- Looking something up with `keryx review` (`pr-context`, `board`, `reviews`, `accounts`, `--help`) no longer makes a session wait for a review to be completed. (#1331)
+- In Desktop, the ids, people, dates and comments in the detail panels and list tables of issues, pull requests and flows can be selected and copied. (#1330)
+- `keryx review state` no longer waits on the project's GitHub account, which it does not use. (#1332)
+
+## [0.4.60] - 2026-11-26
+
+**Keryx Desktop 0.2.23** bundles Keryx 0.4.60. Desktop itself is unchanged.
+
+### Fixed
+
+- `/decisions` in `keryx shell`, and a click on the decisions row of the sidebar, no longer fail with `TextBuffer is destroyed` when the sidebar is closed while the journal is still being read. Of two opens started back to back, only the later one draws its window. (#1327)
+
+## [0.4.59] - 2026-11-26
+
+**Keryx Desktop 0.2.22** bundles Keryx 0.4.59. Use the bundled Keryx, or 0.4.59 or newer, to answer operator cards in Desktop: an older Keryx does not offer them to a Desktop session.
+
+### Added
+
+- Decisions only you can take are now cards in a Desktop session, as they already were in `keryx shell`. That covers the review decisions (`review_complete`, `review_decide_premise`, `review_confirm_plan`, the waivers, publish and replies) and also `flow_confirm`, a flow completion with exceptions, `external_apply`, the `learn_*` decisions and the `schedule_*` tools. Desktop shows the question and the decision lines Keryx built from the state on disk, with **No** as the default: Esc declines and Enter does not approve by itself. A yes from Desktop is recorded as `desktop-card`, and a flow completion token minted there is signed `desktop-card-token`. Keryx does not verify that the client is Keryx Desktop; decision record TM-04 §6c says what a `desktop-card` proves. (#1325)
+- The Files tab of the side panel has its own tabs, like the terminal. The first tab is the project tree with the search box; each file you open gets a closable read-only tab with syntax highlighting and line numbers. The tree keeps its open folders, search and scroll while a file is shown. (#1323)
+
+### Changed
+
+- The next-step suggestion in the `keryx shell` message box is now a message to the agent that you can send as it is, in the language of your last request, instead of advice addressed to you. Typing only hides it: clear the box and it is back, also after you accepted it with Tab. A new turn replaces it. (#1323)
+- When a step is yours to run, the agent gives the reason in one sentence and the command alone in a `bash` block. Desktop shows a **Run** button on that block. (#1325)
+
+### Fixed
+
+- A finished review card whose round the agent started mid-turn no longer trails the conversation above the working status. It stays in the session history where the round started, and that place survives a restart. (#1323)
+- A review round the agent started from a linked git worktree of the project now shows in the session and on the Reviews board. It was registered under the worktree's path, where neither looked. A round recorded that way before this release is not moved. (#1325)
+- The Files tab drew its tree as a row of wrapped buttons and file text without styling: the panel had no styles. (#1323)
+- In the Desktop message box the add button is round, like the send and stop button, and the stop square is large enough to see. (#1323)
+
+## [0.4.58] - 2026-11-25
+
+**Keryx Desktop 0.2.21** bundles Keryx 0.4.58.
+
+### Changed
+
+- Review cards in a session no longer sit at the bottom of the conversation. Each review round has its own compact card with its status, round, verdict and finding counts; **Show details** opens the plan, reviewers, activity and **Continue review**. While a round runs or waits on your answer, its card is pinned above the message box; once it finishes, it stays in the conversation right after the message that started that round, and the conversation continues below it. A later round in the same session gets its own card. (#1321)
+
+## [0.4.57] - 2026-11-25
+
+**Keryx Desktop 0.2.20** bundles Keryx 0.4.57. This release ships stage 1 of Desktop Review v3: a manual review is a live agent session. Use the bundled Keryx, or 0.4.57 or newer, so the session knows the `keryx review state` commands the review sends.
+
+### Added
+
+- `keryx review state open|round|publish|mark|note|show|list` keeps one `review.json` and `journal.md` per pull request review under `.metaproject/reviews/pr/<id>/`. A new round opens only on a new head or changed review settings; a restart on the same head keeps the round and records the new session. The review-orchestrator skill writes it at each step of a round. (#1317)
+
+### Changed
+
+- **Run review** on the Pull requests board, in the Reviews tab and from the `/review` dialog opens the pull request's session (or a new one bound to it) and sends the review there as a message, instead of starting a detached background run. You see the agent's work, answer its questions and approve its commands in that session. (#1317)
+- **Continue review** sends a message into the same session instead of starting a new attempt. If that session is already running a turn, nothing is sent and the card says why. Reviews from earlier versions keep showing. (#1317)
+
+## [0.4.56] - 2026-11-25
+
+Keryx Desktop 0.2.19 bundles Keryx 0.4.56.
+
+### Changed
+
+- Review plans use the pull request’s actual changed files and show file and line counts, selected checks, progress, and why each reviewer and model tier was chosen.
+- Reviews started in chat appear on the board. Opening a linked review card returns to its original conversation, including follow-up messages and earlier activity.
+- The default plan confirmation thresholds are now 160 dispatches and 400 estimated minutes. Desktop Auto can approve expansions within the configured limits and remaining budget. Resuming a pinned plan retains completed assignments.
+
+### Fixed
+
+- Single-reviewer runs can finish with partial coverage without repeated prompts to start a full review. Completed and partial runs keep their plan available in the review details.
+
+## [0.4.55] - 2026-11-24
+
+**Keryx Desktop 0.2.18** bundles Keryx 0.4.55 and supports Keryx 0.4.50 or newer. The Reviews tab, **Update review** and **Fix findings** read commands added in Keryx 0.4.55: use the bundled Keryx or 0.4.55 or newer for them.
+
+This release ships Desktop Review v2.
+
+### Added
+
+- Follow every review of a pull request as one Review in the new **Reviews** tab (⌘3): a board with **Running**, **Waiting on you**, **Behind**, **Published** and **Closed**, a list with state and freshness filters, **Show closed**, and a panel with the rounds newest first. Existing review runs are migrated into Reviews and rounds on first read. (#1304)
+- See the Keryx work on every pull request card, list row and panel: the linked Flow or **Create Flow**, the bound session or **Open in session**, and the Review with its round and how far the pull request has moved. **Create Flow** prefills the PR's session and then offers **Link Flow #N** for the new package. (#1300)
+- **Update review to** a new commit from the publication dialog starts the next round of the same Review on the current head, with the previous round's settings except automatic publication; your answers to findings carry over by finding id. (#1303, #1302)
+- **Publish as is for** the reviewed commit when the pull request moved on: a comment-only review whose first line names the reviewed commit and says the PR has moved on. (#1303)
+- **Fix findings** on your own pull request opens its session with an unsent prompt to fix the open blocker, major and minor findings, in a new fix Flow or as a fix round of the PR's linked Flow. (#1311)
+- `keryx review reviews --json` lists a repository's Reviews with rounds, freshness, findings and publication; `keryx review advance --json` opens the update round of a Review on the current head. (#1304, #1302)
+- A review package a session finishes with `keryx review complete` or publishes with `keryx review publish` becomes an attempt of the PR's Review with source **Session**, so Desktop lists it and can publish it. Both publish paths share one receipt and duplicate marker, so a review posted by one is refused by the other. (#1302)
+- The review-orchestrator skill checks the pull request head at every wave boundary and follows a **Head moved** procedure: by the Review's `on_head_move` (`ask` by default, `follow`, `ignore`) it offers to update after the round or stop and restart, and before publishing on a moved head it offers update, publish as is, save locally or skip. (#1302, #1303)
+
+### Changed
+
+- The Pull requests and Issues boards group cards by GitHub state only; Keryx stages appear in the work row instead of columns. Issues opens on the project's repository by default. Navigation shortcuts are now ⌘3 Reviews, ⌘4 Pull requests, ⌘5 Issues and ⌘6 Metaproject. (#1300, #1304)
+- Review rules, review history and publication moved from the PR panel to the Review's panel in **Reviews**; the PR panel offers **Open in Reviews**. (#1304)
+
+### Fixed
+
+- A project's selected GitHub account now applies to everything started in it, not only the review board: `keryx review`, `flow`, `shell`, `ci` and `conform` commands, and Desktop terminals and agents, call GitHub as that account even when another one is active in `gh`. A token you export yourself still wins. `keryx review accounts env --json` prints the token for Desktop. (#1309)
+- A stale file lock is reclaimed only when it is still the same stale lock, so a fresh lock that reuses its inode is never removed. (#1303)
+
+### Not verified
+
+- The live end-to-end scenarios on a real pull request were not run in the app: a review from an agent session published from Desktop, **Update review** after a new commit, and a commit pushed during a running round. They are covered by automated tests only.
+- Desktop's `on_head_move` has no control yet: every Review uses `ask`, and `follow` and `ignore` are read only by the review-orchestrator skill.
+- Keryx Desktop's Rust code is built and tested in CI only.
+
+## [0.4.54] - 2026-11-24
+
+**Keryx Desktop 0.2.17** bundles Keryx 0.4.54 and supports Keryx 0.4.50 or newer.
+
+### Added
+
+- Browse Metaproject files and Wiki pages as a tree in the Desktop sidebar: in **Graph**, indexed files by folder (folders first, with file counts; a module folder selects its module); in **Wiki**, pages grouped by page type. Folders load on demand, so the whole project is reachable, and the tree supports full keyboard navigation. With an older Keryx that does not offer the tree, the sidebar keeps the flat list. (#1301)
+- `keryx` serves a read-only explorer `tree` action that lists a graph folder's or a Wiki group's children in pages, with snapshot-bound cursors. (#1301)
+
+### Changed
+
+- If the project knowledge changes while a tree folder is loading, the folder stays on **Loading…** until **Refresh catalog**, which reloads it. (#1301)
+
+## [0.4.53] - 2026-11-23
+
+**Keryx Desktop 0.2.16** bundles Keryx 0.4.53 and supports Keryx 0.4.50 or newer.
+
+### Added
+
+- Explore the Metaproject graph as a readable neighbourhood around the selected node, with node and relationship kinds drawn on the canvas and named in a legend, and a node panel that lists its relationships and linked Wiki and OpenSpec documents. (#1295)
+- See a finished review of an earlier commit on the Pull requests card as `Outdated review · <sha>` with a **Review again** action, instead of a card that looks unreviewed. (#1294)
+- See **Show N waiting on you** on the Pull requests toolbar when filters or the search hide requests that need you; it clears filters and search to show them. (#1294)
+
+### Changed
+
+- The Pull requests tab indicator lights only for what is addressed to you: a review requested from your login, changes requested on your pull request, unread replies to you, or a local review waiting on you. Team review requests are not matched yet. (#1294)
+- Pull requests with a running Keryx review follow the filters and keep their place in the list; the Done column appears only when the state filter can show merged or closed pull requests. A merged or closed pull request with a running review is hidden under the default Open + Draft filter. (#1294)
+- The Pull requests toolbar collapses its labels on narrow windows instead of overflowing. (#1294)
+
+### Fixed
+
+- Save the Desktop Telegram connection to an existing forum, keep membership events that arrive while the account is being confirmed, and show why an activation failed. (#1292)
+- Stop the Metaproject explorer from reloading when an untracked file appears, and accept a newer Keryx that offers more explorer actions than Desktop uses. (#1293)
+- Keep the Metaproject explorer's state when you switch views, step back through in-view navigation, and recover from a failed rebuild or protocol negotiation with Retry. (#1295)
+
+### Performance
+
+- Run the Metaproject graph freshness check only for the catalog, so detail, search and neighbour requests start no `git`. (#1293)
+- Read each review run once when attaching Pull requests badges. (#1294)
+
+## [0.4.52] - 2026-11-23
+
+**Keryx Desktop 0.2.15** bundles Keryx 0.4.52 and supports Keryx 0.4.50 or newer.
+
+### Fixed
+
+- Keep nested Git worktrees and checkouts out of Metaproject graphs, including assets imported from them. Rebuild an existing graph to refresh the snapshot. (#1290)
+
+### Performance
+
+- Load and search large OpenSpec archives faster by reusing filesystem observations and avoiding Wiki text matching for OpenSpec-only searches. (#1290)
+
+## [0.4.51] - 2026-11-23
+
+**Keryx Desktop 0.2.14** bundles Keryx 0.4.51 and supports Keryx 0.4.50 or newer.
+
+### Fixed
+
+- Explore Graph nodes in a resizable Wiki and OpenSpec panel. Open linked documents directly and use Back to return to the previous selection and search. (#1288)
+- Open current requirements directly from an archived change. Find confirmed GitHub links and concise artifact controls in active changes. (#1288)
+- Show when OpenSpec search is in progress and prevent duplicate pages on repeated Load more clicks. (#1288)
+
+## [0.4.50] - 2026-11-22
+
+**Keryx Desktop 0.2.13** requires Keryx 0.4.50 or newer.
+
+### Added
+
+- Set up and manage local `keryx serve` in Desktop Integrations, pair a Telegram bot by QR code or manually, and replace its token from the app. (#1284)
+- Share individual Desktop sessions in Telegram forum topics and continue the same conversation from either client. Desktop Telegram is an opt-in preview enabled by launching Desktop with `KERYX_DESKTOP_TELEGRAM_PREVIEW=1`. See the [setup guide](docs/docs/guides/desktop-telegram.md). (#1284)
+
+## [0.4.49] - 2026-11-22
+
+**Keryx Desktop 0.2.12** requires Keryx 0.4.49 or newer.
+
+### Added
+
+- Explore a checkout's Graph and Wiki from the Desktop Metaproject tab, with shared search and relationship navigation. (#1283)
+- Browse OpenSpec specifications, active changes and archive entries in Metaproject. Search requirements and scenarios, inspect source evidence, and follow links between OpenSpec, Wiki and code.
+- Read the same checkout-local data from Shell and external harnesses with `keryx openspec list`, `show`, and `search`.
+
+## [0.4.48] - 2026-11-22
+
+**Keryx Desktop 0.2.11** requires Keryx 0.4.48 or newer.
+
+### Added
+
+- Configure Strong, Middle, and Light model pools from `/routing` in Desktop. Each tier can contain several provider and model pairs in preference order. Review and subagent runs can use saved tiers while honoring explicit routing settings. (#1279)
+
+### Fixed
+
+- Refresh expired provider catalogues before starting a routed subagent, and keep already verified reviewers running when catalogue evidence ages. (#1279)
+- Keep project-activated legacy routing scoped to its project and use the effective model pools when deciding whether a Review run can reuse a prior result. (#1279)
+
+## [0.4.47] - 2026-11-22
+
+**Keryx Desktop 0.2.10** requires Keryx 0.4.47 or newer.
+
+### Added
+
+- Browse the selected GitHub account's issues in Desktop, switch between Board and List, and read descriptions and discussions in a resizable details pane. (#1280)
+- Change an issue's Status in a selected GitHub Project. If another client changes it first, Desktop shows the current value. (#1280)
+- Open the issue's session and prepare a Flow in that conversation. Resume questions after a restart, and open the same Flow from Desktop or Shell. (#1280)
+
+### Fixed
+
+- Compare large generated JSON structurally during PR reviews and reuse answers to context questions across reviewers. (#1276)
+
+## [0.4.46] - 2026-11-21
+
+**Keryx Desktop 0.2.9** requires Keryx 0.4.46 or newer.
+
+### Fixed
+
+- Show review questions and accepted replies in the session transcript. Reply or resume an interrupted review from the normal message composer.
+- Let the Desktop review coordinator ask one question at a time and reuse an operator's answer when another reviewer needs the same evidence.
+- Keep active reviews visible outside the current pull request filters and filter historical pull requests by update period.
+
+## [0.4.45] - 2026-11-21
+
+**Keryx Desktop 0.2.8** requires Keryx 0.4.45 or newer.
+
+### Fixed
+
+- Discover installed project reviewers and select them for the files each reviewer covers.
+- Load trusted local review skills and rules when Desktop starts a review from a linked worktree.
+- Preserve Vantage's required verification checks and their recorded outcomes in reports and publication previews.
+- Let reviews finish when a reviewer had no matching slice and therefore produced no result file.
+- Show GitHub pull request descriptions above the discussion in a resizable details panel.
+
+## [0.4.44] - 2026-11-21
+
+**Keryx Desktop 0.2.7** requires Keryx 0.4.44 or newer.
+
+### Fixed
+
+- Open managed reviews in Sessions, answer coordinator and reviewer questions in Auto, and continue an incomplete review with guidance from its saved draft for the same revision.
+- Retrieve the verified commit for linked pull requests and explain when its source is unavailable.
+- Use current model availability for reviewer routing and fall back to the project's authorized Review route when adaptive selection is enabled.
+- Ask for approval before expanding a feasible review plan and explain when a plan exceeds Desktop capacity.
+
+## [0.4.43] - 2026-11-21
+
+**Keryx Desktop 0.2.6** requires Keryx 0.4.43 or newer.
+
+### Added
+
+- Subscribe to individual pull requests for review activity, review requests, approval changes and CI status through the shared PR watcher.
+- Enable automatic maintenance on your own pull requests. Keryx can rebase a clean branch, resolve merge conflicts, fix failed GitHub Actions checks and address review feedback. Choose a provider and model for repairs, with the current session model as the default.
+- Keryx can move a pull request to Draft during a repair and return it to Ready after publishing the fix. It posts English replies to review feedback after the fix reaches GitHub.
+- Open pull requests directly in Chrome, start session drafts from pull requests and flows, and see changed-file and line counts when starting a review.
+
+### Fixed
+
+- Fixed Select All and reduced input lag when scrolling in the embedded Chromium browser.
+- Preserve existing pull request subscriptions when upgrading Desktop.
+
+## [0.4.42] - 2026-11-21
+
+**Keryx Desktop 0.2.5** requires Keryx 0.4.42 or newer.
+
+### Added
+
+- Launch adaptive reviews from Desktop chat and follow the coordinator, reviewer sessions, and results while continuing to work in the original session. Review runs show pending questions, coverage, findings, and PR history.
+- Publish an English review to GitHub using the Keryx report and an installed project overlay. A finished review prompts you to publish or skip. You can opt in to automatic comments at launch, subject to the project template's approval rules.
+- Browse project files and worktree changes in Desktop. Use chat attachments and message actions, and see context usage in the composer.
+- Prepare and promote Git worktrees with explicit readiness, dependency, environment, and port information.
+
+### Changed
+
+- Desktop reviews use the review orchestrator by default. Automatic reviews can inspect pinned sources from linked PRs, and the launch form supports reviewer model pools and configurable limits.
+
+## [0.4.41] - 2026-11-20
+
+**Keryx Desktop 0.2.4** requires Keryx 0.4.41 or newer.
+
+### Added
+
+- Open **Review** in a Desktop project to see its GitHub pull requests in a board or list. Filter by author, assignee, requested reviewer, review decision and CI. Each PR links to its discussion, checks and associated Keryx Flow when available.
+- Start a review from a PR card, follow its waves and open an individual reviewer's session. The report shows the reviewed revision, findings, and recorded input and output tokens per reviewer and for the run. Provider-reported charges retain their original currency. Rules can set an optional token limit for each run.
+- Enable the macOS watcher from Review to check for changes on a schedule, including after quitting Desktop. Rules can start a review after a push or review request and wait for green CI. Each card can follow project rules, run automatically or stay manual. **Refresh** updates the board on demand.
+
+## [0.4.40] - 2026-11-20
+
+### Added
+
+- **Keryx Desktop 0.2.3 has a Chromium browser panel** (the app needs keryx 0.4.40 or newer):
+  - The side-panel browser runs on the installed Chrome, else Chrome for Testing, over a debugging pipe (no open port), with one profile per project. Settings → browser engine: Auto / Chromium / WebKit; WebKit stays as the fallback when Chrome is missing or fails to start, and a crashed Chrome is relaunched.
+  - The agent's `browser_*` tools run on it: real input, screenshots, an accessibility snapshot, console and network.
+  - Any agent action or read on a site other than localhost asks first, in every permission mode; "Allow for this session" lifts it per site. The page address comes from Chrome, never from the page, and an unreadable address asks.
+  - Element picker (Cmd+Shift+C): hover highlights, click picks; only real user input counts. The pick goes to the agent as untrusted page content.
+  - Cookie import: pick sites from a Chrome profile; their cookies are decrypted with Chrome's Keychain key (read in-process, so macOS names Keryx) and stored in the project profile under the real Keychain. A one-time snapshot, not a sync; saved passwords are never imported.
+  - Local images the agent links to show as thumbnails with a full-size viewer.
+- **Untrusted prompt content in ACP.** A client can send page-sourced content as a `resource` block marked `_meta.keryx.untrusted`; keryx wraps it in an external-content boundary and treats the turn as untrusted, so it cannot authorize tool calls. Automatic-review mode is switched on only by the operator's own words.
+- **A client's first-party MCP server can own a tool-name prefix** (`_meta.keryx.owns`), hiding other servers' tools of that prefix in its sessions while it is connected.
+
+### Changed
+
+- **Keryx Desktop keeps every project in one window.** Each project is its own view inside the window, so switching projects keeps fullscreen, size and position (no more black fullscreen Space) and is instant; background projects keep running.
+- **review-orchestrator** (1.17.0) and **flow-orchestrator** (1.5.0) skills are shorter: text the CLI already enforces is replaced by the command to run.
+
+### Fixed
+
+- Keryx Desktop: the welcome screen no longer overflows on a long recent project path; the browser address bar keeps what you type; the browser panel never squeezes the chat column below 360 px.
+
+## [0.4.39] - 2026-11-19
+
+### Added
+
+- **keryx marks its own notes in the ACP stream.** Gate, budget, recovery, MCP-problem, hook and model-fallback notes sent as `agent_message_chunk` carry `_meta.keryx.system: true`, so a client can show them apart from the model's reply. Clients that do not know the marker show the text as before.
+- **Keryx Desktop 0.2.2:**
+  - keryx notes (`[review-gate]`, budget, recovery) are their own blocks in the feed instead of being glued into the reply; the gate's refusal reasons render as a list. Older keryx is handled by the note's shape.
+  - Syntax highlighting for code blocks, coloured diffs with +N/−M counts (also for `git diff` output in tool cards), inline images, and resource links and embedded files.
+  - The session info panel can be selected and copied from; the session id, folder path and model id rows have a copy button.
+
+### Changed
+
+- **`trust` keeps a review going after untrusted content.** `keryx review plan` and `git cat-file -e|-t <object>` are now in the routine table, so an adaptive review no longer asks on most shell calls once a search, web or MCP result entered the turn. `-p`, `--batch`, `--textconv` and `--filters` still ask. The review-orchestrator skill (1.16.2) keeps each shell call routine in `trust`/`auto` sessions.
+- **A user-pinned review model with an unknown context length is used.** `keryx routing set review <model> --user` is honoured with a `context-unknown` notice instead of refused as `context-insufficient` for every diff. `context-insufficient` now means only "known and too small", and the message names the model and the fix (`keryx routing profile set <model> --context <tokens>` or `keryx routing set review baseline`).
+
+### Fixed
+
+- **A PR review round is refused when the checkout is not at the PR head.** `review start` and `review plan` without `--head` read the pull request's head and refuse a mismatch before opening a package, naming both commits and the ways out, instead of cutting the plan over the wrong commit.
+- `review tier` with no session model names `--from-shell-config`, `--session-provider/--session-model` and `KERYX_SESSION_*`, and the review gate reports a `dispatchable: false` routing refusal as the real blocker instead of re-prompting the agent.
+
+## [0.4.38] - 2026-11-19
+
+### Added
+
+- **`keryx wiki enrich` enriches related pages together.** `--group related [--group-size MIN-MAX]` (default 10-20) clusters the selected pages by wiki links, backlinks and shared code paths into deterministic groups (every page in exactly one); one worker takes a group, and each page's prompt names its group mates. `--concurrency` is the number of groups at a time. `--list --group related` prints the groups and runs nothing; `--pages <list|file>` enriches exactly those pages as one group. A `--concurrency` above the cap (now 16) is clamped with a notice on stderr and in `--json` instead of silently. `--page <p>` now names the page.
+- **`session/list` reports each session's message count** to the shell profile (`_meta.keryx.messageCount`), so a client can tell an empty session from a used one.
+- **Keryx Desktop 0.2.1 runs on this keryx** (the app needs keryx 0.4.38 or newer):
+  - The left rail shows your projects (initials, a tooltip, a dot while a turn runs or an answer waits) instead of a Session button. Switching projects keeps the one you leave running in the background, in its own window with its own keryx; at most 6 stay in the background, oldest idle first.
+  - Opening a project reopens its newest empty session, else its newest one, instead of starting a new session every time. Sessions untouched for 4 days are archived (Settings → Sessions; pinned ones stay).
+  - Under the composer: the branch, the linked worktree, the open PR as a link, a CI dot, a changes-requested mark and the count of unresolved review threads (via `gh`).
+  - Five dark and five black color themes (Settings → Appearance → Color theme).
+  - A background task's output fills the panel and opens in a read-only terminal tab that follows it live.
+  - A Run menu in the title bar for `keryx init`, `keryx update` and the wiki commands, with a dialog for `wiki enrich` (related groups, group size, groups at a time, provider and model).
+
+### Fixed
+
+- The desktop release workflow builds the universal keryx sidecar the universal app bundles (`build-sidecar.sh --target all`).
+
+## [0.4.37] - 2026-11-18
+
+### Added
+
+- **Keryx Desktop 0.2.0 runs on this keryx** (`keryx acp --profile shell`; the app needs keryx 0.4.37 or newer). Every shell slash command works in the app through the `_keryx/command` request, including the picker commands, which answer with generic views; `/connect` is an in-app Providers dialog (API keys and device-code logins, no terminal); subagents and background tasks show in the Activity panel; `/schedule` has a form, a Schedules tab and a Runs log, with the unattended permission mode `ask`/`trust`/`auto` (cost is reported, never a gate).
+- **`/delegate` in the desktop runs the agent CLI (claude, codex, agy) interactively in the app's built-in terminal.** External agents are on by default there. An operator's `/delegate` asks for approval first; a run the model starts is allowed only in `trust`/`auto`, closes itself when it returns, and its answer becomes the `spawn_subagent` result. Each finished turn comes back to the parent session as a "returned" card and an untrusted note in its history, without starting a turn. An unnamed session takes its title from the delegated task.
+- **`keryx app install|update|build|status`** installs and updates the desktop app from the `desktop-v*` GitHub releases (checksum-verified), and the app shows an update banner. By default the app runs the keryx on your `PATH` (an npm install) and falls back to the keryx bundled with it when that one is missing or too old for the app.
+
+### Fixed
+
+- Delegate notes no longer name a session or show up as raw user messages when a session is reopened; old `[delegate …` titles are repaired on load.
+
+
+## [0.4.36] - 2026-11-18
+
+### Added
+
+- **Every agent Keryx starts is told the same five conduct rules.** No AI attribution (an AI co-author trailer or a "Generated by/with <AI tool>" line), no commit, push, merge or release without an explicit ask, never destroy others' work (no `git stash` in a dirty tree, no blanket `git add -A` beside parallel lanes, no force-push to a shared branch), no secrets or personal data in output, honest reporting of what failed or was not verified. The block reaches `.metaproject/index.md`, the `CLAUDE.md` / `AGENTS.md` managed block, `keryx shell`/`trigger`/`schedule`/ACP, shell subagents, external agents, review agents, the review bot and Herdr children; the full rule installs to `.metaproject/rules/process/agent-conduct.mdc`, with or without the gdskills module. See [What every agent is told](docs/docs/guides/agent-conduct.md).
+- **A Keryx-managed `commit-msg` check.** `keryx init`, `keryx update` and `keryx sync install-hooks` install `.git/hooks/keryx-commit-msg` and call it from `commit-msg`. It refuses a `Co-Authored-By:` trailer whose identity is an AI (name exactly an AI product or model, or an AI vendor or AI agent address such as `copilot-swe-agent[bot]`; `dependabot[bot]` and other bots pass) and a "Generated by/with" line whose object is an AI tool; a human co-author named Claude or Devin, `Generated by protoc` and a subject mentioning `CLAUDE.md` commit normally. Comment lines and the `commit -v` diff follow git's own cleanup. Keryx never edits a foreign `commit-msg` hook; it prints the line to add. `keryx doctor` warns, with the reason and the fix, whenever git would not run the check, and says when it cannot prove a hand-added call runs. Turn it off with `"hooks": { "commitMsg": false }` in `.metaproject/metaproject.json`; an unparsable manifest leaves the hook alone and `keryx update` no longer rebuilds over it.
+- **Rules install in layers.** `keryx init`, `keryx update` and `keryx skills install` install `rules/process/` and `rules/activity/` beside `rules/core/` (the activity layer ships its first rules in a later release). The manifest form of `keryx skills install` gains a `process-activity-rules` module that every profile installs, and its `keryx-shell` target writes each rule to its own layer folder instead of `rules/core/`. `keryx skills import` treats a citation of any keryx layer (`process/…`, `activity/…`) as a rule keryx ships, as it already did for `core/…`. The installed `.metaproject/rules/README.md` describes the layers.
+- **A rule that moves out of `rules/core/` leaves no stale copy.** When a later release moves a rule to another layer, `keryx update` installs the new path and removes the old `rules/core/` copy if it matches a version keryx shipped and the new path is installed; a copy you edited is kept, and the warning names the new path to carry your edits to. If the new layer folder could not be written (a symlink, say), the old copy stays too, and the warning says whether the layer folder, the file, or an incomplete keryx package is the reason.
+- **`keryx skills install --profile … --target keryx-shell` no longer refuses a file keryx already wrote.** An existing file that is byte-identical to the bundled source counts as already present: it is left alone and not recorded, so the conduct rule `keryx init` writes no longer makes the manifest install exit 1, and `keryx skills uninstall` never removes a file that `keryx init` or `keryx update` wrote. A recorded file that already holds a newer bundled version (rewritten by `keryx update`) is treated as up to date instead of drifted.
+
+### Changed
+
+- **Engineering procedures moved from `rules/core/` to `rules/process/`** (ADR-0001 P3): `git-rules`, `git-concurrency`, `commit-message-formatting`, `documentation-management`, `skill-authoring`, `skill-lifecycle`, `skills-storage-workflow`, `model-selection`, `opus-5-5-prompting`, `jobs-documentation`, `requirements-management`, `requirements-package-standard`, `implementation-plans`, `rule-management-workflow`, `implementation-doc-mandate`, `session-plan-bridge`, `subagent-context-construction.md`, `subagent-status-protocol.md` and `execution-metrics.md`. `rules/core/` keeps the language-neutral coding principles, including `shared-definitions` and `cli-interface-design`. Bundled skills, rules and docs cite the new paths. `keryx update` removes each old `rules/core/` copy that matches a version keryx shipped and keeps (with a warning) one you edited. A project override at `rules/project/core/<name>.mdc` is moved to `rules/project/process/<name>.mdc`, where it is read now; if both exist, the old one is kept and reported. A skill that still cites `core/<name>.mdc` resolves to the moved rule: `keryx skills import` uses the new path, and `keryx review reviewers` lists the citation (`.mdc` or `.md`) under `shadowedRules` with the file to read instead; until `keryx update` has run, the old `core/` copy still counts as present. A `keryx skills import --rules` registry entry for a moved override follows it, so `keryx skills update --rules` writes the new slot. The move notice reminds you to update citations in your own files. In the manifest form of `keryx skills install` the `skill-lifecycle` module is gone (`process-activity-rules` installs the file and its `.md` procedures), and `opus-5-5-prompting.mdc` now installs with the process layer. A re-install removes a path from the record of a module the manifest no longer has, and `keryx skills uninstall --module <m>` keeps a file another installed module still records.
+- **Stack content moved from `rules/core/` into the stack packs** (ADR-0001 P4), and `keryx init`/`keryx update` now install the rules of every stack pack your project's detected stack selects, with the packs it extends (`mobx` brings `react`, which brings `ts-js-node`), into `.metaproject/rules/stacks/<pack>/`. Moved whole: `mobx-store-template` → `stacks/mobx/`, `nestjs-dto` → `stacks/nestjs/`, `code-style-patterns` (the React and MobX component rules) → `stacks/react/`, `playwright-testing` → a new `playwright` pack, `storybook-guidelines` → a new `storybook` pack (selected by a `storybook` or `@storybook/*` dependency, so a React project without Storybook no longer gets it). The TypeScript rows (`any`, `!`, `from "src/..."` imports) moved from `code-style-patterns` to `stacks/ts-js-node/coding-style.mdc`, so every TypeScript project rates them, React or not, and `review-logic` reads the `!` row there. `async-patterns` and `concurrency-patterns` keep the language-neutral rules and their severity rows; the Node.js values (`Promise.all`/`allSettled`, `AbortSignal.timeout`, the event loop, the `wx` flag, `child_process` streams) and the `AbortController` + `setTimeout` row are in `stacks/ts-js-node/patterns.mdc`. `keryx update` removes each unmodified old `rules/core/` copy once the pack path is installed; while it is not and a missed detection is plausible (a JS project, or a `package.json` up to four directories down: detection reads only the repository root and its workspace packages, so an app in a subfolder can be missed), the copy stays, it is still loaded in place of the pack's copy (with its `rules/project/` overrides), and one warning lists every kept copy with the command that installs its pack, `keryx skills install --profile core --target keryx-shell --with <component>` (for example `framework:react`). In a project with no JS family and no `package.json` within that depth, the unmodified copies are removed, and the notice says the pack is not installed there. It keeps (with a warning) a copy you edited, and moves a `rules/project/core/<name>.mdc` override to `rules/project/stacks/<pack>/<name>.mdc`; a flat `rules/project/<name>.mdc` override of a moved rule still replaces the pack's copy. A root `pnpm-workspace.yaml`, `lerna.json`, `nx.json`, `turbo.json` or `rush.json` now counts as a workspace root, like `package.json` `workspaces`: the packs are selected from the dependencies of the workspace packages its globs name (`apps/*`, `packages/*` and `libs/*` when the marker names none; `dir/**` up to four levels, not inside a package, falling back to the first level when the tree is too large; `!` globs exclude; pnpm block or flow lists), so a React + NestJS turbo repository gets `react`, `mobx`, `nestjs` and `ts-js-node` but not Angular or Vue, whether or not its root `package.json` declares anything. Reads stay inside the repository (a `../` glob or a directory that links outside is skipped), and a package whose `package.json` is broken is skipped and named. A single-package turbo or nx repository with no packages is detected from its root `package.json`. Only when the workspace folders cannot be read, or nothing is found and the root declares nothing, are all JS packs installed. A repository too large for the extension scan no longer gets the `c-cpp` pack without a C/C++ file seen. `.metaproject/rules/stacks/<pack>/` is keryx's: `keryx update` overwrites it, and when a file there differs from every version keryx wrote (recorded in `.metaproject/data/gdskills/stack-rules-installed.json`), your copy is saved under `.metaproject/data/gdskills/stack-rule-backups/` with a warning (a later edit gets `<name>.1`, `<name>.2`, …, never over an earlier backup) — put edits in `rules/project/stacks/<pack>/<name>.mdc`, which keryx reads in place of the pack's copy. A pre-P4 flat `.claude/rules/<moved-rule>.mdc` copy that matches a version keryx shipped is reported for deletion. `stacks/ts-js-node/coding-style.mdc` now also applies to `.tsx`/`.jsx`, and a `ui_component` task loads it. A `service_api` task no longer loads the React rule. `keryx skills import` treats a `stacks/<pack>/<name>.mdc` citation as a rule keryx ships. In the manifest form of `keryx skills install` the `mobx-store-template-rule` and `nestjs-dto-rule` modules are gone (the pack modules install those files) and `playwright-rules`/`storybook-rules` are new; the pack rules `keryx update` writes for your stack are never recorded, as for the layers. Selecting `nextjs-nuxt` installs both the React and Vue packs, because one pack covers both frameworks; splitting it would change pack ids and manifest components and is left for a later change.
+- **The activity layer ships its first rules** (ADR-0001 P5): `rules/activity/review.mdc`, `implement.mdc` and `test.mdc` say how each role applies the coding rules, and rate nothing. `review.mdc` holds what every review lens used to restate: scope by mode (diff mode: the change since merge-base; path mode: the whole file); the four shared laws; `info` is not a defect; one finding per defect across lenses; where severity comes from. The 24 review lenses and `review-orchestrator` now point at it instead of carrying their own copy (154 lines fewer across the lenses). `implement.mdc` holds the red-green-refactor order and its report (moved from `tdd-workflow.mdc`), the change scope, back-compat and the link from "done" to `definition-of-done.mdc`; `test.mdc` holds test design (what a test pins, boundary cases, fixtures and doubles, determinism), taken from `test-gen`, `tests-creator` and `task-implementer`. `keryx skills resolve-context` lists the role's activity rule at the head of the bundled rules, ahead of the stack packs: `--for implement`, `--for test` and, for the first time, a bundled rule for `--for review`. A project override at `rules/project/activity/<name>.mdc` replaces it, and every review lens reads `rules/project/activity/review.mdc` first when it exists. A project that overrode `tdd-workflow.mdc` to change the red-green order has a second slot to fill now: the order lives in `implement.mdc`, so put the project's order in `rules/project/activity/implement.mdc` too. On the `claude` install target the activity rules land as `.claude/rules/keryx-activity-<name>.mdc`, so `review.mdc` and `test.mdc` never collide with a file of the project's own, and every skill and rule installed there has its activity-rule citations (`.metaproject/rules/activity/<name>.mdc`, `rules/activity/…`, `activity/…`) rewritten to that path. Run `keryx update` to install them.
+- **The manifest form of `keryx skills install` never records a file `keryx init`/`update` publish** (the conduct rule, plus — with the gdskills module on — every `.metaproject/rules/core|process|activity/` file and the skills of the project's gdskills profile; other bundled skills are recorded as before): `keryx skills uninstall` no longer deletes them, older records of them are dropped on the next install and kept by uninstall, and `skills doctor` neither lists them as orphaned nor reports them missing. A copy an older install recorded and nobody edited is refreshed; a differing one is skipped with advice to run `keryx update` first (for a skill outside the `keryx update` profile, `--force`, which keeps it unrecorded). Other skipped files keep the `--force` advice, and a skipped file a module recorded before stays recorded.
+- **Orchestrator dispatches must carry the conduct block.** `subagent-dispatch` now requires a `constraints` entry carrying all five numbered constraints, and a reviewer input requires a `conduct` field; both contract validators now implement `contains`; `keryx review dispatch-check` and `keryx skills contracts validate` refuse a payload without it. Copy the line from the rule's "Dispatch form" section.
+- **flow-orchestrator merges only on an explicit ask**: the interactive "merge it" choice, or `operator_confirmed` on a `create-pr-and-merge` dispatch.
+
+### Upgrade notes
+
+- Run `keryx update` once to regenerate `index.md`, the `CLAUDE.md` / `AGENTS.md` block, the installed rules and the `commit-msg` hook. A project whose `core.hooksPath` points at a hook manager should call the Keryx hook from its `commit-msg` step; `keryx doctor` says when this applies.
 
 ## [0.4.35] - 2026-11-17
 

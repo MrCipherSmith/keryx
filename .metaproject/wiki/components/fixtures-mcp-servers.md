@@ -22,15 +22,15 @@ Summary: "`fixtures/mcp-servers` groups 2 file(s). Exposes 4 public symbol(s)."
 
 ## Overview
 
-This module owns the local MCP server stand-ins used by tests and development. Its main piece, `http-server.ts`, runs a real HTTP MCP endpoint on a loopback port, so the transport under test is the transport that ships, and it keeps a record of every request for the test to inspect. `echo-server.ts` is the stdio counterpart: a small MCP server that a client launches as a process.
+This module holds the local MCP server stand-ins used by tests. `http-server.ts` runs an HTTP MCP endpoint on a loopback port and records each request for the test to inspect, and `echo-server.ts` is the stdio counterpart, a script that a client launches as a child process.
 
 ## How it works
 
-`http-server.ts` is built on `Bun.serve` with `port: 0`, so the OS picks a free loopback port, and `startMockHttpMcpServer` returns a `MockHttpMcpServer` whose `url` is `http://127.0.0.1:<port>/mcp`. The JSON-RPC handling is hand-rolled rather than taken from the MCP SDK's server half, because the client under test loads the SDK and a shared framing bug would cancel out on both sides. Every request is recorded as a `RecordedRequest` (method, path, lowercased headers, parsed body) before any option is applied, so a test can see what arrived even when the server refuses it.
+`http-server.ts` is built on `Bun.serve` with `port: 0`, so the OS picks a free loopback port. `startMockHttpMcpServer` returns a `MockHttpMcpServer` whose `url` is `http://127.0.0.1:<port>/mcp`. Each request is recorded as a `RecordedRequest` (method, path, lowercased headers, parsed body), so a test can inspect what arrived.
 
-The fetch handler applies the per-instance `MockOptions` in a fixed order: delay, auth check, redirects, forced status, non-MCP HTML page, then dispatch. Notifications (no `id`) get a 202 with no body. `initialize`, `tools/list` and `tools/call` get MCP results, and `tools/call` treats `big` and `boom` as special tool names; any other method gets a JSON-RPC `-32601` error. With `sse` set, the same JSON-RPC message is sent as one `text/event-stream` event instead of a JSON body.
+The fetch handler records the request first, then applies the per-instance `MockOptions` in a fixed order: `delayMs`, `requireAuth` (401), `redirectTo` and `redirectSseTo` (307), `failWith`, and `notMcp` (an HTML page). Notifications get a 202 with no body. The JSON-RPC answer comes last. `tools/list` advertises `search` and `create_ticket` unless `MockOptions.tools` replaces them. `tools/call` treats `big` (a 40,000-character payload) and `boom` (an error result) as special tool names, and `sse` wraps every reply in a single `text/event-stream` event.
 
-`echo-server.ts` is a Bun script that speaks newline-delimited JSON-RPC over stdin and stdout. It queues incoming lines on a promise chain, so requests are handled one at a time, as many real stdio servers behave. Its fixed tools are `echo`, `write_note`, `big` (a 40,000-character payload) and `boom` (an `isError` result), plus `hold` when `ECHO_SERVER_HOLD_TOOL=1`. Other behaviour is switched by `ECHO_SERVER_*` environment variables. On start it writes a terminal-control banner to stderr, so a test can confirm that a hostile server's stderr is not shown to the operator.
+`echo-server.ts` is a Bun script that serves MCP over stdin and stdout. Its tools are `echo`, `write_note`, `big` (a payload large enough to exceed the truncation cap), `boom` (an MCP error result), and `hold`, which appears only when `ECHO_SERVER_HOLD_TOOL=1`. Other behaviour is switched on by `ECHO_SERVER_*` environment variables, listed under Key concepts.
 
 ### Public API
 
@@ -47,15 +47,15 @@ Callers pass `MockOptions` to select behaviour per instance: `failWith` and `not
 
 - **MCP fixture** — A test resource that stands in for an MCP server, so the code under test runs its real transport against something controllable.
 
-- **Mock HTTP MCP server** — The instance returned by `startMockHttpMcpServer`: a real `Bun.serve` listener on 127.0.0.1. `stop()` closes it without waiting for in-flight requests, so a deliberately hanging handshake cannot stall teardown.
+- **Mock HTTP MCP server** — the instance returned by `startMockHttpMcpServer`, a `Bun.serve` listener on 127.0.0.1. `stop()` calls `server.stop(true)`, which closes it without waiting for in-flight requests.
 
-- **Mock options** — `MockOptions`, the per-instance switches for status codes, auth, delay, SSE and redirects. Without a `tools` option the server advertises two tools, `search` and `create_ticket`.
+- **Mock options** — `MockOptions`, the per-instance switches: `tools`, `failWith`, `notMcp`, `delayMs`, `requireAuth`, `sse`, `redirectTo` and `redirectSseTo`.
 
-- **Recorded request** — `RecordedRequest`, the captured method, path, lowercased headers and parsed body. Tests assert on these to show what crossed the wire.
+- **Recorded request** — `RecordedRequest`, the captured method, path, lowercased headers and parsed body.
 
-- **Stdio echo server** — `echo-server.ts`, a child process rather than an imported module. The graph shows no importers, and its header comments tie it to the stdio and process tests, so it appears to be run by path, not imported.
+- **Stdio echo server** — `echo-server.ts`, a standalone script that a client starts as a child process by path, not by import. Its header comments document the `ECHO_SERVER_*` switches.
 
-- **Fixture environment hooks** — The `ECHO_SERVER_*` variables, which expose the process pid, a hashed probe value, the presence of one variable, a one-time failure, and leak or hold behaviour to tests.
+- **Fixture environment hooks** — the `ECHO_SERVER_*` variables: `ECHO_SERVER_PID_FILE` writes the pid and a hashed probe, `ECHO_SERVER_PROBE` supplies that probe, `ECHO_SERVER_REPORT_VAR` records whether a named variable is present, `ECHO_SERVER_LEAK_PROBE` makes `echo` include the probe, `ECHO_SERVER_IGNORE_EOF` keeps the process alive after stdin closes, `ECHO_SERVER_FAIL_ONCE_MARKER` uses a marker-file path, and `ECHO_SERVER_HOLD_TOOL` enables `hold`.
 
 ## Main flows
 
@@ -67,15 +67,15 @@ Callers pass `MockOptions` to select behaviour per instance: `failWith` and `not
 
 ### Serving one request
 
-The fetch handler reads the body, parses it as JSON (keeping the raw text if it is not JSON), and pushes a `RecordedRequest`. It then applies the options in order: delay, `requireAuth`, `redirectTo`, `redirectSseTo` for GET, `failWith`, `notMcp`. A notification gets 202. Otherwise `initialize`, `tools/list` or `tools/call` is answered, and `tools/call` returns the `big` payload, a `boom` error result, or a `remote:<name>:<arguments>` text reply.
+The fetch handler records the request, applies the `MockOptions` in the order given under How it works, and then answers `initialize`, `tools/list` or `tools/call`. `tools/call` returns the `big` payload or a `boom` error result for those tool names.
 
 ### Driving the stdio echo server
 
-The client spawns `echo-server.ts` as a child process. On each stdin chunk the server splits complete lines, queues each on a promise chain, and answers in order. The `hold` tool writes its `started` file and polls until the `release` file exists, which blocks every other request in the meantime. Closing stdin exits the process unless `ECHO_SERVER_IGNORE_EOF=1`, in which case only a signal stops it.
+The client starts `echo-server.ts` as a child process and writes newline-delimited JSON-RPC requests to its stdin. Requests are handled one at a time, so a running `hold` call blocks everything behind it. The `hold` tool is defined only when `ECHO_SERVER_HOLD_TOOL=1`. Its `hold(args)` function (`echo-server.ts:123`) writes the `started` path, then waits for the `release` path to exist. Closing stdin ends the process unless `ECHO_SERVER_IGNORE_EOF=1` is set.
 
-### Integration with `src/mcp-servers`
+### Use from `src/mcp-servers` tests
 
-The `src/mcp-servers` module depends on this fixture module through four imports. These fixtures support the real MCP server code paths—likely for testing, local validation, or developer workflows.
+Four test files in `src/mcp-servers` import `startMockHttpMcpServer` from `http-server.ts`. Tests in `src/mcp-servers`, `src/acp` and `src/commands` launch `echo-server.ts` by path, computed from the repository root, and do not import it.
 
 ---
 

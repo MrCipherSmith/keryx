@@ -1,0 +1,151 @@
+{
+  "task_id": "task-12",
+  "task_name": "Agent protocol requests for the Hub session list and restore, the desktop From Hub group, and the origin note in the agent server",
+  "task_type": "mixed",
+  "status": "partial",
+  "description": "Server: src/acp/hub-sessions.ts serves `_keryx/hub_sessions` and `_keryx/hub_session_pull` for the shell profile through connectHubLibrary, listHubSessions and restoreHubSession of src/session/sync (no second connection check, no import of src/hub); both are in KERYX_ACP_EXTENSION_METHODS and in the shell profile's advertised list; the editor profile answers -32601. src/acp/server.ts takes the restore origin note itself, for both profiles, before runAgentTurn, with the session's own root as the current project path. Desktop: apps/desktop/src/session/hubSessions.ts holds the wire types and the group's state (late answers dropped by a load counter), HubSessionsGroup.tsx draws the From Hub group, SessionSidebar mounts it at the end of the active view, useAcpSession returns `hubSessions` (connection, project, open). NOT done: the one line in apps/desktop/src/session/SessionView.tsx that passes `hub={s.hubSessions}` to SessionSidebar; that file is outside the task's list, so the group is not yet shown in the running application.",
+  "files_modified": [
+    "src/acp/profile.ts",
+    "src/acp/server.ts",
+    "src/acp/shell-profile.test.ts",
+    "apps/desktop/src/session/SessionSidebar.tsx",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/styles.css",
+    "docs/requirements/keryx-desktop-client/specification.md"
+  ],
+  "files_created": [
+    "src/acp/hub-sessions.ts",
+    "src/acp/hub-sessions.test.ts",
+    "src/acp/restore-origin-note.server.test.ts",
+    "apps/desktop/src/session/hubSessions.ts",
+    "apps/desktop/src/session/hubSessions.test.ts",
+    "apps/desktop/src/session/HubSessionsGroup.tsx",
+    "apps/desktop/src/session/HubSessionsGroup.dom.test.tsx"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bunx eslint on src/acp/hub-sessions.ts, hub-sessions.test.ts, profile.ts, server.ts, shell-profile.test.ts, restore-origin-note.server.test.ts, exit 0). The desktop package has no lint script; its files were not linted.",
+  "type_check_result": "pass (bun run typecheck, exit 0; bunx tsc --noEmit in apps/desktop, exit 0)",
+  "test_result": "pass: root 63 passed, 0 failed across 5 files (src/acp/hub-sessions.test.ts, src/acp/shell-profile.test.ts, src/lib/import-policy.live.test.ts, src/acp/restore-origin-note.server.test.ts, src/commands/agent.restore-note.test.ts); desktop 48 passed, 0 failed across 3 files (hubSessions.test.ts, HubSessionsGroup.dom.test.tsx, SessionSidebar.dom.test.tsx). Whole suites not run.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: the two requests, their gating, the origin note in both profiles and the group's behaviour are implemented and tested; the group is not reachable in the application until SessionView.tsx passes `hub={s.hubSessions}` to SessionSidebar (one line, outside this task's files).",
+  "skill_drift": "none",
+  "assumptions": [
+    "The server takes the origin note for BOTH profiles, not the editor profile only: it never sets deps.cwd, so the note runAgentTurn added for the shell profile named the server process's working directory and collected its git state instead of the session's. Taking it in the server with cwd = the session's resolved root clears notePending first, so agent.ts adds none and the note is there exactly once. It is taken only when the prompt carries no terminal results, as agent.ts does.",
+    "`localSessionId` is sent only together with `fromThisInstallation: true`; a session id of another installation is of no use to the client.",
+    "`confirm.current` is null when the project is not a checkout of a known repository.",
+    "`hubSessionId` must match /^[A-Za-z0-9][A-Za-z0-9._-]*$/ and be at most 128 characters; `cwd` must be absolute, at most 4096 characters, with no control characters. Anything else is -32602.",
+    "A pull that needs a confirmation downloads the session twice (once to find the mismatch, once after the yes); nothing is kept between the two requests.",
+    "The list answer carries no `truncated` flag: a list longer than the library's page bound is cut without a sign on the wire.",
+    "A Hub that is not connected, a missing or rejected token and an unreachable Hub are answers (`unavailable`, `refused`), not protocol errors, so the client can show the line.",
+    "Desktop: when every Hub row is one of the local sessions the group says `No other sessions on the Hub`; archived local sessions count as local; the sidebar's search box does not filter the group; a Refresh button and folding through the stored collapsedGroups (`From Hub`) were added; Refresh is disabled while a restore runs, because a new load drops the restore's answer.",
+    "Desktop: keryx's lines are shown without the backticks that mark a command in a terminal.",
+    "No desktop fixture under apps/desktop/src/test was added: the component is tested directly through happy-dom.",
+    "`open` of the hook reads the session list again, then loads the session; a load that answers false is shown at the row as `The session was restored, but it could not be opened`."
+  ],
+  "behavior_changes": [
+    {
+      "description": "A shell-profile agent server advertises and serves `_keryx/hub_sessions` and `_keryx/hub_session_pull`.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": [
+        "one request with an operation field"
+      ]
+    },
+    {
+      "description": "The first person-started prompt of a restored session through the agent server carries the origin note in the editor profile too, and in both profiles the note names the session's project root instead of the server process's working directory.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": [
+        "set deps.cwd for runAgentTurn in the server and hand the editor profile a session directory"
+      ]
+    },
+    {
+      "description": "The desktop session sidebar can show a From Hub group; it is drawn only when SessionSidebar is given the `hub` prop, which no caller passes yet.",
+      "user_visible": false,
+      "needs_operator": true,
+      "alternatives": [
+        "mount the group from SessionView instead of the sidebar"
+      ]
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "SessionSidebar is mounted by SessionView.tsx, which is not in this task's files. The group needs `hub={s.hubSessions}` added to that mount (after `canOrganize={state.canOrganize}`); without it the feature is invisible in the application. I tried to make the edit and it was refused as outside the task's scope.",
+      "where": "apps/desktop/src/session/SessionView.tsx, the <SessionSidebar ...> element near line 295"
+    },
+    {
+      "what": "runAgentTurn is never given deps.cwd by the agent server, so anything else in agent.ts that falls back to process.cwd() does so for server sessions too. Only the origin note was moved.",
+      "where": "src/acp/server.ts, the runAgentTurn call; src/commands/agent.ts `deps.cwd ?? process.cwd()`"
+    },
+    {
+      "what": "apps/desktop had no node_modules in this worktree; `bun install --frozen-lockfile` was run there to be able to run the DOM tests and the typecheck. No tracked file changed.",
+      "where": "apps/desktop"
+    }
+  ],
+  "not_touched": [],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "read",
+      "anchor": "task-text:token",
+      "summary": "No secret in code, output or logs: the handlers never put the Hub token in an answer, an error or a log line (asserted after every server test), parameters are validated at the boundary, and the test tokens are obviously fake strings."
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read",
+      "anchor": "content:apps/desktop/src/session/SessionSidebar.tsx",
+      "summary": "No floating promise without a decision and no stale answer applied: every awaited request of the group is checked against the load it belongs to, failures become a shown line, and fire-and-forget calls are marked with void."
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "read",
+      "anchor": "task-text:--cwd",
+      "summary": "Machine-readable shapes are stable and additive: the two requests return one of a small set of tagged objects, a refusal is data with a short reason code and one line for a person, and no CLI command, flag or exit code was added or changed."
+    }
+  ],
+  "notes": "Red runs before the implementation. (1) `bun test src/acp/hub-sessions.test.ts src/acp/restore-origin-note.server.test.ts`: hub-sessions.test.ts errored on the missing module ./hub-sessions; the editor-profile test failed `expect(notesIn(sent)).toHaveLength(1)` received length 0 (restore-origin-note.server.test.ts:96); the shell-profile test failed on the `Current project path` assertion (the note named the process working directory). (2) `bun test src/acp/shell-profile.test.ts -t \"flow 534|AC6\"`: the pinned extension list lacked the two methods (shell-profile.test.ts:464), `expect(advertised).toContain(\"_keryx/hub_sessions\")` failed, and a request before initialize got -32601 instead of -32600. (3) `bun test --cwd apps/desktop src/session/hubSessions.test.ts src/session/HubSessionsGroup.dom.test.tsx`: Cannot find module './hubSessions' (a missing module, not an assertion; the DOM test file could also not have loaded then, because the package's dependencies were not installed). Two expectations of the DOM test were corrected after it first ran against the implementation, both mistakes of the test: the relative time of a fresh row is `just now`, and the Archived view button's text includes its count. Pinned lists and docs updated: the extension list in src/acp/shell-profile.test.ts; section 3.9.5e added to docs/requirements/keryx-desktop-client/specification.md. No other test or doc pins the list; docs/docs/cli-reference.md is unchanged. src/acp/restore-origin-note.server.test.ts is a new test file the dispatch did not name; it is the behaviour test the second late addition asks for. Not reached by a behaviour test: the hook's `hubSessions` object in useAcpSession.ts (its `open`: refresh then load, and the thrown error when the load answers false) and the missing SessionView prop. Reached: the server's dispatch line (shell-profile.test.ts drives both methods through the dispatcher), the origin-note call in server.ts (server harness, both profiles), the SessionSidebar mount (DOM test). No real provider and no remote Hub were used: the Hub is the in-process one of the test support. The native application window was not started or clicked through; the styles were not seen rendered. Another worker's files (src/commands/shell*.ts, src/tui/**, src/session/sync/hub-picker.ts) were not touched; the root typecheck passed with them in the tree. Routing audit: graph_used no (not-relevant: the files were named by the dispatch), wiki_used no (not-relevant: the design is fixed in plan.md and context.md), ctx_used yes (keryx ctx rg and keryx ctx run for every search and long command), raw_rg_used no."
+}

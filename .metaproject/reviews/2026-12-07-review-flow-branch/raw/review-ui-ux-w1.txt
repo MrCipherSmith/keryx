@@ -1,0 +1,82 @@
+STATUS: DONE
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-ui-ux",
+  "slices": ["slice-02"],
+  "summary": "Code mode only: the native desktop app could not be launched, so nothing was rendered or measured (contrast, target box, focus ring on screen, narrow-title-bar fit are under Checks not run). Product: Keryx Desktop; audience: developers; primary task: switch one session's Team Hub share on/off and see its true state; surface: app screen (title bar). The control is sound on the points the requirement stresses: all four states are shown as text (not by colour alone: the colour of .is-shared/.is-lost only repeats the label), the switch carries role button + aria-label + aria-pressed, aria-disabled (not disabled) keeps keyboard focus while the command is answered, the click is ignored while pending, the label changes only on keryx's own update (no optimistic state), the folder-not-enrolled answer is shown as a dismissible warn banner with role=status and a Dismiss button, and the control reuses the neighbours' icon-btn titlebar-toggle / is-on classes (28px target, above the 24px WCAG 2.5.8 floor) and the app's tokens (--fs-sm, --sp-1, --fg-subtle, --accent-text, --warn). Compared with the Telegram button (a bare icon button that opens a dialog, state only in its title), the Hub control is the more accessible of the two. Remaining points are three minor wording/state-visibility items and one unmeasured info. No blocker or major. Slop score: not applicable to an app title-bar control (no tells).",
+  "findings": [
+    {
+      "id": "UX-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/HubShareControl.tsx",
+      "line": null,
+      "quote": "aria-disabled={share.pending} aria-busy={share.pending}",
+      "problem": "While a hub on/hub off command waits for keryx (up to HUB_SHARE_COMMAND_TIMEOUT_MS = 15 s), the only visible sign is the button dimmed to opacity 0.4; the text beside it keeps the previous state (for example 'Shared' while turning off) and nothing says a request is in flight. The aria-busy is announced, sighted users get a dimmed icon only. In addition the shared rule `.icon-btn:hover:not(:disabled)` does not match aria-disabled, so the dimmed button still lights up on hover as if clickable.",
+      "impact": "After clicking, a sighted user sees a faded icon and an unchanged label for several seconds and cannot tell 'working' from 'ignored'; a second click is silently swallowed. Not optimistic (correct), but the in-flight state is not communicated (Nielsen #1).",
+      "suggested_fix": "Show the in-flight state in the label itself, without guessing the outcome: for example render 'Turning on…' / 'Turning off…' (or a spinner plus 'Working…') in .hub-share-state while share.pending, and keep the reported state in the accessible name or title. Add `.hub-share .icon-btn[aria-disabled=\"true\"]:hover { background: transparent; color: var(--fg-muted); }` (or reuse the existing disabled look) so the hover affordance goes too.",
+      "evidence": "HubShareControl.tsx line with aria-disabled/aria-busy; styles.css `.hub-share .icon-btn[aria-disabled=\"true\"] { opacity: 0.4; cursor: default; }`; styles/components.css:40 `.icon-btn:hover:not(:disabled)`. Unverified on a render: whether 0.4 opacity is enough to read as disabled in both themes.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "criterion": "Nielsen #1 visibility of system status; State: loading",
+      "dedupe_key": "ux:hub-share:pending-not-visible"
+    },
+    {
+      "id": "UX-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/HubShareControl.tsx",
+      "line": null,
+      "quote": "<span className=\"hub-share-state\" role=\"status\" title={ABOUT}>{HUB_SHARE_LABEL[share.state]}</span>",
+      "problem": "The visible text is a bare 'Off' / 'Connecting…' / 'Shared' / 'Connection lost' with no subject, next to a generic 'external' (arrow) icon that does not say Team Hub. What is being shared, and with whom, is only in the title tooltip, which keyboard and touch users never see (the span is not focusable), and the group name 'Team Hub sharing' is exposed to assistive technology only.",
+      "impact": "A sighted user who has not hovered reads an unexplained 'Off' in the title bar; 'Shared' does not say with whom. The Telegram neighbour has the brand icon as its cue; this one has none (Nielsen #2 match with the real world, #6 recognition over recall).",
+      "suggested_fix": "Make the visible label self-describing, for example 'Team Hub: off', 'Team Hub: shared', 'Team Hub: connection lost' (or an icon that reads as the Hub), and keep the longer explanation of what is shared and that reasoning is never shared reachable without hover, for example as the button's aria-describedby text. The same title string is also repeated on the button and on the status span; one of them is enough.",
+      "evidence": "HubShareControl.tsx: NAME/ABOUT constants and the two title={ABOUT} attributes; hubShare.ts HUB_SHARE_LABEL values. Wording judgement, not measured.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "criterion": "Nielsen #2 / #6; WCAG 1.3.1 info and relationships (explanation only in a tooltip)",
+      "dedupe_key": "ux:hub-share:label-without-subject"
+    },
+    {
+      "id": "UX-003",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/HubShareControl.tsx",
+      "line": null,
+      "quote": "<span>{note}</span>",
+      "problem": "The error case is shown by relaying keryx's terminal sentence with only its leading mark stripped. For a folder that is not enrolled that is 'Hub sharing requires exactly one enrolled working copy for this folder and valid machine credentials.' (src/acp/hub-share.ts, notEnrolled): it states the requirement but not what to do next, and it is not in the Desktop's wording ('Team Hub'). The banner is also placed in the conversation's banner stack, away from the control that caused it.",
+      "impact": "The user who flipped the switch and got 'did not start' learns the rule but not the remedy (which command or settings page enrols the folder), and has to connect a banner lower in the window with the button in the title bar. Error recovery (Nielsen #9) is only partly met; the error is visible and understood as an error, though.",
+      "suggested_fix": "Keep keryx's text as the cause but add a one-line remedy in the Desktop banner for the not-enrolled case (the doc section already names 'keryx serve' set up and the machine enrolled), or add a link to the guide anchor. Optionally also mark the control (for example a warn state on the group) while the note is up, so the banner and the control are visibly connected.",
+      "evidence": "HubShareControl.tsx HubShareNotice; hubShare.ts hubShareAnswer; src/acp/hub-share.ts line 46 notEnrolled text. Judged from code; the banner position was not seen on a render.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "criterion": "Nielsen #9 error recovery; State: error (cause + remedy)",
+      "dedupe_key": "ux:hub-share:not-enrolled-wording"
+    },
+    {
+      "id": "UX-004",
+      "severity": "info",
+      "file": "apps/desktop/src/styles.css",
+      "line": null,
+      "quote": ".hub-share.is-lost .hub-share-state { color: var(--warn); }",
+      "problem": "Unverified: the contrast of the state label on the title-bar background was not computed or measured. Light-theme tokens as read: --fg-subtle #5c7089 (off, connecting), --accent-text #194c88 (shared), --warn #80510d (lost), at --fs-sm (12px * text scale, so small text needing 4.5:1); the title-bar background token pair was not resolved. Separately, the 'Connection lost' state gives no cause and does not say that the share reconnects by itself (the docs do; the UI does not), so a user may switch it off and on to 'fix' it.",
+      "impact": "Cannot be settled without a render: if any of the three label colours is under 4.5:1 on the title bar in either theme, that would be a WCAG 1.4.3 failure on a state label. The text carries the state, so the state itself stays readable by words if contrast is fine.",
+      "suggested_fix": "Compute the three pairs in both themes (or screenshot the title bar at 1440 and 390 px, light and dark) and adjust the token if needed. Consider a short hint in the title for the lost state ('reconnecting automatically').",
+      "evidence": "styles.css rules `.hub-share-state`, `.is-shared`, `.is-lost`; theme token files read for the three hex values only.",
+      "confidence": "low",
+      "reviewer": "review-ui-ux",
+      "criterion": "WCAG 1.4.3 (unmeasured); Nielsen #1",
+      "dedupe_key": "ux:hub-share:lost-contrast-unmeasured"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 1 }
+}
+
+Checks not run (no rendered surface; the native desktop app cannot be launched here):
+- Computed contrast of the three state-label colours and the dimmed (0.4) switch, both themes.
+- Rendered title-bar fit: the always-visible label plus the Telegram button and sessions toggle at the narrow layout (geometry belongs to review-layout in any case).
+- Keyboard pass: focus ring on the aria-disabled switch and on the Dismiss button, Enter/Space while pending (the onClick guard ignores them, by code).
+- Screen-reader announcement of the role=status label on first mount and on change.
+- Grayscale read, reduced-motion, zoom.
+A screenshot of the title bar and the not-enrolled banner at 1440 and 390 px, light and dark, would close these.
+
+What works (keep): state in words, not colour; aria-pressed switch with a stable accessible name; aria-disabled keeping focus; no optimistic state (state only from keryx's update, pending separate from state); error note dismissible and cleared by the next command or a state update; reuse of icon-btn / titlebar-toggle / is-on and the app's tokens; 28px target; 'Via Team Hub' source label on Hub-origin messages matches the existing 'Via Telegram' wording.

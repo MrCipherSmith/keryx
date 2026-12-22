@@ -88,9 +88,9 @@ where each is read in each mode, and each finding cites the measured value and t
 
 Against the stated primary task:
 
-- **Nielsen's 10 heuristics** — status visibility, real-world language, control & undo,
-  consistency & standards, error prevention, recognition over recall, accelerators, minimalism,
-  error recovery, help. Cite the heuristic number.
+- **Guidelines** — map each problem to one `ux-guidelines` ID (`.metaproject/skills/gdskills/quality/ux-guidelines/checklists/review-heuristic.md`
+  and surface checklists); `problem` starts `[<Pass 1 criterion, if any> · UXG <ID>]`. Severity stays this rule's;
+  a Pass 1 defect gains the ID, never a second finding. Add a Nielsen heuristic number when it helps.
 - **States** — every interactive element: hover, focus-visible, active, disabled, loading.
   Every data view: loading (timing per the rule), empty (specific reason + action, never
   "No results" while loading), error (near source, cause + remedy, input kept), sparse, dense.
@@ -125,7 +125,7 @@ STATUS: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED
 Standalone runs also print a markdown report: Verdict; Context (product, audience, primary
 task, surface type, mode); Scores (slop score with T1/T2/T3 counts and band, WCAG 2.2 AA floor
 pass/fail, viewports checked or "not run"); Top 3 changes; findings by severity; What works
-(keep); Checks not run.
+(keep); Checks not run; Limits of an agent-only review (`ux-guidelines`, EVAL-30).
 
 ## Iron Laws
 
@@ -142,10 +142,7 @@ pass/fail, viewports checked or "not run"); Top 3 changes; findings by severity;
 
 ### Shared laws (every reviewer)
 
-1. **A claim of runtime harm with no reproducible path is `info`.** If you cannot name the input, call, or condition that reaches the code, you have an observation, not a finding. Report it as `info` and say what would settle it.
-2. **Never flag the theoretical.** The path you describe must exist in the code under review. Do not report a safe API because it could be misused, or a pattern because it is often wrong elsewhere.
-3. **One finding per class, not one per occurrence.** When the same shape appears at several sites, report it once and list every site. Ten findings that are one finding hide the other nine problems.
-4. **A deliberate choice is not a defect until its reason is read and shown wrong.** An explicit override, suppression or exemption, a comment or commit giving a reason, or a sibling doing the same is a decision: read its reason (the comment, `git log -L` or `git blame`, the sibling) before you report it, and report it only when you can show that reason wrong. A project rule is checked against accepted platform practice and its known exceptions before a deviation from it is reported.
+Read the review activity rule before the code: `.metaproject/rules/project/activity/review.mdc` when the project keeps its own, else `.metaproject/rules/activity/review.mdc`. It holds what every reviewer applies and this file does not restate: scope (diff mode: the change; path mode: the whole file), the four shared laws, `info`, one finding per defect across lenses, and where severity comes from.
 
 Severity levels are defined once, in `review-orchestrator/SKILL.md` →
 **Severity (canonical)**. This reviewer keeps no rubric of its own: its conditions are
@@ -177,7 +174,7 @@ a claim that the class has exactly one member — make it deliberately.
 ### [UX-NNN] Title
 
 - **Severity**: blocker | major | minor | info
-- **Criterion**: WCAG 2.5.8 | Nielsen #1 | State: empty | Slop T1: gradient text | DESIGN.md: palette
+- **Criterion**: WCAG 2.5.8 | UXG FRM-12 | Nielsen #1 | State: empty | Slop T1: gradient text | DESIGN.md: palette
 - **File**: path/to/Component.tsx (quote the code; the line is derived at ingest) | screenshot @390px, header region
 - **Evidence**: measured value vs threshold (e.g. 3.1:1 vs 4.5:1; 18×18px vs 24×24px)
 - **Impact**: what the user experiences

@@ -1,0 +1,15 @@
+# keryx review verify-run
+finding: new-assistant-suites
+command: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts
+cwd: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent
+time: 2026-12-15T23:56:59.114Z
+exit: 0
+
+--- stdout ---
+bun test v1.4.2 (744846f84)
+--- stderr ---
+
+ 35 pass
+ 0 fail
+ 202 expect() calls
+Ran 35 tests across 3 files. [3.39s]

@@ -1,0 +1,89 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-04 is test code only: the real-browser helpers and script (browser-support.mjs, mobile-pwa.e2e.mjs) and the Vitest cases and support of the session library. No layer, dependency-direction, circular-import or module-boundary violation is in it. The tests enter the feature through its public pieces (SessionLibraryView, toTranscriptEntries, HubContext) and take wire types from src/hub/session-sync/contract.ts, as the feature's own files do. Two info observations, both structural opinions without a named rule behind them. The two findings already known from earlier slices were not repeated; the hand-written synced-sessions route in mobile-pwa.e2e.mjs is one more site of the known 'route builders restated by hand' finding and is not reported separately.",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "apps/hub-web/tests/browser-support.mjs",
+      "line": null,
+      "quote": "if (import.meta.main && process.argv.includes(LIBRARY_FIXTURE_FLAG)) await runLibraryFixture();",
+      "problem": "The module that every browser script imports for helpers is now also a process entry point: startLibraryFixture spawns `import.meta.filename` with a flag, and the file's last line runs a whole Hub fixture (startHub from src/hub/server.ts, an identity-provider signing key, a TLS edge, seeding through the sync routes). The other fixture of the same file is a file of its own, src/lib/hub-machine/trial.test-support.ts, which startFixture spawns by path.",
+      "impact": "No defect. A helper library and an executable with Hub-server imports share one file, so the two fixtures are structured differently and a reader of the helpers has to carry about 190 lines of fixture process. No rule of the project forbids it, hence info.",
+      "suggested_fix": "Optional: move runLibraryFixture, longArchive and edgeCertificate to their own file (for example apps/hub-web/tests/library-fixture.mjs) that startLibraryFixture spawns by path, as startFixture does for the trial fixture; keep the LIBRARY_* constants where the scripts import them.",
+      "evidence": "browser-support.mjs: `return startFixture({ command: [bun, \"--no-env-file\", \"--config=/dev/null\", import.meta.filename, LIBRARY_FIXTURE_FLAG], readyKind: LIBRARY_READY });` and `const { startHub } = await import(path.join(root, \"src/hub/server.ts\"));`; against the default of startFixture, `path.join(root, \"src/lib/hub-machine/trial.test-support.ts\")`.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "dedupe_key": "browser-support-helpers-and-fixture-entry-point",
+      "location_class": "in-diff",
+      "publication": "omit"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "line": null,
+      "quote": "await act(() => page.client.resetQueries({ queryKey: [1, \"synced-session-archive\", \"p1\", \"s-open\"] }));",
+      "problem": "The test writes the feature's archive query key by hand, although the feature exports the builder: hooks.ts builds the same key with `libraryKeys.archive(scopeKey, projectId, sessionId)` imported from ./api.",
+      "impact": "No defect: if the key changes, the reset matches nothing and the test fails on its next assertion. The test is tied to the internal shape of the key rather than to the exported builder. Other test files of this package write keys by hand too (session-command-outcomes.case.tsx, managed-native-message.case.tsx), so this follows the local habit; info only.",
+      "suggested_fix": "Optional: `page.client.resetQueries({ queryKey: libraryKeys.archive(1, \"p1\", \"s-open\") })` with `libraryKeys` imported from ../src/features/session-library/api.",
+      "evidence": "apps/hub-web/src/features/session-library/hooks.ts: `import { libraryKeys, listSessions, readArchivePage, readSession, type SessionRead } from \"./api\";` and `const queryKey = libraryKeys.archive(scopeKey, projectId, sessionId);`. Hand-written keys elsewhere found with `keryx ctx rg queryKey apps/hub-web/tests --all`.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "dedupe_key": "transcript-test-hand-written-archive-query-key",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat-/hss-p4b-session-library-16e68e`
+- Merge-base: `f6c2e822a41db50a6a96a70cd52231b8ab4b6f1d`, head `f8ed34b3c823a92b7bb580b2c6519aa5ec4e14ba`
+- Scope mode: supplied slice (slice-04, read in full)
+- Stack detected: React + TanStack Query tests (Vitest), Bun/Playwright browser scripts
+
+### Summary
+The slice holds tests only. Their dependencies point the right way: tests import the feature's view, model and exported helpers and the Hub's sync contract; nothing in production code depends on them. No architectural violation found.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 0  |  info: 2
+
+### Layer Violations
+None detected.
+
+### Dependency Direction
+None detected.
+
+### Module Boundary Violations
+None detected. F-002 (info): one test writes the archive query key by hand where `libraryKeys.archive` is exported.
+
+### Design Pattern Misuse
+None detected. F-001 (info): browser-support.mjs is both the helper library and the entry point of the library fixture process.
+
+### Dependency Inversion
+None detected.
+
+### Framework-Specific
+N/A for test code.
+
+### Not verified / not read
+- The test output file of the round (verify-tests-to-run-1.txt) was not opened; no finding here depends on a test result.
+- `.metaproject/rules/activity/review.mdc`, `clean-architecture.mdc` and the orchestrator's Severity section were not opened: both findings are `info` under the reviewer contract's own row "Architectural opinion with no named violation".
+- No git history was read (a raw `git show` was refused by the hook and was not needed).
+- Layers block of the payload: wiki and memory entries were empty; the graph was not queried.
+
+Routing audit: graph_used: no (not-relevant, test-only slice); wiki_used: no (not-relevant); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

@@ -1,0 +1,44 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "slices": ["slice-02"],
+  "summary": "Wave 2 (desktop client session/*, styles, docs). No blocker or major. Two info items below. Verified clean (read, base vs head, search-derived enumeration with keryx ctx rg; the graph cap/list was not supplied to me, so consumer lists are search-derived): (1) Telegram turn path: readTelegramTurn is unchanged (telegramSession.ts untouched); readRemoteTurn feeds it the same fields and rebuilds {generation, updateId}; reducer 'started' ignored while a turn is open, 'finished' ends only the same generation+updateId (sameRemoteTurn), exactly as the old compare; user_message_chunk source and messageId for a Telegram turn are identical to base ('telegram', 'telegram:<gen>:<id>'); replay still reads keryx.source === 'telegram' from meta. (2) Busy state: every old telegramTurn/telegramTurns reader was renamed in lockstep (streamEnd, pendingQueueSend, shownView.busy, sessionMarks.busy, admit, release, reset, archiveIdle keep set, sendPrompt, sendTerminalResults, resumeIssueQuestions, arbitrate, raiseMode, openIssueSession, forceQueued, runCommand busy); no leftover reader of the old names in the slice. (3) releaseConversation still clears telegram and the turn slot; hubShare cleared too. (4) Session load/replay: loadStart/loadDone untouched; keryx resends hub state after a session/load reply (src/acp/server.ts:3607 hubShares.resend), so a reload after /compact or /rewind does not leave the indicator at Off while shared; a Telegram-only session never receives a hub update, so hubShare stays undefined and shownView adds no field. (5) Docs: all doc changes are additions (desktop-app.md, team-hub-remote-sessions.md, specification 3.9.5c, implementation-plan P6 line); nothing true was removed or reworded. (6) Registry: hubShares map is cleared in reset and release, like remoteTurns. (7) UserMessage: Telegram label text 'Via Telegram' unchanged.",
+  "findings": [
+    {
+      "id": "DEG-W2-001",
+      "severity": "info",
+      "degradation_class": "default-change",
+      "evidence_kind": "consumer-trace",
+      "file": "apps/desktop/src/session/SessionView.tsx",
+      "line": null,
+      "quote": "{visible && ready ? <HubShareControl s={s} /> : null}",
+      "problem": "Every held session of a keryx that advertises _keryx/hub_share and _keryx/command now draws a share switch and a permanent state label ('Off') in the title bar, for a user who never shares and uses only Telegram. The Telegram button beside it is guarded by !host && isTauri(); the new control is guarded by neither, so it also appears on a remote-host conversation (host set), where the base header showed no such control. Refute attempt: AC6 requires the switch and state to be shown, and the control returns null for a keryx without the extension (HubShareControl.tsx supportsHubShare), so this is intended; it is still a visible header change for non-sharing users, with a nowrap label and no narrow-window variant (.hub-share-state is white-space: nowrap).",
+      "impact": "Header is wider by one icon button and a text label for every session; on a narrow window it competes with the Show sessions and Telegram buttons. No functional loss found.",
+      "suggested_fix": "Decide deliberately for remote-host conversations (guard with !host like Telegram, or confirm the remote keryx should share to its own Hub) and, if the title bar is tight, hide the 'Off' label when narrow and show the text only when the state is not off.",
+      "evidence": "base-diff/consumer-trace: SessionView.tsx at head renders HubShareControl for visible && ready (line with the quote) next to the Telegram button guarded by !host; base had only the Telegram button. refute: read HubShareControl.tsx (returns null without extensions), AC6 in acceptance-criteria.md.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "publication": "finding"
+    },
+    {
+      "id": "DEG-W2-002",
+      "severity": "info",
+      "degradation_class": "debt",
+      "evidence_kind": "consumer-trace",
+      "file": "apps/desktop/src/session/reducer.ts",
+      "line": null,
+      "quote": "const source = d.remoteTurn?.source ?? ((c._meta as { keryx?: { source?: string } } | undefined)?.keryx?.source === \"telegram\" ? \"telegram\" : undefined);",
+      "problem": "The replay path knows only keryx.source === 'telegram'. A Hub-started message is labelled 'Via Team Hub' while the turn is live (source from remoteTurn) but after a session/load or window reload the same message replays with no source and no label, while a Telegram message keeps its 'Via Telegram' label. Telegram behaviour itself is unchanged from base. Refute attempt: read the server prompt path (src/acp/server.ts:2676-2680, 608) - the hub origin carries only text, no history meta source is evidenced for it, so whether replay can ever tag it depends on a server change outside this slice.",
+      "impact": "Provenance label disappears for Hub messages after a reload; cosmetic, no data loss.",
+      "suggested_fix": "Either record source 'hub' in the stored user message meta and read it in replay, or note in the docs that the label is live-only.",
+      "evidence": "consumer-trace: reducer.ts user_message_chunk reads source only from remoteTurn or meta telegram; reducer.test.ts 'a turn started from the Hub' asserts the label for the live case only.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "publication": "finding"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 }
+}

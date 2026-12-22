@@ -158,6 +158,9 @@ await service.taskAttempt({ cwd: ${JSON.stringify(root)}, id: "001", taskId: "T1
 await writeFile(${JSON.stringify(artifact)}, "half of the work the killed worker was doing\\n", "utf8");
 await writeFile(${JSON.stringify(marker)}, "ready\\n", "utf8");
 // Past this point the process is doing the task. It will not get to close it.
+// A pending promise alone does not keep the runtime alive: with nothing else
+// scheduled it exits on its own, sometimes before the SIGKILL lands. The timer does.
+setInterval(() => {}, 60_000);
 await new Promise(() => {});
 `;
 }

@@ -1,0 +1,96 @@
+STATUS: DONE
+
+## Performance Review
+
+Scope: slice-01 and slice-02 read in full. Hot paths: import tree walk (per file), scan (per document, before upload), sync/watch validation (per cycle), Hub import lookup (per document). Not run: tests (exec budget 0).
+
+Clean areas: import memory (documents read once and held as before; scan results are path and policy ids only; the 10000 and 1 MiB limits are unchanged); scan loop is sequential CPU work and the config loads once; kind lookup scans 6 and 9 elements per path; batching unchanged; hub-web filter list uses a memoised catalogue and a cheap per-render kind computation; MCP, openapi and index-block changes are static.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "No blocker or major performance problem. Three minor costs that grow with the larger tree and document count, and one info on scan work.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/hub/connector.ts",
+      "line": 263,
+      "quote": "if (relative(await realpath(this.cwd), canonical).startsWith(\"..\"))",
+      "problem": "collectImportDocuments now walks the whole .metaproject/skills tree (plus memory and rules) and, for every entry including files it will skip (non-.md assets, scripts, schemas, anything under a vendored directory), does lstat, realpath(path) and realpath(this.cwd) in sequence before importKindForPath is consulted. realpath(this.cwd) is recomputed per entry. The 10000 limit counts accepted documents only, so skipped files are never bounded.",
+      "impact": "Per-file cost of three serial filesystem round trips over every file in the skills tree on each import. The old wiki-only walk never touched skill asset trees; with vendored dependencies in a skill it is tens of thousands of serial calls. Seconds, not an outage.",
+      "suggested_fix": "Resolve realpath(this.cwd) once before the walk. For a regular file, test the extension from the name (importKindForPath) before realpath/containment; keep the symlink and containment checks for directories and accepted files. Optionally cap the number of entries visited.",
+      "evidence": "connector.ts collectImportDocuments: walk() calls exists(), realpath(join(this.cwd,path)) and realpath(this.cwd) before `const target = stat.isFile() ? importKindForPath(path) : undefined; if (!target?.accepted) return;`. OUTERMOST_IMPORT_ROOTS includes .metaproject/skills.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "performance"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/hub/context-sync.ts",
+      "line": 41,
+      "quote": "docs.every(doc => manifest.some(entry => entry.id === doc.id && entry.path === doc.path",
+      "problem": "validCache cross-checks documents against the manifest with a nested scan, O(n^2) in the document count. It runs in mergeContext and again in readContext for every sync and every watch cycle (default 15 s).",
+      "impact": "Unchanged lines, but this change raises n: six kinds and up to 10000 documents per project instead of wiki/spec only. At several thousand documents the check costs about 10^7 object comparisons, twice per cycle, blocking the watch process event loop; at 10000 about 10^8 per validation.",
+      "suggested_fix": "Index the manifest by id in a Map once, then compare each document in O(1): `const byId = new Map(manifest.map(e => [e.id, e]))`.",
+      "evidence": "context-sync.ts:41 inside validCache; call sites context-sync.ts:51 (mergeContext), :61 (readContext); connector.ts:312 and :340 read the cache on each sync.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "blocking_merge": false,
+      "location_class": "pre-existing",
+      "publication": "finding",
+      "degradation_class": "performance"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/hub/domain.ts",
+      "line": 169,
+      "quote": "const existing = state.documents.find((d) => d.projectId === p.id && d.path === path);",
+      "problem": "The import handler looks up every incoming document with a linear find over all documents of all projects in memory.",
+      "impact": "Per import: batch size (<=500) x total stored documents. A first import of 10000 documents is about 5x10^7 comparisons across 20 batches, repeated on each re-import, on the single server thread. The new roots make thousands of documents realistic.",
+      "suggested_fix": "Build a Map keyed by projectId and path once per import request (or keep a path index in HubState) and look up in O(1).",
+      "evidence": "domain.ts:169 inside the import branch of hubMutate, loop over list(body.documents, 500).",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "blocking_merge": false,
+      "location_class": "pre-existing",
+      "publication": "finding",
+      "degradation_class": "performance"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/commands/hub-import-scan.ts",
+      "line": 21,
+      "quote": "const { decision } = await scanContent(cwd, { content, source: \"trusted-project\", target: \"external\", path }, { config });",
+      "problem": "The scanner keeps only findings of category secret but runs every enabled detector (PII, prompt injection, egress, exfil) over each document, up to 1 MiB, one after another, for every document before the first upload.",
+      "impact": "Possibly unneeded regex work over up to 10000 documents. Not measured; the other detectors may be cheap, so this is a possible saving, not a known cost.",
+      "suggested_fix": "If detectors outside secrets cannot produce category secret, disable the pii, promptInjection and egress policies in the scan's config copy, as it already forces secrets and rules on. Confirm first that no other detector emits category secret.",
+      "evidence": "hub-import-scan.ts builds config from loaded; runDetectors in src/security/detect/index.ts runs each detector whose policy is enabled; the result is filtered by finding.category === 'secret'.",
+      "confidence": "low",
+      "reviewer": "review-performance",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "performance"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 3,
+    "info": 1
+  },
+  "slices": [
+    "slice-01",
+    "slice-02"
+  ]
+}
+```

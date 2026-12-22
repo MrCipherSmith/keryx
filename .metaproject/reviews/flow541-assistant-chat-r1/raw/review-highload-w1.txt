@@ -1,0 +1,43 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "slice-01 holds only the flow 541 package documents (acceptance-criteria.md, context.md, description.md, journal.md, plan.md, tasks.md): no executable code, so no race, unbounded resource, retry or idempotency defect can originate in it. The concurrency claims these documents make were checked against the code at head and hold: exactly-once approval resolution (src/assistant/store.ts writeResolution, hard-link publish with an O_EXCL fallback; broker.ts returns already-resolved to the loser), the locked read-modify-write for config.json and for the rights revision bump (src/assistant/config-write.ts and rights-write.ts, withFileLock beside the file, so two writers cannot claim the same revision), the bounded per-view delivery line (MAX_DELIVERIES_PER_VIEW = 16) and the 45 s delivery timeout (assistant_chat.rs), bounded pending-request replay (MAX_PENDING_REQUESTS, oldest dropped), owner-only send after a takeover (assistant_acp_send checks the owner under the same mutex that records the client line), and the stale-reply concern the journal hands to review, which the client closes with request-id prefixes (apps/desktop/src/acp/client.ts idPrefix). The two takeover concerns the journal leaves open (stale replies forwarded to the new owner; a busy refusal for a turn the view did not know about shows the send-again notice) live in code under slices 03/04 and belong to the highload review of those slices; neither is a finding against these documents. No findings.",
+  "findings": [],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-01"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, merge-base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f, diff mode, slice-01 only (audit sample, read deep). Load profile: not provided; concrete triggers considered were the ones the documents name: two views attaching to the singleton assistant chat, Desktop and CLI writing config.json / rights.json at once, an answer in the chat card racing a Telegram button press, repeated sends to a busy project session.
+Files reviewed (all of slice-01): .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/{acceptance-criteria.md, context.md, description.md, journal.md, plan.md, tasks.md}. Opened at head for claim checks only: src/assistant/store.ts, src/assistant/broker.ts, src/assistant/config-write.ts, src/assistant/rights-write.ts, apps/desktop/src-tauri/src/assistant_chat.rs, apps/desktop/src/acp/client.ts.
+Test evidence: research-evidence/verify-tests-to-run-1.txt was absent when looked for — tests-to-run output not yet available. No tests were run (exec_budget_s 0).
+
+Summary: The slice is documentation only, so it carries no high-load defect of its own. Every concurrency guarantee it states (exactly-once resolution, locked config/rights writes with a unique revision, bounded delivery queue and pending replay, delivery timeout, owner-only send) matches the code at head. Stats: blocker 0 | major 0 | minor 0 | info 0.
+
+Findings:
+- CLI / Multi-Session: None detected.
+- Concurrency & Races: None detected.
+- Resources: None detected.
+- Caching: None detected.
+- Lock Contention: None detected.
+- Async / Queues: None detected.
+- Retry / Timeout / Circuit Breaker: None detected.
+- Idempotency & Distributed Invariants: None detected.
+
+Clean Areas (reviewed, nothing to report for this slice):
+- Part 0: shared state files (config.json, rights.json) — documented as locked read-modify-write; confirmed withFileLock in config-write.ts and rights-write.ts with an interactive lock timeout.
+- Part A: chat-card vs Telegram answer race (plan approach 2, AC6) — confirmed exactly-once publish in store.ts writeResolution; takeover ownership (journal T10/T11) — confirmed owner checks under one mutex in assistant_chat.rs.
+- Part B/E: queued texts and pending agent requests — confirmed caps (16 per view, MAX_PENDING_REQUESTS with oldest dropped).
+- Part F: 45 s delivery timeout and the relay leg's deadlineSeconds — documented in the journal and present in code.
+- Part G: rights revision bump — taken under the lock, so concurrent writers cannot produce the same revision (AC8).
+- Parts C and D: not applicable (no cache, no database transaction in this slice).
+
+Routing audit: graph_used: no (not-relevant: a docs-only slice with named files); wiki_used: no (not-relevant: the flow package itself is the spec); ctx_used: yes (keryx ctx read / keryx ctx rg); raw_rg_used: no (one raw sed excerpt of client.ts, marked).

@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { DEFAULT_BASE_CANDIDATES, defaultGitRunner, emptyRangeWarning, resolveBase } from "./git-base";
+import { DEFAULT_BASE_CANDIDATES, defaultGitRunner, emptyRangeWarning, mergeBaseOf, resolveBase, type GitRunner } from "./git-base";
 import { notReviewPackagesAt } from "./round-record";
 import { asRecord } from "./record";
 import { extractStackRequiresField, parseStackRequires, scopeReviewerByStack, detectProjectStack } from "./stack";
 import { collectReviewers, overlapGroupsOf, type ReviewerInventory } from "./reviewers";
+import { isTestFilePath } from "./jev-risk";
 import { CORE_MANDATORY_REVIEWER_IDS } from "./jev-select";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { isAttendedRun, operatorGateApplies, runProfileRefusal } from "./run-profile";
@@ -14,6 +15,8 @@ import { pendingMutants } from "./mutate";
 import { buildReviewScope } from "./scope";
 import { assertGitRevision } from "../lib/git-revision";
 import { decideRoleSwitches, packageEnabledRoles, readRoleConfig, rolesThatRan } from "./role-switches";
+import { structuralJsonPaths, type SliceManifest } from "./slice";
+import { readJsonFileOr } from "../lib/json";
 
 export type ReviewMode = "all" | "diff";
 export type RoundDepth = "light" | "full";
@@ -100,8 +103,8 @@ export const BUNDLED_PATH_GATES: Record<string, (file: string) => boolean> = {
   "review-flow-graph": (f) => /(^|\/)(src\/core\/flow|src\/graph|src\/shared\/flow)\//.test(f),
   "review-testing-practices": (f) => TEST_FILE.test(f) || /\.msw\.ts$/.test(f),
   "review-frontend-conventions": (f) => FRONTEND_EXT.test(f) || /\.stories\.tsx$/.test(f) || CODE_FILE.test(f),
-  "review-layout": (f) => /\.(tsx|jsx|css|scss)$/.test(f),
-  "review-ui-ux": (f) => /\.(tsx|jsx|vue|svelte|html|css|scss)$/.test(f),
+  "review-layout": (f) => !isTestFilePath(f) && /\.(tsx|jsx|css|scss)$/.test(f),
+  "review-ui-ux": (f) => !isTestFilePath(f) && /\.(tsx|jsx|vue|svelte|html|css|scss)$/.test(f),
 };
 
 /**
@@ -338,13 +341,12 @@ export function applyOverlapGroups(
   notes: string[] = [],
 ): string[] {
   const kept = new Set(required);
-  const byName = new Map([...inventory.project, ...inventory.bundled].map((reviewer) => [reviewer.name, reviewer] as const));
-  const projectGates = new Map(inventory.project.filter((r) => r.pathsSource !== "none" && r.paths.length > 0).map((r) => [r.name, r.paths.map(globToRegExp)]));
+  const byName = new Map([...inventory.bundled, ...inventory.project].map((reviewer) => [reviewer.name, reviewer] as const));
+  const projectGates = new Map(inventory.project.map(r => [r.name, r.paths.map(globToRegExp)]));
   const gateOf = (name: string): ((file: string) => boolean) | undefined => {
-    const bundled = BUNDLED_PATH_GATES[name];
-    if (bundled !== undefined) return bundled;
     const patterns = projectGates.get(name);
-    return patterns === undefined ? undefined : (file) => patterns.some((p) => p.test(file));
+    if (patterns !== undefined) return patterns.length ? file => patterns.some(pattern => pattern.test(file)) : undefined;
+    return BUNDLED_PATH_GATES[name];
   };
   const covers = (winner: string, loser: string): boolean => {
     const wide = gateOf(winner);
@@ -396,8 +398,9 @@ export async function requiredReviewers(root: string, mode: ReviewMode, files: r
   const stack = await detectProjectStack(root, { files });
   const excluded: RequiredSet["excluded"] = [];
   const roster: string[] = [];
+  const projectNames = new Set(inventory.project.map(reviewer => reviewer.name));
   for (const reviewer of inventory.bundled) {
-    if (!reviewer.name.startsWith("review-") || NOT_ROSTER.has(reviewer.name) || reviewer.engine !== undefined) continue;
+    if (projectNames.has(reviewer.name) || !reviewer.name.startsWith("review-") || NOT_ROSTER.has(reviewer.name) || reviewer.engine !== undefined) continue;
     const content = await readSkill(root, reviewer.path);
     const decision = scopeReviewerByStack(reviewer.name, parseStackRequires(content ? extractStackRequiresField(content) : undefined), stack);
     if (!decision.include) { excluded.push({ reviewer: reviewer.name, reason: `stack: ${decision.reason}` }); continue; }
@@ -405,6 +408,11 @@ export async function requiredReviewers(root: string, mode: ReviewMode, files: r
   }
   const projectGates = new Map<string, RegExp[]>();
   for (const reviewer of inventory.project) {
+    const decision = scopeReviewerByStack(reviewer.name, reviewer.stackRequires, stack);
+    if (!decision.include && !NEVER_SUPERSEDED.has(reviewer.name)) {
+      excluded.push({ reviewer: reviewer.name, reason: `stack: ${decision.reason}` });
+      continue;
+    }
     roster.push(reviewer.name);
     if (reviewer.pathsSource !== "none" && reviewer.paths.length) projectGates.set(reviewer.name, reviewer.paths.map(globToRegExp));
   }
@@ -422,23 +430,26 @@ export async function requiredReviewers(root: string, mode: ReviewMode, files: r
   for (const name of roster) if (switchedOff(name)) excluded.push({ reviewer: name, reason: switches.off.get(name) as string });
   roster.splice(0, roster.length, ...roster.filter((name) => !switchedOff(name)));
   const switchFields = { ...(warnings.length === 0 ? {} : { warnings }), ...(rolesOff.length === 0 ? {} : { rolesOff }) };
-  if (options.depth === "light") {
-    const conventions = lightConventionsReviewer(roster, inventory);
-    const keep = new Set([...LIGHT_FIXED_REVIEWERS, ...(conventions === undefined ? [] : [conventions])]);
-    const light = roster.filter((name) => keep.has(name));
-    for (const name of roster) if (!keep.has(name)) excluded.push({ reviewer: name, reason: "light round: only logic, testing and the stack's conventions reviewer run" });
-    for (const name of [REGRESSION, PR_CONTRACT]) if (inventory.bundled.some((r) => r.name === name)) excluded.push({ reviewer: name, reason: "light round: not part of the light set" });
-    const notes: string[] = [];
-    const kept = applySupersedes(light, inventory, excluded, { root, files }, notes).sort();
-    return { mode, depth: "light", required: kept, excluded, filesKnown, ...(notes.length === 0 ? {} : { notes }), ...switchFields };
-  }
   const gated = (name: string): boolean | undefined => {
     if (!filesKnown) return undefined;
-    const bundled = BUNDLED_PATH_GATES[name];
-    if (bundled) return files.some(bundled);
     const patterns = projectGates.get(name);
-    return patterns ? files.some((file) => patterns.some((p) => p.test(file))) : undefined;
+    if (projectNames.has(name) && !NEVER_SUPERSEDED.has(name))
+      return patterns ? files.some(file => patterns.some(pattern => pattern.test(file))) : undefined;
+    const bundled = BUNDLED_PATH_GATES[name];
+    return bundled ? files.some(bundled) : undefined;
   };
+  if (options.depth === "light") {
+    const project = roster.filter(name => projectNames.has(name) && gated(name) !== false);
+    const conventions = lightConventionsReviewer(roster.filter(name => !projectNames.has(name) || gated(name) !== false), inventory);
+    const keep = new Set([...LIGHT_FIXED_REVIEWERS, ...project, ...(conventions === undefined ? [] : [conventions])]);
+    const light = roster.filter(name => keep.has(name));
+    for (const name of roster) if (!keep.has(name)) excluded.push({ reviewer: name, reason: projectGates.has(name)
+      ? "no-matching-paths: no scope-A file matches its path triggers" : "light round: only logic, testing and the stack's conventions reviewer run" });
+    for (const name of [REGRESSION, PR_CONTRACT]) if (inventory.bundled.some(r => r.name === name)) excluded.push({ reviewer: name, reason: "light round: not part of the light set" });
+    const notes: string[] = [];
+    const kept = applyOverlapGroups(applySupersedes(light, inventory, excluded, { root, files }, notes), inventory, files, excluded, { root }, notes).sort();
+    return { mode, depth: "light", required: kept, excluded, filesKnown, ...(notes.length === 0 ? {} : { notes }), ...switchFields };
+  }
   let required = roster.filter((name) => {
     if (gated(name) === false) { excluded.push({ reviewer: name, reason: "no-matching-paths: no scope-A file matches its path triggers" }); return false; }
     return true;
@@ -596,24 +607,47 @@ async function readPackageTarget(packageDir: string): Promise<PackageTarget> {
 // read as it stood at the first computation (a successful result is remembered only briefly, see processCache).
 const packageDiffStatsCached = processCache(diffOfTarget, (value) => !("error" in value), (request: DiffRequest) => JSON.stringify([request.packageDir, request.root, request.target]));
 
+const REMOTE_DEFAULT_REF = /^origin\/[A-Za-z0-9._/-]+$/;
+
+/**
+ * The branch the remote names as its default (`refs/remotes/origin/HEAD`, e.g. `origin/develop`) and its merge-base with
+ * `head`; null when the clone records none. Unlike `resolveBase`'s main/master guess it does not yield to another branch
+ * on an empty range: a head already merged into the default branch has no wider diff to measure.
+ */
+async function remoteDefaultBase(git: GitRunner, head: string): Promise<{ ref: string; sha: string } | null> {
+  const named = await git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  const ref = named.stdout.trim();
+  if (named.exitCode !== 0 || !REMOTE_DEFAULT_REF.test(ref)) return null;
+  const sha = await mergeBaseOf(git, ref, head);
+  return sha === null ? null : { ref, sha };
+}
+
 /**
  * The bases the diff runs against, in order of preference: the recorded base (or, without one, the pull request's own
- * base, then the default base) first; then the pull request's base and the default base when they resolve to another
- * merge-base, so the widest is measured — a `--base` the starter chose cannot narrow the diff, even in a repository with
- * no main/master ref. An empty range on the first is a refusal.
+ * base, then the default base) first; then the pull request's base when it resolves to another merge-base, or, for a
+ * package that records no pull request base, the default branch (the remote's own default, else the main/master guess),
+ * so the widest is measured — a `--base` the starter chose cannot narrow the diff, even in a repository with no
+ * main/master ref. An empty range on the first is a refusal.
  */
 async function resolveDiffBases(cwd: string, target: DiffRequest["target"]): Promise<{ bases: string[] } | { error: string }> {
   const git = defaultGitRunner(cwd, { timeoutMs: GIT_TIMEOUT_MS });
   // resolveBase falls back to the defaults when the given base does not resolve: only the given base itself counts here.
   const exactly = (base: string | undefined) => (base === undefined ? Promise.resolve(null) : resolveBase(git, { base }, target.head).then((found) => (found?.ref === base ? found : null)));
-  const [recorded, prBase, fallback] = await Promise.all([exactly(target.recordedBase), exactly(target.prBase), resolveBase(git, {}, target.head)]);
+  const [recorded, prBase, fallback, remoteDefault] = await Promise.all([
+    exactly(target.recordedBase), exactly(target.prBase), resolveBase(git, {}, target.head), remoteDefaultBase(git, target.head),
+  ]);
   const primary = recorded ?? prBase ?? fallback;
   if (primary === null) return { error: `no base resolves (tried ${[target.recordedBase, target.prBase, ...DEFAULT_BASE_CANDIDATES].filter(Boolean).join(", ")})` };
   const empty = emptyRangeWarning(primary, target.head);
   if (empty !== undefined) return { error: empty };
   const seen = new Set([primary.sha]);
   const wider: string[] = [];
-  for (const other of [prBase, fallback]) {
+  // The default branch stands in for the pull request's base only while that base is unknown. A package that records the
+  // pull request's own base is measured against it: a guessed main/master may be a branch the repository does not merge
+  // into (a release branch far behind `develop`), and its diff counts every commit between the two as this change.
+  // Without a recorded pull request base, the branch the remote names as its default comes before that guess.
+  const guessed = prBase !== null ? null : remoteDefault ?? fallback;
+  for (const other of [prBase, guessed]) {
     if (other === null || seen.has(other.sha) || emptyRangeWarning(other, target.head) !== undefined) continue;
     seen.add(other.sha);
     wider.push(other.ref);
@@ -893,7 +927,10 @@ export function skipLine(skip: ReviewerSkip): string {
 export async function packageScopeFiles(packageDir: string): Promise<string[] | undefined> {
   try {
     const parsed = JSON.parse(await readFile(path.join(packageDir, "scope-files.json"), "utf8"));
-    return Array.isArray(parsed?.files) && parsed.files.every((f: unknown) => typeof f === "string") ? parsed.files : undefined;
+    if (!Array.isArray(parsed?.files) || !parsed.files.every((file: unknown) => typeof file === "string")) return;
+    const manifest = await readJsonFileOr<SliceManifest | undefined>(path.join(packageDir, "slices", "manifest.json"), undefined);
+    const structured = structuralJsonPaths(manifest);
+    return structured.length ? [...new Set<string>([...parsed.files, ...structured])] : parsed.files;
   } catch {
     return undefined;
   }

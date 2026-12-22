@@ -511,6 +511,10 @@ describe("AC8: a failed run", () => {
   });
 });
 
+// Every test below starts the CLI as a process, some of them five times in a row. A cold start takes most of a
+// second on a loaded runner, so five of them do not fit the default 5 s: `--schedule daily` timed out there once.
+const COMMAND_TIMEOUT_MS = 30_000;
+
 describe("the command", () => {
   const run = async (cwd: string, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
     try {
@@ -529,13 +533,13 @@ describe("the command", () => {
     const flat = await run(root, "--help");
     expect(flat.stdout).toContain("keryx research sync");
     expect(flat.stdout).toContain("research  Part 1 materials");
-  });
+  }, COMMAND_TIMEOUT_MS);
 
   test("an unknown research subcommand fails", async () => {
     const result = await run(root, "research", "nope");
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("Unknown command: nope");
-  });
+  }, COMMAND_TIMEOUT_MS);
 
   test.skipIf(!hasPython)("`keryx research sync` from the root writes the three files and exits 0; a second run changes nothing", async () => {
     const first = await run(root, "research", "sync");
@@ -551,7 +555,7 @@ describe("the command", () => {
     // The status page may differ in its run line only (the two runs can fall in different minutes).
     expect(withoutRunLine(await readFile(inCatalog(STATUS_FILE), "utf8"))).toBe(withoutRunLine(afterFirst.get(STATUS_FILE) as string));
     expect(second.stdout).toContain("Research sync done");
-  });
+  }, COMMAND_TIMEOUT_MS);
 
   test("`--schedule daily` creates the daily entry without running the sync; `--unschedule` takes it away", async () => {
     const entry = path.join(root, ".metaproject", "data", "research-sync", "schedule.json");
@@ -576,7 +580,7 @@ describe("the command", () => {
     const nothing = await run(root, "research", "sync", "--unschedule");
     expect(nothing.code).toBe(0);
     expect(nothing.stdout).toContain("No daily research sync was scheduled");
-  });
+  }, COMMAND_TIMEOUT_MS);
 
   test("bad schedule arguments fail with one line on stderr and create nothing", async () => {
     const entry = path.join(root, ".metaproject", "data", "research-sync", "schedule.json");
@@ -586,7 +590,7 @@ describe("the command", () => {
       expect(result.stderr.trim().split("\n")).toHaveLength(1);
     }
     expect(existsSync(entry)).toBe(false);
-  });
+  }, COMMAND_TIMEOUT_MS);
 
   test("`--schedule daily` outside the repository root fails and writes nothing", async () => {
     const empty = await realpath(await mkdtemp(path.join(tmpdir(), "keryx-research-empty-")));
@@ -598,7 +602,7 @@ describe("the command", () => {
     } finally {
       await rm(empty, { recursive: true, force: true });
     }
-  });
+  }, COMMAND_TIMEOUT_MS);
 
   test("from a directory that is not the root it exits non-zero with one line on stderr", async () => {
     const empty = await realpath(await mkdtemp(path.join(tmpdir(), "keryx-research-empty-")));
@@ -610,5 +614,5 @@ describe("the command", () => {
     } finally {
       await rm(empty, { recursive: true, force: true });
     }
-  });
+  }, COMMAND_TIMEOUT_MS);
 });

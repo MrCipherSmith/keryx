@@ -20,12 +20,15 @@
 // Pure: importing this reads nothing and spawns nothing.
 
 import {
+  notificationMessage,
   requestMessage,
   type JsonRpcErrorObject,
   type JsonRpcId,
+  type JsonRpcNotificationMessage,
   type JsonRpcRequestMessage,
   type JsonRpcResponseMessage,
 } from "./jsonrpc";
+import { ACP_CANCEL_REQUEST_METHOD } from "./protocol";
 
 /** How one outgoing request ended. Never a throw — the caller must branch on it. */
 export type AcpClientRequestOutcome =
@@ -44,13 +47,36 @@ export interface AcpClientRequestsOptions {
    * of either wire says at a glance which side asked.
    */
   readonly idPrefix?: string;
+  /** Writes one framed notification to the client: the `$/cancel_request` of {@link AcpClientRequests.withdraw}. */
+  readonly notify?: (message: JsonRpcNotificationMessage) => void;
+  /**
+   * How long a withdrawn request waits for its late answer before it is forgotten. The host answers a withdrawal only
+   * when it still holds the request, so an entry may never be claimed; this bounds it. {@link WITHDRAWN_TTL_MS} by default.
+   */
+  readonly withdrawnTtlMs?: number;
 }
+
+/** Longer than the longest answer bound keryx takes from a client plus its grace (`assistant-tools.ts`). */
+export const WITHDRAWN_TTL_MS = 11 * 60_000;
+
+/** Hears the answer a client gives to a request after it was withdrawn: a result or an error, never `closed`. */
+export type LateAnswerListener = (outcome: Exclude<AcpClientRequestOutcome, { kind: "closed" }>) => void;
 
 export class AcpClientRequests {
   private readonly pending = new Map<string, (outcome: AcpClientRequestOutcome) => void>();
+  /**
+   * Ids {@link withdraw} told the client about: an answer the client was already sending is expected once, and goes to
+   * the withdrawer's listener when it gave one.
+   */
+  private readonly withdrawn = new Map<string, { listener: LateAnswerListener | undefined; expiry: ReturnType<typeof setTimeout> }>();
   private closedReason: string | undefined;
 
   constructor(private readonly options: AcpClientRequestsOptions) {}
+
+  /** Withdrawn requests still waiting for a late answer, for tests and diagnostics. */
+  get withdrawnCount(): number {
+    return this.withdrawn.size;
+  }
 
   /** Outstanding questions, for tests and diagnostics. */
   get pendingCount(): number {
@@ -118,6 +144,33 @@ export class AcpClientRequests {
   }
 
   /**
+   * {@link cancel}, and the client is told: a `$/cancel_request { requestId }` notification (ACP's own
+   * cancellation of a request its sender issued), so whatever the request raised there (a dialog) closes.
+   * An answer to it that crosses the notice on the wire is then claimed by {@link resolve} and dropped,
+   * not reported as unsolicited. Returns `false`, and sends nothing, when `id` names nothing pending.
+   *
+   * `onLateAnswer` hears that answer (review r1 F-034): a request whose effect the client may have carried out before
+   * the withdrawal reached it (a send to a project) must not lose the client's word on it.
+   */
+  withdraw(id: string, reason: string, onLateAnswer?: LateAnswerListener): boolean {
+    if (!this.cancel(id, reason)) {
+      return false;
+    }
+    if (this.options.notify !== undefined) {
+      const expiry = setTimeout(() => this.withdrawn.delete(id), this.options.withdrawnTtlMs ?? WITHDRAWN_TTL_MS);
+      expiry.unref?.();
+      this.withdrawn.set(id, { listener: onLateAnswer, expiry });
+      try {
+        this.options.notify(notificationMessage(ACP_CANCEL_REQUEST_METHOD, { requestId: id }));
+      } catch {
+        // The connection is going; the local settlement above already stands.
+        this.forgetWithdrawn(id);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Routes one incoming response to the request that is waiting for it.
    *
    * Returns false when no request owns this id — an unsolicited or duplicate
@@ -130,26 +183,44 @@ export class AcpClientRequests {
     }
     const settle = this.pending.get(key);
     if (settle === undefined) {
-      return false;
-    }
-    this.pending.delete(key);
-    if ("error" in message) {
-      settle({ kind: "error", error: message.error });
+      // A late answer to a withdrawn request: expected, already settled as `closed`, and told to whoever asked to hear it.
+      if (!this.withdrawn.has(key)) {
+        return false;
+      }
+      const listener = this.withdrawn.get(key)?.listener;
+      this.forgetWithdrawn(key);
+      listener?.(outcomeOf(message));
       return true;
     }
-    settle({ kind: "result", result: message.result });
+    this.pending.delete(key);
+    settle(outcomeOf(message));
     return true;
   }
 
-  /** Settles every outstanding request as `closed`. Idempotent; later requests settle the same way. */
+  private forgetWithdrawn(id: string): void {
+    const entry = this.withdrawn.get(id);
+    if (entry === undefined) return;
+    clearTimeout(entry.expiry);
+    this.withdrawn.delete(id);
+  }
+
+  /**
+   * Settles every outstanding request as `closed`, and forgets the withdrawn ones: a connection that has ended hears no
+   * late answer, so their listeners (and what they hold) are released. Idempotent; later requests settle the same way.
+   */
   close(reason: string): void {
     this.closedReason ??= reason;
+    for (const id of [...this.withdrawn.keys()]) this.forgetWithdrawn(id);
     const outstanding = [...this.pending.values()];
     this.pending.clear();
     for (const settle of outstanding) {
       settle({ kind: "closed", reason });
     }
   }
+}
+
+function outcomeOf(message: JsonRpcResponseMessage): Exclude<AcpClientRequestOutcome, { kind: "closed" }> {
+  return "error" in message ? { kind: "error", error: message.error } : { kind: "result", result: message.result };
 }
 
 /** Our own ids are always strings; a numeric echo is matched by its text form, `null` never matches. */

@@ -1,0 +1,104 @@
+STATUS: DONE
+
+```REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "slice-05 (the 17 src/assistant core files) was read in full. The exactly-once resolution, the floor-first decide order, input minimisation, the classifier's fail-closed order and lock recovery hold. Three minor defects are new. First, the resolution file is created O_EXCL but written non-atomically, so a poller can read it half-written as a 'dropped' row. Second, the escalation loop never re-checks the deadline after the model call, and the model timeout (30 s) can exceed the configured deadline (minimum 1 s). Third, two resolution writers leave no journal line. Two info items: project-override lookup in rights is an exact string match, and the production classifier input never carries edit paths, so project-write cannot be reached.",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/assistant/store.ts",
+      "quote": "export function writeResolution(id: string, resolution: AssistantResolution, dir?: string): boolean {",
+      "problem": "writeResolution uses createOwnerOnlyFileExclusive, which is writeFileSync(file, body, { flag: 'wx' }). That call creates an empty file and writes the body in a second step. readResolution treats any file it cannot parse as resolved { status: 'dropped', reason: 'resolution-unreadable' }. A reader that runs between the create and the write therefore sees a closed 'dropped' row, even though the file is about to hold the operator's 'answered' resolution. Two readers poll this file while it is being written: awaitResolution (the session, every 500 ms) and requestStatus in callbacks.handleCallback (a duplicate or concurrent press).",
+      "impact": "When the session's poll lands in the gap, it returns fall-back-to-human with reason 'dropped'. The journal still records decidedBy 'operator', answered, so the audit says the operator answered but the session never received it. When a concurrent press lands in the gap, it gets 'Already dropped'. Its editClosed then rewrites the Telegram message to 'Closed: resolution-unreadable', which can overwrite the 'Answered' final text. The window is short (one small write), but it sits on the one path that delivers an operator answer, and the store header promises that the state is derived exactly from the files.",
+      "suggested_fix": "Publish the resolution atomically and exclusively. Write the body to a temp file beside the target, then linkSync(temp, final): link fails with EEXIST when a resolution already exists, so the first writer still wins. Unlink the temp file afterwards. A reader then sees either no file or the full file. Keep 'resolution-unreadable' for files that really are corrupt.",
+      "evidence": "src/lib/config-dir.ts createOwnerOnlyFileExclusive: writeFileSync(file, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' }). store.ts readResolution: catch -> { state: 'resolved', resolution: { status: 'dropped', reason: 'resolution-unreadable' } }. broker.ts awaitResolution returns on any 'resolved' state. answer-provider.ts askViaAssistant maps status !== 'answered' to fall-back-to-human.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "slices": ["slice-05"],
+      "class_scope": {
+        "sites": ["src/assistant/store.ts writeResolution (the only O_EXCL writer in src/assistant)", "readers: src/assistant/broker.ts awaitResolution, requestStatus, recoverPending (resolutionExists)"],
+        "enumeration_method": "keryx ctx rg 'resolveRequest\\(' over src (5 writers, all through writeResolution) and a read of store.ts readers"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/assistant/escalation.ts",
+      "quote": "    const outcome: AnswerOutcome = await deps.provider.consider(row).catch((): AnswerOutcome => ({ kind: \"escalate\", reason: \"provider-error\" }));",
+      "problem": "escalatePending checks the deadline (raisedAt + deadlineMs) once, before it asks the provider. It does not check again after consider() returns. consider() can take up to DEFAULT_PROPOSE_TIMEOUT_MS (30 s), but config allows deadlineSeconds as low as 1. The loop is also sequential: each slow or timed-out model call delays every later row by up to 30 s.",
+      "impact": "If deadlineSeconds is 30 or less, or the model is slow, the row is posted with live Allow/Deny buttons after its session has stopped waiting. The sweep in the same tick then marks it Expired at once. The operator gets a message they cannot act on, and model spend goes on a request nobody is waiting for. While the model is unavailable, the default 120 s deadline lets only about four rows per window reach the operator; the rest are dropped 'before send'. AC8 asks that a suggest-only request reach the topic.",
+      "suggested_fix": "Bound the proposal by the row's remaining time: pass min(timeoutMs, raisedAt + deadlineMs - now - margin) to the provider, or skip the model when too little time is left and post with no suggestion. Re-check the deadline after consider() returns, before sendToAssistantTopic. Optionally refuse deadlineSeconds values below the propose timeout in parseAssistantConfig.",
+      "evidence": "escalation.ts: the deadline check is above the consider() call, and after it only requestStatus is re-checked. answer-provider.ts DEFAULT_PROPOSE_TIMEOUT_MS = 30_000. config.ts positiveInt(raw.deadlineSeconds, ..., MAX_DEADLINE_SECONDS) accepts 1. process.ts runs escalatePending and then handler.sweep() in the same tick.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "slices": ["slice-05"],
+      "class_scope": {
+        "sites": ["src/assistant/escalation.ts escalatePending (the only caller of provider.consider in production)"],
+        "enumeration_method": "keryx ctx rg 'consider\\(' over src/assistant and src/acp (one production caller)"
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/assistant/escalation.ts",
+      "quote": "      resolveRequest(row.id, { status: \"undelivered\", reason: \"escalation-record-failed\" }, deps.dir);",
+      "problem": "Two assistant-side writers close a row and write nothing to the journal. (a) The escalation-record-failed path in escalatePending resolves 'undelivered' and ignores resolveRequest's result. Its sibling send-failed path does call journalDropped. (b) dropIfStale in stale.ts resolves 'dropped' (STALE_REASON) and journals nothing; its caller, answer-provider, returns 'stale-state', and escalatePending then skips the row as no longer pending. This is separate from the known items 'undelivered journaled as dropped' (which concerns the send-failed path's journal line) and 'session writes a dropped resolution outside the journal' (which concerns assistant-leg).",
+      "impact": "The journal has no line for these requests, although the module header says journalDropped records every case where 'the assistant gave up on a request'. A reviewer reading decisions.jsonl cannot tell an escalation whose record write failed, or a stale drop, from a request that was never raised. The report also counts the record-failed row as failed even when resolveRequest lost the race.",
+      "suggested_fix": "In the record-failed branch, check closed.ok and call journal(row.id, () => journalDropped({ ...base, ruleMatched: reason, model, note: 'undelivered: escalation record could not be written' }, deps.dir)). In dropIfStale, or in its caller, journal a dropped line with note 'session state changed' when dropped is true.",
+      "evidence": "escalation.ts: in the catch around writeEscalation, resolveRequest is called with no journal call, unlike the sendToAssistantTopic catch just above it. stale.ts dropIfStale: resolveRequest(...) followed only by reask. journal.ts header: 'journalEscalation and journalDropped write decidedBy assistant: the assistant sent the request to the operator, or gave up on it.'",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "slices": ["slice-05"],
+      "class_scope": {
+        "sites": ["src/assistant/escalation.ts deadline-passed-before-send (journaled)", "src/assistant/escalation.ts send-failed (journaled)", "src/assistant/escalation.ts escalation-record-failed (NOT journaled)", "src/assistant/callbacks.ts closeExpired (journaled)", "src/assistant/callbacks.ts commitAnswer (journaled)", "src/assistant/stale.ts dropIfStale (NOT journaled)", "src/acp/assistant-leg.ts settled-by-session (known, excluded)"],
+        "enumeration_method": "keryx ctx rg 'resolveRequest\\(' over src excluding tests: all 7 call sites listed"
+      }
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/assistant/rights.ts",
+      "quote": "  const override = project === undefined ? undefined : rights.projects[project]?.[cls];",
+      "problem": "A per-project right is looked up by the exact request.project string. Neither the rights keys nor the request's project are normalised: no trailing-separator trim, no path.resolve and no realpath. The specification writes the key as '<project-path>'.",
+      "impact": "Suppose the operator writes a project key with a trailing slash, a '~', or a symlinked path, and the session reports the resolved cwd. The project's 'never' override is then silently ignored and the class or default right applies. The model is asked and receives the request content, although the operator said never for that project. The action stays escalate in this phase, so this is info for now. It becomes a real widening once A2 reads grantedAnswer through the same lookup.",
+      "suggested_fix": "Normalise both sides with path.resolve and a trailing-separator trim, at parseRights time for the keys and in writtenRight for the request's project. Alternatively, reject project keys that are not already absolute and normalised when the file loads.",
+      "evidence": "rights.ts writtenRight. parseRights stores rights.projects[project] with the raw key. src/acp/assistant-leg.ts sets request.project from context.project unchanged.",
+      "confidence": "low",
+      "reviewer": "review-logic",
+      "slices": ["slice-05"]
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "src/acp/assistant-leg.ts",
+      "quote": "            ...(context.tool === \"shell_exec\" ? { command: context.input } : {}),",
+      "problem": "In production, the classifier input for the approval leg never includes paths (for an edit) or cwd. classify() returns 'unknown' for kind 'edit' whenever paths is undefined, so the 'project-write' class and its rights entries cannot be reached from a live session. Every edit is placed in the 'unknown' floor.",
+      "impact": "The behaviour fails closed: edits always escalate with floor-class and get no model suggestion. But the classifier's project-write branch and any 'project-write' rights entry are a change that does nothing in production. AC-level claims about routine edit triage cannot be shown live.",
+      "suggested_fix": "Pass the edit's target paths (from the tool input) and the session cwd into classifyRequest in approvalLeg. Or state in classifier.ts that project-write is unreachable until A2 wires paths, and add a test that pins the current behaviour.",
+      "evidence": "classifier.ts: case 'edit': if (paths === undefined || paths.length === 0) return 'unknown'. assistant-leg.ts approvalLeg passes tool, kind, project, meta and (for shell_exec) command only.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "slices": ["slice-05"]
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 2 }
+}
+```
+
+## Logic Review (slice-05, wave 5)
+
+- **Exactly-once:** the O_EXCL resolution holds across processes. However, the exclusive create is not an atomic publish: a reader can see an empty or half-written file as a 'dropped' row and lose an operator answer (F-001).
+- **Deadline and expiry:** the escalation loop checks the deadline only before the model call. With a 30 s propose timeout and deadlineSeconds allowed down to 1, rows are posted after their session has left and expire at once. A slow model also starves later rows (F-002).
+- **Journal coverage:** the escalation-record-failed path and the stale drop close rows with no journal line, unlike their sibling paths (F-003).
+- **Rights policy:** decide() order (floor, then never, then suggest-only) is correct, and no proposal value can change the action. Project overrides match exact strings only (F-004, info).
+- **Classifier:** the floor order and the fail-closed default are correct. project-write cannot be reached from the production approval leg because no paths are passed (F-005, info).
+- **Checked with no defect found:** input minimisation (field-by-field copy, `<` escaped, redact then cut), lock takeover in process.ts, callback idempotency, and the parseProposal and stripControl clamps.
+- **Not repeated:** the known items from earlier waves, including those in the brief.
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (bounded slice review, callers located with ctx rg); wiki_used: not-relevant; ctx_used: yes (keryx ctx rg); raw_rg_used: no.

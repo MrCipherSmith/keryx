@@ -257,6 +257,15 @@ describe("running the chunks one at a time through the retry plan (AC8b, AC8c)",
     expect(JSON.parse(await readFile(path.join(packageDir, CHUNK_PASS_FILE), "utf8"))).toEqual(pass as object);
   });
 
+  test("COMPLETE keeps the findings of the pass, and an unknown status is refused with nothing recorded", async () => {
+    await planOf(4, 600, { maxFiles: 2 });
+    await expect(recordChunk(packageDir, "chunk-001", { status: "SHRUG" })).rejects.toThrow('Unknown status "SHRUG"');
+    await recordChunk(packageDir, "chunk-001", { status: "COMPLETE", findings: [{ file: "src/x.ts", line: 3, severity: "major", title: "a" }] });
+    const pass = await mergeChunkPass(packageDir);
+    expect(pass?.totals).toMatchObject({ done: 1 });
+    expect(pass?.findings).toHaveLength(1);
+  });
+
   test("two findings on one file and line collapse into the more severe one", () => {
     const merged = mergeFindings([
       { chunk: "chunk-001", findings: [{ file: "src/x.ts", line: 3, severity: "low", title: "weak" }] },
@@ -426,7 +435,7 @@ describe("the cut blast radius leaves the waves one command away (flow 451 AC6)"
 });
 
 describe("an autonomous run runs every wave without a question (flow 451 AC6)", () => {
-  test("the default ceiling is 25 passes and a run under it proceeds in automatic mode, over it waits for one answer", async () => {
+  test("the default ceiling is 100 passes and a run under it proceeds in automatic mode, over it waits for one answer", async () => {
     const files = names(60);
     await sizedFiles(files, 10);
     await writeRadius(files.map((file) => drop(file)));
@@ -434,7 +443,7 @@ describe("an autonomous run runs every wave without a question (flow 451 AC6)", 
     expect(estimate?.chunks).toBe(2);
     const record = await recordChunkEstimate(packageDir, estimate!, "automatic");
     expect(record.decision).toBe("proceed");
-    const over = await recordChunkEstimate(packageDir, { ...estimate!, chunks: 26, overCeiling: true }, "automatic");
+    const over = await recordChunkEstimate(packageDir, { ...estimate!, chunks: 101, overCeiling: true }, "automatic");
     expect(over.decision).toBe("ask-once");
   });
 });

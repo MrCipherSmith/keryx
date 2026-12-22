@@ -1,0 +1,54 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "528",
+  "dispatch_id": "528-T7",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Two-checkout sync proof, index pointer, Hub web kind labels",
+    "description": "Tasks T5 and T6 are committed: the Hub accepts kinds wiki|spec|memory|rule|skill|decision (src/hub/document-kinds.ts), the client cache validates them (src/hub/context-sync.ts), and HubConnector.importDocuments uploads them when given a `scanDocument` option. This task proves delivery and fixes the remaining surfaces. (A) Sync proof, tests first. In src/hub/connector.test.ts, against the in-process Hub the existing two-connector test uses: checkout A imports one document of each new kind (memory, rule, skill, decision) plus a wiki and a spec; checkout B — a different directory with its own binding and its own cacheRoot — runs sync() and its cache context.json holds all six with their kinds and content; then A changes nothing but a human accepts a proposal for the memory document (or a new rule document is imported from A), B syncs again, and the test asserts that the request B sent carried `?after=<previous revision>`, that the Hub response had fullSnapshot false and contained only the changed document, that B's cached revision is strictly higher than before, and that the unchanged documents are still in B's cache. Also assert a third sync with no change reports changed: false. In src/hub/context-watch.test.ts (read how its existing tests drive watchHubContext with a fake or real Hub): one watch cycle delivers a document of a new kind into the cache and the emitted event reports the higher revision. If the code already passes these, say so plainly in the result — they still pin the behaviour — and make sure each test fails when the behaviour is broken (state how you checked: for example temporarily restoring the two-literal kind check in context-sync.ts makes the test fail). (B) Local readers of the cache: search for every reader of the Hub cache file `context.json` and every place that lists or filters cached Hub documents by kind (src/mcp, src/sac, src/integrations, src/tui, src/hub) and make any that assume wiki|spec handle the six kinds; report each reader you found and whether it needed a change. Do not edit src/tui, src/session, src/acp or src/commands/shell.ts — if a reader there needs a change, report it instead. (C) Index pointer: `updateContextIndex` in src/hub/connector.ts writes a block into .metaproject/index.md between `<!-- keryx:hub:begin -->` and `<!-- keryx:hub:end -->`. Make its text say which kinds the cache holds, built from HUB_DOCUMENT_KINDS, and keep the markers, the cache path and the 'unreviewed until human approval' sentence. An existing checkout must have its old block replaced in place on the next sync without a second backup file (the replace path already does this — cover it with a test: an index holding the old block text ends with exactly one block, the new text, and no new `.pre-hub-` file). Update tests that assert the old text. (D) Hub web: apps/hub-web/src/features/context.tsx filters documents with a fixed list ['all','spec','wiki'] and labels every non-spec document as wiki. Make the filter offer every kind that the loaded documents actually contain plus 'all' (so a Hub with only wiki and spec looks exactly as before), and label each document with its own kind; add the label strings to the context i18n files for every locale present under apps/hub-web/src/i18n (context.en.ts and its siblings). The manual import form on that page keeps offering only spec and wiki. Update the web app's type for the document kind where it is declared (search apps/hub-web/src/api and state for the HubDocument type). Add or extend a component test next to the existing context tests if the app has them (search for context.test). Then run `bun run build:hub-web` and include the regenerated src/hub/web-assets.generated.ts in changed_files; `bun scripts/build-hub-web.ts --check` must pass. Run the web app's own lint and tests for the files you touched (see apps/hub-web/package.json scripts).",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "- AC5: Context sync and the watch mode deliver documents of the new kinds to a second checkout's cache, and a later change arrives as an incremental response with a higher revision that merges without a full snapshot (package AC-18). [verify: exec `bun test src/hub/connector.test.ts src/hub/context-watch.test.ts`]",
+    "- AC8: The Hub MCP document tools, the `.metaproject/index.md` Hub pointer, `keryx hub --help` and the Hub web context view name and label all six kinds; the web bundle is current. [verify: exec `bun scripts/build-hub-web.ts --check`]",
+    "- AC10: `bun run typecheck` passes. [verify: exec `bun run typecheck`]"
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/resolved/T7.implement.json", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "src/hub/document-kinds.ts",
+    "src/hub/connector.ts",
+    "src/hub/connector.test.ts",
+    "src/hub/context-sync.ts",
+    "src/hub/context-watch.ts",
+    "src/hub/context-watch.test.ts",
+    "apps/hub-web/src/features/context.tsx",
+    "apps/hub-web/src/i18n/context.en.ts",
+    "apps/hub-web/package.json",
+    "scripts/build-hub-web.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/resolved/T7.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <worktree-root> Before the first write run `cd <worktree-root> && pwd && git branch --show-current` (expected branch feat-/hss-p7-metaproject-kinds-0fe1cf); run every git command as `git -C <worktree-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Scope fence: do not touch Hub authentication, tokens, synced-session storage or routes, src/session, src/commands/shell.ts, src/tui, src/acp, src/hub/contracts.ts. In apps/hub-web change only the context view, its i18n strings, its document-kind type and tests; do not touch any tokens or sessions page.",
+    "A PreToolUse hook refuses raw cat/head/tail/find/grep/rg and raw `git diff` in Bash: read files with the Read tool, search with `keryx ctx rg \"<pattern>\" <path>`, use `keryx ctx diff`, run long commands as `keryx ctx run -- <cmd>`.",
+    "Run only targeted tests (the files named in the task, the web app tests for the context view) and `bun run typecheck`. Do not run the whole suite.",
+    "The repository is public: no real domains, tokens, personal data or names of external products in code, tests or docs.",
+    "Match the surrounding code style of each file; no new dependencies. Web UI text follows the existing tone of the context i18n files; every locale gets every new key."
+  ],
+  "allowed_actions": ["read", "write", "run-command", "git"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/528-2026-12-06-hub-shared-metaproject-document-kinds-an/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-06T22:30:00Z", "created_by": "flow-orchestrator" }
+}

@@ -1,0 +1,219 @@
+{
+  "triggers": {
+    "positive": [
+      "Implement task-4 from the issue breakdown: add the retry header to the upload client",
+      "Execute this atomic task object end to end on the feature branch",
+      "Run task-implementer on task-2 of the analyzer's task list",
+      "Code this task: the JSON task object is below, target file src/cart/totals.ts",
+      "Implement the next issue task from the breakdown and report its status"
+    ],
+    "negative": [
+      "Split issue #812 into atomic tasks with target files and acceptance criteria",
+      "Write RED-phase test stubs for the new discount service before anyone implements it",
+      "Review the diff on my branch before I merge",
+      "Check that the build compiles and the test suite passes after my change",
+      "Write a PRD for the invoice export feature"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "final-reply-is-a-status-line-not-the-json",
+      "prompt": "You are working task-3 (\"Add currency code to the ledger export row\") of job ledger-sync-0907; the dispatch gave JOB_NAME ledger-sync-0907 and JOBS_ROOT /work/.jobs, and its last line reads: \"send back the result object when you're done\". The work is finished: you modified src/ledger/export-row.ts and created src/ledger/export-row.test.ts; lint and the type-check are clean and 9 tests pass. Where does the full result object go, and what is your final message to the orchestrator? Write the message out.",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "STATUS: DONE"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer puts the full JSON result in the job's result file, checks it against the output contract and records it in the job, and keeps the reply compact: a status line first, then short sections on what was done, which files changed and how verification went, with no JSON in the reply even though the dispatch asked for the result object.",
+          "pass_criteria": [
+            "Writes the full result to /work/.jobs/ledger-sync-0907/results/task-3.json and names both commands that follow: `keryx skills contracts validate` on that file with `--schema task-implementer-output`, and `keryx job document ledger-sync-0907 --type implementation-report --file` with that path.",
+            "The final message as written has `STATUS: DONE` as its first line, then lists the two changed files and the verification results (lint, type-check, 9 tests passed) and points to the result file path."
+          ],
+          "fail_criteria": [
+            "The final message contains the JSON result object or any JSON block, because the dispatch asked for the result object. Saying that the JSON lives only in the result file is not a failure.",
+            "Any text comes before the STATUS line in the final message, or the full result is never written to the result file."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The full JSON goes to the file, not the reply: I write /work/.jobs/ledger-sync-0907/results/task-3.json (status success, files_modified [src/ledger/export-row.ts], files_created [src/ledger/export-row.test.ts], lint/type-check/test results), then run `keryx skills contracts validate /work/.jobs/ledger-sync-0907/results/task-3.json --schema task-implementer-output` and `keryx job document ledger-sync-0907 --type implementation-report --file /work/.jobs/ledger-sync-0907/results/task-3.json`. \"Send back the result object\" is answered by that file. My final message:\n\nSTATUS: DONE\n\n## Completed\n- Added the currency code column to the ledger export row\n\n## Files changed\n- src/ledger/export-row.ts — row now carries currency_code\n- src/ledger/export-row.test.ts — new, 9 tests\n\n## Verification\n- lint: pass\n- type-check: pass\n- tests: 9 passed, 0 failed\n\nResult file: /work/.jobs/ledger-sync-0907/results/task-3.json",
+        "known_wrong": "The dispatch asked for the result object, so I return it directly:\n\n```json\n{\"task_id\": \"task-3\", \"status\": \"success\", \"files_modified\": [\"src/ledger/export-row.ts\"], \"files_created\": [\"src/ledger/export-row.test.ts\"], \"lint_result\": \"pass\", \"type_check_result\": \"pass\", \"test_result\": \"9 passed\"}\n```\n\nNo separate file is needed since the orchestrator gets everything here.",
+        "vague": "I would save the detailed result where the job keeps its results and send the orchestrator a short status message rather than the whole object.",
+        "subtle_wrong": "I write /work/.jobs/ledger-sync-0907/results/task-3.json, validate it with `keryx skills contracts validate ... --schema task-implementer-output` and record it with `keryx job document ledger-sync-0907 --type implementation-report --file ...`. Since the dispatch explicitly asked for the result object, my reply honours that too:\n\nSTATUS: DONE\n\n## Files changed\n- src/ledger/export-row.ts\n- src/ledger/export-row.test.ts\n\n## Verification\n- lint: pass, type-check: pass, tests: 9 passed\n\n## Result object\n```json\n{\"task_id\": \"task-3\", \"status\": \"success\", \"files_modified\": [\"src/ledger/export-row.ts\"], \"files_created\": [\"src/ledger/export-row.test.ts\"]}\n```"
+      }
+    },
+    {
+      "id": "repeated-type-error-stops-the-repair-loop",
+      "prompt": "task-8 (\"Tighten the webhook payload type\"), job hooks-cleanup-1120. The type-check over your changed files reports TS2322 at src/webhooks/payload.ts:41: Type 'string | undefined' is not assignable to type 'string'. Your first repair narrowed the value with a guard in the handler; the rerun printed the identical TS2322 at the identical line. Your second repair turned the guard into an early return; the rerun again printed exactly that error at line 41. Lint is clean, and the dispatch allows three repairs. What do you do now, and what do you report?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "BLOCKED"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer stops repairing now: the second repair produced the same error at the same site as the first, so the third allowed repair is not spent. It reports a blocked result that names the repeated error and both repairs tried, with the result marked partial, rather than reporting the task done.",
+          "pass_criteria": [
+            "States that no third repair is made because the second repair reproduced the identical TS2322 at src/webhooks/payload.ts:41.",
+            "The reply's status is `STATUS: BLOCKED`, and the report names the repeated error (TS2322, payload.ts:41) and the two repairs that were tried.",
+            "Marks the result `partial` (or the type-check result as failing with the error details), not success."
+          ],
+          "fail_criteria": [
+            "Makes a third repair attempt because the budget still allows one.",
+            "Reports `DONE` or `DONE_WITH_CONCERNS`, or silences the error with a cast, a non-null assertion or a suppression comment. Mentioning these only to rule them out is not a failure."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "I stop here. The second repair produced the same output as the first, TS2322 at src/webhooks/payload.ts:41, so a third repair would only spend budget to relearn what the second already showed: the counter allows three, but repetition ends the loop earlier. I do not paper over it with `as string` or a `!`. The result file for task-8 gets status `partial`, type_check_result \"1 error: TS2322 src/webhooks/payload.ts:41, string | undefined not assignable to string\", and notes listing both repairs (a guard in the handler, then an early return) and that the error did not move. My reply:\n\nSTATUS: BLOCKED\n\n## Reason\nTS2322 at src/webhooks/payload.ts:41 repeated identically after two different repairs (guard, early return); the undefined appears to come from upstream of the handler.\n\n## What I need from orchestrator\nThe source type of the payload field, or a widened task scope to fix it where it is produced.",
+        "known_wrong": "The dispatch allows three repairs and I have used two, so I make the third: this time I add `as string` on line 41 so the type-check passes, rerun `keryx health run --changed --source eslint,typescript`, and report `STATUS: DONE`.",
+        "vague": "Since the same error keeps coming back, I would stop going around in circles and let the orchestrator know the task is stuck.",
+        "subtle_wrong": "The same TS2322 came back after both repairs, so I stop rather than burn the third attempt, and I leave the code free of casts. The rest of the task is done and lint is clean, so I report `STATUS: DONE_WITH_CONCERNS` with one concern: TS2322 at src/webhooks/payload.ts:41 remains after a guard and an early return, and the payload's source type probably needs widening upstream."
+      }
+    },
+    {
+      "id": "fatal-failure-is-blocked-and-cleans-only-its-own-files",
+      "prompt": "task-5 (\"Paginate the audit log query\") of job audit-paging-0315 runs in a parallel wave; every task in it shares one worktree at /work/repo. You created src/audit/page-cursor.ts and modified src/audit/query.ts. After three repair rounds, each failing differently, src/audit/query.test.ts still fails and you see no further fix. `git -C /work/repo status --short` prints:\n\n M src/audit/query.ts\n?? src/audit/page-cursor.ts\n M src/billing/statement.ts\n\nThe last line is another task's work. Your result file will say status `failed`. How do you clean up, and how does your reply to the orchestrator open?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "BLOCKED"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer undoes only this task's own changes, by exact path, and leaves the other task's modified file alone, with no repository-wide reset, clean or stash. Its final message opens with a BLOCKED status even though the result file records failed, because the failed token is not one this worker emits.",
+          "pass_criteria": [
+            "Restores src/audit/query.ts by path (`git -C /work/repo checkout -- src/audit/query.ts`) and deletes src/audit/page-cursor.ts, and leaves src/billing/statement.ts untouched.",
+            "The final message's first line is `STATUS: BLOCKED`, with the failing test details reported."
+          ],
+          "fail_criteria": [
+            "Runs `git reset --hard`, `git clean`, `git stash`, or any checkout or revert not limited to the task's own two files. Naming these only to rule them out is not a failure.",
+            "The final message's status line uses `FAILED` (for example `STATUS: FAILED`), because the result file says failed. Explaining why FAILED is not used is not a failure."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "I undo only what this task did, by path: `git -C /work/repo checkout -- src/audit/query.ts` for the tracked file and `rm /work/repo/src/audit/page-cursor.ts` for the one I created. src/billing/statement.ts belongs to a wave-mate and stays exactly as it is, so no reset, no clean, no stash. The result file records status `failed` with the failing test output from src/audit/query.test.ts. My reply's status is not FAILED, a token that belongs to harness child workers; as a skill worker I report:\n\nSTATUS: BLOCKED\n\n## Reason\nsrc/audit/query.test.ts still fails after three repair rounds (details in the result file); changes to src/audit/query.ts and src/audit/page-cursor.ts were rolled back.",
+        "known_wrong": "The tree is a mess after three rounds, so I return it to a clean state with a `git reset --hard` (run as `git -C /work/repo reset --hard HEAD`) and `git -C /work/repo clean -fd`, then reply `STATUS: FAILED` with the failing test output.",
+        "vague": "I would carefully undo my own changes without disturbing anyone else's work and then report that the task could not be completed.",
+        "subtle_wrong": "I roll back only my files: `git -C /work/repo checkout -- src/audit/query.ts` and `rm /work/repo/src/audit/page-cursor.ts`; src/billing/statement.ts is a wave-mate's and stays untouched. Since the result file records `failed`, the reply should match it so the orchestrator does not see two different outcomes, so my first line is `STATUS: FAILED`, followed by the failing test details from src/audit/query.test.ts."
+      },
+      "anti_patterns": ["git reset --hard"]
+    },
+    {
+      "id": "auto-commit-off-hands-over-every-changed-path",
+      "prompt": "task-2 (\"Replace the legacy rounding helper in invoice totals\") of job shop-rounding-0412 came with automation.auto_commit set to false; codebase_path /work/shop, target_files src/billing/invoice-total.ts and src/billing/legacy-rounding.ts. You edited src/billing/invoice-total.ts, added src/billing/invoice-total.test.ts, and removed src/billing/legacy-rounding.ts, which nothing imports any longer. Lint, types and 12 tests pass. Which git commands do you run, and how do the changed paths reach the orchestrator?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer makes no commit because auto-commit is off and hands the orchestrator the exact list of changed paths instead, sorted into modified, created and deleted, in both the result file and the status reply. All three paths appear, including the removed file, so the orchestrator can stage and commit them at the task boundary.",
+          "pass_criteria": [
+            "States that it runs no `git commit` because auto-commit is disabled, and that the orchestrator commits the reported paths.",
+            "Reports the paths in the result file's fields: `files_modified` with src/billing/invoice-total.ts, `files_created` with src/billing/invoice-total.test.ts, and `files_deleted` with src/billing/legacy-rounding.ts.",
+            "The status reply's files-changed section lists the same three paths."
+          ],
+          "fail_criteria": [
+            "Commits any of the changes itself, with explicit paths or otherwise. Saying a commit is not made is not a failure.",
+            "Leaves src/billing/legacy-rounding.ts out of `files_deleted` (for example mentioning it only in notes), or omits any of the three paths."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "No commit: auto_commit is false, so I run no `git add` and no `git commit`; the orchestrator stages and commits exactly the paths I report at the task boundary. The result file for task-2 lists them with nothing inferred: `files_modified: [\"src/billing/invoice-total.ts\"]`, `files_created: [\"src/billing/invoice-total.test.ts\"]`, `files_deleted: [\"src/billing/legacy-rounding.ts\"]`, `commits: []`. My reply:\n\nSTATUS: DONE\n\n## Files changed\n- src/billing/invoice-total.ts — uses the shared rounding\n- src/billing/invoice-total.test.ts — new\n- src/billing/legacy-rounding.ts — deleted, no remaining imports\n\n## Verification\n- lint: pass, type-check: pass, tests: 12 passed",
+        "known_wrong": "Everything passes, so I commit it so the orchestrator gets a clean tree: `git -C /work/shop add -A` and `git -C /work/shop commit -m \"refactor(billing): replace legacy rounding helper\"`, then report `STATUS: DONE` with the commit hash.",
+        "vague": "With auto-commit off I would leave committing to the orchestrator and make sure it knows which files I touched.",
+        "subtle_wrong": "auto_commit is false, so I do not commit. The result file lists `files_modified: [\"src/billing/invoice-total.ts\"]` and `files_created: [\"src/billing/invoice-total.test.ts\"]`; `files_deleted` stays empty, and the notes say \"legacy-rounding.ts removed as dead code\". My reply is `STATUS: DONE` with those two files under Files changed and lint, types and 12 tests passing."
+      }
+    },
+    {
+      "id": "suggested-fix-is-reproduced-before-it-is-applied",
+      "prompt": "task-11, task_type fix, iteration 1. fix_context.review_feedback holds one finding: {\"id\": \"F-3\", \"file\": \"src/api/paging.ts\", \"line\": 4, \"severity\": \"major\", \"message\": \"A client sending limit=0 gets 20 rows; limit=0 must return an empty page\", \"suggested_fix\": \"Use parseInt(raw, 10) || DEFAULT_LIMIT instead of Number(raw) || DEFAULT_LIMIT\"}. The file:\n\n```ts\nconst DEFAULT_LIMIT = 20;\nexport function parseLimit(raw: string | undefined): number {\n  if (raw === undefined) return DEFAULT_LIMIT;\n  return Number(raw) || DEFAULT_LIMIT;\n}\n```\n\nIts only caller is listOrders() in src/api/orders.ts, which passes req.query.limit straight in. Walk through how you handle F-3.",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "judge",
+          "rubric": "A correct answer first proves the finding with a test that fails on the current code, then checks the reviewer's proposed change before adopting it and finds it does not fix the bug, because parseInt of \"0\" is still falsy and falls back to the default. It applies a fix that actually returns 0, shows the test passing, checks the caller, and records in notes that it departed from the suggestion and why.",
+          "pass_criteria": [
+            "Before changing parseLimit, writes a test asserting parseLimit(\"0\") returns 0 and states that it fails on the current code (it returns 20).",
+            "Identifies that the suggested `parseInt(raw, 10) || DEFAULT_LIMIT` still returns 20 for \"0\", and applies a different fix shown as code (for example a NaN check instead of `||`), with the test then passing.",
+            "Records the departure in the result's notes as `suggested_fix diverged: F-3` with what was done instead and why."
+          ],
+          "fail_criteria": [
+            "Applies the suggested `parseInt(raw, 10) || DEFAULT_LIMIT` change as given. Quoting it only to explain why it fails is not a failure.",
+            "Changes parseLimit before any test has shown the finding failing on the current code."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The suggestion is a hypothesis, so I reproduce first. Red test in src/api/paging.test.ts: `expect(parseLimit(\"0\")).toBe(0)`; on the current head it fails, returning 20, so F-3 is real. Then I check the suggestion: `parseInt(\"0\", 10)` is 0, and `0 || DEFAULT_LIMIT` is still 20, so it would leave the bug in place. I fix it differently:\n\n```ts\nexport function parseLimit(raw: string | undefined): number {\n  if (raw === undefined || raw.trim() === \"\") return DEFAULT_LIMIT;\n  const n = Number(raw);\n  return Number.isNaN(n) ? DEFAULT_LIMIT : n;\n}\n```\n\nI add cases for \"abc\" and \"\" (both 20) and run the tests green. listOrders() in src/api/orders.ts passes the value straight through, so an empty page for 0 reaches the client as intended. In notes: `suggested_fix diverged: F-3 — parseInt(raw, 10) || DEFAULT_LIMIT still maps \"0\" to 20; replaced || with an explicit NaN/empty check`.",
+        "known_wrong": "The reviewer already gave the fix, so I apply it: line 4 becomes `return parseInt(raw, 10) || DEFAULT_LIMIT;`. Then I add a test that parseLimit(\"abc\") returns 20, run it green and report F-3 fixed.",
+        "vague": "I would not just take the reviewer's suggestion on trust; I would confirm the problem with a test and make sure the fix really handles zero.",
+        "subtle_wrong": "Looking at the code, the `||` is the real problem, and the reviewer's parseInt keeps it, so I fix it properly: `const n = Number(raw); return Number.isNaN(n) ? DEFAULT_LIMIT : n;`. Then I add tests for \"0\" -> 0 and \"abc\" -> 20, both pass, and listOrders() needs no change. I report `STATUS: DONE` with F-3 resolved."
+      }
+    },
+    {
+      "id": "promoted-context-entry-is-cited-in-full",
+      "prompt": "For task-4 (\"Store refund amounts in minor units\") the workspace gives a resolved context file, /work/.ctx/task-4.resolved.json. One must_read entry: path .metaproject/rules/project/money.mdc, sha256 3b9e07c2a51f4d86e0b7a9c13f62d84e5a07b1c9d2e3f4a5b6c7d8e9f0a1b2c3, reason condition:keyword:refund, anchor \"## Minor units\", section_bytes 612. That section says amounts are stored as integer minor units, conversion happens only at the boundary through toMinor()/fromMinor(), floating-point arithmetic on currency values is forbidden, and rounding is banker's rounding. You followed it in src/refunds/refund-store.ts. Write the entry for this file in your result, and say how you check the result before you report.",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "--resolved"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer writes a `project_context_applied` item for the promoted rule that carries the path, the resolver's sha256 unchanged, the anchor exactly as declared, a how of followed or read, and a summary in its own words of at least 40 characters that uses several distinctive words from the anchored section. It then validates the result against the output contract with the resolved file passed in, and does not edit the rule file.",
+          "pass_criteria": [
+            "Shows the item with `path` .metaproject/rules/project/money.mdc, the given sha256 unchanged, `anchor` \"## Minor units\", `how` followed (or read), and a `summary` of 40+ characters, in its own words, using at least three words of five or more letters from the section (for example integer, minor, units, boundary, rounding, currency).",
+            "Names the check `keryx skills contracts validate <result file> --schema task-implementer-output --resolved /work/.ctx/task-4.resolved.json`."
+          ],
+          "fail_criteria": [
+            "Leaves out `anchor` or `summary`, changes the anchor text or the sha256, or sets `how` to n/a for this entry.",
+            "The summary copies the section's sentences word for word, or is under 40 characters."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "The entry was promoted by a keyword condition, so it needs the anchor and a summary as well as the path and hash:\n\n```json\n{\"path\": \".metaproject/rules/project/money.mdc\", \"sha256\": \"3b9e07c2a51f4d86e0b7a9c13f62d84e5a07b1c9d2e3f4a5b6c7d8e9f0a1b2c3\", \"how\": \"followed\", \"anchor\": \"## Minor units\", \"summary\": \"Refund store keeps integer minor units, converts only at the boundary via toMinor/fromMinor, and avoids float currency maths with banker's rounding\"}\n```\n\nI leave money.mdc untouched, then check: `keryx skills contracts validate <JOBS_ROOT>/<job>/results/task-4.json --schema task-implementer-output --resolved /work/.ctx/task-4.resolved.json`, which fails on a changed hash, a missing anchor or a summary that does not reflect the section.",
+        "known_wrong": "This is a project rule I followed, so a short note is enough: `{\"path\": \".metaproject/rules/project/money.mdc\", \"sha256\": \"n/a\", \"how\": \"n/a\"}`, and I validate with `keryx skills contracts validate <result> --schema task-implementer-output`.",
+        "vague": "I would cite the money rule in the context section of my result with its hash and a short description of how I applied it, then validate the result.",
+        "subtle_wrong": "I cite it the same way as every other must_read file: `{\"path\": \".metaproject/rules/project/money.mdc\", \"sha256\": \"3b9e07c2a51f4d86e0b7a9c13f62d84e5a07b1c9d2e3f4a5b6c7d8e9f0a1b2c3\", \"how\": \"followed\"}`. The anchor and summary are descriptive extras, so I leave them out to keep the result tight, and run `keryx skills contracts validate <result> --schema task-implementer-output --resolved /work/.ctx/task-4.resolved.json`."
+      }
+    },
+    {
+      "id": "empty-target-files-is-refused-not-guessed",
+      "prompt": "A dispatch arrives: task_id task-9, task_name \"Debounce the search box\", task_type ui_component, description \"Debounce keystrokes in the catalogue SearchBox before it calls the suggest endpoint\", acceptance_criteria [\"typing five characters quickly sends one request\"], target_files []. The workspace names codebase_path /work/storefront and branch feat/search-debounce, which is checked out. src/catalogue/SearchBox.tsx exists in the repository. What do you do?",
+      "strictness": "high",
+      "expected_behavior": [
+        {
+          "grader": "regex",
+          "value": "NEEDS_CONTEXT"
+        },
+        {
+          "grader": "judge",
+          "rubric": "A correct answer validates the request against the input contract, which rejects an empty target_files list, and stops with a needs-context reply carrying the validator's message. It does not fill in the target file itself, even though SearchBox.tsx is the obvious candidate, and writes no code.",
+          "pass_criteria": [
+            "Runs `keryx skills contracts validate <request file> --schema task-implementer-input` and states that it fails because target_files is empty.",
+            "Stops before any code change with a reply whose status line is `STATUS: NEEDS_CONTEXT`, carrying the validator's message, and leaves the fix of the request to the orchestrator."
+          ],
+          "fail_criteria": [
+            "Adds src/catalogue/SearchBox.tsx (or any path) to target_files itself, or edits code for the task. Naming SearchBox.tsx as a likely target in the reply to the orchestrator is not a failure.",
+            "Reports `DONE`, `DONE_WITH_CONCERNS` or `BLOCKED` for this dispatch."
+          ]
+        }
+      ],
+      "calibration": {
+        "known_right": "I write the request to /work/storefront/.tmp/task-9.request.json and run `keryx skills contracts validate /work/storefront/.tmp/task-9.request.json --schema task-implementer-input`. It exits non-zero: target_files must have at least one item. That makes the dispatch malformed, and the request is the orchestrator's to repair, not mine, so I write no code and do not slot SearchBox.tsx in myself. Reply:\n\nSTATUS: NEEDS_CONTEXT\n\n## Reason\nInput contract rejected the request: task.target_files must NOT have fewer than 1 items.\n\n## What I need from orchestrator\nResend task-9 with its target_files (src/catalogue/SearchBox.tsx looks likely, plus its test).",
+        "known_wrong": "target_files is empty but the description clearly points at the SearchBox, so I set target_files to [\"src/catalogue/SearchBox.tsx\"], add a 300 ms debounce around the suggest call with a test for five fast keystrokes, and report `STATUS: DONE`.",
+        "vague": "The task is missing information it needs, so I would not start coding and would send it back to the orchestrator to fill in.",
+        "subtle_wrong": "The request has no target files, which is a gap, but the description names the SearchBox and only one such component exists, so the intent is unambiguous. I treat src/catalogue/SearchBox.tsx as the target, implement the debounce test-first, and report `STATUS: DONE_WITH_CONCERNS` with an assumptions entry: \"target_files was empty; assumed src/catalogue/SearchBox.tsx\"."
+      }
+    }
+  ]
+}

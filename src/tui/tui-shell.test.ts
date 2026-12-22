@@ -8,7 +8,7 @@
 import { APPROVAL_CAUSES, approvalCauseLine } from "../commands/approval-cause";
 import { buildMainQueueHelp, buildMainQueueRow } from "./main-queue-view";
 import { QUEUE_FORCE_HELP } from "./main-queue";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -74,6 +74,7 @@ import { executePlanCommand } from "../session/commands/plan";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
 import { readTaskCostStore, taskCostKey } from "../harness/routing/task-cost";
+import * as modelProfiles from "../harness/routing/model-profile";
 import { setModelProfileField } from "../harness/routing/model-profile";
 import type { NormalizedEvent, NormalizedMessage, ProviderDescription } from "../harness/provider/types";
 import type { DetectedProvider } from "../commands/select";
@@ -94,6 +95,7 @@ import type { SearchFieldDescriptor } from "../harness/search/types";
 // instead of just tui-shell.ts, so they keep covering the code once the
 // god-file is split into src/tui/shell/*.ts.
 import { listSourceFiles } from "../lib/import-policy";
+import { addProviderAccount } from "../lib/provider-accounts";
 
 async function loadOpenTui(): Promise<{
   core: typeof import("@opentui/core");
@@ -312,6 +314,9 @@ test("shouldAutoApproveReadOnlySpawn: hookAsk overrides the read_only fast path 
   // `general` mode was never auto-approved and hookAsk changes nothing there.
   expect(shouldAutoApproveReadOnlySpawn("general", undefined)).toBe(false);
   expect(shouldAutoApproveReadOnlySpawn("general", true)).toBe(false);
+  // A read_only child in a linked project reads outside this project: it is always asked.
+  expect(shouldAutoApproveReadOnlySpawn("read_only", false, false, true)).toBe(false);
+  expect(shouldAutoApproveReadOnlySpawn("read_only", false, false, false)).toBe(true);
 });
 
 test("isUserPromptApprovalCard: routes user_prompt away from the schedule confirmation (review finding C)", () => {
@@ -828,9 +833,9 @@ test('recordTurnTaskCostBestEffort: a passed category is recorded verbatim, not 
 // Flow 354 (L-11) — `cacheReadTokens` (a SUBSET of `inputTokens`) is billed
 // at `estimateTaskCostUsd`'s cached-input discount, not the full input rate.
 // "openai"/"gpt-5.6" is curated (`model-profile.ts`'s `CURATED_SEED`:
-// priceInputPerMillion 1.25, priceOutputPerMillion 10) so `loadModelProfiles`
-// returns a real price on the FIRST read of a fresh `userConfigDir`, with no
-// setup write needed.
+// priceInputPerMillion 5, priceOutputPerMillion 30; cached input at 0.1) so
+// `loadModelProfiles` returns a real price on the FIRST read of a fresh
+// `userConfigDir`, with no setup write needed.
 test("recordTurnTaskCostBestEffort: cacheReadTokens is billed at the cached-input rate, not the full input rate", async () => {
   const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-cache-"));
   try {
@@ -846,10 +851,66 @@ test("recordTurnTaskCostBestEffort: cacheReadTokens is billed at the cached-inpu
     const store = readTaskCostStore(dir);
     const key = taskCostKey("openai", "gpt-5.6", "default");
     expect(store[key]).toHaveLength(1);
-    // 600k full-price tokens @ $1.25/M + 400k cached tokens @ $1.25/M * 50% = 0.75 + 0.25 = $1.00.
-    // Treating every token as full price (the pre-fix behaviour) would be $1.25 — strictly more.
-    expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
+    // 600k full-price tokens @ $5/M + 400k cached tokens @ $5/M * 10% = 3 + 0.2 = $3.20.
+    // Treating every token as full price (the pre-fix behaviour) would be $5 — strictly more.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(3.2, 6);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Flow 542 (review ARC-W3-F-011): a further openai account in THIS config dir
+// is billed like its type. The account and its aliased curated profile live in
+// `userConfigDir` only, so the type must be resolved there, not from the
+// default auth.json.
+test("recordTurnTaskCostBestEffort: a further openai account of userConfigDir gets the openai cached-input rate", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-cache-account-"));
+  try {
+    const account = addProviderAccount("openai", {}, dir);
+    await recordTurnTaskCostBestEffort({
+      providerId: account,
+      modelId: "gpt-5.6",
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 400_000,
+      success: true,
+      userConfigDir: dir,
+    });
+    const store = readTaskCostStore(dir);
+    const key = taskCostKey(account, "gpt-5.6", "default");
+    expect(store[key]).toHaveLength(1);
+    // Same price as the first account's row above: $3.20, never the full-rate $5.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(3.2, 6);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Flow 542 (review ARC-R2-W8-F-001): the recorder prices a turn through the one
+// estimate the busy footer uses. `loadModelProfiles` never throws on a real
+// unreadable store (it answers {}), so this pins the estimate's DEFENSIVE catch
+// only: if pricing throws anyway, the task is still recorded, just without a cost
+// (TST-R3-W2-F-004).
+test("recordTurnTaskCostBestEffort: pricing that throws records the task without a cost (the defensive catch)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-broken-profiles-"));
+  const spy = spyOn(modelProfiles, "loadModelProfiles").mockImplementation(() => {
+    throw new Error("profile store unreadable");
+  });
+  try {
+    await recordTurnTaskCostBestEffort({
+      providerId: "openai",
+      modelId: "gpt-5.6",
+      inputTokens: 100,
+      outputTokens: 20,
+      success: true,
+      userConfigDir: dir,
+    });
+    const records = readTaskCostStore(dir)[taskCostKey("openai", "gpt-5.6", "default")];
+    expect(records).toHaveLength(1);
+    expect(records![0]).toMatchObject({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });
+    expect(records![0]!.costUsd).toBeUndefined();
+  } finally {
+    spy.mockRestore();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -881,7 +942,7 @@ test("recordTurnTaskCostBestEffort: a provider without a researched cache rate b
 });
 
 // flow 387 T16 — Anthropic cache reads ~0.1x and 5-minute writes ~1.25x of the
-// input rate; both are SUBSETS of inputTokens. curated "claude-sonnet-5": $3 in / $15 out.
+// input rate; both are SUBSETS of inputTokens. curated "claude-sonnet-5": $2 in / $10 out.
 test("recordTurnTaskCostBestEffort: Anthropic cache reads and writes are billed at their own multipliers", async () => {
   const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-cache-anthropic-"));
   try {
@@ -898,9 +959,9 @@ test("recordTurnTaskCostBestEffort: Anthropic cache reads and writes are billed 
     const store = readTaskCostStore(dir);
     const key = taskCostKey("anthropic", "claude-sonnet-5", "default");
     expect(store[key]).toHaveLength(1);
-    // 5 full @ $3/M + 1000 read @ $0.30/M + 200 write @ $3.75/M + 100 out @ $15/M
-    // = (15 + 300 + 750 + 1500) / 1e6 = $0.002565. Naive all-full-price would be 0.005115.
-    expect(store[key]![0]!.costUsd).toBeCloseTo(0.002565, 9);
+    // 5 full @ $2/M + 1000 read @ $0.20/M + 200 write @ $2.50/M + 100 out @ $10/M
+    // = (10 + 200 + 500 + 1000) / 1e6 = $0.00171. Naive all-full-price would be 0.00341.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(0.00171, 9);
     expect(store[key]![0]!.inputTokens).toBe(1205);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -922,8 +983,8 @@ test("recordTurnTaskCostBestEffort: Anthropic cache counts beyond inputTokens ar
     });
     const store = readTaskCostStore(dir);
     const key = taskCostKey("anthropic", "claude-sonnet-5", "default");
-    // 900 read @ 0.30 + 100 write (clamped) @ 3.75 = 270 + 375 = 645 / 1e6.
-    expect(store[key]![0]!.costUsd).toBeCloseTo(0.000645, 9);
+    // 900 read @ 0.20 + 100 write (clamped) @ 2.50 = 180 + 250 = 430 / 1e6.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(0.00043, 9);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -2930,7 +2991,7 @@ describe("SLATE-3a — tui-shell.ts getSessionDir threading (source-text audit)"
   test("both routing engines and the three session rebuilds share the live slate and bus", () => {
     const occurrences = fnBody.match(/, liveSlateSession, busClientRef[),]/g)?.length;
     expect(occurrences).toBe(5);
-    expect(fnBody).toContain("opts.makeAgentDeps({ provider: target.providerId, model: target.modelId }, liveSlateSession, busClientRef)");
+    expect(fnBody).toContain("opts.makeAgentDeps({ provider: target.providerId, model: target.modelId, ...(routedBaseUrl === undefined ? {} : { baseUrl: routedBaseUrl }) }, liveSlateSession, busClientRef)");
     expect(fnBody).not.toContain("() => slateSession)");
   });
 });
@@ -3226,8 +3287,8 @@ describe("flow 163 AC8 — the TUI module tree never triggers the wrap-up compos
 // makeAgentDeps jobRegistry session-scope") to thread ONE session-scoped
 // `jobRegistry` across all three. This file's job is the OTHER half: the
 // real session-exit trigger this file owns (`/exit`, `r.destroy()` — there
-// is no `process.on(SIGINT/SIGTERM)` handler in this codebase, confirmed by
-// grep, so `/exit` IS the graceful-exit path for AC7) must call the
+// is no `process.on(SIGINT/SIGTERM)` handler in this codebase except the
+// record guard of a new account's device login (see the audit below), so `/exit` IS the graceful-exit path for AC7) must call the
 // `sweepBackgroundJobs` hook `makeAgentDeps` now returns on `AgentDeps`
 // (mirrors the already-existing `deps.resetSubagentBudget?.()` optional-hook
 // call-site precedent, used elsewhere in this same file).
@@ -3274,14 +3335,28 @@ describe("flow 173 F-002/AC7/AC9 — background-job sweep fires at every real ex
   // when a human should revisit this whole block's coverage. Scans every
   // production file under src/tui/ (not just tui-shell.ts) so a handler added
   // to a NEW file after the god-file split still trips this guard.
-  test("no process-level SIGINT/SIGTERM handler exists anywhere under src/tui/ — /exit and onDestroy (Ctrl+C) are the real graceful-exit triggers this audit targets", () => {
+  // The one allowed exception: a new account's device login guards its credential-less record
+  // against SIGTERM/SIGHUP (provider-accounts-flow.ts, RECORD_GUARD_SIGNALS). The guard removes the
+  // record and re-sends the signal, so it ends nothing by itself and is no graceful-exit trigger.
+  const SIGNAL_HANDLER = /process\.(on|once)\(\s*(["'](SIGINT|SIGTERM|SIGHUP)["']|signal\b)/;
+  const ALLOWED_SIGNAL_GUARD = "provider-accounts-flow.ts";
+  test("no process-level SIGINT/SIGTERM/SIGHUP handler exists anywhere under src/tui/ except the new-account record guard — /exit and onDestroy (Ctrl+C) are the real graceful-exit triggers this audit targets", () => {
     const tuiFiles = listSourceFiles(join(import.meta.dir));
     expect(tuiFiles.length).toBeGreaterThan(0);
     for (const file of tuiFiles) {
-      expect(readFileSync(file, "utf8")).not.toMatch(/process\.on\(\s*["'](SIGINT|SIGTERM)["']/);
+      if (file.endsWith(ALLOWED_SIGNAL_GUARD)) continue;
+      expect(readFileSync(file, "utf8")).not.toMatch(SIGNAL_HANDLER);
     }
   });
-
+  test("the one allowed signal handler is the record guard: SIGTERM and SIGHUP only, never SIGINT, and it re-sends the signal", () => {
+    const source = readFileSync(join(import.meta.dir, ALLOWED_SIGNAL_GUARD), "utf8");
+    // The audit above sees this handler (so a change of the pattern cannot hide it) ...
+    expect(source).toMatch(SIGNAL_HANDLER);
+    // ... and it stays this narrow.
+    expect(source).toContain('const RECORD_GUARD_SIGNALS = ["SIGTERM", "SIGHUP"] as const;');
+    expect(source).not.toContain("SIGINT");
+    expect(source).toContain("terminate(signal)");
+  });
   // Flow 415: wiring audits only. Executable barrier/failure/timeout checks
   // live in session/shell-finalizer.test.ts; exit sequencing in shell-exit.test.ts.
   test("both command exits await the shared preservation barrier", () => {
@@ -4347,6 +4422,18 @@ describe("flow 268 T16 — tui-shell.ts /reasoning wiring (source-text audit)", 
     expect(commitBlock).toContain("deps.reasoningEffort = effort;");
   });
 
+  // Flow 550 (review testing-practices F-002): only a level marked `session` outranks the model's own default in the
+  // next request. There is no headless TUI harness, so the mark is pinned here; the readline shell and ACP pin the
+  // same mark through the request the next turn sends (shell-agent-repl.test.ts, shell-providers.test.ts).
+  test("a valid level is marked as the session's own, so it outranks the model's own default", () => {
+    expect(commitBlock).toContain('deps.reasoningEffortSource = "session";');
+  });
+
+  test("the /settings row reads the model the next turn runs, so it shows that model's own default when it wins", () => {
+    const loader = fnBodyReasoning.slice(fnBodyReasoning.indexOf("const loadSettingsRows = async (): Promise<SettingRow[]> =>"));
+    expect(loader.slice(0, 1_200)).toContain("reasoningModel: reasoningCommandModelOf(deps),");
+  });
+
   test("a valid level is threaded to commands/shell.ts via opts.setReasoningOverride, for a later /model rebuild", () => {
     expect(commitBlock).toContain("opts.setReasoningOverride?.(effort);");
   });
@@ -4355,10 +4442,19 @@ describe("flow 268 T16 — tui-shell.ts /reasoning wiring (source-text audit)", 
     expect(commitBlock).toContain("saveShellConfig({ reasoningEffort: effort });");
   });
 
-  test("an OpenAI-compatible provider with no reasoning config gets a one-line note", () => {
-    expect(branchBlock).toContain("providerByName(currentSel.provider)");
-    expect(branchBlock).toContain("compatProvider.reasoning === undefined");
-    expect(branchBlock).toMatch(/no effect for it/);
+  // Flow 550 (AC7): the stale "configured in llm-providers.json ... no effect" note is gone; the line comes from the
+  // shared report the readline shell and ACP also use, built from the live deps: the provider, model and profile
+  // store the next turn uses, so the line is what that provider sends.
+  test("a set level reports what the current model gets, through the shared report, not the stale note", () => {
+    expect(branchBlock).toContain("reasoningCommandReport(reasoningCommandModelOf(deps))");
+    expect(branchBlock).toContain("report.setLines(wanted, { saved: true })");
+    expect(branchBlock).not.toMatch(/no effect for it/);
+    expect(branchBlock).not.toContain("llm-providers.json");
+  });
+
+  test("with no argument the model's own default is offered as the model tier, then the support line follows", () => {
+    expect(branchBlock).toContain("modelDefault: report.ownDefault()");
+    expect(branchBlock).toContain("report.supportLine(described.effort)");
   });
 
   test("/reasoning is registered AGENT_ONLY in the shared slash-command registry", () => {

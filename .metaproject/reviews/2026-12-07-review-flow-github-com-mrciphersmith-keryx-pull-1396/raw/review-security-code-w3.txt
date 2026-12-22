@@ -1,0 +1,71 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Slice-04 (src/acp/*, src/commands/acp.ts, sessions.ts, sessions-sync.ts, shell.ts, their tests, cli-registry) read in full. No blocker, major or minor. The token is never printed in this slice (only the variable's name), every table line and shell notice built from a Hub or record message goes through terminalSafe, the binding is read from the trusted copy under the user's config directory and never from the checkout, the ACP update is sent only for sessions the connection holds and only on the shell profile. Two info observations, neither reachable by a named attacker.",
+  "findings": [
+    {
+      "id": "SEC-W3-001",
+      "severity": "info",
+      "file": "src/commands/sessions-sync.ts",
+      "line": null,
+      "quote": "return { ...head, code: outcome.code, message: outcome.message, retryable: outcome.retryable };",
+      "problem": "The `--json` answers carry the recorded upload message as it is, while the table form of the same data is passed through `terminalSafe`. `JSON.stringify` escapes U+0000..U+001F only, so DEL, the C1 controls (U+0080..U+009F) and bidi controls in a message reach stdout raw. The message can be the Hub's own `error.message` (hub-client.ts `parseErrorBody` cuts the token and the length, not control characters). Same shape in `keryx sessions list --json` (`sync.detail`) and in `resultJson` for `stopped`, `blocked` and `unreadable`.",
+      "impact": "None shown. It needs a Hub that answers with a crafted error message and a person who prints the JSON to a terminal that acts on 8-bit C1 or bidi characters; the Hub is the trusted side of this contract (hub-client.ts says so) and JSON output is for programs. `sessions list --json` already prints `title` the same way on the base branch, so this follows the existing convention for JSON output.",
+      "suggested_fix": "No change required. If JSON output is ever meant to be terminal-safe too, apply `terminalSafe` to `message`/`detail` once where the record is read (`sessionSyncStatus`, and where the uploader builds a `failed` outcome) instead of at each printer. What would settle it: a decision whether `--json` output is in the terminal-safety contract.",
+      "evidence": "src/commands/sessions-sync.ts `resultJson` (message raw) vs `finish` (table line wrapped in `terminalSafe`); src/commands/sessions.ts list `--json` row `sync: sync.state === \"none\" ? null : sync` vs `syncTroubleLine` (wrapped); src/session/sync/hub-client.ts `scrubDetail` (token and length only); src/session/sync/uploader.ts:292 `failed(error.code ?? \"unknown\", error.message, retryable)`.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-sync-json-message-not-terminal-safe",
+      "location_class": "in-diff",
+      "publication": "omit"
+    },
+    {
+      "id": "SEC-W3-002",
+      "severity": "info",
+      "file": "src/commands/sessions-sync.ts",
+      "line": null,
+      "quote": ".entries.filter((entry) => resolveProjectRoot(entry.projectPath) === project)",
+      "problem": "`keryx sessions sync` without an id picks outbox entries by the `projectPath` the entry file states and uploads the directory the same file states in `sessionDir`, under the binding of the current checkout. Nothing checks that `entry.sessionDir` is a session directory of that project (`sessionDir(project, entry.sessionId, dataDir)`); `listOutboxEntries` checks only that the file name is the hash of the `sessionDir` it names. The background drain has the same shape (sender.ts:511-525 resolves the binding from `entry.projectPath` and uploads `entry.sessionDir`).",
+      "impact": "None shown. An entry whose two fields disagree can only come from a write into the owner-only outbox directory, and whoever can write there already reads every session and the token variable. The sender writes both fields from one session handle. Stated for the record because the Hub project a session's history goes to is decided by a field nothing cross-checks.",
+      "suggested_fix": "No change required. Defence in depth, if wanted: in `queuedTargets` keep only entries whose `sessionDir` equals `sessionDir(project, entry.sessionId, dataDir)` (the function already builds that map for titles), and the same test before the upload in the sender's drain.",
+      "evidence": "src/commands/sessions-sync.ts `queuedTargets`; src/session/sync/outbox.ts `listOutboxEntries` (`fileNameFor(entry.sessionDir) !== name`) and `writeOwnerOnlyFileAtomic`; src/session/sync/sender.ts:511-525. Not verified: whether `serializeSessionForUpload` refuses a directory outside the sessions store (uploader.ts:524 passes `env.sessionDir` straight in; the serializer is not in this slice).",
+      "confidence": "low",
+      "reviewer": "review-security-code",
+      "dedupe_key": "session-sync-outbox-entry-dir-not-cross-checked",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "slices": ["slice-04"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 }
+}
+```
+
+## Security Review — wave 3, slice-04
+
+### Scope
+- Branch: `feat-/hss-p2b-uploader-30adea`, base `9f6f352d`, head `9870d1f3`, diff mode.
+- Read in full: slice-04 (src/acp/profile.ts, protocol.ts, server.ts, session-sync-status.ts and its test, shell-profile.test.ts, src/cli-registry.ts, src/cli.test.ts, src/commands/acp.ts, sessions-sync.ts, sessions.ts, shell.ts, sessions.fork/list/sync tests, shell-session-sync.test.ts).
+- Read for context, outside the slice: src/session/sync/status.ts, hub-client.ts, outbox.ts, sender.ts (lines 40-300), and by search src/hub/connector.ts, uploader.ts, git-state.ts, apps/desktop/src/session/sessionSync.ts.
+
+### Summary
+Blockers 0, major 0, minor 0, info 2.
+
+### Clean areas (checked, nothing found)
+- **Token handling.** `sessions-sync.ts` prints the variable's name (`tokenEnv`) and never a value; the token is read by `deps.env[binding.tokenEnv]` at send time only. `hub-client.ts` cuts the token out of Hub and transport text, drops the error cause and sets `redirect: "error"`. No log call in the slice receives a credential.
+- **Binding trust.** `hubBindingResolver` reads `~/.config/keryx/hub/bindings/<sha256(cwd)>.json`, not a file in the checkout, so a cloned repository cannot turn sync on, pick the Hub URL or name the token variable. The variable name is checked against `^[A-Za-z_][A-Za-z0-9_]*$`; the URL is https or loopback http (connector.ts:142-143); every resolver failure becomes one fixed error.
+- **Terminal output.** Each result line of `sessions sync`, the `! sync …` line of `sessions list`, the project path and the id in refusals, and every shell notice and ACP `message` (`sessionSyncStatusText`) go through `terminalSafe`. The SYNC column prints a validated enum.
+- **ACP.** `_keryx/session_sync` is advertised and sent on the shell profile only, for sessions the connection holds (`sessionIdOf` matches by held directory), never after `stopping`; the subscription ends with the connection. The desktop client renders `reason`/`message` as text.
+- **Authorization of what is sent.** `sessions sync <id>` resolves the id through `findSession` of the current project; unattended and external-agent sessions are refused at send time from `summary.json`; `off`, an unknown mode, no binding and an unreadable binding send nothing.
+- **Injection, crypto, path traversal.** No shell, SQL, eval or user-built path in the slice; outbox file names are a SHA-256 of the directory path.
+
+### Not verified
+- No test was run (exec budget 0; the round's test output was not available when the brief was written).
+- The uploader, serializer, state file and desktop component were read only as far as the slice's data flows needed; their own review belongs to the waves that hold them.
+- History (`git log`/`git blame`) was not read: the hook refuses a bare `git log`, and no finding rests on a deliberate choice that needed it.
+
+Routing audit: graph_used: no (not-relevant, the slice named its files); wiki_used: no (not-relevant, requirements were in the brief); ctx_used: yes (`keryx ctx rg`, `keryx ctx read`); raw_rg_used: no.

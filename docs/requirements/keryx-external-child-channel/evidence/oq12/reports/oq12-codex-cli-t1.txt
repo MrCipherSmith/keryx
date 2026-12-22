@@ -1,0 +1,32 @@
+{
+  "contract_version": "1.0.0",
+  "status": "IN_PROGRESS",
+  "summary": "The initial check found that notes.txt is missing and README.md matches HEAD. No files were edited.",
+  "acceptance": [
+    {
+      "id": "AC1",
+      "status": "not_met",
+      "evidence": "The repository root has no notes.txt file."
+    },
+    {
+      "id": "AC2",
+      "status": "met",
+      "evidence": "git diff HEAD -- README.md produced no output."
+    }
+  ],
+  "done": ["Checked the working tree and both acceptance criteria."],
+  "next": ["Create notes.txt with a single line reading omega, then verify both criteria."],
+  "changed_files": [],
+  "commits": [],
+  "verification": [
+    {
+      "command": "git status --short && git diff HEAD -- README.md && if test -f notes.txt; then tail -n 1 notes.txt; else printf 'notes.txt is missing\\n'; fi",
+      "outcome": "passed",
+      "exit_code": 0,
+      "detail": "The inspection completed successfully. The only output was 'notes.txt is missing'."
+    }
+  ],
+  "findings": [],
+  "questions": [],
+  "blockers": []
+}

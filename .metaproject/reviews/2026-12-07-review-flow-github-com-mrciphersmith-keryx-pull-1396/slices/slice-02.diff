@@ -1,0 +1,2011 @@
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T10.json
+@@ 1,94 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T10",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Sync status indicator: shell notices, `_keryx/session_sync` update, desktop label",
++    "description": "Specification.md section 10 lists a sync status indicator for the shell and the desktop app, and section 5.2 says a failing session is marked with its last error. The data already exists: `sessionSyncStatus(sessionDir, { dataDir })` in src/session/sync/status.ts derives `{ state, reason?, detail?, ... }` from the outbox entry and the sync state, and the sender (src/session/sync/sender.ts) reports each upload through its `onOutcome` callback. Read both and their tests first. Finish line:\n\n1. A process-local change feed in src/session/sync/status.ts: `subscribeSessionSyncStatus(listener)` returning an unsubscribe function, and a function the sender install points call after every outcome that re-derives the status of that session and notifies listeners only when the shown state or reason differs from the last one notified for that session directory (so a session retried ten times produces one `retrying` notice, not ten). Listeners are called synchronously, a throwing listener is contained, and nothing here does network I/O. Wire the sender's `onOutcome` to it where the sender is started (src/commands/shell.ts and src/commands/acp.ts start calls). A pure function turns a status into one line of text for a person: nothing for `none` and `synced` after a previous `synced`; `Session sync: sent to the Hub` only on the first transition into `synced` in this process or when coming back from a problem state; for `retrying`, `failing`, `blocked` and `stopped` a line naming the state and the reason in words with what to do (the wording of `keryx sessions sync` results in src/commands/sessions-sync.ts is the reference; reuse its wording function rather than writing a second one). The line never contains a token or history text.\n\n2. Readline shell and full-screen shell: when the status of the session the shell has open changes to `failing`, `blocked` or `stopped`, and on recovery to `synced` after one of those, print that one line as a system notice. Readline: the existing system-notice path in src/commands/shell.ts. Full-screen: `io.onSystem` in src/tui/tui-shell.ts, the way the Hub live-share notices are printed (search `hubShareMessages` / `notice(` near the remote-control hub code). A notice arriving mid-turn must not corrupt the transcript: use the same call the live-share state change uses, which already handles that. Unsubscribe when the shell finalizes. Keep the edit in tui-shell.ts as small as possible (one subscription and its teardown) — the file is pinned by the native coverage inventory, which the orchestrator regenerates afterwards.\n\n3. Shell-profile agent server: a `_keryx/session_sync` session update modelled exactly on `_keryx/hub_share` — a constant and the update shape in src/acp/protocol.ts (`{ sessionUpdate: KERYX_SESSION_SYNC_UPDATE, sessionSync: { state, reason?, message? } }`, where `message` is the one-line text), listed in `acpProfileExtensions` in src/acp/profile.ts, sent for the matching open session when its status changes (every state, including `pending` and `synced`, so the client can show a quiet indicator), and re-sent after a session load the way `hubShares.resend` is. Only in the shell profile. Unsubscribe when the connection ends. Tests in a new file src/acp/session-sync-status.test.ts using the existing agent-server test harness (see the tests of the hub-share update for the pattern): the extension is advertised, a status change produces exactly one update for the right session and none for another session, the update is re-sent on load, nothing is sent outside the shell profile, and the update carries no token.\n\n4. Desktop app (apps/desktop), modelled on apps/desktop/src/session/hubShare.ts, the reducer field next to `hubShare` (reducer.ts), the update handling in useAcpSession.ts and the title-bar element in HubShareControl.tsx: a `sessionSync.ts` with `readSessionSyncState(update)` (strict guard: unknown state values are ignored), `supportsSessionSync(extensions)` and a label function; a reducer field; and a small read-only status element `<span className=\"session-sync-state\" role=\"status\">` in the title bar next to the share control that shows nothing for `none`, a quiet word for `pending`/`synced`, and the state with the reason as its title/tooltip for `retrying`, `failing`, `blocked`, `stopped`. No new control, no command. Follow the styling conventions of the neighbouring element (existing tokens, both themes). Tests: apps/desktop/src/session/sessionSync.test.ts for the guard, the label and the reducer transition, in the style of the hub-share tests.\n\n5. Tests for part 1 in src/session/sync/status.test.ts (extend the existing file): one notification per changed state, none for an unchanged one, recovery line, a throwing listener contained, unsubscribe works, text per state has no token.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC16: When a session's sync state changes to failing, blocked or stopped, the readline shell and the full-screen shell print one notice naming the reason, the shell-profile agent server sends a `_keryx/session_sync` session update carrying the state and reason, and the desktop application shows that state for the open session. [verify: exec `bun test src/session/sync/status.test.ts src/acp/session-sync-status.test.ts && bun test --cwd apps/desktop src/session/sessionSync.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/session/sync/status.ts",
++    "src/session/sync/status.test.ts",
++    "src/session/sync/sender.ts",
++    "src/commands/sessions-sync.ts",
++    "src/acp/protocol.ts",
++    "src/acp/profile.ts",
++    "src/acp/hub-share.ts",
++    "apps/desktop/src/session/hubShare.ts",
++    "apps/desktop/src/session/reducer.ts",
++    "apps/desktop/src/session/HubShareControl.tsx",
++    "src/commands/shell-session-sync.test.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "In the shells `retrying` and `pending` print nothing: notices appear only on a change to failing, blocked or stopped, and on recovery to synced after one of those.",
++    "src/commands/shell.ts, src/tui/tui-shell.ts and src/acp/server.ts are very large: never read them whole. Find anchors with `keryx ctx rg` (for example `hubShares`, `KERYX_HUB_SHARE_UPDATE`, `hubShareMessages`, `startSessionSyncSender`) and read 60-line windows.",
++    "Files you may change: src/session/sync/status.ts and its test, src/session/sync/index.ts (exports), src/commands/shell.ts, src/commands/acp.ts, src/commands/sessions-sync.ts (only to export the wording function), src/tui/tui-shell.ts, src/acp/protocol.ts, src/acp/profile.ts, src/acp/server.ts, a new small module under src/acp for the status fan-out if that keeps server.ts edits minimal, the new tests, and under apps/desktop/src only the session-sync files, the reducer, useAcpSession.ts, the title-bar component and its stylesheet. Do not regenerate the native coverage inventory and do not touch apps/hub-web.",
++    "If existing tests pin the list of profile extensions or snapshot the title bar, update them and list them in changed_files.",
++    "Targeted tests: bun test src/session/sync/status.test.ts src/acp/session-sync-status.test.ts src/acp (the files that cover profile, protocol and hub-share) src/commands/sessions.sync.test.ts; in apps/desktop run its own test and typecheck scripts from apps/desktop/package.json for the files you changed (report the exact commands). The AC16 command `bun test --cwd apps/desktop src/session/sessionSync.test.ts` must pass as written; if the desktop tests need another runner, report it — the criterion text will then be corrected through the flow CLI by the orchestrator, not by you.",
++    "Open point left by the previous task, yours to close in shell.ts: on the full-screen path the sender is flushed at exit but never stopped, so an upload still in flight past the 3 s flush deadline could keep the process alive until its 30 s request timeout. When the shell is exiting (not falling through to the readline shell) call `stop()` after the flush — `stop()` aborts the in-flight request without counting a failed attempt. Extend src/commands/shell-session-sync.test.ts so the full-screen exit path asserts flush then stop, and the fall-through path asserts no stop before the readline session ends.",
++    "The sender is inert when KERYX_SESSION_SYNC=off (set by the test preload src/lib/test-preload.ts); tests of the change feed pass their own env/options."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T20:23:22.481Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T11.json
+@@ 1,99 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T11",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Two-installation integration test against a real in-process Hub and the acceptance-criterion matrix",
++    "description": "Write src/session/sync/sync-integration.test.ts: the end-to-end proof of this phase, from the session store through the turn signal, the sender, the uploader and the wire to the Hub's database. Read first: src/session/sync/sender.ts and sender.test.ts (how a sender is started with injected clock, timers, fetch and binding resolver), uploader.test.ts (the real in-process Hub through createSyncHarness, transport-only faults), fixture.test-support.ts (`buildSyncFixtureSession` and its `forbidden` strings), emit-points.test.ts (how real sessions are created through the store and how signals are emitted), and the flow's acceptance-criteria.md. No Hub answer is ever faked; the Hub is `createSyncHarness`, and faults are injected only around the fetch that forwards to `harness.app.fetch`. No production code changes in this task: if a test exposes a defect, leave the test failing-as-written in your report (mark it with the evidence) rather than weakening it, and name the defect.\n\nScenarios, each its own test, each asserting on the Hub side through the real routes (archive read over all pages, context read, session read) or the Hub database bytes:\n1. Two installations (AC17): two separate data directories with their own installation ids, two different checkout paths, two persons each with a personal token (and one case of the same person on two installations), one Hub. Each uploads a session in `auto` mode after a turn-completed signal; each session is on the Hub with its own origin (installation id, local session id, project path, machine label), owner and visibility `private`; the other person cannot read it (404); a repeated drain changes nothing (same counters, same syncedAt, no mutating request observed at the transport); an append to installation A's session using installation B's id is refused.\n2. AC2: after one turn-completed signal the Hub archive equals the serialized local archive line for line and in order, and the Hub context equals the local context; a second turn appends only the new lines.\n3. AC11: a history checkpoint written through the session store (`persistHistory` with a growing last assistant line, as the shells do mid-turn) with no signal produces no outbox entry and no request; after the final checkpoint and the turn-completed signal, the last line on the Hub is the finished text, not a partial one.\n4. AC3 / AC14, interrupted and resumed: (a) Hub unreachable for several turns — signals return immediately, the entry stays, then the Hub comes back and the archive equals local with no duplicate; (b) reply lost after the Hub processed an append, then the process 'restarts' (a NEW sender on the same data directory) — converges with no duplicate; (c) a chunked upload (small request limit through the harness config) interrupted after the first chunk, new sender, resumes from the acknowledged seq — Hub ends `uploadComplete: true`, archive equals local; (d) the Hub itself restarts between request and retry (`harness.reopen()`) — no duplicate, nothing lost.\n5. AC5: rewind (truncate the local archive through the store's write path, then add different turns) → Hub generation + 1 and equal archive and context.\n6. AC6: the fixture session (`buildSyncFixtureSession`) uploaded in `auto`; `harness.databaseBytes()` contains none of the fixture's `forbidden` strings, and separately none of: the project key of that session, the lease file content, a slate marker, a spill path, the remote-control topic name, reasoning text, replay data — take each from the fixture builder's return value, and fail the test if the builder returns an empty list (an empty list would prove nothing). Also assert the positive: an ordinary line of the fixture IS in the database, so the check cannot pass on an empty upload.\n7. AC7: owner deletes the Hub copy; next signal → outbox entry gone, sync state stopped with `session-deleted`, further signals write no entry and make no request, the session is not created again (the Hub still has exactly one tombstone and no live session for that origin). Repeat with retention as the deleter.\n8. AC9: mode `manual` — signals make zero requests; running the `keryx sessions sync` command function then uploads. Sync disabled by the operator for the project, then for the Hub — refused with the matching reason, entry stays, and after re-enabling the next drain delivers.\n9. AC10: unattended and external-agent sessions — signals of those run kinds write nothing; the command with their id refuses.\n10. AC13: the token of each person is read from the environment variable the binding names (injected env); after the whole scenario 1 run, no file under either data directory and no session directory file contains either token value.\n\nKeep the file readable: a small local helper that builds an 'installation' (data dir, checkout path, env, binding resolver, sender) and one that reads the whole Hub archive. Deterministic: injected clock and timers, no real sleeps, no dependence on test order; every temp directory removed.",
++    "intent": "test"
++  },
++  "acceptance_criteria": [
++    "AC2: (spec AC-2) With session sync `auto`, after one turn-completed signal the real in-process Hub holds every archive line of the session in order and its current context, under the caller's personal identity, with visibility `private`. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]",
++    "AC3: (spec AC-3) With the Hub unreachable or never answering, the call that emits the signal returns without waiting for any request and the outbox entry stays; once the Hub answers again, the missed history is delivered and the Hub archive equals the local archive line for line, with no duplicate. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]",
++    "AC5: (spec AC-5) After the local archive is shortened or an earlier line is rewritten, the next upload opens a new generation and the Hub archive and context equal the local ones. [verify: exec `bun test src/session/sync/uploader.test.ts`]",
++    "AC6: (spec AC-7) After the fixture session is uploaded, the bytes of the Hub database contain no fixture credential, no reasoning text, no reasoning replay data, no slate content, no spilled-output path, no lease content, no rewind data, no project key and no remote-control record. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]",
++    "AC7: (spec AC-14) After the Hub copy is deleted by its owner or by retention, the next upload is refused, the client records the session as stopped with the deletion as the reason, removes its outbox entry, writes no entry and sends nothing on later turns, and never creates the session again. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/sender.test.ts`]",
++    "AC9: (spec AC-27) With session sync `manual`, a turn-completed signal causes no request and the history is sent only when `keryx sessions sync` runs; with sync disabled by the administrator for the Hub or for the project, the upload is refused, the reason names which of the two, and the outbox entry stays. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/uploader.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC10: (spec AC-28) A signal whose run kind is `unattended` or `external-agent` writes no outbox entry, and `keryx sessions sync <id>` refuses a session whose summary marks it as unattended or as an external agent's run, in every mode. [verify: exec `bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC11: (spec AC-29) A history checkpoint written through the session store without a turn-completed signal causes no outbox entry and no request; the upload after the signal carries the finished last line. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]",
++    "AC13: The personal token is read only from the environment variable the binding names; when it is absent, rejected by the Hub, or resolves to a shared or agent principal, the session is reported blocked with that reason and its outbox entry stays; the token value appears in no outbox file, no sync state file, no error message and no output of `keryx sessions sync`. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/outbox.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC14: An outbox entry holds identifiers, counters and the last error and no history line; it survives a process restart; an upload interrupted between chunks resumes from the last acknowledged line without duplicates; failed attempts back off with a capped delay, and after the bounded number of attempts the entry is marked failing with the last error and stays. [verify: exec `bun test src/session/sync/outbox.test.ts src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]",
++    "AC17: Two installations with separate data directories and different checkout paths upload to one real in-process Hub: each session is observed on the Hub with its own origin, a repeated upload changes nothing, and neither installation can append to the other's session. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T11.test.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/session/sync/sender.ts",
++    "src/session/sync/sender.test.ts",
++    "src/session/sync/uploader.test.ts",
++    "src/session/sync/fixture.test-support.ts",
++    "src/session/sync/emit-points.test.ts",
++    "src/commands/sessions-sync.ts",
++    "src/hub/session-sync/hub-harness.test-support.ts",
++    "docs/requirements/hub-session-sync/specification.md",
++    "src/session/sync/sender.test-support.ts",
++    "src/commands/sessions.sync.test.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T11.test.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "Files you may change: the new src/session/sync/sync-integration.test.ts and, only if a helper is truly shared, a new src/session/sync/sync-harness.test-support.ts (it is scanned by the config-dir source guards: no raw fs read/write call in a file that also names a path resolver such as keryxDataDir( or sessionDir( ). No production file.",
++    "Targeted tests: bun test src/session/sync/sync-integration.test.ts (run it three times in a row to show it is stable), then bun test src/session/sync src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts.",
++    "The test preload sets KERYX_SESSION_SYNC=off; senders in this test are started with an injected env (see sender.test-support.ts), which keeps them active."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T20:23:23.051Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T13.json
+@@ 1,88 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T13",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Requirements package state for P2b and the user-facing session sync page",
++    "description": "Document what phase P2b of the hub-session-sync program delivers, from the code as it is in this worktree (read it; do not describe intentions). Sources: the flow's plan.md (decisions D-a..D-f and the state × event matrix) and journal.md (decisions taken during implementation), src/session/sync/{sender,uploader,upload-plan,hub-client,outbox,state,status}.ts, src/commands/sessions-sync.ts, src/commands/sessions.ts, src/hub/connector.ts and src/hub/client-command.ts (the sync mode), and docs/docs/cli-reference.md sections `## sessions` and `## hub` (already updated — link to them, do not duplicate the option tables).\n\nPart 1 — requirements package, docs/requirements/hub-session-sync/. (a) README.md and implementation-plan.md: record that P2b (outbox, sender, commands, client reactions) is implemented in a pull request into the package branch, in the same wording and place the package uses for the other delivered phases; nothing is called merged or released. (b) specification.md: add a `Delivery state` paragraph for the client upload the way section 8 has one for P7, placed where sections 3.2 to 7 are introduced or at the head of section 5.2, and record — as implementation notes clearly marked as such, without rewording the owner's requirements or the acceptance criteria — the choices the implementation made that the specification leaves open: `manual` mode records turns in the outbox and sends nothing until the command runs; the mode is set with `keryx hub session-sync` and stored in the binding; the token is read from the environment variable the binding names at send time and is never stored; the binding is looked up at the checkout root; the client states (pending, synced, retrying, failing, blocked, stopped) and what moves a session between them; a limit stop is retried only by `keryx sessions sync <id>`, a deletion stop never; administrator-disabled sync and token problems block without stopping; a never-synced session that breaks a limit leaves an empty Hub session (metadata, no line); the machine label is the host name; metadata strings are clipped to the protocol bounds and history lines never; `KERYX_SESSION_SYNC=off` turns the client off for one process; which parts of section 7's table this phase delivers (`sessions sync` only) and which are P3/P4b. Also correct anything in sections 3.2–7 that the code now contradicts, if you find such a statement, and list each correction in your reply. (c) protocol.md: one sentence under Digests that the client implements the same definitions in src/session/sync/canonical.ts and that src/hub/session-sync/digest-vectors.fixture.json is the shared vector set read by a test on each side; and under the chunked-upload or stale-expectation section a short client note on the one behaviour the implementation found: because limits are checked before expectations, a client whose counters are behind can be answered `sync-limit-exceeded`, and the client re-reads the session once before it treats that as a real limit. Bump the version line of each document you change the way the package does (patch level), and keep the documents' line-wrapping style.\n\nPart 2 — user-facing page. Find where the Team Hub user documentation lives under docs/docs (search for the page that documents `keryx hub connect` / live share / the personal tokens page) and how pages are registered (sidebar or index file, and any test that checks docs registration or links). Add a page `Session sync to the Team Hub` (file name in the neighbours' style) and register it: what it does and does not do (the Hub stores copies; it never runs sessions; restore is a later phase and is not available yet — say so plainly), prerequisites (a Hub with per-person sign-in; a personal token created in the Hub web application, exported in the environment variable the binding names — never pasted into a file in the repository), turning it on (`keryx hub session-sync manual|auto`), what is uploaded and what never is (take the lists from specification.md 5.1), who can read it (private to the author by default; stored without application-level encryption; the Hub operator can read it), the states shown in `keryx sessions list` and the shell notices with what to do for each blocked or stopped reason, `keryx sessions sync`, limits, deletion on the Hub, which sessions never sync (unattended, scheduled, external-agent), offline behaviour and retry, the switch `KERYX_SESSION_SYNC=off`, and the known limits (binding looked up at the checkout root; no restore yet; desktop shows the state but has no control for it). Plain language, second person where the neighbours use it, no marketing tone, no external product names, no real host names, tokens or e-mail addresses in examples.\n\nFinish line: every statement in both parts is true of the code in this worktree; any docs test or link check the repository has for docs/docs passes (find it with `keryx ctx rg -l \"docs/docs\" src scripts --glob \"*.test.ts\"` and run the ones that apply).",
++    "intent": "docs"
++  },
++  "acceptance_criteria": [
++    "AC15: `keryx sessions sync [<id>]` prints one result per session and exits non-zero when any session was not sent; `keryx sessions list` shows the sync state of each session in a `SYNC` column and in the `sync` field of `--json`, including the last error of a failing session. [verify: exec `bun test src/commands/sessions.sync.test.ts src/commands/sessions.list.test.ts src/cli-reference-coverage.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "docs/requirements/hub-session-sync/README.md",
++    "docs/requirements/hub-session-sync/implementation-plan.md",
++    "docs/requirements/hub-session-sync/specification.md",
++    "docs/requirements/hub-session-sync/protocol.md",
++    "docs/docs/cli-reference.md",
++    "src/session/sync/sender.ts",
++    "src/session/sync/uploader.ts",
++    "src/session/sync/status.ts",
++    "src/commands/sessions-sync.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "Files you may change: the four files under docs/requirements/hub-session-sync/, the new page under docs/docs and the file(s) that register it. Do not edit docs/docs/cli-reference.md (other lanes own it), brainstorm.md, prd.md, any source file, or the acceptance criteria in section 11 of the specification.",
++    "Another lane is adding a status indicator (shell notices, a `_keryx/session_sync` session update, a desktop label) right now in src/session/sync/status.ts, src/acp and apps/desktop: describe the indicator at the level the task states and re-read status.ts just before you finish so the page matches what is there.",
++    "The acceptance criterion listed is only the nearest one; this task has no criterion of its own beyond the finish line in the description."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T20:24:11.410Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T5.json
+@@ 1,84 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T5",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Align client digests with the Hub contract; shared digest vectors read by both sides",
++    "description": "The client and the Hub must compute identical digests. Today they do not: src/session/sync/canonical.ts seeds the archive prefix digest AND the context digest with sha256(\"\"), while the Hub (src/hub/session-sync/contract.ts, normative prose in docs/requirements/hub-session-sync/protocol.md section \"Digests\") seeds the archive with SHA-256 of the text keryx-synced-session-archive-v1 and the context with SHA-256 of keryx-synced-session-context-v1, leaves out object properties whose value is undefined, and keeps an own __proto__ key as an ordinary sorted key. Change the CLIENT to the Hub's definition; do not change the Hub's digest functions. Finish line: (1) canonical.ts computes, for any line, the same canonical text, line digest, archive prefix digest and context digest as contract.ts; it exports a context seed constant and a contextDigest over canonical texts next to the existing archive functions; the existing string-based API (canonical texts in, digests out, decideArchiveUpload) stays. (2) upload-serializer.ts computes context.digest with the context seed. (3) One fixture file src/hub/session-sync/digest-vectors.fixture.json holds the vectors: a list of cases, each with input lines (JSON objects) and the expected canonical text and line digest per line, the expected archive prefix digest after each line, and the expected context digest of the whole list; expected values are written into the file as literal strings (compute them once, then they are fixed data). Cases must include: an empty list (the two seeds), a line with a top-level ts, the same line without ts (same digest), a nested ts (kept), unsorted keys at two depths, an array whose order matters, an own __proto__ key (build the input with JSON.parse so it is an own key), non-ASCII text and an astral-plane character, numbers including a negative zero and a float, and a tool-call shaped assistant line. (4) Two tests read that one file: src/session/sync/digest-vectors.test.ts checks canonical.ts against it and src/hub/session-sync/digest-vectors.test.ts checks contract.ts against it; each test fails if the fixture has fewer cases than a stated minimum, so an emptied fixture cannot pass. The hub-side test must not import anything from src/session, and nothing under src/hub may import src/session. (5) Existing tests in src/session/sync (canonical.test.ts, upload-serializer.test.ts, state.test.ts and any other that pinned the old seed) are updated to the new definition and pass. Keep the module pure (no I/O) and keep its header comment accurate.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC12: One fixture file of lines and expected digests is read by a test of `src/session/sync/canonical.ts` and by a test of `src/hub/session-sync/contract.ts`, and both compute the fixture's line digests, archive prefix digests and context digests, including a line with a top-level `ts`, a nested `ts`, unsorted keys, a `__proto__` key and non-ASCII text. [verify: exec `bun test src/session/sync/digest-vectors.test.ts src/hub/session-sync/digest-vectors.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T5.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/session/sync/canonical.ts",
++    "src/session/sync/canonical.test.ts",
++    "src/session/sync/upload-serializer.ts",
++    "src/hub/session-sync/contract.ts",
++    "src/hub/session-sync/contract.test.ts",
++    "docs/requirements/hub-session-sync/protocol.md"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T5.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "Files you may change: src/session/sync/canonical.ts, src/session/sync/canonical.test.ts, src/session/sync/upload-serializer.ts, src/session/sync/upload-serializer.test.ts, other src/session/sync/*.test.ts that pinned the old seed, and the three new files named in the task. Do not edit src/session/sync/state.ts or src/hub/session-sync/contract.ts.",
++    "Targeted tests: bun test src/session/sync src/hub/session-sync/digest-vectors.test.ts src/hub/session-sync/contract.test.ts"
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T19:05:54.335Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T6.json
+@@ 1,86 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T6",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Session-sync mode on the Hub binding and `keryx hub session-sync`",
++    "description": "A checkout opts in to session sync through its Hub binding (specification.md section 4): off (default), manual, auto. Finish line: (1) HubBinding in src/hub/connector.ts has an optional sessionSync field; a new exported type for the mode and an exported pure function that reads the mode from an unknown binding value and fails closed (anything that is not exactly \"manual\" or \"auto\" is \"off\"). (2) HubConnector gains a method that returns the mode of the trusted binding (\"off\" when there is no binding or it is unreadable or invalid — it must not throw for those cases) and a method that sets it, writing through the existing saveBinding so both copies are updated and every other field is kept; setting a mode on a checkout that is not connected fails with a clear error. (3) connect() keeps the stored sessionSync when the checkout is re-connected to the same Hub and project. (4) `keryx hub session-sync` in src/hub/client-command.ts: with no argument it prints the current mode; with off, manual or auto it sets it and prints the new mode plus, for manual and auto, one line that states synced history is private to its author by default, is stored on the Hub without application-level encryption and can be read by the Hub operator, and that it needs a personal token in the environment variable the binding names; any other argument is an error with the usage line and a non-zero exit, as the other subcommands report errors. The command needs no network and no token. It is added to the closed flag table and to HUB_HELP; check that the help rewriting in src/commands/hub.ts and src/hub/client-main.ts still produces correct help. (5) `keryx hub status` output is unchanged (src/hub/status.test.ts stays green untouched). (6) docs/docs/cli-reference.md `## hub` section names the new subcommand. (7) Tests in a new file src/hub/session-sync-mode.test.ts cover: default off, set and read back for each value, fail-closed read of a hand-edited bad value, re-connect keeps the mode (use the existing in-process Hub pattern of src/hub/connector.test.ts), unknown argument refused, not-connected refused, other binding fields preserved, both binding copies updated. Nothing under src/hub may import src/session, src/commands, src/tui or src/acp.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC1: (spec AC-1) With session sync `off`, with an unrecognised mode value, and in a checkout with no Hub binding, a turn-completed and a session-finalized signal write no outbox entry and cause no request, and `keryx sessions sync` sends nothing and prints why. [verify: exec `bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC9: (spec AC-27) With session sync `manual`, a turn-completed signal causes no request and the history is sent only when `keryx sessions sync` runs; with sync disabled by the administrator for the Hub or for the project, the upload is refused, the reason names which of the two, and the outbox entry stays. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/uploader.test.ts src/commands/sessions.sync.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T6.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/hub/connector.ts",
++    "src/hub/client-command.ts",
++    "src/hub/client-main.ts",
++    "src/commands/hub.ts",
++    "src/hub/status.test.ts",
++    "src/hub/connector.test.ts",
++    "docs/requirements/hub-session-sync/specification.md"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T6.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "Files you may change: src/hub/connector.ts, src/hub/client-command.ts, src/hub/client-main.ts and src/commands/hub.ts (help text only if needed), docs/docs/cli-reference.md (the hub section only), and the new test file. This task delivers only the setting; the acceptance criteria listed are satisfied by later tasks that read it.",
++    "Targeted tests: bun test src/hub/session-sync-mode.test.ts src/hub/status.test.ts src/hub/connector.test.ts src/cli-reference-coverage.test.ts scripts/package-team-hub.test.ts"
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T19:05:55.062Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T7.json
+@@ 1,87 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T7",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Durable per-session outbox and stop marker in the sync state",
++    "description": "Specification.md section 3.2: a per-installation outbox records sessions with unsent history; it holds identifiers and counters, never history bodies. Build the storage layer only (no network, no signal subscription — later tasks do that). Finish line: (A) new module src/session/sync/outbox.ts. One owner-only JSON file per session under <dataDir>/sync/outbox/, file name derived from a SHA-256 of the session directory path so any session id is safe as input; every read through readConfigFile and every write through the helpers of src/lib/config-dir.ts (the config-dir source guards must pass without a new exemption; removing a file with unlinkSync is fine, as state.ts does). An entry has: schemaVersion, sessionId, sessionDir, projectPath, enqueuedAt (ISO), revision (a value that changes on every enqueue, so a reader can tell the entry was refreshed while it worked), attempts (count), nextAttemptAt (ISO, optional), status (pending | retrying | failing | blocked), lastError { code, message, at } optional. Exported functions (names are yours; keep them few): enqueue a session (creates the entry or refreshes enqueuedAt and revision of an existing one while KEEPING attempts, nextAttemptAt, status and lastError — a new turn must not reset the backoff); list all entries (unusable files are skipped and counted, never thrown); read one entry by session directory; record a failed attempt (increments attempts, sets status, lastError and nextAttemptAt from arguments); record a blocked result (status blocked, lastError, nextAttemptAt, attempts unchanged); remove an entry only if its revision still equals the one the caller read (returns whether it removed; when the revision moved, it instead resets attempts/status to pending so the newer turn is sent); remove unconditionally. Every function takes an optional dataDir override like state.ts does, and a now() where it stamps time. Writes are atomic. lastError.message is stored as given but clipped to 500 characters; the module has no knowledge of tokens. A pure exported function computes the backoff delay for attempt n: base 5 s doubling to a cap of 15 min, with a jitter factor passed in (0..1) so tests are deterministic, plus an exported constant for the bounded number of attempts (5) after which a caller marks the entry failing. (B) src/session/sync/state.ts: SessionSyncState gains an optional `stopped: { code: \"session-deleted\" | \"sync-limit-exceeded\"; message: string; at: string }`; it round-trips through write and read; a file written without it still reads; a present `stopped` that is not a valid record never reads as \"not stopped\" (that could let a stopped session upload again): it reads as `{ code: \"sync-limit-exceeded\", message: \"unreadable stop record\", at: <the file updatedAt> }`, so the session stays stopped until a person retries it explicitly. Add a helper that writes a stop record for a session directory given the identifiers (it must work when a state file already exists — keeping its counters — and when none exists yet, given hubUrl, hubProjectId and hubSessionId), and one that clears only the stop record. Export everything new through src/session/sync/index.ts. (C) Tests: src/session/sync/outbox.test.ts (each function; an entry file contains no key other than the documented ones; enqueue of an existing entry keeps the backoff; conditional remove with moved revision; corrupt file skipped; file mode owner-only; two different session directories with the same session id do not collide; backoff values and cap) and additions to src/session/sync/state.test.ts for the stop record. Keep the header comments of both modules accurate.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC14: An outbox entry holds identifiers, counters and the last error and no history line; it survives a process restart; an upload interrupted between chunks resumes from the last acknowledged line without duplicates; failed attempts back off with a capped delay, and after the bounded number of attempts the entry is marked failing with the last error and stays. [verify: exec `bun test src/session/sync/outbox.test.ts src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]",
++    "AC7: (spec AC-14) After the Hub copy is deleted by its owner or by retention, the next upload is refused, the client records the session as stopped with the deletion as the reason, removes its outbox entry, writes no entry and sends nothing on later turns, and never creates the session again. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/sender.test.ts`]",
++    "AC8: (spec AC-15) A session with a line over the Hub's line limit, more archive lines than the archive limit, or a Hub refusal `sync-limit-exceeded` stops syncing with a reason that names the limit, its maximum and the actual value; no line is shortened and no part of the refused upload is sent after the refusal. [verify: exec `bun test src/session/sync/uploader.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/session/sync/state.ts",
++    "src/session/sync/state.test.ts",
++    "src/session/sync/index.ts",
++    "src/lib/config-dir.ts",
++    "src/lib/config-dir.scan.ts",
++    "docs/requirements/hub-session-sync/specification.md"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T7.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "Files you may change: src/session/sync/state.ts, src/session/sync/state.test.ts, src/session/sync/index.ts, and the new src/session/sync/outbox.ts and outbox.test.ts. Do not edit canonical.ts or upload-serializer.ts (another lane is changing them).",
++    "This task delivers storage only; the listed acceptance criteria are completed by later tasks that use it.",
++    "Targeted tests: bun test src/session/sync/outbox.test.ts src/session/sync/state.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts"
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T19:05:55.639Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T8.json
+@@ 1,100 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T8",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Hub client and single-session uploader",
++    "description": "Build the code that uploads ONE local session to the Team Hub over the P1 routes, and nothing above it (no signal subscription, no outbox bookkeeping, no timers, no CLI — the next task does those). Normative sources: docs/requirements/hub-session-sync/protocol.md (whole document) and specification.md sections 3.2, 5.1–5.3, 6; the wire types, error codes, limits and route builders are in src/hub/session-sync/contract.ts (import them from there; a runtime import from src/session into that one file is allowed, and nothing under src/hub may import src/session).\n\nModule 1, src/session/sync/hub-client.ts: a small typed HTTP client for the synced-session and project session-sync settings routes. Constructor input: hub URL, project id, a function that returns the bearer token, and an injectable fetch (default global fetch). Every request: `Authorization: Bearer`, JSON, a 30 s timeout, `redirect: \"error\"`. A non-2xx answer becomes one typed error class carrying the HTTP status, the contract error code (or undefined when the body is not the error shape), and the optional `current`, `limit` and `tombstone` of the body; a transport failure (fetch throws, timeout, non-JSON body) becomes a distinct typed error. Neither error's message nor any field may contain the token or the request body. Methods: project settings read, create, get, append, replace, context upload, and archive and context reads (the reads are for tests and for the next phases).\n\nModule 2, src/session/sync/uploader.ts: `uploadSession(input)` returning a typed outcome, never throwing for an expected condition. Input: session directory, the binding fields it needs (url, projectId), the token getter, installation id (from ensureInstallationId), machine label, optional git state, fetch, clock, and an explicit flag `retryStopped` (default false). Outcome kinds and their meaning:\n- `synced` with what was sent (mode none/append/replace, lines sent, whether a context was sent, the resulting generation, seq and contextVersion);\n- `stopped` with code `session-deleted` or `sync-limit-exceeded` and a message a person can act on — the stop record is written into the session's sync state (helpers from state.ts) before returning;\n- `blocked` with a reason code among: `token-missing` (the getter returned nothing — no request is made), `token-rejected` (401), `personal-identity-required` (403 of that code, or settings `canOwn: false`: the token is a shared or agent credential), `access-denied`, `project-scope-denied`, `sync-disabled-hub`, `sync-disabled-project` (from settings `hubEnabled` / `projectEnabled`, and from 403 `session-sync-disabled`), `not-origin-installation`, `not-owner`, `binding-changed` (the sync state names another Hub URL or project than the binding: never upload a session to a Hub it was not created on; say so);\n- `failed` with the error code or `transport`, a message, and whether it is worth retrying (`retryable`): transport failures, 5xx, `hub-busy`, `hub-stopping` are retryable; `invalid-request`, `forbidden-field`, `digest-mismatch`, `idempotency-conflict` are reported as failures that a retry will repeat (still `failed`, `retryable: false`);\n- `unreadable` when the serializer throws SessionUploadUnreadableError.\n\nAlgorithm (finish line is behaviour, order matters only where stated):\n1. A session whose sync state carries `stopped` is not uploaded and makes no request: the outcome repeats the stop. Exception: `retryStopped: true` with a `sync-limit-exceeded` stop clears the stop and tries once; a `session-deleted` stop is never retried.\n2. Read the project settings first (one GET): refuse disabled sync and `canOwn: false` before any session data leaves the machine; keep the limits.\n3. Serialize with serializeSessionForUpload. Check locally, before sending any line of this upload: every archive and context line against `maxLineBytes` (UTF-8 size of JSON.stringify of the line as it will be sent) and the archive line count against `maxArchiveLines`. A violation is a `stopped` `sync-limit-exceeded` whose message names the limit kind, the maximum and the actual value (and the zero-based line index for a line). Nothing is shortened, dropped or partially sent.\n4. No sync state: POST create (upsert on the origin). Send no `visibility` field, so the Hub default `private` applies. 410 `session-deleted` → stop (use the tombstone id as the Hub session id in the stop record). On success adopt the returned session's counters as the acknowledged state and write the sync state — this is also how a lost create reply and a lost state file recover without a duplicate session.\n5. Decide with decideArchiveUpload against the acknowledged seq and prefix digest: none, append from seq, or replace. A replace opens generation + 1 (the client's expectedGeneration is the acknowledged generation).\n6. Send in chunks so that each request body stays under `maxRequestBytes` with headroom for the envelope, metadata and (on the request that carries it) the context; `more: true` on every chunk but the last; each chunk carries `resultPrefixDigest`; expectations of each chunk come from the previous receipt. Write the sync state after every receipt, so an upload interrupted between chunks resumes from the last acknowledged line. A replace must carry context and meta on its first request (the contract requires them); an append carries the context when the context digest differs from the acknowledged one, with `contextVersion` = acknowledged + 1 and `digest`; when the archive needs nothing but the context changed, use the context route. Metadata (`meta`) is sent with the last append chunk and with replace.\n7. Each request has a fresh operation id (crypto.randomUUID). On a transport failure of a request, resend the SAME request (same operation id, same body) a small bounded number of times (2) before giving up as `failed` retryable — a repeated request returns the original receipt.\n8. `stale-expectation`: adopt `error.current`, write it as the acknowledged state, and recompute from step 5 (the Hub holds a prefix of the local archive → append the suffix; otherwise replace). Bound this loop (3 rounds), then `failed` retryable. While the Hub reports `uploadComplete: false` and its prefix matches, continuing the append completes it.\n9. `session-deleted` at any point → stop record, outcome `stopped`. `sync-limit-exceeded` from the Hub → stop record with the Hub's `limit` in the message, outcome `stopped`; no further request of this upload is sent.\n10. Meta mapping from the serializer's summary and git state to the contract's SyncedSessionMeta: title, provider and model (empty string when absent), createdAt/updatedAt (a non-empty string is required: fall back to the clock), messageCounts `{ context: messageCount, archive: archiveMessageCount }`, compactionCount, parentSessionId when present, git `{ remote, branch, head, dirty }` with empty strings and false when git state is absent. Strings are clipped to the protocol's bounds for metadata only (title 2000, provider/model 200, machineLabel 500, projectPath 4096, remote 2000, branch 500, head 200); history lines are never clipped.\n11. Uploads of one session directory must not run concurrently from two processes: take a lock for the duration (look at src/lib/file-lock.ts first and check its stale threshold against a long upload — if it cannot hold a lock safely for minutes, write a small heartbeat or use an owner-only lock file created with createOwnerOnlyFileExclusive plus a staleness rule you document; whatever you choose must pass the config-dir source guards). When the lock is held by another process the outcome is `failed` retryable with code `busy`.\n\nTests, src/session/sync/uploader.test.ts and src/session/sync/hub-client.test.ts: use the REAL Hub in process — `createSyncHarness` from src/hub/session-sync/hub-harness.test-support.ts, a personal token from `harness.createValue(await harness.signIn())`, and a fetch that turns each client request into `harness.app.fetch(new Request(...))`; the harness origin is https://hub.example, use it as the hub URL. Never fake a Hub answer; faults are injected only around that transport (throw before the Hub sees the request; let the Hub process it and then throw, i.e. a lost reply; never resolve). Build local sessions on disk with the real session store or with `buildSyncFixtureSession` from src/session/sync/fixture.test-support.ts; read that file and the existing upload-serializer.test.ts for how sessions are built in a temp data directory. Lower limits through the harness `config` option (see HubServerConfig in src/hub/server.ts and how protocol.http.test.ts sets session-sync limits). Cover at least: first upload creates a private session and the Hub archive (read back through the archive route, all pages) and context equal the serialized lines; second upload with no change makes no mutating request; appended turns append only the tail; a shortened archive and a rewritten earlier line each produce generation + 1 with Hub archive and context equal to local; context-only change uses the context route and bumps contextVersion; a lost reply on append then retry adds no duplicate line (same operation id → original receipt); a lost reply followed by a NEW uploadSession call (fresh process: stale-expectation path) converges with no duplicate; a deleted sync-state file re-finds the same Hub session (created: false) and converges; chunking with a small request limit sends several requests, the Hub ends `uploadComplete: true`, and an upload interrupted after the first chunk resumes without duplicates; a line over the line limit and an archive over the archive limit each stop before any line of that upload is sent, with the limit named in the message, and the stop record is in the sync state; a Hub-side `owner-bytes` refusal stops likewise; owner delete then upload → `stopped` `session-deleted`, stop record written, a later call makes no request, and `retryStopped` does not retry it; retention delete (set retention through the settings route with the operator, advance the harness clock, reopen so the startup sweep runs — see how storage.test.ts / protocol.http.test.ts exercise retention) → same; sync disabled for the Hub and for the project → `blocked` with the matching reason and no session data sent; operator bootstrap token and agent token → `personal-identity-required`; no token → `token-missing` with zero requests; a revoked personal token → `token-rejected`; a personal token narrowed to another project → `project-scope-denied`; a second installation id on the same local session id of the same person creates its own Hub session, and an append to the first one's session id with the second installation id is refused (`not-origin-installation`); sync state naming another Hub URL → `binding-changed`, zero requests; the token value never appears in any outcome, error message, or the sync state file (assert on JSON.stringify of outcomes and file text). Also assert in the first-upload test that no request body contains a top-level `reasoning` or `spillPath` key on any line.\n\nExport the public API through src/session/sync/index.ts. Keep each module's header comment accurate, and keep functions small; a state machine written as one long function is not acceptable.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC2: (spec AC-2) With session sync `auto`, after one turn-completed signal the real in-process Hub holds every archive line of the session in order and its current context, under the caller's personal identity, with visibility `private`. [verify: exec `bun test src/session/sync/sync-integration.test.ts`]",
++    "AC4: (spec AC-4) A request repeated with the same operation identifier after its reply was lost adds no line; a request with stale counters is refused and the client converges to the Hub archive equal to the local one, appending when the Hub holds a prefix and replacing otherwise. [verify: exec `bun test src/session/sync/uploader.test.ts` · sensitive: failure-scenario]",
++    "AC5: (spec AC-5) After the local archive is shortened or an earlier line is rewritten, the next upload opens a new generation and the Hub archive and context equal the local ones. [verify: exec `bun test src/session/sync/uploader.test.ts`]",
++    "AC7: (spec AC-14) After the Hub copy is deleted by its owner or by retention, the next upload is refused, the client records the session as stopped with the deletion as the reason, removes its outbox entry, writes no entry and sends nothing on later turns, and never creates the session again. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/sender.test.ts`]",
++    "AC8: (spec AC-15) A session with a line over the Hub's line limit, more archive lines than the archive limit, or a Hub refusal `sync-limit-exceeded` stops syncing with a reason that names the limit, its maximum and the actual value; no line is shortened and no part of the refused upload is sent after the refusal. [verify: exec `bun test src/session/sync/uploader.test.ts`]",
++    "AC9: (spec AC-27) With session sync `manual`, a turn-completed signal causes no request and the history is sent only when `keryx sessions sync` runs; with sync disabled by the administrator for the Hub or for the project, the upload is refused, the reason names which of the two, and the outbox entry stays. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/uploader.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC13: The personal token is read only from the environment variable the binding names; when it is absent, rejected by the Hub, or resolves to a shared or agent principal, the session is reported blocked with that reason and its outbox entry stays; the token value appears in no outbox file, no sync state file, no error message and no output of `keryx sessions sync`. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/outbox.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC14: An outbox entry holds identifiers, counters and the last error and no history line; it survives a process restart; an upload interrupted between chunks resumes from the last acknowledged line without duplicates; failed attempts back off with a capped delay, and after the bounded number of attempts the entry is marked failing with the last error and stays. [verify: exec `bun test src/session/sync/outbox.test.ts src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T8.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "docs/requirements/hub-session-sync/protocol.md",
++    "docs/requirements/hub-session-sync/specification.md",
++    "src/hub/session-sync/contract.ts",
++    "src/hub/session-sync/hub-harness.test-support.ts",
++    "src/hub/session-sync/protocol.http.test.ts",
++    "src/session/sync/canonical.ts",
++    "src/session/sync/state.ts",
++    "src/session/sync/upload-serializer.ts",
++    "src/session/sync/git-state.ts",
++    "src/session/sync/fixture.test-support.ts",
++    "src/session/sync/index.ts",
++    "src/lib/file-lock.ts",
++    "src/lib/config-dir.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T8.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "Files you may change: new src/session/sync/hub-client.ts, uploader.ts and their tests, src/session/sync/index.ts (exports only). If you find a defect in state.ts, outbox.ts, canonical.ts, upload-serializer.ts or anything under src/hub that blocks you, report it in concerns with a failing test rather than working around it silently; a minimal fix in src/session/sync is allowed when you describe it.",
++    "The Hub contract is fixed for this phase: do not change src/hub/session-sync/*.ts production files.",
++    "Targeted tests: bun test src/session/sync/uploader.test.ts src/session/sync/hub-client.test.ts src/session/sync src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts src/lib/import-policy.live.test.ts",
++    "Known contract of state.ts: `writeSessionSyncState` writes the whole state, so calling it without `stopped` drops an existing stop record. Every state write of the uploader must either carry the stop record through or go through `writeSessionSyncStop` / `clearSessionSyncStop`; add a test that an upload attempt on a stopped session leaves the stop record in place."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T19:10:26.604Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/dispatch/T9.json
+@@ 1,105 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "531",
++  "dispatch_id": "531-T9",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Sender runtime, install points, `keryx sessions sync`, `sessions list` SYNC column, CLI reference",
++    "description": "Connect the pieces that exist: the turn signal (src/session/sync/signal.ts), the binding's sync mode (HubConnector.sessionSyncMode / binding() in src/hub/connector.ts), the outbox (outbox.ts), and the single-session uploader (uploader.ts, read it and its tests first — its outcome kinds are the vocabulary here). Normative: specification.md sections 4, 5.2, 6, 7 and the state × event matrix and decisions D-a..D-f in the flow's plan.md.\n\nPart A — src/session/sync/sender.ts. `startSessionSyncSender(options)` returns `{ flush(deadlineMs): Promise<void>, stop(): void }`. Everything external is injectable with production defaults: data directory, environment (for the token variable), fetch, clock, timer functions, random (jitter), a resolver that maps a project path to its binding (url, projectId, tokenEnv, mode) — default built on HubConnector with the project path as cwd — the git-state collector, the machine label (os.hostname()), and an optional `onOutcome(sessionRef, outcome)` callback.\n1. Listener (registered with subscribeSessionSync; the signal contract says a listener must return quickly and never throw): ignore every signal whose runKind is not `interactive`. Resolving the mode is asynchronous, so the listener itself only starts an unawaited task and returns; that task writes the outbox entry when the mode is `manual` or `auto` and, in `auto`, schedules a drain. Mode `off`, no binding, an unreadable binding: no entry, no request. A session whose sync state carries a stop record: no entry, no request. The session-finalized signal is handled like turn-completed. Because the task is asynchronous, `flush` must first await every such pending task, so a signal emitted just before exit is not lost.\n2. Drain: for each due outbox entry (nextAttemptAt absent or passed) whose project's mode is `auto`: re-check from the session's summary on disk that it is not an unattended or external-agent session (fail closed: skip and remove the entry), read the token from the environment variable the binding names, call uploadSession, and apply the outcome: `synced` → remove the entry only if its revision is unchanged (removeOutboxEntryIfUnchanged; when it moved, upload again in the same drain, bounded); `stopped` → remove the entry (the uploader already wrote the stop record); `blocked` → recordOutboxBlocked with the reason and the capped backoff; `failed` retryable → recordOutboxFailure with the next backoff delay, status `retrying`, and `failing` once attempts reach OUTBOX_MAX_ATTEMPTS (the entry stays and keeps being retried at the capped interval); `failed` not retryable and `unreadable` → `failing` at once with the error, retried only at the capped interval. Entries of projects in `manual` mode are left for the command. One drain runs at a time per process; a drain requested while one runs is run once after it. Sessions are uploaded one after another.\n3. Scheduling: a drain shortly after an enqueue, a timer for the earliest nextAttemptAt, and one drain at start for entries left by an earlier process. Every timer is unreferenced so the sender never keeps a process alive. `stop()` unsubscribes and clears timers. `flush(deadlineMs)` awaits pending listener tasks, runs a drain and resolves when it finishes or the deadline passes, whichever is first; it never rejects.\n4. No token value, request body or history text may reach an outbox entry, an outcome passed to onOutcome, or any log; error messages come from the uploader's outcomes.\n\nPart B — install points. Start the sender once per process in `keryx shell` (src/commands/shell.ts, next to where versionCheck starts, about line 4108; skip it for runs that cannot be interactive only if that is certain — the listener already ignores non-interactive signals) and in `keryx acp` (src/commands/acp.ts before runAcpServer is awaited). Call `flush` with a 3 s deadline at the awaited exit slots: the `finally` blocks of shellCommand for the full-screen and the readline paths, the readline signal shutdown (it must run after the finalizer has emitted session-finalized and before exit), and in acpCommand after runAcpServer settles and before process.exit. Do not edit src/tui/tui-shell.ts or src/acp/server.ts in this task. A failing or hanging sender must not delay a turn or the exit beyond the deadline.\n\nPart C — `keryx sessions sync [<id>] [--json]`. Put the command body in a new file src/commands/sessions-sync.ts with injectable dependencies (cwd, env, data dir, fetch, binding resolver, output writer) and dispatch it from src/commands/sessions.ts with `sub === \"sync\"`. Behaviour: mode `off` or no binding → prints why and how to turn it on (`keryx hub session-sync manual|auto`), sends nothing, exit code 1. Without an id: uploads every outbox entry of the current project now, ignoring backoff; nothing pending → says so, exit 0. With an id (id, short id or prefix, resolved like `sessions export` does): uploads that session whether or not it is in the outbox, with `retryStopped: true`; refuses a session whose summary marks it unattended or an external agent's run (exit 1, nothing sent). One result line per session: short id, title (terminal-safe), and the outcome in words — sent N lines (appended / replaced under generation G), up to date, stopped with the reason, blocked with the reason and what to do (for token-missing name the environment variable; for personal-identity-required say a personal token created in the Hub web application under your own sign-in is needed; for sync-disabled name Hub or project), failed with the error code. Exit code 1 when any session was not sent or is stopped. `--json` prints `{ schemaVersion: 1, project, mode, results: [...] }` with the same information. Outbox bookkeeping after a command upload follows the same rules as the drain. Never print the token.\n\nPart D — `keryx sessions list`: a `SYNC` column and a `sync` field in `--json`. Put the derivation in a new pure-ish module src/session/sync/status.ts: `sessionSyncStatus(sessionDir, { dataDir? })` returns `{ state: \"none\" | \"pending\" | \"synced\" | \"retrying\" | \"failing\" | \"blocked\" | \"stopped\", reason?: string, detail?: string, attempts?, at? }` from the outbox entry and the sync state (stop record → stopped; entry → its status; sync state without entry → synced; neither → none). Table: blank for none, the state word otherwise; a failing, blocked or stopped session gets an indented second line with the reason and last error, like the remote-control line. JSON: `sync: null` for none, otherwise the object. A sync state or outbox file that cannot be read must not fail the listing. Update the command's help text and the `## sessions` section of docs/docs/cli-reference.md (sync subcommand, the column, the states, the three modes and where the mode and the token are set); mention `keryx sessions` banner strings wherever sub-commands are listed by hand (src/cli-registry.ts).\n\nTests. src/session/sync/sender.test.ts with injected clock/timers and a real in-process Hub through createSyncHarness (transport faults injected only around the fetch, as uploader.test.ts does): off / no binding / bad mode value → no entry, no request; auto → entry, then Hub holds the history; manual → entry, zero requests until the command path runs; unattended and external-agent signals → nothing; emit returns synchronously while fetch never resolves, and a listener error does not escape; Hub unreachable → entry stays, attempts and nextAttemptAt grow by the backoff, status retrying then failing at the bound, entry still present, and after the Hub answers the history arrives with no duplicate lines; blocked reasons keep the entry; stopped (deleted on the Hub) removes the entry and later signals write none; a new sender on the same data directory (restart) drains the old entry; an entry refreshed during an upload is uploaded again rather than removed; flush resolves by its deadline with a hanging fetch; timers are unreferenced (assert through the injected timer API); nothing in the outbox directory contains the token or any history text. src/commands/sessions.sync.test.ts: each branch of Part C including exit codes, JSON shape and token absence from output. Extend src/commands/sessions.list.test.ts for Part D and add src/session/sync/status.test.ts for the derivation. src/cli-reference-coverage.test.ts must pass.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC1: (spec AC-1) With session sync `off`, with an unrecognised mode value, and in a checkout with no Hub binding, a turn-completed and a session-finalized signal write no outbox entry and cause no request, and `keryx sessions sync` sends nothing and prints why. [verify: exec `bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC3: (spec AC-3) With the Hub unreachable or never answering, the call that emits the signal returns without waiting for any request and the outbox entry stays; once the Hub answers again, the missed history is delivered and the Hub archive equals the local archive line for line, with no duplicate. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]",
++    "AC7: (spec AC-14) After the Hub copy is deleted by its owner or by retention, the next upload is refused, the client records the session as stopped with the deletion as the reason, removes its outbox entry, writes no entry and sends nothing on later turns, and never creates the session again. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/sender.test.ts`]",
++    "AC9: (spec AC-27) With session sync `manual`, a turn-completed signal causes no request and the history is sent only when `keryx sessions sync` runs; with sync disabled by the administrator for the Hub or for the project, the upload is refused, the reason names which of the two, and the outbox entry stays. [verify: exec `bun test src/session/sync/sender.test.ts src/session/sync/uploader.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC10: (spec AC-28) A signal whose run kind is `unattended` or `external-agent` writes no outbox entry, and `keryx sessions sync <id>` refuses a session whose summary marks it as unattended or as an external agent's run, in every mode. [verify: exec `bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC13: The personal token is read only from the environment variable the binding names; when it is absent, rejected by the Hub, or resolves to a shared or agent principal, the session is reported blocked with that reason and its outbox entry stays; the token value appears in no outbox file, no sync state file, no error message and no output of `keryx sessions sync`. [verify: exec `bun test src/session/sync/uploader.test.ts src/session/sync/outbox.test.ts src/commands/sessions.sync.test.ts`]",
++    "AC14: An outbox entry holds identifiers, counters and the last error and no history line; it survives a process restart; an upload interrupted between chunks resumes from the last acknowledged line without duplicates; failed attempts back off with a capped delay, and after the bounded number of attempts the entry is marked failing with the last error and stays. [verify: exec `bun test src/session/sync/outbox.test.ts src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts` · sensitive: failure-scenario]",
++    "AC15: `keryx sessions sync [<id>]` prints one result per session and exits non-zero when any session was not sent; `keryx sessions list` shows the sync state of each session in a `SYNC` column and in the `sync` field of `--json`, including the last error of a failing session. [verify: exec `bun test src/commands/sessions.sync.test.ts src/commands/sessions.list.test.ts src/cli-reference-coverage.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/tasks.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T9.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "docs/requirements/hub-session-sync/specification.md",
++    "src/session/sync/signal.ts",
++    "src/session/sync/outbox.ts",
++    "src/session/sync/state.ts",
++    "src/session/sync/uploader.ts",
++    "src/session/sync/uploader.test.ts",
++    "src/session/sync/hub-client.ts",
++    "src/session/sync/emit-points.test.ts",
++    "src/hub/connector.ts",
++    "src/hub/session-sync/hub-harness.test-support.ts",
++    "src/commands/sessions.ts",
++    "src/commands/sessions.list.test.ts",
++    "src/commands/acp.ts",
++    "src/session/shell-finalizer.ts",
++    "src/cli-reference-coverage.test.ts",
++    "docs/docs/cli-reference.md",
++    "src/session/sync/upload-plan.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T9.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
++    "Root: <worktree-root>. Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg/grep; hooks block bare grep/cat/head/tail in the shell unless the command ends with `# keryx:raw <reason>`. Read files with the file-read tool.",
++    "Run only the targeted tests named in the task plus the tests of files you changed (`bun test <files>`), and `bun run typecheck` (or the project's typecheck script from package.json) before reporting. Do not run the whole suite.",
++    "The repository is public: no secrets, tokens, real host names, e-mail addresses of real people or external product names in code, tests, docs or fixtures. Test tokens are built from obviously fake strings.",
++    "Other lanes may be editing other files in this checkout at the same time: touch only the files your task names (plus their tests); if you need a change elsewhere, report it instead of making it.",
++    "Leave `.metaproject/data/**` alone.",
++    "src/commands/shell.ts is about 5000 lines: do not read it whole. Read around the anchors: versionCheck start (~4100-4115), the full-screen launch and its finally (~4595-4665), makeSignalShutdown and SignalShutdownParts (~3945-4020), closeAndExit (~4700-4730), the readline finally blocks (~5110-5180). Keep the edit there to the start call and the flush calls.",
++    "Files you may change: new src/session/sync/sender.ts, status.ts and tests; new src/commands/sessions-sync.ts and test; src/commands/sessions.ts, sessions.list.test.ts, src/commands/shell.ts, src/commands/acp.ts, src/cli-registry.ts (banner string only), src/session/sync/index.ts (exports), docs/docs/cli-reference.md (sessions section). A minimal fix in uploader.ts/outbox.ts is allowed when a test of yours proves a defect; describe it. Do not edit src/tui/tui-shell.ts, src/acp/server.ts or anything under src/hub.",
++    "The binding is keyed by the directory `keryx hub connect` ran in. Resolve it from the session's project path (the git top level); state in the docs that the checkout root is where the binding is looked up, and report in concerns if you find `hub connect` from a subdirectory would not be found.",
++    "Targeted tests: bun test src/session/sync src/commands/sessions.sync.test.ts src/commands/sessions.list.test.ts src/commands/sessions.fork.test.ts src/cli-reference-coverage.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts src/lib/import-policy.live.test.ts, plus any existing test file next to the lines you changed in shell.ts and acp.ts that the project names for them (`keryx test related <file>`).",
++    "uploadSession takes an optional `dataDir` (its lock lives under <dataDir>/sync/locks/): pass the same data directory the sender and the command use. The blocked reasons include a neutral `sync-disabled` besides `sync-disabled-hub` and `sync-disabled-project`; word all three."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/531-2026-12-07-hss-p2b-uploader/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-07T19:45:36.556Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/flow.json
+@@ 1,876 @@
++{
++  "schemaVersion": 2,
++  "gates": {
++    "tasks": true,
++    "review": true,
++    "owner": true,
++    "folderCommitted": true
++  },
++  "id": "531",
++  "slug": "hss-p2b-uploader",
++  "title": "Hub session sync P2b: session uploader (outbox, sender, sessions sync, modes, personal token, limits and deletion reactions)",
++  "status": "in-progress",
++  "createdAt": "2026-12-07T18:52:43.689Z",
++  "updatedAt": "2026-12-07T20:52:29.929Z",
++  "source": {
++    "type": "description",
++    "ref": null
++  },
++  "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549",
++  "acConfirmed": {
++    "AC1": {
++      "at": "2026-12-07T20:52:24.104Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC2": {
++      "at": "2026-12-07T20:52:24.428Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC3": {
++      "at": "2026-12-07T20:52:24.752Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC4": {
++      "at": "2026-12-07T20:52:25.072Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC5": {
++      "at": "2026-12-07T20:52:25.398Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC6": {
++      "at": "2026-12-07T20:52:25.731Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC7": {
++      "at": "2026-12-07T20:52:26.043Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC8": {
++      "at": "2026-12-07T20:52:26.372Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC9": {
++      "at": "2026-12-07T20:52:26.683Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC10": {
++      "at": "2026-12-07T20:52:26.994Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC11": {
++      "at": "2026-12-07T20:52:27.370Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC12": {
++      "at": "2026-12-07T20:52:27.686Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC13": {
++      "at": "2026-12-07T20:52:28.009Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC14": {
++      "at": "2026-12-07T20:52:28.347Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC15": {
++      "at": "2026-12-07T20:52:28.673Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC16": {
++      "at": "2026-12-07T20:52:28.996Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC17": {
++      "at": "2026-12-07T20:52:29.300Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    },
++    "AC18": {
++      "at": "2026-12-07T20:52:29.618Z",
++      "note": "frozen exec command passed at 9a5ff05c0 (2026-12-08)"
++    }
++  },
++  "pr": {
++    "url": null
++  },
++  "baseBranch": "docs/hub-session-sync",
++  "outcomeAuthor": "agent",
++  "tasks": [
++    {
++      "id": "T1",
++      "title": "Collect remaining context",
++      "kind": "context",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T2",
++      "title": "Implement per plan",
++      "kind": "implement",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "skipped",
++      "dispositionReason": "scaffold row superseded by T5-T10"
++    },
++    {
++      "id": "T3",
++      "title": "Add/adjust tests and make them pass",
++      "kind": "test",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "skipped",
++      "dispositionReason": "scaffold row superseded by T11; unit tests are written inside each implement task"
++    },
++    {
++      "id": "T4",
++      "title": "Self-review and prepare draft PR",
++      "kind": "review",
++      "origin": "scaffold",
++      "status": "todo",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {}
++    },
++    {
++      "id": "T5",
++      "title": "Align client digests with the Hub contract; shared digest vectors read by both sides",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T19:05:55.047Z",
++            "outcome": "started",
++            "detail": "531-T5"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T6",
++      "title": "Session-sync mode on the Hub binding and keryx hub session-sync",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T19:05:55.622Z",
++            "outcome": "started",
++            "detail": "531-T6"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T7",
++      "title": "Durable per-session outbox and stop marker in the sync state",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T19:05:56.180Z",
++            "outcome": "started",
++            "detail": "531-T7"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T8",
++      "title": "Hub client and single-session uploader",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T19:10:27.146Z",
++            "outcome": "started",
++            "detail": "531-T8"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T9",
++      "title": "Sender runtime, install points, keryx sessions sync, sessions list SYNC column, CLI reference",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T19:45:37.116Z",
++            "outcome": "started",
++            "detail": "531-T9"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T10",
++      "title": "Sync status indicator: shell notices, _keryx/session_sync update, desktop label",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T20:23:23.037Z",
++            "outcome": "started",
++            "detail": "531-T10"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T11",
++      "title": "Two-installation integration test against a real in-process Hub and the acceptance-criterion matrix",
++      "kind": "test",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T20:23:23.606Z",
++            "outcome": "started",
++            "detail": "531-T11"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T12",
++      "title": "Typecheck, lint, targeted tests, import policy, config-dir guards, CLI reference coverage, Team Hub packaging, native coverage inventory",
++      "kind": "verify",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T13",
++      "title": "Requirements package state for P2b and the user-facing session sync page",
++      "kind": "docs",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-07T20:24:12.087Z",
++            "outcome": "started",
++            "detail": "531-T13"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    }
++  ],
++  "history": [
++    {
++      "at": "2026-12-07T18:52:43.689Z",
++      "event": "created"
++    },
++    {
++      "at": "2026-12-07T19:04:13.976Z",
++      "event": "task-added",
++      "detail": "T5: Align client digests with the Hub contract; shared digest vectors read by both sides"
++    },
++    {
++      "at": "2026-12-07T19:04:14.307Z",
++      "event": "task-added",
++      "detail": "T6: Session-sync mode on the Hub binding and keryx hub session-sync"
++    },
++    {
++      "at": "2026-12-07T19:04:14.607Z",
++      "event": "task-added",
++      "detail": "T7: Durable per-session outbox and stop marker in the sync state"
++    },
++    {
++      "at": "2026-12-07T19:04:14.919Z",
++      "event": "task-added",
++      "detail": "T8: Hub client and single-session uploader"
++    },
++    {
++      "at": "2026-12-07T19:04:15.220Z",
++      "event": "task-added",
++      "detail": "T9: Sender runtime, install points, keryx sessions sync, sessions list SYNC column, CLI reference"
++    },
++    {
++      "at": "2026-12-07T19:04:15.515Z",
++      "event": "task-added",
++      "detail": "T10: Sync status indicator: shell notices, _keryx/session_sync update, desktop label"
++    },
++    {
++      "at": "2026-12-07T19:04:15.828Z",
++      "event": "task-added",
++      "detail": "T11: Two-installation integration test against a real in-process Hub and the acceptance-criterion matrix"
++    },
++    {
++      "at": "2026-12-07T19:04:16.120Z",
++      "event": "task-added",
++      "detail": "T12: Typecheck, lint, targeted tests, import policy, config-dir guards, CLI reference coverage, Team Hub packaging, native coverage inventory"
++    },
++    {
++      "at": "2026-12-07T19:04:16.441Z",
++      "event": "task-added",
++      "detail": "T13: Requirements package state for P2b and the user-facing session sync page"
++    },
++    {
++      "at": "2026-12-07T19:04:16.743Z",
++      "event": "task-done",
++      "detail": "T1: Collect remaining context"
++    },
++    {
++      "at": "2026-12-07T19:04:17.050Z",
++      "event": "task-done",
++      "detail": "T2: Implement per plan"
++    },
++    {
++      "at": "2026-12-07T19:04:17.357Z",
++      "event": "task-done",
++      "detail": "T3: Add/adjust tests and make them pass"
++    },
++    {
++      "at": "2026-12-07T19:04:48.203Z",
++      "event": "frozen",
++      "detail": "18 criteria; checksum recorded"
++    },
++    {
++      "at": "2026-12-07T19:04:48.541Z",
++      "event": "started"
++    },
++    {
++      "at": "2026-12-07T19:05:55.047Z",
++      "event": "task-attempt",
++      "detail": "T5: started (attempt 1) — 531-T5"
++    },
++    {
++      "at": "2026-12-07T19:05:55.622Z",
++      "event": "task-attempt",
++      "detail": "T6: started (attempt 1) — 531-T6"
++    },
++    {
++      "at": "2026-12-07T19:05:56.180Z",
++      "event": "task-attempt",
++      "detail": "T7: started (attempt 1) — 531-T7"
++    },
++    {
++      "at": "2026-12-07T19:08:39.818Z",
++      "event": "task-done",
++      "detail": "T6: Session-sync mode on the Hub binding and keryx hub session-sync"
++    },
++    {
++      "at": "2026-12-07T19:09:06.205Z",
++      "event": "task-done",
++      "detail": "T5: Align client digests with the Hub contract; shared digest vectors read by both sides"
++    },
++    {
++      "at": "2026-12-07T19:10:26.317Z",
++      "event": "task-done",
++      "detail": "T7: Durable per-session outbox and stop marker in the sync state"
++    },
++    {
++      "at": "2026-12-07T19:10:27.146Z",
++      "event": "task-attempt",
++      "detail": "T8: started (attempt 1) — 531-T8"
++    },
++    {
++      "at": "2026-12-07T19:45:36.267Z",
++      "event": "task-done",
++      "detail": "T8: Hub client and single-session uploader"
++    },
++    {
++      "at": "2026-12-07T19:45:37.116Z",
++      "event": "task-attempt",
++      "detail": "T9: started (attempt 1) — 531-T9"
++    },
++    {
++      "at": "2026-12-07T20:23:12.058Z",
++      "event": "task-done",
++      "detail": "T9: Sender runtime, install points, keryx sessions sync, sessions list SYNC column, CLI reference"
++    },
++    {
++      "at": "2026-12-07T20:23:23.037Z",
++      "event": "task-attempt",
++      "detail": "T10: started (attempt 1) — 531-T10"
++    },
++    {
++      "at": "2026-12-07T20:23:23.606Z",
++      "event": "task-attempt",
++      "detail": "T11: started (attempt 1) — 531-T11"
++    },
++    {
++      "at": "2026-12-07T20:24:12.087Z",
++      "event": "task-attempt",
++      "detail": "T13: started (attempt 1) — 531-T13"
++    },
++    {
++      "at": "2026-12-07T20:38:51.145Z",
++      "event": "task-done",
++      "detail": "T11: Two-installation integration test against a real in-process Hub and the acceptance-criterion matrix"
++    },
++    {
++      "at": "2026-12-07T20:44:22.539Z",
++      "event": "task-done",
++      "detail": "T10: Sync status indicator: shell notices, _keryx/session_sync update, desktop label"
++    },
++    {
++      "at": "2026-12-07T20:47:33.745Z",
++      "event": "task-done",
++      "detail": "T13: Requirements package state for P2b and the user-facing session sync page"
++    },
++    {
++      "at": "2026-12-07T20:52:24.104Z",
++      "event": "ac-confirmed",
++      "detail": "AC1: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:24.428Z",
++      "event": "ac-confirmed",
++      "detail": "AC2: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:24.752Z",
++      "event": "ac-confirmed",
++      "detail": "AC3: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:25.072Z",
++      "event": "ac-confirmed",
++      "detail": "AC4: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:25.398Z",
++      "event": "ac-confirmed",
++      "detail": "AC5: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:25.731Z",
++      "event": "ac-confirmed",
++      "detail": "AC6: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:26.043Z",
++      "event": "ac-confirmed",
++      "detail": "AC7: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:26.372Z",
++      "event": "ac-confirmed",
++      "detail": "AC8: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:26.683Z",
++      "event": "ac-confirmed",
++      "detail": "AC9: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:26.994Z",
++      "event": "ac-confirmed",
++      "detail": "AC10: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:27.370Z",
++      "event": "ac-confirmed",
++      "detail": "AC11: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:27.686Z",
++      "event": "ac-confirmed",
++      "detail": "AC12: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:28.009Z",
++      "event": "ac-confirmed",
++      "detail": "AC13: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:28.347Z",
++      "event": "ac-confirmed",
++      "detail": "AC14: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:28.674Z",
++      "event": "ac-confirmed",
++      "detail": "AC15: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:28.996Z",
++      "event": "ac-confirmed",
++      "detail": "AC16: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:29.300Z",
++      "event": "ac-confirmed",
++      "detail": "AC17: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:29.619Z",
++      "event": "ac-confirmed",
++      "detail": "AC18: frozen exec command passed at 9a5ff05c0 (2026-12-08) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
++    },
++    {
++      "at": "2026-12-07T20:52:29.929Z",
++      "event": "task-done",
++      "detail": "T12: Typecheck, lint, targeted tests, import policy, config-dir guards, CLI reference coverage, Team Hub packaging, native coverage inventory"
++    }
++  ],
++  "acKinds": {
++    "AC1": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts"
++    },
++    "AC2": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sync-integration.test.ts"
++    },
++    "AC3": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts",
++      "sensitivity": "failure-scenario"
++    },
++    "AC4": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/uploader.test.ts",
++      "sensitivity": "failure-scenario"
++    },
++    "AC5": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/uploader.test.ts"
++    },
++    "AC6": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sync-integration.test.ts"
++    },
++    "AC7": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/uploader.test.ts src/session/sync/sender.test.ts"
++    },
++    "AC8": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/uploader.test.ts"
++    },
++    "AC9": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sender.test.ts src/session/sync/uploader.test.ts src/commands/sessions.sync.test.ts"
++    },
++    "AC10": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sender.test.ts src/commands/sessions.sync.test.ts"
++    },
++    "AC11": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sync-integration.test.ts"
++    },
++    "AC12": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/digest-vectors.test.ts src/hub/session-sync/digest-vectors.test.ts"
++    },
++    "AC13": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/uploader.test.ts src/session/sync/outbox.test.ts src/commands/sessions.sync.test.ts"
++    },
++    "AC14": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/outbox.test.ts src/session/sync/sender.test.ts src/session/sync/sync-integration.test.ts",
++      "sensitivity": "failure-scenario"
++    },
++    "AC15": {
++      "kind": "exec",
++      "check": "bun test src/commands/sessions.sync.test.ts src/commands/sessions.list.test.ts src/cli-reference-coverage.test.ts"
++    },
++    "AC16": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/status.test.ts src/acp/session-sync-status.test.ts && bun test --cwd apps/desktop src/session/sessionSync.test.ts"
++    },
++    "AC17": {
++      "kind": "exec",
++      "check": "bun test src/session/sync/sync-integration.test.ts"
++    },
++    "AC18": {
++      "kind": "exec",
++      "check": "bun test src/lib/import-policy.live.test.ts src/lib/config-dir.writers.test.ts src/lib/config-dir.readers.test.ts scripts/package-team-hub.test.ts && bun --no-env-file scripts/verify-native-coverage.ts --check"
++    }
++  },
++  "signatures": [
++    {
++      "at": "2026-12-07T20:52:24.104Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC1",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:24.428Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC2",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:24.752Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC3",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:25.072Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC4",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:25.398Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC5",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:25.731Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC6",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:26.043Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC7",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:26.372Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC8",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:26.683Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC9",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:26.994Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC10",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:27.370Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC11",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:27.686Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC12",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:28.009Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC13",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:28.347Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC14",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:28.673Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC15",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:28.996Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC16",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:29.300Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC17",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    },
++    {
++      "at": "2026-12-07T20:52:29.618Z",
++      "kind": "ac-confirm",
++      "identity": {
++        "value": "200531777+MrCipherSmith@users.noreply.github.com",
++        "basis": "derived",
++        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
++      },
++      "criterion": "AC18",
++      "acChecksum": "sha256:41eda2b77222388feb30c5ef7c9539a8c26c446cd96a52f9de8785e1225a5549"
++    }
++  ]
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T10.implement.json
+@@ 1,133 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "apps/desktop/src/session/HubShareControl.tsx",
++    "apps/desktop/src/session/reducer.ts",
++    "src/acp/protocol.ts",
++    "src/acp/server.ts",
++    "src/session/sync/status.ts",
++    "src/tui/tui-shell.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:apps/desktop/src/session/HubShareControl.tsx",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/acp/server.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T13.implement.json
+@@ 1,94 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "docs/docs/cli-reference.md",
++    "docs/requirements/hub-session-sync/protocol.md",
++    "docs/requirements/hub-session-sync/specification.md"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:docs/requirements/hub-session-sync/protocol.md",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/531-2026-12-07-hss-p2b-uploader/resolved/T5.implement.json
+@@ 1,130 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/hub/session-sync/contract.ts",
++    "src/session/sync/canonical.ts",
++    "src/session/sync/upload-serializer.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:src/hub/session-sync/contract.ts",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}

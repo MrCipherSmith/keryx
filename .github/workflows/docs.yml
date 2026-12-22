@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older build. Pushes to main are
+# grouped per commit, so none is cancelled; `deploy` keeps its own `pages` group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: mkdocs build --strict
@@ -44,7 +50,17 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
+    # Pages takes one deployment at a time: a second one created while another
+    # is in progress gets a 400 ("due to in progress deployment"), and the retry
+    # below fails the same way because the first is still running (2026-12-16,
+    # 5cd1b05a2 pushed five minutes after 8ef71ffd4). This group queues the
+    # deploy behind the running one instead. `cancel-in-progress: false` lets a
+    # started deployment finish; GitHub keeps one pending run and cancels the
+    # older pending ones, which is fine because each deploys all of `main`.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -64,5 +80,21 @@ jobs:
         with:
           path: .site
 
+      # The deploy step asks for this run's artifacts right after the upload
+      # step finalizes one, and the listing can still be empty: "Found 0
+      # artifact(s)", 0.3 s after "successfully finalized" (2026-12-09, three
+      # runs of five on `main`). Re-running the failed job does not recover: it
+      # uploads a second `github-pages` artifact and the deploy step refuses to
+      # choose between two. So the second attempt is made here, in the same
+      # job, against the one artifact already uploaded.
       - id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before the second deploy attempt
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4

@@ -40,6 +40,7 @@
 // deliberately excluded here too, so this module never fights that
 // existing special-casing.
 export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["issues", ["viewer", "origin", "list", "detail", "comments", "project", "move", "workspace", "open-session", "prepare-flow"]],
   // commands/modules.ts:98,142,149,165
   ["modules", ["status", "list", "enable", "on", "disable", "off", "interactive", "help"]],
   // commands/projects.ts:26,39,56,61
@@ -48,6 +49,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   ["providers", ["list", "status", "cross-family", "test", "remove"]],
   // commands/routing.ts:373-393
   ["routing", ["list", "set", "unset", "trust", "profile", "stats"]],
+  // commands/model.ts modelCommand
+  ["model", ["show", "probe"]],
   // commands/external.ts:142-150
   ["external", ["on", "off", "status", "list"]],
   // commands/auth.ts:24-36
@@ -56,6 +59,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   ["approvals", ["list", "allow", "deny"]],
   // commands/permissions-command.ts (flow 396): list (also the bare default), remove
   ["permissions", ["list", "remove"]],
+  // commands/app.ts appCommand switch
+  ["app", ["status", "install", "update", "build", "help"]],
   // commands/version.ts:19 (`args[0] !== "check"` is refused)
   ["version", ["check"]],
   // commands/gdgraph.ts:81-206
@@ -147,11 +152,25 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "retry-plan",
       "next",
       "run",
+      "consolidate",
       "ledger",
       "budget",
       "tier",
       "comments",
       "ci-triage",
+      "board",
+      "reviews",
+      "advance",
+      "catch-up",
+      "session-context",
+      "state",
+      "doctor",
+      "rules",
+      "watch",
+      "desk-run",
+      "desk-publish",
+      "accounts",
+      "pr-context",
       "conform",
       "bot",
       "metrics",
@@ -184,7 +203,10 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "readiness",
       "publish",
       "complete",
+      "release",
       "lightweight",
+      // commands/review-checkouts.ts
+      "checkouts",
       // commands/review-operator.ts OPERATOR_COMMANDS (flow 457)
       "waive-mutation",
       "override-reviewers",
@@ -248,6 +270,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "help",
     ],
   ],
+  // commands/worktree.ts worktreeCommand
+  ["worktree", ["create", "prepare", "promote", "env", "exec", "status", "remove"]],
   // commands/retention.ts:90-93
   ["retention", ["status", "sweep"]],
   // commands/forgetting.ts:41-45
@@ -258,6 +282,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   ["schedule", ["add", "list", "show", "pause", "resume", "run", "remove"]],
   // commands/governance.ts:86-90
   ["governance", ["report", "show"]],
+  // commands/assistant.ts (assistantCommand dispatch; `run` is the hidden foreground loop)
+  ["assistant", ["start", "stop", "status", "autostart", "pending", "history", "revoke", "audit", "capabilities", "answer", "telegram", "config", "rights", "run", "attach", "projects"]],
   // commands/decisions.ts (decisionsCommand dispatch)
   ["decisions", ["open", "answer", "reason", "report", "import", "rate", "export"]],
   // commands/intake.ts (intakeCommand dispatch)
@@ -273,8 +299,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   // commands/learn.ts:684-693
   ["learn", ["observe", "extract", "list", "review", "accept", "reject", "apply", "promote", "graduate", "prune"]],
   // commands/sessions.ts:18-155; "session" (singular) routes to the SAME handler
-  ["sessions", ["list", "fork", "export", "path", "help"]],
-  ["session", ["list", "fork", "export", "path", "help"]],
+  ["sessions", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
+  ["session", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
   // commands/serve.ts:159-167 (top level only — "token"/"config" have their own nested subcommands this file does not check)
   ["serve", ["status", "token", "config"]],
   // commands/bus.ts:72-116
@@ -295,6 +321,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "route",
       "resolve-context",
       "references",
+      "cost",
       "create",
       "generate",
       "import",

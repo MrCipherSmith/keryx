@@ -36,21 +36,31 @@ afterEach(() => {
   rmSync(project, { recursive: true, force: true });
 });
 
-/** Read the process output until `pattern` shows up in it, or fail with what was printed. */
+/**
+ * Read the process output until `pattern` shows up in it, or fail with what was printed.
+ *
+ * One read is kept across the one second ticks. Starting a new read on every tick loses the bytes of the read that was
+ * given up on: when serve took longer than a second to print its first line, that line never reached the buffer.
+ */
 async function readUntil(stdout: ReadableStream<Uint8Array>, pattern: RegExp, ms = 45_000): Promise<string> {
   const reader = stdout.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let pending: ReturnType<typeof reader.read> | undefined;
   const deadline = Date.now() + ms;
   try {
     while (Date.now() < deadline) {
-      const next = await Promise.race([reader.read(), new Promise<undefined>((resolve) => setTimeout(resolve, 1_000))]);
+      pending ??= reader.read();
+      const next = await Promise.race([pending, new Promise<undefined>((resolve) => setTimeout(resolve, 1_000))]);
       if (next === undefined) continue;
+      pending = undefined;
       if (next.done) break;
       buffer += decoder.decode(next.value, { stream: true });
       if (pattern.test(buffer)) return buffer;
     }
   } finally {
+    // Releasing the lock rejects a read still in flight; nobody waits for it any more.
+    pending?.catch(() => undefined);
     reader.releaseLock();
   }
   throw new Error(`never saw ${String(pattern)}; output was:\n${buffer}`);

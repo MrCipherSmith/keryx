@@ -10,29 +10,28 @@ Status: accepted
 
 ## Overview
 
-The module owns the product's intent as a derived index rather than a hand-maintained record. Each flow or requirements package is read into an `Intent` that carries its title, one-sentence statement, outcome criterion and any recorded `outcome-observed` verdict. Nothing here is edited by hand and nothing gates on the result; the index exists so that surfaces such as `product open` and the TUI can say what the product set out to do and what has been observed to help.
+`src/product` builds the product intent index. It reads each flow package under `.metaproject/flows/` and each requirements package under `docs/requirements/` into an `IntentIndex`, stored at `.metaproject/data/product/index.json`. The index is derived and disposable. Nothing is edited by hand, and nothing gates on it. Surfaces such as `product open` and the TUI read it to show what each intent set out to do and what was observed.
 
 ## How it works
 
-The module is a pure core with thin filesystem edges. `extract.ts` turns the text of one package into an `Intent` without any I/O or clock (`extractFlowIntent`, `extractDocpackIntent`, `observationFrom`, `observationProblem`, `docpackObservationProblem`). `corpus.ts` is the only reader of the tree: `buildIntentIndex` walks the flow and requirements packages through `listFlowPackages` and `readSource`, collects per-package failures instead of throwing, sorts the intents, and tallies them with `countsOf`. `corpusFingerprint` hashes the content of every source the index reads.
+The module separates pure extraction from reading. `extract.ts` turns the text of one package into an `Intent` with no I/O: `extractFlowIntent` and `extractDocpackIntent`, plus the observation readers `observationFrom` and `observationProblem`. `corpus.ts` is the only file that reads the source tree. `buildIntentIndex` walks flow and requirements packages through `listFlowPackages` and `readSource`, records per-package failures instead of throwing, sorts the intents, and tallies them with `countsOf`. `corpusFingerprint` hashes the content of every source the index reads.
 
-`store.ts` owns the on-disk form. `writeIntentIndex` writes atomically through `writeFileAtomic`; `readIntentIndex` returns an `absent`, `malformed` or `present` state, and `indexProblem` validates each field the readers touch before an index is trusted. `checkStaleness` compares fingerprints rather than modification times. `types.ts` holds the shared shapes (`Intent`, `IntentOutcome`, `IntentIndex`, `OutcomeVerdict`). `service.ts` is the facade: the CLI adapter and the TUI reach the module only through it, so no sibling file is imported from outside `src/product`.
+`store.ts` owns the file. `writeIntentIndex` writes atomically through `writeFileAtomic`. `readIntentIndex` returns `absent`, `malformed` or `present`, and `indexProblem` checks each field before an index is trusted. `checkStaleness` compares fingerprints, not timestamps. `types.ts` holds the shared shapes, including `Intent`, `IntentOutcome`, `IntentIndex` and `OutcomeVerdict`. `service.ts` is the facade. Its header says that nothing outside `src/product` imports a sibling file.
 
 ## Key concepts
 
-- **Intent**: one unit of product intent, read from a flow (`source: "flow"`) or a requirements package (`source: "docpack"`). Its `id`, `path` and `title` identify it; `statement` is `null` when the package states none.
-- **Outcome criterion**: the bullets of an `Outcome criteria` section, joined with ` | `. A criterion counts as an instrument unless every bullet is a `not measured` line (`hasInstrument`); `NO_INSTRUMENT` is the stated text for the absence.
-- **Observation and verdict**: a flow records an observation as an `outcome-observed: <verdict> — <note>` line in its journal; a requirements package records one as a `- <verdict> — <note>` line under `## Outcome observations`. The four verdicts are `helped`, `no-effect`, `harmed` and `inconclusive`. A malformed line is reported as a failure, but the intent is kept and treated as not observed, so a typo never hides an intent.
-- **Status**: a flow is `closed` only when its flow status is `done`; a requirements package is always `open`.
-- **Counts**: `IntentCounts` partitions closed intents into `noCriterion`, `notObserved` and `observed`, and the observed ones into the four verdicts.
-- **Fingerprint**: a sha256 over the sorted paths and content digests of the sources read, plus the package names. It is what makes an index stale.
-- **Origin and outcome author**: labels read from `flow.json` (`origin`, `outcomeAuthor`). They are optional and only label the output; nothing gates on them.
+- **Intent**: one unit read from a flow (`source: "flow"`) or a requirements package (`source: "docpack"`). `statement` is `null` when the package states none.
+- **Outcome criterion**: the bullets of an `Outcome criteria` section joined with ` | `. A criterion has an instrument unless every bullet is a `not measured` line (`hasInstrument`). `NO_INSTRUMENT` is the text used for the absence: "not measured — no instrument stated".
+- **Observation and verdict**: a flow records `outcome-observed: <verdict> — <note>` in its journal. A requirements package records `- <verdict> — <note>` under `## Outcome observations`. The four verdicts are `helped`, `no-effect`, `harmed` and `inconclusive`. A malformed line is reported as a failure, but the intent is kept and counted as not observed.
+- **Status**: a flow is `closed` only when its flow status is `done`. A requirements package is always `open`.
+- **Counts**: `IntentCounts` splits closed intents into `noCriterion`, `notObserved` and `observed`, and splits the observed ones by verdict.
+- **Fingerprint**: a sha256 over the sorted paths and content digests of the sources read, plus the package names. A changed fingerprint makes the index stale.
 
 ## Main flows
 
-1. **Building the index.** `buildIntentIndex(cwd)` takes the fingerprint before reading any source, so an edit made during the build reads as stale later. For each flow package it reads `flow.json` (a missing one is a failure), then the description, criteria and journal, and passes them to `extractFlowIntent`. For each requirements package it picks the primary document, reads the specification and README, and calls `extractDocpackIntent`. The intents are sorted by `compareIntents` (flows first, then numeric id), and `countsOf` tallies them. The caller serializes the result with `serializeIndex` and persists it with `writeIntentIndex` to `indexPath`.
-2. **Reading the index back.** `readIntentIndex` loads `index.json`. If the file is absent it returns `absent`; if the JSON is invalid or `indexProblem` finds a field the readers use to be wrong, it returns `malformed` with the reason. Only a `present` result carries an index to use.
-3. **Checking staleness.** `checkStaleness` recomputes `corpusFingerprint` and compares it with `index.fingerprint`. If they match, the index is current. If not, it compares the number of flow packages on disk with the flows the index holds (plus any flow named only in its failures) and reports a count mismatch where one exists; otherwise it reports that the flows or requirements changed. It only reports and refuses nothing.
+1. **Build.** `buildIntentIndex(cwd)` takes the fingerprint before it reads any source, so an edit made during the build reads as stale later. A flow is read from `flow.json`, `description.md`, `acceptance-criteria.md` and `journal.md`. A requirements package is read from its primary document, `specification.md` and `README.md`. A missing `flow.json` is a failure. Intents are sorted with flows first, then by numeric id, and `countsOf` tallies them.
+2. **Read back.** `readIntentIndex` returns `absent` when `index.json` does not exist, `malformed` when it is not JSON or `indexProblem` rejects a field, and `present` otherwise.
+3. **Check staleness.** `checkStaleness` recomputes `corpusFingerprint` and compares it with the index. If they differ, it compares the number of flow packages on disk with the flows the index holds, and reports a count mismatch when there is one. It reports only and changes nothing.
 
 ---
 

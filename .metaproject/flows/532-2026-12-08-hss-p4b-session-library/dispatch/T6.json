@@ -1,0 +1,97 @@
+{
+ "contract_version": "1.0.0",
+ "run_id": "532",
+ "dispatch_id": "532-T6",
+ "orchestrator": "flow-orchestrator",
+ "target_skill": "task-implementer",
+ "task": {
+  "title": "Lane B: session library in the Hub web application",
+  "description": "Build the session library as plan.md describes it (the ten decisions and the state by event matrix are the behaviour; specification.md sections 6, 7 and 9.1 and protocol.md are the source). New feature folder apps/hub-web/src/features/session-library/ with the data hooks, the pure mapping from stored lines to transcript entries, the list view, the open-session view with the owner's visibility control and delete, and its stylesheet. Tab `library` after `sessions` in navigation.ts with the URL parameter `synced`; view, label and icon in App.tsx. Texts in a new `library` namespace, English and Russian, registered in i18n/index.ts, error messages for the refusals of these routes included. Reuse ChatTranscript, Markdown and the shared controls of components/ui.tsx; follow the patterns of features/personal-tokens.tsx for query keys under scopeKey, confirmation in place, focus after a row or control changes, a status region for results, and a reply lost in transit. The page states above the list, in short form, who can read synced history (the last sentence of plan decision 10), from the `library` namespace. Mobile: usable at 375 and 320 px with no horizontal page scroll, long text wrapped or folded, and every control at the touch size under the one condition P4a uses (`@media (max-width: 767px), (pointer: coarse)`), in the feature's own stylesheet. Nothing of a session goes to localStorage, sessionStorage, IndexedDB or the Cache API. Tests in apps/hub-web/tests: session-library.case.tsx (AC1, AC3, the list and action cells of AC4), session-library-transcript.case.tsx (AC2 and the transcript cells of AC4), session-library-storage.case.tsx (AC8: after listing, opening, changing visibility and deleting, the four storages hold nothing of the session; spy on them), plus the navigation test for the new tab and parameter. Every non-trivial cell of the matrix has a test. Run `bun run --cwd apps/hub-web test` and `bun run --cwd apps/hub-web lint` before you report; `bun run --cwd apps/hub-web typecheck` fails at base on src/review/board-badges.ts only, so report that your files add no further error.",
+  "intent": "implement"
+ },
+ "acceptance_criteria": [
+  "AC1: A principal sees in the session library of a project exactly the synced sessions the Hub lists for them (own and `project`-visible), each with title, owner, visibility, origin machine and synced time, and can load further pages while the Hub reports more. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx`]",
+  "AC2: Opening a listed session shows its transcript from the Hub archive, read-only: no composer and no control that changes history; tool calls, tool results, withheld output, compaction summaries and a line of unknown shape are each shown, and further archive pages load on request. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx`]",
+  "AC3: Only the owner is offered the visibility control and delete; changing visibility and deleting call the Hub routes, show the new state in the open session and in the list, and a session the page shows to a non-owner has neither control. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx`]",
+  "AC4: Failure scenarios of the library are visible and lose nothing already shown: first load failed with retry, next page failed with the loaded rows kept, a session that is missing or not shared (404), a deleted session opened by its owner (410 with the deletion time and cause), a refused visibility change or delete with the previous state kept, and a reply lost in transit followed by a re-read. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library.case.tsx tests/session-library-transcript.case.tsx` · sensitive: failure-scenario]",
+  "AC8: The library writes nothing of a session to `localStorage`, `sessionStorage`, IndexedDB or the Cache API, and the service worker still answers no request under `/hub/`. [verify: exec `bun run --cwd apps/hub-web test -- tests/session-library-storage.case.tsx && bun test src/hub/web-pwa.test.ts`]",
+  "AC10: English and Russian catalogs hold the same keys for every new text, and the generated web bundle in `src/hub/web-assets.generated.ts` matches the sources. [verify: exec `bun run --cwd apps/hub-web test -- tests/localization.case.ts && bun scripts/build-hub-web.ts --check`]"
+ ],
+ "context_refs": [
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/context.md",
+   "kind": "context",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/plan.md",
+   "kind": "plan",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/acceptance-criteria.md",
+   "kind": "custom",
+   "exists": true
+  },
+  {
+   "path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T6.implement.json",
+   "kind": "custom",
+   "exists": true
+  }
+ ],
+ "files_to_read": [
+  "docs/requirements/hub-session-sync/specification.md",
+  "docs/requirements/hub-session-sync/protocol.md",
+  "src/hub/session-sync/contract.ts",
+  "src/session/sync/upload-serializer.ts",
+  "apps/hub-web/src/app/navigation.ts",
+  "apps/hub-web/src/app/App.tsx",
+  "apps/hub-web/src/app/hub-context.tsx",
+  "apps/hub-web/src/api/client.ts",
+  "apps/hub-web/src/features/personal-tokens.tsx",
+  "apps/hub-web/tests/personal-tokens.case.tsx",
+  "apps/hub-web/tests/hub-render.tsx",
+  "apps/hub-web/src/features/remote/session-transcript.tsx",
+  "apps/hub-web/src/components/ui.tsx",
+  "apps/hub-web/src/components/Markdown.tsx",
+  "apps/hub-web/src/i18n/index.ts",
+  "apps/hub-web/src/i18n/tokens.en.ts",
+  "apps/hub-web/src/styles.css",
+  "apps/hub-web/src/features/remote/session-workspace.css",
+  "apps/hub-web/DESIGN.md",
+  "apps/hub-web/tests/navigation.case.tsx",
+  "apps/hub-web/tests/localization.case.ts"
+ ],
+ "constraints": [
+  "Never edit flow.json.",
+  "Never edit frozen acceptance criteria.",
+  "resolved_context_file: .metaproject/flows/532-2026-12-08-hss-p4b-session-library/resolved/T6.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+  "Return a subagent-result; first line must be STATUS:.",
+  "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+  "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+  "Root: <worktree-root> Before the first write run `cd <worktree-root> && pwd && git branch --show-current`; run every git command as `git -C <worktree-root>`.",
+  "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+  "Two other lanes write in this checkout at the same time. Write only these paths: apps/hub-web/src/features/session-library/**, apps/hub-web/src/i18n/library.en.ts, apps/hub-web/src/i18n/library.ru.ts, apps/hub-web/src/i18n/index.ts, apps/hub-web/src/app/App.tsx, apps/hub-web/src/app/navigation.ts, apps/hub-web/tests/session-library*.case.tsx, apps/hub-web/tests/navigation.case.tsx, and an existing test under apps/hub-web/tests only where the new tab makes it fail (never apps/hub-web/src/app/data-access.tsx, apps/hub-web/src/i18n/common.*.ts or apps/hub-web/tests/data-access.case.tsx: another lane owns them). If the task needs a change outside them, do not make it: name it in your result.",
+  "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`; file reads with your Read tool. A raw cat/find/grep in the shell is refused by a hook.",
+  "The repository is public: no product names of other companies, no secrets, no personal data, no real e-mail addresses in code, tests or texts.",
+  "Do not run `bun run build:hub-web` and do not edit src/hub/web-assets.generated.ts or .metaproject/data/**: the orchestrator rebuilds the bundle after the lanes finish.",
+  "Tests first: write the tests, run them and record that they fail for the intended reason, then make them pass. Report the red and the green run in your result."
+ ],
+ "allowed_actions": [
+  "read",
+  "write",
+  "run-command",
+  "git"
+ ],
+ "output_contract": {
+  "schema": "subagent-result",
+  "artifact_path": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md"
+ },
+ "budget": {
+  "max_output_tokens": null
+ },
+ "provenance": {
+  "created_at": "2026-12-08T03:15:00Z",
+  "created_by": "flow-orchestrator"
+ }
+}

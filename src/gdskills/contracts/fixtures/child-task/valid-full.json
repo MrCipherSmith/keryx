@@ -1,0 +1,56 @@
+{
+  "contract_version": "1.0.0",
+  "role": "reviewer",
+  "title": "Add a flag",
+  "objective": "The CLI accepts --dry-run and prints the plan without writing.",
+  "acceptance_criteria": [
+    {
+      "id": "AC1",
+      "text": "Every finding names a file",
+      "check": "bun test src/x.test.ts"
+    },
+    {
+      "id": "AC2",
+      "text": "No finding repeats another"
+    }
+  ],
+  "deliverable": {
+    "kind": "findings",
+    "description": "Findings only, no edits."
+  },
+  "reporting": {
+    "checkpoint": "on_completion",
+    "escalation": {
+      "every_turn": true,
+      "max_auto_turns": 3
+    }
+  },
+  "scope": {
+    "paths_in": [
+      "src/x/"
+    ],
+    "paths_out": [
+      "src/y/",
+      "package.json"
+    ]
+  },
+  "context": {
+    "files_to_read": [
+      "docs/x.md"
+    ],
+    "notes": "The parser was rewritten last week.",
+    "base_commit": "2ad4ad587"
+  },
+  "constraints": [
+    "Do not add dependencies"
+  ],
+  "verification": [
+    {
+      "command": "bun test src/x.test.ts"
+    },
+    {
+      "command": "bun run lint",
+      "required": false
+    }
+  ]
+}

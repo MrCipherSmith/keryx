@@ -22,64 +22,48 @@ Summary: "`src/harness/external/codec` maps each shipped external agent (`codex-
 
 ## Overview
 
-This module is the point where the external agent runtime turns an agent id into the code that knows how to launch that CLI and read its output. Each external CLI needs logic that cannot be expressed as registry rows: how its argv is built, how its stream is parsed, and how a failed run is classified. The module keeps that logic in one file per CLI and exposes a single lookup over them, so callers never import the per-CLI files directly.
+`src/harness/external/codec` holds the per-CLI half of the external agent runtime: for each shipped CLI (`codex-cli`, `claude-cli`, `antigravity-cli`, `grok-build`) it builds the argv, parses the output stream and classifies failures. Its lookup `getExternalCodec` returns `undefined` for any id it does not know, so callers refuse the dispatch instead of falling back to another agent's codec. Agent metadata lives in `src/harness/external/registry.ts`.
 
 ## How it works
 
-`src/harness/external/codec/index.ts` is the entry point and the only file callers need. It holds the table `EXTERNAL_CODECS`, in registry order: `codexCliCodec`, `claudeCliCodec`, then `antigravityCliCodec`.
+`index.ts` is the entry point and does no work on import. `EXTERNAL_CODECS` is the array `[codexCliCodec, claudeCliCodec, antigravityCliCodec, grokBuildCodec]`, in registry order. `getExternalCodec(agentId)` finds the codec whose `id` matches, and `externalCodecIds()` maps the array to ids.
 
-`getExternalCodec(agentId)` searches that table by `codec.id` and returns `undefined` for an unknown id. It never substitutes another codec, because an adapter built for the wrong agent would produce the wrong argv and misread its output. The index comment states that the registry's `getExternalAgent` is meant to fail closed in the same way.
+Each per-CLI file exports one `ExternalAgentCodec` object (typed in `src/harness/external/types.ts`) with an `id`, a `buildArgv`, a line or event parser and a `classifyFailure`. The argv and parser functions are pure: they spawn nothing and read no file. `claude-cli.ts` and `codex-cli.ts` are tested offline against recorded transcripts under `fixtures/external/`.
 
-Each per-CLI file exports one codec object built from three pure functions: argv construction, event parsing and outcome classification. None of them spawns a process, touches the filesystem or reads a clock, so the adapters are tested offline against recorded transcripts under `fixtures/external/`.
+- `claude-cli.ts` builds `claude -p` argv. The tool roster is an allow-list: `CLAUDE_ALLOWED_TOOLS` is `Read`, `Grep` and `Glob`, and `CLAUDE_WRITE_TOOLS` adds `Edit` and `Write` for `worktree-write`. The argv order matters, because variadic flags such as `--tools` would absorb a prompt placed after them. `buildClaudeArgv` sends a positional prompt, `buildClaudeStreamingArgv` sends none and takes input as JSON lines from `encodeClaudeStdinMessage`, and `buildClaudeResumeArgv` uses `--resume`. The file omits `--permission-mode plan`.
+- `codex-cli.ts` builds `codex exec` argv. `CODEX_SANDBOX_MODES` maps `worktree-write` to `workspace-write`, and write runs add `CODEX_WRITE_CONFINEMENT_FLAGS`. `buildCodexResumeArgv` resumes a thread. The codec treats a top-level `error` event as a non-terminal `retry`.
+- `antigravity-cli.ts` builds `agy -p` argv with `--output-format stream-json` and folds `step_update` events onto the canonical `ExternalEvent` stream. It never emits `--dangerously-skip-permissions`.
+- `grok-build.ts` builds `grok -p` argv with `--output-format stream-json`. A `worktree-write` run adds `--allow Edit --allow Write`. The file states that no flag that skips or auto-approves permissions is emitted on any path.
 
-- `claude-cli.ts` builds `claude -p` argv. It offers an allow-list tool roster (`CLAUDE_ALLOWED_TOOLS`, plus `Edit` and `Write` in `CLAUDE_WRITE_TOOLS` for write runs) and an empty MCP config. The argv order is load-bearing, because the flags in `CLAUDE_VARIADIC_FLAGS` would swallow a prompt placed directly after them.
-- `codex-cli.ts` translates keryx sandbox modes into codex's vocabulary through `CODEX_SANDBOX_MODES`, where `worktree-write` becomes `workspace-write`, and adds confinement flags for write runs. Its classifier treats top-level `error` events as retry noise rather than a terminal failure.
-- `antigravity-cli.ts` builds `agy -p ... --output-format stream-json` argv and folds the `step_update` events of the vendor stream onto the canonical `ExternalEvent` set. It never emits `--dangerously-skip-permissions`.
-
-The module depends on `src/harness/external`, using its shared types, and sits inside that external integration boundary rather than owning it.
-
-It is consumed by:
-
-- `src/harness/external`
-- `src/tui`
-
-`src/harness/external/runtime.ts` calls `getExternalCodec(entry.id)` for non-ACP entries, and `src/tui/external-delivery.ts` resolves a target's codec with it. The tests in `src/harness/external` import the same exports, including one that checks registry and codec agreement.
+Callers in this repository are `src/harness/external/runtime.ts` (for non-ACP entries), `src/tui/external-delivery.ts`, and `src/acp/child-channel-adapters.ts`. The registry tests and `supervise.test.ts` also import the lookup.
 
 ## Key concepts
 
 ### External codec
 
-An external codec is one object per external CLI, with an `id` and the three functions above. It is typed as `ExternalAgentCodec` in `src/harness/external/types.ts`.
+One object per external CLI, with an `id` and the three functions above. It is typed as `ExternalAgentCodec` in `src/harness/external/types.ts`.
 
 ### Codec registry
 
-`EXTERNAL_CODECS` is the public, enumerable table of shipped codecs. Callers can list agents from it instead of guessing, and a test can pin that the registry and the codecs agree.
+`EXTERNAL_CODECS` is the exported, enumerable table of shipped codecs. Callers list agents from it rather than guessing.
 
 ### Codec identifier
 
-Lookup uses `codec.id`, which matches the agent id in the registry. `externalCodecIds()` lists the ids in registry order, and `getExternalCodec` resolves one codec from an id.
+Lookup uses `codec.id`, which matches the agent id in the registry. `externalCodecIds()` lists the ids, and `getExternalCodec` resolves one from an id.
 
 ### Fail-closed lookup
 
-An id with no codec returns `undefined`, and there is no default. Callers treat that as a true fact, that keryx cannot drive this agent, and refuse the dispatch with that reason.
+An id with no codec returns `undefined`, and there is no default. The caller treats that as a fact, that keryx cannot drive this agent, and refuses the dispatch with that reason.
 
 ### Canonical event stream
 
-Each vendor stream (codex JSONL, Claude stream-json, Antigravity stream-json) is mapped onto the shared `ExternalEvent` set. Downstream reducers can then consume external child runs without vendor-specific code.
+Each vendor stream is mapped onto the shared `ExternalEvent` set, so downstream reducers need no vendor-specific code.
 
 ## Main flows
 
-### Enumerate available external codecs
-
-A caller that needs the list of agents, rather than a single lookup, calls `externalCodecIds()`. It maps `EXTERNAL_CODECS` to ids in registry order. The index file names agent listing and a registry-agreement test as the users of this list.
-
-### Resolve a codec for a dispatch
-
-A caller holding an agent id calls `getExternalCodec(id)`. In `src/harness/external/runtime.ts` the lookup is skipped for ACP entries. The caller then uses the codec's argv builder, parser and classifier. If the result is `undefined`, the dispatch is refused.
-
-### Translate a sandbox mode for codex
-
-For a `worktree-write` codex run, `codex-cli.ts` maps the keryx sandbox term through `CODEX_SANDBOX_MODES` to `workspace-write`. The raw keryx term would be rejected by the codex CLI, so the translation is required before argv is built.
+1. **Resolve a codec for a dispatch.** A caller holding an agent id calls `getExternalCodec(id)`. If the result is `undefined`, the dispatch is refused. Otherwise the caller uses the codec's argv builder, parser and classifier.
+2. **Translate a sandbox mode for codex.** For a `worktree-write` codex run, `codex-cli.ts` maps the keryx term through `CODEX_SANDBOX_MODES` to `workspace-write` before argv is built. The codex CLI rejects the keryx term, so the translation is required.
+3. **Enumerate codecs.** A caller that needs the list of agents calls `externalCodecIds()`, which maps `EXTERNAL_CODECS` to ids in registry order.
 
 ## Reference
 

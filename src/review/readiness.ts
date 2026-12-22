@@ -1,3 +1,5 @@
+import { LIGHT_FIXED_REVIEWERS } from "./coverage";
+import { autoModeDecisions } from "./auto-decisions";
 import { withCompletionLock } from "./completion-lock";
 import type { CompletionWriter } from "./completion-write";
 import { hostQuestionFields, type HostQuestion } from "./types";
@@ -13,6 +15,8 @@ import { writeFileAtomic } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
 import { isCapDrop, isReasonedDrop } from "./blast-radius";
 import { computeCoverage } from "./coverage-complete";
+import { roleDispatchWaves } from "./estimate";
+import type { SliceManifest } from "./slice";
 import { hasChunkPlan } from "./chunks";
 import { packageScopeFiles } from "./coverage";
 import { completeHeadGate, isPrBound, type PrLookup } from "./complete-head-gate";
@@ -27,6 +31,7 @@ import { packageParityWarnings } from "./parity";
 import { dispatchRuns, packageCoverageErrors, researchErrors, type DispatchRun } from "./research";
 import { asRecord as record } from "./record";
 import { COVERAGE_MD_MARK, parseCoverageEntries } from "./coverage-md";
+import { SCOPE_DROP_REASONS } from "./scope";
 import { FINDING_DISPOSITION_STATES, cardPressFields, type CardPress, type ConfirmedVia, type ManagedReviewManifest, type ReadinessWaiver } from "./types";
 
 export const READINESS_ITEMS = [
@@ -38,7 +43,7 @@ export const READINESS_ITEMS = [
   { number: 6, id: "coverage-md", title: "coverage.md states the ingest status of each reviewer truthfully" },
   { number: 7, id: "head", title: "the report's head matches the PR head" },
   { number: 8, id: "report-names", title: "pending mutation candidates and parity warnings are named in the report" },
-  { number: 9, id: "pr-files", title: "the changed-file count equals the PR's own file list" },
+  { number: 9, id: "pr-files", title: "the scope and recorded pre-filter omissions account for the PR's file list" },
   { number: 10, id: "memory-outside-stage", title: "the orchestrator read memory only in its own memory stage" },
   { number: 11, id: "premise-decisions", title: "every held finding has an operator decision" },
   { number: 12, id: "quotes-located", title: "every open finding's quote is placed in its file, or the finding is answered" },
@@ -64,6 +69,8 @@ export type ReadinessReport = {
   review: string;
   verdict: "READY" | "NOT READY";
   items: ReadinessItem[];
+  /** What Auto mode accepted unchecked or dismissed, one line each (`./auto-decisions.ts`). Absent when there is none. */
+  autoDecisions?: string[];
   /** Non-blocking notes, e.g. "N tests listed to run; none recorded as run". Absent when there is none. */
   warnings?: string[];
 };
@@ -171,7 +178,18 @@ async function filesChecks(ctx: Context): Promise<{ files: Verdict; radius: Verd
 async function runsMissingResultFile(dir: string, runs: readonly DispatchRun[]): Promise<string[]> {
   if (!(await pathExists(path.join(dir, "raw")))) return [];
   const lost: string[] = [];
+  const routed = runs.some(run => run.routedOut === true);
+  const manifest = routed ? await readJson<SliceManifest>(path.join(dir, "slices/manifest.json")) ??
+    await readJson<SliceManifest>(path.join(dir, "slice-manifest.json")) : undefined;
   for (const run of runs) {
+    if (run.routedOut === true) {
+      try {
+        // Routing has no raw result. Check the package's manifest rather than treating its evidence path as a reply.
+        if (manifest && roleDispatchWaves(manifest, run.reviewer).length === 0) continue;
+      } catch { /* A broken manifest cannot account for a missing result. */ }
+      lost.push(run.reviewer);
+      continue;
+    }
     const evidence = run.rawEvidence?.split("#")[0];
     if (run.status !== "complete" || evidence === undefined || evidence === "") continue;
     if (!(await pathExists(path.join(dir, evidence)))) lost.push(run.reviewer);
@@ -213,12 +231,16 @@ async function reviewersCheck(ctx: Context): Promise<Verdict> {
   const runs = dispatchRuns(ctx.research);
   const selected = Array.isArray(dispatch.selected) ? dispatch.selected.filter(text) : [];
   const ran = new Set(runs.map((run) => run.reviewer));
-  const unfinished = runs.filter((run) => run.status !== "complete" || run.scopeComplete === false).map((run) => run.reviewer);
+  // An optional role that received no slice is a skip. A fixed light-round obligation still needs a real review.
+  const unfinished = runs.filter((run) => run.status !== "complete" || run.scopeComplete === false
+    || (run.routedOut === true && dispatch.depth === "light" && selected.includes(run.reviewer) && LIGHT_FIXED_REVIEWERS.includes(run.reviewer))).map((run) => run.reviewer);
   const unplanned = selected.filter((name) => !ran.has(name));
   const lost = await runsMissingResultFile(ctx.dir, runs);
   const gate = problems.length === 0 ? await coverageGateOf(ctx, dispatch) : { errors: [], note: "" };
   if (problems.length === 0 && unfinished.length === 0 && unplanned.length === 0 && lost.length === 0 && gate.errors.length === 0) {
-    return ok(`${runs.length} reviewer run(s), all complete with their result on disk; ${gate.note}`);
+    const routed = runs.filter(run => run.routedOut === true).length;
+    const skipped = routed ? `; ${routed} reviewer(s) had no assigned slices` : "";
+    return ok(`${runs.length - routed} reviewer run(s), all complete with their result on disk${skipped}; ${gate.note}`);
   }
   return reviewersFailure({ unfinished, unplanned, lost, problems, coverage: gate.errors }, ctx.arg);
 }
@@ -317,9 +339,9 @@ function ledgerCheck(ctx: Context): Verdict {
 function coverageMdCheck(ctx: Context): Verdict {
   const raw = ctx.coverageMd;
   const runs = dispatchRuns(ctx.research);
-  const unfinished = new Set(runs.filter((run) => run.status !== "complete").map((run) => run.reviewer));
+  const unfinished = new Set(runs.filter((run) => run.status !== "complete" || run.routedOut === true).map((run) => run.reviewer));
   if (raw === undefined) return bad("coverage.md is missing", `re-run keryx review ingest <input> for this package: it writes coverage.md`);
-  const entries = parseCoverageEntries(raw);
+  const entries = parseCoverageEntries(raw, new Set(runs.filter(run => run.routedOut === true).map(run => run.reviewer)));
   const claimed = entries.filter((entry) => entry.status === "run").map((entry) => entry.reviewer);
   const lying = claimed.filter((name) => unfinished.has(name));
   // Flow 460 F: a reviewer the dispatch record ran must be listed too; coverage.md that names a stand-in omits it. Only
@@ -359,25 +381,64 @@ async function reportNamesCheck(ctx: Context): Promise<Verdict> {
   return bad(warnings.slice(0, 2).join("; "), "add the lines named above to report.md (keryx review parity prints them)");
 }
 
+/** A diff scope lists a fully filtered path only in drops, even if it took several block drops to remove it. */
+async function scopePrefilterCoversMissing(dir: string, scope: readonly string[], missing: readonly string[]): Promise<boolean> {
+  const artifact = record(await readJson<unknown>(path.join(dir, "scope.json")));
+  const counts = record(artifact?.counts);
+  if (artifact?.schemaVersion !== 1 || artifact.mode !== "diff" || !Array.isArray(artifact.files) ||
+      !Array.isArray(artifact.regions) || !Array.isArray(artifact.drops) || counts?.filesRetained !== scope.length ||
+      counts.filesDropped !== missing.length || counts.filesSeen !== scope.length + missing.length) return false;
+
+  const retained = new Set(scope);
+  const matchesRetained = (paths: Set<unknown>): boolean =>
+    paths.size === retained.size && [...paths].every((file) => text(file) && retained.has(file));
+  if (!matchesRetained(new Set(artifact.files)) ||
+      !matchesRetained(new Set(artifact.regions.map((region: unknown) => record(region)?.path)))) return false;
+
+  const filtered = new Set<string>();
+  let blocksDropped = 0;
+  let changedLinesDropped = 0;
+  for (const row of artifact.drops) {
+    const drop = record(row);
+    if (!text(drop?.path) || !SCOPE_DROP_REASONS.some((reason) => reason === drop.reason) || !text(drop.detail)) return false;
+    const block = drop.reason === "comment-only" || drop.reason === "whitespace-only";
+    if (drop.granularity !== (block ? "block" : "file") || (!block && retained.has(drop.path))) return false;
+    if (typeof drop.changedLines !== "number" || !Number.isSafeInteger(drop.changedLines) || drop.changedLines < Number(block)) return false;
+    blocksDropped += Number(block);
+    changedLinesDropped += drop.changedLines;
+    if (!retained.has(drop.path)) filtered.add(drop.path);
+  }
+  return counts.blocksDropped === blocksDropped && counts.changedLinesDropped === changedLinesDropped &&
+    filtered.size === missing.length && missing.every((file) => filtered.has(file));
+}
+
 async function prFilesCheck(ctx: Context, options: ReadinessOptions): Promise<Verdict> {
   if (!isPrBound(ctx.manifest.target)) return ok("not a pull-request package");
-  const scope = (await packageScopeFiles(ctx.dir)) ?? [];
+  const recordedScope = await packageScopeFiles(ctx.dir);
+  const scope = recordedScope ?? [];
   const blast = await readJson<{ changedFiles?: unknown }>(path.join(ctx.dir, "blast-radius.json"));
-  const recounted = Array.isArray(blast?.changedFiles) ? blast!.changedFiles.length : undefined;
-  if (recounted !== undefined && scope.length > 0 && recounted > RECOUNT_RATIO * scope.length) {
+  const recounted = Array.isArray(blast?.changedFiles) ? blast.changedFiles : undefined;
+  let list: string[] | null;
+  try { list = await options.prFiles?.(ctx.manifest.target.ref) ?? null; } catch { list = null; }
+  const have = new Set(scope);
+  const prFiles = new Set(list ?? []);
+  const missing = [...prFiles].filter((file) => !have.has(file));
+  const extra = scope.filter((file) => !prFiles.has(file));
+  const filtered = recordedScope !== undefined && missing.length > 0 && extra.length === 0 &&
+    await scopePrefilterCoversMissing(ctx.dir, recordedScope, missing);
+
+  const recountMatchesPr = filtered && recounted?.length === prFiles.size &&
+    new Set(recounted).size === prFiles.size && recounted.every((file: unknown) => text(file) && prFiles.has(file));
+  if (recounted !== undefined && scope.length > 0 && recounted.length > RECOUNT_RATIO * scope.length && !recountMatchesPr) {
     return bad(
-      `blast-radius.json was computed for ${recounted} changed file(s) but the package scope holds ${scope.length}: more than ${RECOUNT_RATIO}x, which a recount against the wrong base produces`,
+      `blast-radius.json was computed for ${recounted.length} changed file(s) but the package scope holds ${scope.length}: more than ${RECOUNT_RATIO}x, which a recount against the wrong base produces`,
       `restore the recorded scope and recount from the PR's own file list: keryx review blast-radius --package ${ctx.arg} --changed <the PR's files, comma-separated>`,
     );
   }
   if (options.prFiles === undefined) return ok(`${scope.length} changed file(s) in scope; the PR's own file list was not read`);
-  let list: string[] | null;
-  try { list = await options.prFiles(ctx.manifest.target.ref); } catch { list = null; }
   if (list === null) return ok(`${scope.length} changed file(s) in scope; the PR's own file list could not be read`);
-  const have = new Set(scope);
-  const missing = list.filter((file) => !have.has(file));
-  const extra = scope.filter((file) => !list!.includes(file));
   if (missing.length === 0 && extra.length === 0) return ok(`${scope.length} changed file(s), equal to the PR's file list`);
+  if (filtered) return ok(`${scope.length} changed file(s) in scope and ${missing.length} intentionally filtered (${some(missing)}), equal to the PR's file list`);
   return bad(`the package scope holds ${scope.length} file(s), the PR lists ${list.length}${missing.length > 0 ? `; not in scope: ${some(missing)}` : ""}${extra.length > 0 ? `; not in the PR: ${some(extra)}` : ""}`, `re-cut the scope from the PR's file list: keryx review start --pr ${ctx.manifest.target.ref}`);
 }
 
@@ -480,14 +541,18 @@ export async function computeReadiness(packageDir: string, options: ReadinessOpt
     return { ...spec, status: "fail", evidence: verdict.evidence, repair: verdict.repair };
   });
   const testsNotRun = testsNotRunWarning(packageDir);
-  return { schemaVersion: 1, review: manifest.reviewId, verdict: items.every((item) => item.status !== "fail") ? "READY" : "NOT READY", items, ...(testsNotRun === undefined ? {} : { warnings: [testsNotRun] }) };
+  const autoDecisions = await autoModeDecisions(packageDir, manifest.readiness_waivers);
+  return { schemaVersion: 1, review: manifest.reviewId, verdict: items.every((item) => item.status !== "fail") ? "READY" : "NOT READY", items, ...(autoDecisions.length === 0 ? {} : { autoDecisions }), ...(testsNotRun === undefined ? {} : { warnings: [testsNotRun] }) };
 }
 
 export const failingItems = (report: ReadinessReport): ReadinessItem[] => report.items.filter((item) => item.status === "fail");
 
+/** READY reached with Auto mode's own waivers says so in the same line. */
+const autoSuffix = (report: ReadinessReport): string => report.autoDecisions === undefined ? "" : ` with ${report.autoDecisions.length} Auto mode decision(s)`;
+
 /** The checklist as the CLI, `review status` and the panel print it. */
 export function renderReadiness(report: ReadinessReport): string[] {
-  const lines = [`readiness: ${report.verdict} (${report.review})`];
+  const lines = [`readiness: ${report.verdict}${autoSuffix(report)} (${report.review})`, ...(report.autoDecisions ?? []).map((line) => `  accepted by Auto mode, no person confirmed it: ${line}`)];
   for (const item of report.items) {
     const mark = item.status === "pass" ? "pass  " : item.status === "waived" ? "waived" : "FAIL  ";
     lines.push(`  ${item.number}. [${mark}] ${item.id}: ${item.title}`);
@@ -503,7 +568,7 @@ export function renderReadiness(report: ReadinessReport): string[] {
 /** One line with the verdict and the failing item ids, for a status screen. */
 export function readinessLine(report: ReadinessReport): string {
   const failing = failingItems(report);
-  return failing.length === 0 ? `readiness: ${report.verdict}` : `readiness: ${report.verdict} — ${failing.length} failing: ${failing.map((item) => item.id).join(", ")}`;
+  return failing.length === 0 ? `readiness: ${report.verdict}${autoSuffix(report)}` : `readiness: ${report.verdict}${autoSuffix(report)} — ${failing.length} failing: ${failing.map((item) => item.id).join(", ")}`;
 }
 
 /** The verdict and each failing item with what is missing; one projection for the depth tab, the readline text and `review status`. */
@@ -547,7 +612,7 @@ export const withoutPartialHeader = (report: string): string => report.split(/\r
 
 /** The first lines of report.md: one line per waived item, replacing any earlier set. */
 export function partialHeader(waivers: readonly ReadinessWaiver[]): string[] {
-  return waivers.map((waiver) => `Partial review: ${waiver.item} waived by the operator: ${waiver.operator_quote}`);
+  return waivers.map((waiver) => `Partial review: ${waiver.item} waived by ${waiver.confirmedVia === "auto-mode" ? "Auto mode" : "the operator"}: ${waiver.operator_quote}`);
 }
 
 async function writePartialHeader(packageDir: string, waivers: readonly ReadinessWaiver[], write: CompletionWriter = writeFileAtomic): Promise<void> {

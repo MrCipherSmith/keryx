@@ -1,0 +1,38 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-pr-contract",
+  "status": "DONE",
+  "slices": ["slice-06"],
+  "findings": [
+    {
+      "id": "PC-001",
+      "severity": "minor",
+      "file": "src/session/sync/sender.test.ts",
+      "title": "Test titles tag acceptance criteria with numbers the specification gives to other criteria",
+      "quote": "test(\"manual: the turn is recorded and nothing is sent until the command path runs (AC9)\"",
+      "problem": "The PR body maps AC-27 and AC-28 to sender.test.ts, but the tests that cover them are labelled with other numbers: the manual-mode test says (AC9), the unattended/external-agent test says (AC10), the blocked-reasons test says (AC9, AC13), the deletion test says (AC7), and the retry test says AC3/AC14 and AC13/AC14. In specification section 11, AC-9 is the native-adapter restore criterion, AC-10 the restore origin note, AC-7 the stored-row credential check, and AC-14 the delete/tombstone criterion. The manual and administrator-disabled behaviour is AC-27 and the unattended behaviour is AC-28. The same labels (AC9, AC10 in 'Scenarios 8 and 9', AC7 in 'Scenario 7') appear in sync-integration.test.ts.",
+      "why_it_matters": "A reader who traces AC-9, AC-10 or AC-7 from the tests, or AC-27/AC-28 from the PR table back to the tests, lands on criteria the test does not cover. Coverage looks different from what the body claims. Behaviour is correct; only traceability is wrong.",
+      "fix": "Relabel the titles to the section 11 numbers (manual and disabled: AC-27, unattended and external agent: AC-28, deletion: AC-14, token never stored: AC-13 or the relevant criterion), or state in the test files that the labels are scenario numbers of the work package and not specification criteria. Only the sender.test.ts labels were read in full here; the sync-integration.test.ts labels come from a search, outside this slice."
+    },
+    {
+      "id": "PC-002",
+      "severity": "info",
+      "file": ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/pr-context.md",
+      "title": "PR body has no checklist boxes; the rows checked are its prose claims (unverified where noted)",
+      "quote": "The personal token is read at send time from the environment variable the binding names. It is not written to the outbox, the sync state, a log, an error message or command output.",
+      "problem": "The body carries no checklist, so no box contradicts the diff. Claims checkable against slice-06: backoff 5 s doubling to 15 min and failing after 5 attempts (outbox.test.ts pins 5_000 ... 900_000 and OUTBOX_MAX_ATTEMPTS = 5: consistent); no token in outbox, sync state, error messages (hub-client.test.ts, sender.test.ts and status.test.ts assert the token is absent from errors, stored files and notice lines: consistent); KERYX_SESSION_SYNC=off makes the sender inert (sender.test.ts: consistent; it also asserts process.env value is 'off', so it depends on the test preload, which is outside this slice and was not opened). Documentation outside the diff was not examined for this slice: it contains tests only and changes no user-visible string.",
+      "why_it_matters": "Records that the claims in this slice hold; nothing to fix.",
+      "fix": "None."
+    }
+  ]
+}
+```
+
+## Summary
+
+Slice 06 is test files only (canonical, digest-vectors, hub-client, outbox, sender, state, status). The PR body has no checklist, so I worked its prose claims as rows. Backoff, the attempt bound, the no-token-in-storage claim and the off-switch claim all agree with the tests. One minor finding: test titles in sender.test.ts (and per a search, sync-integration.test.ts) use AC numbers that section 11 of the specification assigns to other criteria (AC9, AC10, AC7 versus AC-27, AC-28, AC-14), so the PR body table and the test labels do not trace to each other. No blocker or major. Not verified: documentation outside the diff (the slice changes no user-visible text), and the test preload that sets KERYX_SESSION_SYNC=off.
+
+Counts: blocker 0, major 0, minor 1, info 1.

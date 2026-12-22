@@ -1,0 +1,152 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-testing-practices",
+  "summary": "slice-02 holds only the flow records of this work (dispatch inputs, resolved contexts, worker results, flow.json): no test or production code. I judged the testing claims of those records against the code at the head. They hold: the per-file test counts (45 and 27, 72 together; 40 and 23 before the fixes), the five and two offline cases, `networkMode: \"always\"` on the three library reads, `goOffline` refusing to run with no mounted page, the one-request read of a deleted session, the `library` catalogs in tests/localization.case.ts, and commit ce8086952 leaving both browser-test files untouched. One minor finding: a test the T6 record itself reports green against an empty page. Two info notes. Mutation pass not run: allowed_tools is read-only with exec_budget_s 0, so nothing was executed; six mutant_candidates are listed and none has a result.",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/hub-web/tests/session-library.case.tsx",
+      "line": null,
+      "quote": "    page.view.unmount();\n    await act(async () => gate.release(reply({ sessions: [mine] })));\n    expect(document.body.textContent).not.toContain(\"Refactor the parser\");\n    expect(errors).not.toHaveBeenCalled();",
+      "problem": "The test `a reply that lands after the page was left writes nothing to the screen and raises no error` asserts only absent state: the title is not in the document and console.error was not called. Nothing in it proves the list request was sent before the page was left, so it passes when the library never reads at all.",
+      "impact": "The cell `loading x unmount` of the plan's matrix is counted as covered by a test that cannot go red when the read is removed or never starts. The next edit to the list hook is unprotected for this case.",
+      "suggested_fix": "Add one positive artifact before the unmount: `await waitFor(() => expect(hub.count(\"GET\", /synced-sessions\\?/)).toBe(1));`, and after the release assert that no further request followed. The sibling test `a reply or an error of the old project does not follow into the new one` in the same file would gain the same from an assertion that the `/projects/p1/` request was made.",
+      "evidence": "An observed run, recorded by the worker in .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results/T6.json (summary_markdown, RED 2, with `view.tsx` returning null): the test is among the 11 that passed, \"which is a negative guard and cannot fail against an empty page\". The test body at the head has no assertion on `hub.calls`. Lens table: a test that asserts only falsy state, with no positive artifact that the path ran, is `minor`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "session-library.case:reply-after-unmount:falsy-only",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": ".metaproject/flows/532-2026-12-08-hss-p4b-session-library/journal.md",
+      "line": null,
+      "quote": "six mutations of `authorization.ts` and the live-shell route each failed at least one test and were reverted.",
+      "problem": "Dispatch T5 asks the worker to \"report which mutations you ran\", because the Hub test pins existing behaviour and had no red run. The package holds no results/T5.json and no results/T7.json (results/ has T6, T9, T10, T12, T13 only). What remains is this one journal sentence: six mutations, unnamed, plus a survivor called M7 that is listed nowhere.",
+      "impact": "For AC5 and AC6 the proof that the new Hub assertions can fail cannot be checked or repeated from the package. No change to code is asked.",
+      "suggested_fix": "Store the T5 and T7 worker results beside the others, or list the six mutations and M7 (file, line, what was changed, which test failed) in the journal.",
+      "evidence": "Directory listing of .metaproject/flows/532-2026-12-08-hss-p4b-session-library/results at the head; dispatch/T5.json task.description; journal.md, section `T5 accepted`. The journal and the pull request text do say that the `no cookie` and `owner's own cookie` tests and the T7 pins were not mutation-checked, so that part is disclosed.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "flow-532:T5-T7:no-result-record",
+      "location_class": "pr-process"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/hub-web/tests/session-library-transcript.case.tsx",
+      "line": null,
+      "quote": "  test(\"a deleted session whose tombstone cannot be read still says it was deleted\", async () => {",
+      "problem": "After T12 removed the second request, this test sends the same reply as the `no tombstone` case of the loop just above it (`failure(\"session-deleted\", 410)` against `failure(\"session-deleted\", 410, {})`, and `extra` defaults to `{}`) and asserts a subset of what that case asserts. Its name still describes the removed situation, a tombstone read that fails.",
+      "impact": "None on signal: the behaviour is pinned by the loop case. One redundant test whose name points at a request that no longer exists.",
+      "suggested_fix": "Delete it, or keep one of the two.",
+      "evidence": "tests/session-library-transcript.case.tsx: the loop `[\"no tombstone\", {}]` with `expect(hub.count(\"GET\", /s-dead$/)).toBe(1)`, then this test; tests/session-library-support.tsx `failure(code, status, extra = {})`; results/T12.json: \"the second request is removed\".",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "session-library-transcript.case:tombstone-cannot-be-read:duplicate",
+      "location_class": "in-diff"
+    }
+  ],
+  "mutant_candidates": [
+    {
+      "id": "M1",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "anchor": "    ...ATTEMPT_OFFLINE,\n    queryKey: libraryKeys.list(scopeKey, projectId),",
+      "replacement": "    queryKey: libraryKeys.list(scopeKey, projectId),",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M2",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "anchor": "    ...ATTEMPT_OFFLINE,\n    queryKey: libraryKeys.session(scopeKey, projectId, sessionId),",
+      "replacement": "    queryKey: libraryKeys.session(scopeKey, projectId, sessionId),",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library.case.tsx"
+    },
+    {
+      "id": "M3",
+      "file": "apps/hub-web/src/features/session-library/hooks.ts",
+      "anchor": "    ...ATTEMPT_OFFLINE,\n    queryKey,",
+      "replacement": "    queryKey,",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+    },
+    {
+      "id": "M4",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "anchor": "  if (deleted !== true || typeof deletedAt !== \"string\") return null;",
+      "replacement": "",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+    },
+    {
+      "id": "M5",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "anchor": "  if (deletedBy !== \"owner\" && deletedBy !== \"retention\") return null;",
+      "replacement": "",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+    },
+    {
+      "id": "M6",
+      "file": "apps/hub-web/src/features/session-library/api.ts",
+      "anchor": "  if (typeof id !== \"string\" || typeof projectId !== \"string\" || typeof ownerId !== \"string\") return null;",
+      "replacement": "",
+      "kind": "behavior",
+      "test": "bun run --cwd apps/hub-web test -- tests/session-library-transcript.case.tsx"
+    }
+  ],
+  "follow_ups": [
+    "Run mutant_candidates M1-M6 through `keryx review mutate`: none was run here (read-only dispatch, exec_budget_s 0). M4-M6 are the three shape checks of `tombstoneOf` that results/T12.json claims as validation; the only wrong-shape fixture (`{ id: \"s-dead\", deleted: false, deletedAt: 5 }`) breaks several of them at once, so which single check is pinned is not known until they run."
+  ],
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 2 }
+}
+```
+
+## Summary
+
+**Scope.** slice-02 is flow records only. I read it in full and checked its testing claims against the test and source files at the head.
+
+**Mutation pass: skipped.** `allowed_tools` is read-only and `exec_budget_s` is 0, so no mutant was run and no result is reported. Cap: 0 of 6 candidates run, 6 not reached. The slice itself adds no gate; the six candidates are the gates the T12 and T13 records claim as fixed and tested (three `ATTEMPT_OFFLINE` spreads in `hooks.ts`, three shape checks in `tombstoneOf`).
+
+| mutation | result |
+|---|---|
+| M1 drop `...ATTEMPT_OFFLINE` from the list read | not run |
+| M2 drop it from the session read | not run |
+| M3 drop it from the archive read | not run |
+| M4 delete the `deleted` / `deletedAt` check of `tombstoneOf` | not run |
+| M5 delete the `deletedBy` check | not run |
+| M6 delete the `id` / `projectId` / `ownerId` check | not run |
+
+**Record claims that hold at the head**
+
+- Test counts: `tests/session-library.case.tsx` 45, `tests/session-library-transcript.case.tsx` 27 (72, as T13 says; 40 and 23 before T12 and T13, as T6 says). Web suite 565 in the round's test output.
+- T13: block `session library: without a connection` has 5 cases, the transcript file 2; `afterEach(restoreConnection)` in both; `goOffline` throws when no mounted page heard the event; the three reads spread `ATTEMPT_OFFLINE`. The first archive page offline is reached through `resetQueries`, as the record itself says under `not_exercised`.
+- T13: "mobile-pwa.e2e.mjs and browser-support.mjs were not changed": commit ce8086952 touches neither.
+- T12: one request for a deleted session is asserted (`hub.count("GET", /s-dead$/)` is 1); `readTombstone` is gone; `tests/localization.case.ts` lists `library`.
+- Mocks set by `goOffline` (`navigator.onLine`, `fetch`) do not leak between tests: `vitest.config.ts` has `restoreMocks: true`.
+
+**Findings**
+
+- F-001 (minor) `apps/hub-web/tests/session-library.case.tsx`: the reply-after-unmount test asserts only absence; the T6 record reports it green against a view that rendered nothing.
+- F-002 (info, process): no result record for T5 and T7; the mutations T5 was told to report survive only as a count in the journal.
+- F-003 (info) `apps/hub-web/tests/session-library-transcript.case.tsx`: a leftover test duplicates the `no tombstone` case.
+
+**Not verified**
+
+- No test, build or mutant was run by me.
+- The worker-reported figures I cannot re-derive by reading: 22 mutations killed (T6), the red runs of T6, T12 and T13, and every browser measurement of T9 and T13 (their evidence files are in a scratch directory outside the repository).
+- `.metaproject/rules/stacks/playwright/playwright-testing.mdc`, named by my contract, does not exist in this checkout; the browser test files are not in this slice and were not rated. `.metaproject/rules/project/activity/review.mdc` is absent; the bundled `rules/activity/review.mdc` was used.
+- The `layers` block of the payload is empty; no graph, wiki or memory lead was used.
+
+Routing audit: graph_used: not-relevant (files named by the records); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`, `keryx ctx run -- git show --stat`); raw_rg_used: no.

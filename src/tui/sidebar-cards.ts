@@ -17,6 +17,7 @@
 // OpenTUI stays a parameter (ADR-0005): it is referenced only through
 // `typeof import(...)`, there is no top-level import of the optional package (the
 // static guard in `src/capability/no-optional-imports` is a regex over file text).
+import { displaySafe } from "../bus/display";
 import { displayWidth } from "../lib/live-render";
 import { callDiagnostics } from "../lib/call-diagnostics";
 import { openModal, type ModalChrome } from "./modal-host";
@@ -509,6 +510,7 @@ export interface SidebarCardsOptions {
 }
 
 export interface SidebarCardsHost {
+  showDecision(summary: string, focus: () => void): () => void;
   /** Repaint every slot from the current snapshot, geometry and theme. */
   refresh(): void;
   destroy(): void;
@@ -527,8 +529,24 @@ interface Slot {
 export function mountSidebarCards(otui: OpenTui, renderer: Renderer, parent: Parent, options: SidebarCardsOptions): SidebarCardsHost {
   const slots = new Map<SidebarCardId, Slot>();
   let destroyed = false;
+  let decision: { summary: string; focus: () => void } | undefined;
+  const decisionRow = new otui.TextRenderable(renderer, {
+    id: "sb-work-decision",
+    visible: false,
+    flexShrink: 0,
+    onMouseDown: event => {
+      event.preventDefault();
+      event.stopPropagation();
+      decision?.focus();
+    },
+  });
   for (const def of CARD_DEFS) {
-    const open = (): void => {
+    const open = (event: import("@opentui/core").MouseEvent): void => {
+      if (def.id === "work" && decision && options.geometry.state().mode === "rail") {
+        event.preventDefault();
+        decision.focus();
+        return;
+      }
       options.onOpenCard(def.id);
     };
     const box = new otui.BoxRenderable(renderer, {
@@ -544,6 +562,7 @@ export function mountSidebarCards(otui: OpenTui, renderer: Renderer, parent: Par
       const text = new otui.TextRenderable(renderer, { id: `sb-card-${def.id}-l${index}`, content: "", flexShrink: 0 });
       texts.push(text);
       box.add(text);
+      if (def.id === "work" && index === 0) box.add(decisionRow);
     }
     parent.add(box);
     slots.set(def.id, { box, texts });
@@ -556,6 +575,11 @@ export function mountSidebarCards(otui: OpenTui, renderer: Renderer, parent: Par
     const width = mode === "rail" ? RAIL_CELLS : sidebarTextWidth(state.width);
     const cards = buildSidebarCards(options.snapshot(), { ascii: options.asciiIcons === true });
     const theme = getTheme();
+    decisionRow.visible = decision !== undefined && mode !== "rail";
+    if (decision) {
+      decisionRow.fg = roleColor("attention", theme);
+      decisionRow.content = [fitCells("Нужно ваше решение · F6", width), fitCells(decision.summary, width)].join("\n");
+    }
     for (const card of cards) {
       const slot = slots.get(card.id);
       if (slot === undefined) continue;
@@ -572,8 +596,9 @@ export function mountSidebarCards(otui: OpenTui, renderer: Renderer, parent: Par
           continue;
         }
         text.visible = true;
-        text.content = line;
-        text.fg = index === 0 ? head : roleColor("muted", theme);
+        const railDecision = mode === "rail" && card.id === "work" && decision !== undefined;
+        text.content = railDecision ? `${card.asciiIcon}!` : line;
+        text.fg = railDecision ? roleColor("attention", theme) : index === 0 ? head : roleColor("muted", theme);
       }
     }
   };
@@ -584,6 +609,16 @@ export function mountSidebarCards(otui: OpenTui, renderer: Renderer, parent: Par
   paint();
 
   return {
+    showDecision(summary, focus) {
+      const current = { summary: displaySafe(summary), focus };
+      decision = current;
+      paint();
+      return () => {
+        if (decision !== current) return;
+        decision = undefined;
+        paint();
+      };
+    },
     refresh: paint,
     destroy() {
       destroyed = true;

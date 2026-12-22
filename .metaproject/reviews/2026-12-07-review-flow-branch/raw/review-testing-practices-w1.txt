@@ -1,0 +1,78 @@
+STATUS: DONE_WITH_CONCERNS
+
+review-testing-practices, wave 1. Slice read in full: slice-01 (flow 530 records read as requirements; `apps/desktop/src/session/HubShareControl.dom.test.tsx`, `apps/desktop/src/session/reducer.test.ts` Team Hub share block, `apps/desktop/src/test/hub-share.fixture.tsx`). Code read at the head for the gates these tests pin: `apps/desktop/src/session/hubShare.ts`, `HubShareControl.tsx`, `useAcpSession.ts` lines 1262-1292 (`setHubShare`), and the producer side of every fixture message (`src/acp/protocol.ts`, `src/acp/server.ts` hunks, `src/acp/hub-share.ts`, `src/tui/remote-control-text.ts`).
+
+Concerns:
+- Mutation pass NOT run: `allowed_tools: read-only`, `exec_budget_s: 0`. The 8 candidates below are proposals, none has a result. 0 of 8 run, 8 not reached.
+- I ran no test. The brief reports `apps/desktop`: `bun test src` 1491 pass, 0 fail.
+- `SessionView.tsx`, `reducer.ts`, `remoteTurn.ts` and `sessionRegistry.ts` are in slice-02, which this lens was not dispatched on; I read only what the fixture needed.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "The desktop tests for AC6 can fail: the DOM test's own assertion (`typeof run()` is a string) is inert, but `execFileSync` throws on the fixture's non-zero exit, a third test proves an unknown scenario fails, and this is the repository's fixture-runner convention (same shape as terminalRunDelivery.dom.test.tsx). The fixture drives the real `useAcpSession` hook over the IPC boundary, waits on states only (no wall-clock wait), and its message shapes and answer strings match the producer (`_keryx/hub_share`, `_keryx/hub_share/turn`, `_keryx/telegram/decision` closed, `hubShareMessages(\"desktop\")`). One gap: the switch is tested as a component mounted by the fixture, not where SessionView mounts it. The ordering the hook depends on (state update before the command reply) is asserted only on this fake side; that is filed once, in wave 2.",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "TP-W1-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/test/hub-share.fixture.tsx",
+      "line": null,
+      "quote": "return <><HubShareControl s={session} /><HubShareNotice s={session} /></>;",
+      "problem": "AC6's \"the desktop client shows a switch and that state for the selected session\" is tested on a workspace the fixture builds itself. The two mount sites in SessionView (`{visible && ready ? <HubShareControl s={s} /> : null}` and `{ready ? <HubShareNotice s={s} /> : null}`) are reached by no test: a search of every `*.test.*` and `*.fixture.*` under apps/desktop/src for `HubShareControl`, `HubShareNotice`, `hub-share` and the switch's aria-label finds only this fixture and its runner.",
+      "impact": "Removing either mount, or inverting its `visible && ready` / `ready` condition, leaves all 1491 desktop tests green while the app shows no switch. The fixture's comment (\"As SessionView mounts them\") reads as coverage of that wiring, which it is not.",
+      "suggested_fix": "Assert the switch in a test that renders SessionView: `apps/desktop/src/test/issue-permission-resume.fixture.tsx` and `apps/desktop/src/panels/SideTabs.dom.test.tsx` already render it. One assertion each way is enough: with `_keryx/hub_share` in the extensions and a ready session, `button[aria-label=\"Share session to Team Hub\"]` is present; before the session is ready it is absent.",
+      "evidence": "apps/desktop/src/session/SessionView.tsx:369 and :390 are the only production uses; `keryx ctx rg --all \"HubShareControl|HubShareNotice\" apps/desktop/src` lists SessionView.tsx, HubShareControl.tsx and hub-share.fixture.tsx only; `keryx ctx rg --all \"Share session to Team Hub|hub-share\" apps/desktop/src --glob \"*.test.*\" --glob \"*.fixture.*\"` lists hub-share.fixture.tsx and HubShareControl.dom.test.tsx only.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "hub-share-switch-sessionview-mount-untested"
+    }
+  ],
+  "mutant_candidates": [
+    { "id": "W1-M01", "file": "apps/desktop/src/session/HubShareControl.tsx", "anchor": "const on = share.state !== \"off\";", "replacement": "const on = share.state === \"shared\";", "kind": "behavior" },
+    { "id": "W1-M02", "file": "apps/desktop/src/session/HubShareControl.tsx", "anchor": "if (!share.pending) void s.setHubShare(sessionId, !on);", "replacement": "void s.setHubShare(sessionId, !on);", "kind": "behavior" },
+    { "id": "W1-M03", "file": "apps/desktop/src/session/HubShareControl.tsx", "anchor": "if (!sessionId || !supportsHubShare(s.extensions)) return null;", "replacement": "if (!sessionId) return null;", "kind": "behavior" },
+    { "id": "W1-M04", "file": "apps/desktop/src/session/hubShare.ts", "anchor": "return extensions.includes(HUB_SHARE) && extensions.includes(COMMAND_METHOD);", "replacement": "return extensions.includes(HUB_SHARE);", "kind": "behavior" },
+    { "id": "W1-M05", "file": "apps/desktop/src/session/useAcpSession.ts", "anchor": "if (!client || !l.reg.held.has(sessionId) || !supportsHubShare(l.extensions) || inFlight.has(sessionId)) return;", "replacement": "if (!client || !supportsHubShare(l.extensions) || inFlight.has(sessionId)) return;", "kind": "behavior" },
+    { "id": "W1-M06", "file": "apps/desktop/src/session/useAcpSession.ts", "anchor": "if (r?._meta?.keryx?.refused === true || (on && stillOff)) note = hubShareAnswer(r?.text) || \"Team Hub sharing did not start.\";", "replacement": "if (on && stillOff) note = hubShareAnswer(r?.text) || \"Team Hub sharing did not start.\";", "kind": "behavior" },
+    { "id": "W1-M07", "file": "apps/desktop/src/session/useAcpSession.ts", "anchor": "if (l.client === client) dispatch({ t: \"hubShareCommand\", sessionId, pending: false, note });", "replacement": "dispatch({ t: \"hubShareCommand\", sessionId, pending: false, note });", "kind": "behavior" },
+    { "id": "W1-M08", "file": "apps/desktop/src/session/SessionView.tsx", "anchor": "{visible && ready ? <HubShareControl s={s} /> : null}", "replacement": "{null}", "kind": "behavior" }
+  ],
+  "follow_ups": [
+    "Run W1-M01..W1-M08 with `keryx review mutate --test \"bun test src/session/HubShareControl.dom.test.tsx src/session/reducer.test.ts\"` from apps/desktop (the scratch copy needs apps/desktop/node_modules linked). W1-M08 is the mutant behind TP-W1-001."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+```
+
+## Mutation table
+
+Not run (read-only dispatch, no execution budget). 0 of 8 run.
+
+| id | file | mutation | nearest suite | result |
+|---|---|---|---|---|
+| W1-M01 | session/HubShareControl.tsx | `state !== "off"` -> `state === "shared"` | HubShareControl.dom.test.tsx | not run |
+| W1-M02 | session/HubShareControl.tsx | drop the `!share.pending` click guard | HubShareControl.dom.test.tsx | not run |
+| W1-M03 | session/HubShareControl.tsx | drop `supportsHubShare` from the render guard | HubShareControl.dom.test.tsx (no-extension) | not run |
+| W1-M04 | session/hubShare.ts | drop `extensions.includes(COMMAND_METHOD)` | HubShareControl.dom.test.tsx | not run |
+| W1-M05 | session/useAcpSession.ts | drop `!l.reg.held.has(sessionId)` | HubShareControl.dom.test.tsx | not run |
+| W1-M06 | session/useAcpSession.ts | drop the `refused === true` clause of the note | HubShareControl.dom.test.tsx | not run |
+| W1-M07 | session/useAcpSession.ts | drop `l.client === client` before the final dispatch | HubShareControl.dom.test.tsx | not run |
+| W1-M08 | session/SessionView.tsx | remove the `HubShareControl` mount | HubShareControl.dom.test.tsx, SideTabs.dom.test.tsx | not run |
+
+Reading only, not a result: W1-M04 and W1-M06 have no fixture input that separates them (no scenario lists `_keryx/hub_share` without `_keryx/command`; no reply carries `_meta.keryx.refused`).
+
+## AC6, desktop half, by test
+
+- Switch and state for the selected session, all four states, `lost` -> `shared`: `HubShareControl.dom.test.tsx` "AC6: the switch shows each state…" (fixture `share()`), and `reducer.test.ts` "a session shares nothing until keryx says so…".
+- `hub on` / `hub off` through `_keryx/command` with the exact params: same DOM test (`assert.deepEqual(on.params, …)`, `off.params`).
+- Nothing shown as on before keryx says so; label follows keryx's `off`, not the click: same DOM test.
+- Per-session state and note: DOM test (s1/s2) and `reducer.test.ts` "the state is per session…".
+- Not enrolled stays off with the answer shown: DOM test; `reducer.test.ts` "a command is pending until answered…".
+- Released session and new connection share nothing: DOM test; `reducer.test.ts` "a released session and a new connection share nothing…".
+- A keryx without the extension draws nothing: DOM test "a keryx that does not list _keryx/hub_share…". Its negative assertions have a positive artifact: the fixture first waits for `phase === "ready"` and session `s1`.
+- Partly covered: the mount in SessionView (TP-W1-001).
+
+Checks that came back clean: no sleeps (`settle` is a zero-delay yield inside a bounded wait on a state); the fixture mocks only the Tauri IPC boundary; fixture update shapes and the three answer strings match `src/acp/protocol.ts` and `hubShareMessages("desktop")`; the approval-closed update matches what `cancelDesktop` sends in `src/acp/server.ts`.

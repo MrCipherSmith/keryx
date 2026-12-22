@@ -1,8 +1,12 @@
+import { sumCounts, usageCounts, type ReviewUsageCounts } from "../../review/run-usage";
+import { guardReviewRequests } from "../../review/request-budget";
+import { AGENT_CONDUCT_PROMPT_BLOCK } from "../../lib/agent-conduct";
 import { randomUUID } from "node:crypto";
 import { runAgentTurn, type AgentIO } from "../agent";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
-import type { ReviewAgentAdapterRequest, ReviewAgentSpawnInput } from "../../review/agents/types";
+import { wrapProvider } from "../../lib/wrap-provider";
+import type { ReviewAgentAdapterRequest, ReviewAgentRequestObservation, ReviewAgentSpawnInput } from "../../review/agents/types";
 import type { ExternalBridgeRequest, ExternalBridgeResponse } from "../../review/agents/external-adapter";
 
 export const KERYX_EXTERNAL_BRIDGE_TOOL_NAMES = [
@@ -29,9 +33,14 @@ export interface KeryxExternalWorkerInput {
   readonly signal: AbortSignal;
   readonly maxOutputTokens?: number;
   readonly id?: () => string;
+  readonly observeRequest?: ReviewAgentRequestObservation;
+  readonly budgetFile?: string;
+  /** Test seam: the agent loop the worker runs its turn on (`runAgentTurn` by default). */
+  readonly runTurn?: typeof runAgentTurn;
 }
 
 export interface KeryxExternalWorkerResult {
+  readonly usage?: ReviewUsageCounts & { partial?: boolean };
   readonly content: string;
   readonly metadata: {
     readonly harness: "keryx-dedicated-review-agents-worker";
@@ -123,6 +132,8 @@ function systemInstruction(request: ReviewAgentAdapterRequest): string {
     `Dispatch: ${request.dispatchId}`,
     `Scope IDs: ${JSON.stringify(request.scopeIds)}`,
     `Maximum child launches: ${request.limits.maxChildLaunches}`,
+    "",
+    AGENT_CONDUCT_PROMPT_BLOCK,
   ].join("\n");
 }
 
@@ -137,21 +148,33 @@ export async function runKeryxExternalWorker(input: KeryxExternalWorkerInput): P
   const allowed = new Set<string>(KERYX_EXTERNAL_BRIDGE_TOOL_NAMES);
   let lastAttemptEnded = false;
   let lastAttemptFailed = false;
-  const monitoredProvider: ProviderPort = {
-    ...input.provider,
-    describe: () => input.provider.describe(),
+  let measured: ReviewUsageCounts | undefined;
+  let partial = false;
+  let requestNumber = 0;
+  const monitoredProvider: ProviderPort = wrapProvider(input.provider, {
     stream: (request, options) => (async function* () {
       lastAttemptEnded = false;
       lastAttemptFailed = false;
+      const number = ++requestNumber;
+      input.observeRequest?.(number);
+      let receipt: ReviewUsageCounts | undefined;
       for await (const event of input.provider.stream(request, options)) {
+        if (event.kind === "usage_update" && event.usage) {
+          receipt = usageCounts(event.usage);
+          input.observeRequest?.(number, receipt);
+        }
         if (event.kind === "provider_error") lastAttemptFailed = true;
-        if (event.kind === "model_end") lastAttemptEnded = true;
+        if (event.kind === "model_end") {
+          lastAttemptEnded = true;
+          measured = sumCounts(measured, receipt ?? {});
+          if (receipt?.inputTokens === undefined || receipt.outputTokens === undefined) partial = true;
+        }
         yield event;
       }
     })(),
-  };
-  const result = await runAgentTurn(io, {
-    provider: monitoredProvider,
+  });
+  const result = await (input.runTurn ?? runAgentTurn)(io, {
+    provider: guardReviewRequests(monitoredProvider, input.budgetFile),
     providerId: input.providerId,
     modelId: input.modelId,
     tools,
@@ -175,6 +198,7 @@ export async function runKeryxExternalWorker(input: KeryxExternalWorkerInput): P
   if (content.length === 0) throw new Error("dedicated external general returned no result");
   return {
     content,
+    ...(measured && Object.keys(measured).length ? { usage: { ...measured, ...(partial ? { partial: true } : {}) } } : {}),
     metadata: { harness: "keryx-dedicated-review-agents-worker", toolNames: KERYX_EXTERNAL_BRIDGE_TOOL_NAMES },
   };
 }

@@ -1,0 +1,96 @@
+{
+  "task_id": "task-13",
+  "task_name": "keryx hub status states who can read synced history",
+  "task_type": "service_api",
+  "status": "success",
+  "description": "`keryx hub status` for a connected checkout prints url, projectId, checkoutId and a new syncedHistory sentence (exported constant SYNCED_HISTORY_STATEMENT in src/hub/session-history-statement.ts), the same for every session sync mode; the session-sync line is composed from the same two fragments and prints byte-identical text.",
+  "files_modified": [
+    "src/hub/client-command.ts",
+    "src/hub/status.test.ts",
+    "src/hub/data-access-statement.test.ts",
+    "docs/docs/cli-reference.md"
+  ],
+  "files_created": [
+    "src/hub/session-history-statement.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run",
+  "type_check_result": "pass",
+  "test_result": "81 passed, 0 failed, 1 skipped (targeted: status, session-sync-mode, data-access-statement, cli-reference-coverage, package-team-hub, import-policy.live)",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "assumptions": [
+    "The packaged Team Hub closure is derived from imports (package-team-hub.test.ts stays green with the new file), so no allowlist edit was made."
+  ],
+  "behavior_changes": [
+    {
+      "description": "`keryx hub status` stdout for a connected checkout gains a fourth key syncedHistory; the first three keys and their order are unchanged.",
+      "user_visible": true,
+      "needs_operator": false
+    }
+  ],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/api-contracts.mdc",
+      "sha256": "c91f5f7754344619a124ea58b921b28053b3632abafb902c134ee104c770f145",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "read"
+    }
+  ],
+  "notes": "Only implement.mdc, cli-interface-design.mdc and ts-js-node/testing.mdc were opened; the other must_read rules are marked n/a because they were not opened. Lint was not run."
+}
