@@ -457,9 +457,9 @@ const SHUTDOWN_TURN_GRACE_MS = 2_000;
 /** Registry on: how a vetted question's Desktop answer the projected decision could not use is recorded. */
 const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
 /** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
+const RACED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
 /** Shown in the chat when the decision journal failed; the journal's own message can name local paths, so it is not passed on. */
 const DESKTOP_JOURNAL_NOTE = "The decision journal could not record this question; it was asked without a journal record.";
-const RACED_ANSWER_UNUSED ={ by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
 
 /**
  * Shell profile: the most sessions one connection holds before an idle one is
