@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "../../../src/acp/assistant-project-replies";
+import { ASSISTANT_SESSION_CONTROL_CAPABILITY } from "../../../src/acp/assistant-session-control";
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "../../../src/acp/assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import type { Frame } from "../../../src/acp/server-harness.test-helpers";
@@ -46,6 +47,8 @@ export interface WorldOptions {
   readonly askUser?: boolean;
   /** The app can send to project sessions and gets their replies back. */
   readonly projects?: boolean;
+  /** The app can also ask a project session on the side and stop its turn (`project_session_ask`, `project_session_stop`). */
+  readonly sessionControl?: boolean;
   /** The app renders operator cards (`_meta.keryx.operatorCards`): changing project tools ask on a card naming the exact command. */
   readonly operatorCards?: boolean;
   /** How long a permission or question of a turn nobody watches waits before it is denied, ms. */
@@ -60,8 +63,8 @@ export interface World extends Daemon {
   readonly sessionId: string;
   /** Every request the replayed model was sent. */
   readonly modelRequests: { messages: { role: string; content: unknown }[] }[];
-  /** The owner types `text` in the assistant's Telegram topic; Desktop takes it and sends it as the chat's next prompt. */
-  ownerSaysInTelegram(text: string): Promise<{ promptId: number }>;
+  /** The owner types `text` in the assistant's Telegram topic; Desktop takes it and sends it as the chat's next prompt. `forwarded`: they forward somebody else's message. */
+  ownerSaysInTelegram(text: string, how?: { forwarded?: boolean }): Promise<{ promptId: number }>;
   /** The chat turn `promptId` ended (its prompt reply frame). */
   turnEnded(promptId: number): Promise<Frame>;
   /** What the chat shows as the assistant's words, in order. */
@@ -162,6 +165,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
           ...(options.askUser === true ? { askUser: true } : {}),
           ...(options.operatorCards === true ? { operatorCards: true } : {}),
           ...(options.projects === true ? { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } : {}),
+          ...(options.sessionControl === true ? { [ASSISTANT_SESSION_CONTROL_CAPABILITY]: true } : {}),
         },
       },
     },
@@ -194,8 +198,8 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     chat,
     sessionId,
     modelRequests: replay.requests,
-    async ownerSaysInTelegram(text) {
-      api.pushMessage({ fromId: OWNER_ID, text, threadId });
+    async ownerSaysInTelegram(text, how) {
+      api.pushMessage({ fromId: OWNER_ID, text, threadId, ...(how?.forwarded === true ? { forwarded: true } : {}) });
       // Desktop takes the topic's message (`_keryx/assistant/incoming`) and sends it as the chat's next prompt.
       const incoming = await chat.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming && !incomingSeen.has(f.id));
       incomingSeen.add(incoming.id);

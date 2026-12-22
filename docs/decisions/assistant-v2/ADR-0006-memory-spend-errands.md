@@ -173,8 +173,8 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   preference is about, and the card then has the second button. keryx does not guess a class from the text.
 - The button sets the class to `never`, for every project. `suggest-only` would not bring to the owner a request the
   assistant may answer itself, which is what the button promises.
-- A confirmation record (`<config dir>/assistant/preferences.json`: id, hash of the text, card, place, time) sits next to
-  the memory entry. The block reads an entry only while its text matches the record, so an entry written into the memory
+- A confirmation record (`<config dir>/assistant/preferences.json`: id, hash of the text and reason, card, place, time) sits next to
+  the memory entry. The block reads an entry only while both match the record, so an entry written into the memory
   folder another way, or edited after the press, never enters the context.
 - A text is one plain line of at most 300 characters (the reason: 200), with no hidden characters and nothing that looks
   like a secret, so a Telegram card always shows it whole.

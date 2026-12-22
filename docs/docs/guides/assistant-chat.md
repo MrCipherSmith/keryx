@@ -56,11 +56,20 @@ The shell tools follow the permission mode of the chat session:
 - **trust** lifts approval for non-destructive actions.
 - **auto** lifts approval for all of them.
 
-The chat starts in **trust** in Keryx Desktop. A mode you pick is remembered for the next time. A turn that holds untrusted content, such as one after `sessions_list`, still asks.
+The chat starts in **trust** in Keryx Desktop. A mode you pick is remembered for the next time. A turn that holds untrusted content, such as one after `sessions_list` or after a command the chat ran, still asks.
 
 The chat can act outside its workspace, so choose the mode with that in mind. See [Permission modes](../desktop-app.md#permission-modes).
 
 Session names come from other processes, so `sessions_list` results are treated as untrusted. After the chat calls `sessions_list` in a turn, every tool that is not read-only asks you again for the rest of that turn, even in **trust** and **auto**. This includes `project_session_send`.
+
+The same holds for all other text that neither you nor keryx wrote: what a command printed, what a file says, the output and errors of a project's commands, a session's reply or side answer, a web page, a subagent's report. If an instruction is hidden in that text and the model follows it, the send, stop or answer it asks for waits for your card. The limits:
+
+- After the chat's own commands and files, a read-only shell command still runs without asking. So does a routine one that **trust** always allows.
+- Your own project list (`projects_list`) is not treated as untrusted.
+- When a project's request starts the turn, the chat may take a quick look (a file, a folder, a read-only command) and then answer that request itself, if it is one the assistant may answer. Text it read in that look can steer the answer, and no card is shown. Dangerous requests always wait for you.
+- A message you forward to the assistant in Telegram counts as somebody else's text for the turn it starts. What you write yourself is a separate message and a separate turn.
+- The rule covers the turn in which the text was read, not later turns.
+- In **auto**, some review cards are still answered for you.
 
 ### Reading a project
 
@@ -234,8 +243,9 @@ The assistant's Telegram messages start with an icon and a bold header: 👤 You
 - **Topics of the earlier design.** A project topic made by an earlier version gets no new posts. A message written there still reaches the chat with the project named, and it is closed the same way once its folder is gone.
 - **Context on a request card.** A request relayed from a session shows, folded, what that session's turn was asked to do ("Working on"): one short line, redacted. This text leaves the machine for Telegram with the rest of the card, but is not sent to the model.
 - **Voice in.** A voice or audio message (up to 20 MB) is transcribed locally with the optional `kesha` tool, shown as a folded transcript and handled like text.
+- **Forwarded messages.** A text or voice message you forward is somebody else's words. The assistant reads it and answers you about it, but an action it asks for waits for your card, also in **trust**. It never counts as your reply to **Other answer**. Files, photos and captions are not read.
 - **Voice out.** A turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote). The model is told this, so it does not say it cannot reply by voice.
-- **In the app.** A message that came from Telegram shows a Telegram mark, the topic name and, for a voice note, a mic. The assistant chat has the same voice controls as a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
+- **In the app.** A message that came from Telegram shows a Telegram mark, the topic name, a mic for a voice note, and "Forwarded" for a forwarded message. The assistant chat has the same voice controls as a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
 
 ## Configure it in Settings → Assistant
 

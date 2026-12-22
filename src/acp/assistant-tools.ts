@@ -36,6 +36,7 @@ import type { SessionFeed } from "../assistant/session-feed";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { projectIdentity, sanitizeForDisplay } from "../lib/project-registry";
 import { withTurnOutputBudget } from "./assistant-output-budget";
+import { fromOutside, isPlainId } from "./assistant-outside-text";
 import type { AssistantProject } from "./assistant-project-refresh";
 import { PROJECT_REPLY_FOLLOWS } from "./assistant-project-replies";
 import type { AskProjectFn, StopProjectFn } from "./assistant-session-control";
@@ -406,7 +407,7 @@ function sendResult(
   const followUp = repliesFollow ? { reply: PROJECT_REPLY_FOLLOWS } : {};
   const where = display(entry.path);
   if (outcome.kind === "error") {
-    return failure(`project_session_send failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
+    return fromOutside(failure(`project_session_send failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`));
   }
   if (outcome.kind === "closed") {
     // The client may still answer: that late answer is reported in this chat (`lateSendToProjectNote`).
@@ -420,19 +421,22 @@ function sendResult(
   const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
   if (answer["opened"] === false) {
     const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? display(answer["reason"]) : "no reason given";
-    return failure(`project_session_send failed: the client could not open ${where}: ${reason}; nothing was sent`);
+    return fromOutside(failure(`project_session_send failed: the client could not open ${where}: ${reason}; nothing was sent`));
   }
   if (answer["opened"] !== true) {
     return failure(`project_session_send failed: the client's answer for ${where} was not understood; whether the text reached a session is unknown`);
   }
   const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
-  const sessionPart = { ...(sessionId !== undefined ? { sessionId } : {}), ...(newSession && model !== undefined ? modelPart(model, answer["model"]) : {}) };
+  const picked = newSession && model !== undefined ? modelPart(model, answer["model"]) : undefined;
+  const sessionPart = { ...(sessionId !== undefined ? { sessionId } : {}), ...(picked?.shown ?? {}) };
+  // Keryx's own words and ids, except the project's reason for not running the model and an id that is no id.
+  const mark = (result: InteractiveToolResult): InteractiveToolResult => (picked?.outside === true || !isPlainId(sessionId) ? fromOutside(result) : result);
   // A text the project session queued is not sent yet (review r1 F-004): it waits until the session is free (a turn,
   // a command such as /compact, or a load holds it), and is lost if the view or session closes first. A PAUSED queue
   // is not drained when the session is free: the text waits until the operator resumes that queue (review r2 F-028).
   if (answer["queued"] === true) {
     const paused = answer["paused"] === true;
-    return {
+    return mark({
       output: JSON.stringify({
         sent: false,
         queued: true,
@@ -447,9 +451,9 @@ function sendResult(
         ...followUp,
       }),
       isError: false,
-    };
+    });
   }
-  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart, ...followUp }), isError: false };
+  return mark({ output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart, ...followUp }), isError: false });
 }
 
 /** What a queued send's result says to do next instead of sending again. */
@@ -464,22 +468,25 @@ type ModelPick = { readonly value: string; readonly source: ModelSource } | { re
  * Which model the new session runs on, and why: `model` with `modelSource` (`requested`, `project-default` or `chat`)
  * when it runs the one that was sent; otherwise `model: "default"` and `modelNote` saying which one was not used and
  * why, so the model tells the operator. A sent model the client said nothing of (a Keryx Desktop older than the model
- * hand-off) is named with `modelNote` saying it was not confirmed.
+ * hand-off) is named with `modelNote` saying it was not confirmed. `outside`: the note quotes the reason the project gave.
  */
-function modelPart(pick: ModelPick, reported: unknown): { model: string; modelSource?: ModelSource; modelNote?: string } {
+function modelPart(pick: ModelPick, reported: unknown): { shown: { model: string; modelSource?: ModelSource; modelNote?: string }; outside?: true } {
   if ("dropped" in pick) {
-    return { model: "default", modelNote: `no model was sent: ${display(pick.dropped)}; the new session runs on that project's default model` };
+    return { shown: { model: "default", modelNote: `no model was sent: ${display(pick.dropped)}; the new session runs on that project's default model` } };
   }
   const answer = typeof reported === "object" && reported !== null ? (reported as Record<string, unknown>) : {};
   const { applied, reason } = answer;
   if (typeof applied !== "boolean") {
-    return { model: display(pick.value), modelSource: pick.source, modelNote: "Keryx Desktop did not confirm the model; the session may run on that project's default" };
+    return { shown: { model: display(pick.value), modelSource: pick.source, modelNote: "Keryx Desktop did not confirm the model; the session may run on that project's default" } };
   }
-  if (applied) return { model: display(pick.value), modelSource: pick.source };
+  if (applied) return { shown: { model: display(pick.value), modelSource: pick.source } };
   const why = typeof reason === "string" && reason.length > 0 ? `: ${display(reason)}` : "";
   return {
-    model: "default",
-    modelNote: `the project could not run ${display(pick.value)} (${pick.source})${why}; the new session runs on that project's default model instead`,
+    shown: {
+      model: "default",
+      modelNote: `the project could not run ${display(pick.value)} (${pick.source})${why}; the new session runs on that project's default model instead`,
+    },
+    ...(why.length > 0 ? { outside: true as const } : {}),
   };
 }
 
@@ -710,7 +717,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
 
 /** The result of a send that was held back: the project's session waits on a question or permission card. */
 function blockedResult(entry: AssistantProject, pending: readonly PendingProjectRequest[]): InteractiveToolResult {
-  return {
+  const held: InteractiveToolResult = {
     output: JSON.stringify({
       sent: false,
       queued: false,
@@ -724,6 +731,7 @@ function blockedResult(entry: AssistantProject, pending: readonly PendingProject
     }),
     isError: false,
   };
+  return pending.every((row) => isPlainId(row.sessionId)) ? held : fromOutside(held);
 }
 
 /**
@@ -896,7 +904,7 @@ function projectRequestAnswerTool(deps: AcpAssistantToolsInput, now: () => numbe
     },
     confirmation: async (input) => {
       const routed = routeOf(input);
-      if (!routed.ok) return { error: routed.result.output.replace(/^project_request_answer refused: /, "") };
+      if (!routed.ok) return { error: routed.result.output.replace(/^project_request_answer refused: /, ""), ...(routed.result.untrusted === true ? { untrusted: true as const } : {}) };
       if (routed.route.by === "assistant") return { error: "this request needs no confirmation; nothing was answered" };
       const token = randomBytes(12).toString("hex");
       issue(token, answerKey(routed.requestId, routed.answer));
@@ -1087,7 +1095,7 @@ function planSetModel(deps: AcpAssistantToolsInput, projects: readonly Assistant
 function setModelResult(outcome: AcpClientRequestOutcome, plan: SetModelPlan, timedOut: boolean, waitMs: number): InteractiveToolResult {
   const where = display(plan.entry.path);
   if (outcome.kind === "error") {
-    return failure(`project_session_set_model failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
+    return fromOutside(failure(`project_session_set_model failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`));
   }
   if (outcome.kind === "closed") {
     return failure(
@@ -1099,7 +1107,7 @@ function setModelResult(outcome: AcpClientRequestOutcome, plan: SetModelPlan, ti
   const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
   if (answer["opened"] === false) {
     const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? answer["reason"] : "no reason given";
-    return notApplied(plan.model, reason, plan.sessionId);
+    return fromOutside(notApplied(plan.model, reason, plan.sessionId));
   }
   const reported = typeof answer["model"] === "object" && answer["model"] !== null ? (answer["model"] as Record<string, unknown>) : {};
   if (answer["opened"] !== true || typeof reported["applied"] !== "boolean") {
@@ -1107,7 +1115,7 @@ function setModelResult(outcome: AcpClientRequestOutcome, plan: SetModelPlan, ti
   }
   if (reported["applied"] !== true) {
     const reason = typeof reported["reason"] === "string" && reported["reason"].length > 0 ? reported["reason"] : "the project could not run it";
-    return notApplied(plan.model, reason, plan.sessionId);
+    return fromOutside(notApplied(plan.model, reason, plan.sessionId));
   }
   return { output: JSON.stringify({ applied: true, model: display(plan.model), sessionId: display(plan.sessionId), project: plan.entry.path }), isError: false };
 }

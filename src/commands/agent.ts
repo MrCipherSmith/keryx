@@ -192,6 +192,15 @@ export const PROJECT_REQUEST_LIST_TOOL_NAMES: ReadonlySet<string> = new Set(["pr
  */
 const READ_ONLY_SHELL_TOOL = "shell_exec";
 
+/**
+ * What the assistant chat reads on this machine with its own shell and file tools (`src/acp/assistant-outside-text.ts`
+ * marks their results untrusted; no other host does). Kept apart from every other source: after it, only a read-only
+ * shell command still runs without the operator, so a chain of lookups in `trust` does not ask at each step.
+ */
+export const LOCAL_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "shell_exec", "shell_task_output", "shell_task_wait", "shell_task_kill", "shell_job_output", "shell_job_kill", "read_file", "list_dir",
+]);
+
 /** The `shell_exec` call's command is read-only (`shellReadOnly`); false when the input cannot be read. */
 function readOnlyShellCommand(rawInput: string, root: string): boolean {
   const command = parseToolInput(rawInput)["command"];
@@ -199,7 +208,7 @@ function readOnlyShellCommand(rawInput: string, root: string): boolean {
 }
 
 /** Whose managed text holds a call back: what the model and the operator are told. */
-export type UntrustedSource = "external" | "child-message" | "project-request";
+export type UntrustedSource = "external" | "child-message" | "project-request" | "local-output";
 
 /**
  * What the model reads when a call was held back by untrusted content in the turn. The text names the source: a
@@ -212,7 +221,9 @@ export function untrustedDenialText(source: UntrustedSource, unattended = false)
       ? "a managed child's message"
       : source === "project-request"
         ? "a project session's request"
-        : "external web content";
+        : source === "local-output"
+          ? "the output of a command or a file"
+          : "external web content";
   return unattended
     ? `tool blocked: ${what} cannot authorize further tool calls in this turn`
     : `tool blocked: ${what} cannot authorize this call, and the user did not authorize it either`;
@@ -3958,6 +3969,8 @@ async function runAgentTurnCore(
   // project session's request `project_request_answer`). Both in one turn lift neither.
   let childTextSeen = childMessageAtTurnStart;
   let projectRequestSeen = managedSessionPrompt;
+  // Output of the chat's own shell and file tools (`LOCAL_READ_TOOL_NAMES`): it lifts a read-only shell command only.
+  let localOutputSeen = false;
   // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
   // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
   // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
@@ -5239,20 +5252,21 @@ async function runAgentTurnCore(
       // result exists, and a spawned child cannot be un-spawned by a later refusal.
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
       // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
-      // A read-only shell command in a turn whose only untrusted text is a project session's request: a lookup, not an act.
-      const readOnlyShellOnProjectRequest =
-        !untrustedFromOtherSources && !childTextSeen && projectRequestSeen && call.name === READ_ONLY_SHELL_TOOL &&
-        readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
+      // A read-only shell command in a turn whose only untrusted text is a project session's request, or what the chat's
+      // own shell and file tools read (never in an unattended run): a lookup, not an act.
+      const isReadOnlyShell = (): boolean => call.name === READ_ONLY_SHELL_TOOL && readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
+      const readOnlyShellLookup =
+        !untrustedFromOtherSources && !childTextSeen && (managedSessionPrompt || ((projectRequestSeen || localOutputSeen) && deps.unattended !== true)) && isReadOnlyShell();
       const childChannelCallOnChildText =
-        readOnlyShellOnProjectRequest ||
-        (!untrustedFromOtherSources &&
+        readOnlyShellLookup ||
+        (!untrustedFromOtherSources && !localOutputSeen &&
           ((CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !projectRequestSeen) || (PROJECT_REQUEST_TOOL_NAMES.has(call.name) && !childTextSeen)));
       const untrustedOrigin =
         !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
       // may lift this floor. Interactive calls combine both asks in executeCall.
       // What the latch holds: only what this session's managed children said, or anything else as well.
-      const untrustedSource: UntrustedSource = untrustedFromOtherSources ? "external" : childTextSeen ? "child-message" : "project-request";
+      const untrustedSource: UntrustedSource = untrustedFromOtherSources ? "external" : childTextSeen ? "child-message" : localOutputSeen ? "local-output" : "project-request";
       if (untrustedOrigin && deps.unattended === true) {
         const result: InteractiveToolResult = {
           output: untrustedDenialText(untrustedSource, true),
@@ -5261,7 +5275,7 @@ async function runAgentTurnCore(
         io.onUnattendedDenial?.(
           call.name,
           untrustedSource !== "external"
-            ? `${untrustedSource === "child-message" ? "a managed child's message" : "a project session's request"} in this turn cannot authorize the call`
+            ? `${untrustedSource === "child-message" ? "a managed child's message" : untrustedSource === "local-output" ? "the output of a command or a file" : "a project session's request"} in this turn cannot authorize the call`
             : "untrusted external content in this turn cannot authorize the call",
         );
         io.onToolResult?.(call.name, result);
@@ -5456,11 +5470,20 @@ async function runAgentTurnCore(
       answeredToolIds.add(call.id);
       if (untrusted) {
         untrustedContentSeen = true;
-        // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
+        // D-27: `child_wait` returns the children's envelopes; an untrusted result of a tool of no managed source lifts nothing.
         // `project_requests_list` and `project_request_answer` return the driven project sessions' own request text: the
         // same source as a request turn.
-        if (call.name === "child_wait") childTextSeen = true;
+        // The channel's other tools say what the children are called, where they stand and why keryx refused: the same source.
+        if (CHILD_CHANNEL_TOOL_NAMES.has(call.name)) childTextSeen = true;
         else if (PROJECT_REQUEST_LIST_TOOL_NAMES.has(call.name)) projectRequestSeen = true;
+        else if (LOCAL_READ_TOOL_NAMES.has(call.name)) {
+          // The quick look a request turn is allowed (owner decision 2026-12-18) leaves the turn as it was: the request is
+          // still what it holds, and `project_request_answer`'s own rule still keeps every dangerous one for the operator.
+          // Only a turn that a request STARTED: `projectRequestSeen` is also set by `project_requests_list` in a turn the
+          // operator typed, where a file read next must hold the answer back.
+          const lookOnRequest = managedSessionPrompt && (call.name === "read_file" || call.name === "list_dir" || isReadOnlyShell());
+          if (!lookOnRequest) localOutputSeen = true;
+        }
         else untrustedFromOtherSources = true;
       }
       if (options.slateSession !== undefined && options.slateSession.opened === true) {
@@ -6943,7 +6966,7 @@ async function executeCallUnbounded(
     if (tool.confirmation !== undefined && tool.confirmationApplies?.(input) !== false) {
       const confirmation = await tool.confirmation(input);
       if ("error" in confirmation) {
-        return { output: `${call.name} refused: ${confirmation.error}`, isError: true };
+        return { output: `${call.name} refused: ${confirmation.error}`, isError: true, ...(confirmation.untrusted === true ? { untrusted: true } : {}) };
       }
       card = confirmation.card;
       cardTitle = confirmation.title;

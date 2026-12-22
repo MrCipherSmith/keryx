@@ -5,8 +5,8 @@
 // capped block built from those entries.
 //
 // Two files, on purpose. The entry holds the text. The confirmation record (`<config dir>/assistant/preferences.json`)
-// holds, per entry, the hash of the text the owner pressed yes to, and where. An entry is used only while its text matches
-// its record, so a file written into the memory folder some other way (an agent's shell command, a bundle, a project's
+// holds, per entry, the hash of the text and reason the owner pressed yes to, and where. An entry is used only while both
+// match its record, so a file written into the memory folder some other way (an agent's shell command, a bundle, a project's
 // session), or a confirmed entry whose text was changed later, never reaches the chat's context. The record is written by
 // `savePreference` alone, whose only caller is the card's yes (src/acp/assistant-preferences.ts).
 //
@@ -67,7 +67,7 @@ export interface PreferenceConfirmation {
 
 interface ConfirmationRecord {
   readonly id: string;
-  readonly textSha256: string;
+  readonly sha256: string;
   readonly requestId: string;
   readonly where: string;
   readonly confirmedAt: string;
@@ -98,8 +98,9 @@ function no(error: string): { readonly ok: false; readonly error: string } {
   return { ok: false, error };
 }
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
+/** The hash of what the card showed: the text and its reason, so neither can be changed unnoticed. */
+function confirmedHash(shown: { readonly text: string; readonly why: string }): string {
+  return createHash("sha256").update(JSON.stringify([shown.text, shown.why])).digest("hex");
 }
 
 /** `pref-` and eight letters. No digit: a run of hex digits can read as a card number, and the relay refuses such a card. */
@@ -195,7 +196,7 @@ function readEntry(content: string, id: string): PreferenceResult<{ text: string
 function isConfirmationRecord(value: unknown): value is ConfirmationRecord {
   if (typeof value !== "object" || value === null) return false;
   const raw = value as Record<string, unknown>;
-  return typeof raw.id === "string" && ID_PATTERN.test(raw.id) && typeof raw.textSha256 === "string" && typeof raw.requestId === "string" &&
+  return typeof raw.id === "string" && ID_PATTERN.test(raw.id) && typeof raw.sha256 === "string" && typeof raw.requestId === "string" &&
     typeof raw.where === "string" && typeof raw.confirmedAt === "string" && (raw.removedAt === undefined || typeof raw.removedAt === "string");
 }
 
@@ -255,7 +256,7 @@ export function readPreferences(deps: PreferenceDeps = {}): PreferencesRead {
     const { id, requestId, where, confirmedAt } = record;
     const entry = readEntryFile(id, deps);
     if (!entry.ok) unused.push({ id, why: entry.error });
-    else if (sha256(entry.value.text) !== record.textSha256) unused.push({ id, why: "its text was changed after you confirmed it" });
+    else if (confirmedHash(entry.value) !== record.sha256) unused.push({ id, why: "its text or reason was changed after you confirmed it" });
     else preferences.push({ id, ...entry.value, requestId, where, confirmedAt });
   }
   return { preferences, unused };
@@ -288,7 +289,7 @@ export async function savePreference(
   const recorded = changeRecords(deps.dir, (records) =>
     records.some((record) => record.id === id)
       ? no(`preference ${id} already exists`)
-      : { ok: true, value: [...records, { id, textSha256: sha256(input.text), requestId, where, confirmedAt }] });
+      : { ok: true, value: [...records, { id, sha256: confirmedHash(input), requestId, where, confirmedAt }] });
   if (!recorded.ok) return recorded;
   const root = memoryDir(deps);
   const written = await writeCanonicalEntry({ cwd: path.dirname(root), memoryDir: root, relativePath: `decisions/${entryName(id)}`, content: renderEntry(preference), exact: true });
