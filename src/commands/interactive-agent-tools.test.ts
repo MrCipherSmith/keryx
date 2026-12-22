@@ -136,6 +136,15 @@ describe("K-009: the roster follows the project it is in", () => {
   });
 });
 
+test("flow 567: review_dispatch spawns through spawn_subagent, so denying the one denies the other", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "keryx-tools-dispatch-"));
+  expect(await rosterIn(cwd)).toContain("review_dispatch");
+  const denied = await rosterIn(cwd, ["spawn_subagent"]);
+  expect(denied).not.toContain("spawn_subagent");
+  expect(denied).not.toContain("review_dispatch");
+  expect(await rosterIn(cwd, ["review_dispatch"])).toContain("spawn_subagent");
+});
+
 test("TUI and readline share one factory that includes web_fetch", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "keryx-tools-"));
   // The full roster is a project WITH a metaproject; without one, K-009 withholds
@@ -177,6 +186,8 @@ test("TUI and readline share one factory that includes web_fetch", async () => {
     "read_wiki",
     "recall_step",
     "repomap",
+    // Flow 567: the whole review wave in one call, through spawn_subagent.
+    "review_dispatch",
     "search_code",
     "shell_exec",
     "shell_job_kill",

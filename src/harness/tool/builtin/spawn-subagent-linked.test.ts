@@ -299,3 +299,17 @@ test("the child's deadline stops while an approval waits on the operator", async
   expect(expired).toBe(true);
   deadline.dispose();
 });
+
+test("flow 567 AC6: a child paused on an approval nobody answers is stopped at the paused-time cap, not kept forever", async () => {
+  const { home, backend } = await organiser();
+  const { provider } = childProvider({ toolName: "shell_exec", input: { command: "echo hi > made.txt" } });
+  // The parent's approver never answers: before the cap, the child's deadline stayed paused for as long as that lasted.
+  const { asked, parentGate } = gate("ask", () => new Promise<boolean>(() => {}));
+  const result = await spawnTool(home, provider, { maxPausedMs: 80 })
+    .invoke({ task: "make a file", mode: "general", project: "be" }, { parentGate });
+  expect(asked).toEqual(["shell_exec"]);
+  expect(result.status).toBe("Timeout");
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("paused-time cap of 80ms");
+  expect(existsSync(path.join(backend, "made.txt"))).toBe(false);
+});

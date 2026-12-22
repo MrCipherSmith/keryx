@@ -14,6 +14,7 @@ import { summarizeReviewerAssignments } from "./reviewer-activity";
 import type { ReviewAttemptSummary, ReviewOnHeadMove, ReviewRow, ReviewSource } from "./review-entity";
 import type { DeskFinish, DeskQuestion, DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot, DeskSchedule } from "./desk-run-types";
 import type { RoundPlacement } from "./update-round";
+import { parsePublicationReceipt, receiptPublished } from "./publication-guard";
 import { savedReviewSettings } from "./review-state-rows";
 
 export const deskRunRoot = () => path.join(keryxDataDir(), "desktop-review");
@@ -540,10 +541,9 @@ export class DeskRunStore {
     if (!FINISHED_STATES.has(state) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return;
     const directory = this.directory(id);
     const receipt = readConfigFile(path.join(directory, PUBLICATION_RECEIPT));
-    if (receipt.ok) {
-      try { if (typeof JSON.parse(receipt.text)?.url === "string") return "published"; }
-      catch { /* Receipt without a confirmed URL needs operator attention. */ }
-    }
+    // The publishers' own predicate: a url or a url-less `posted` is published; `{}` or unreadable text is an unknown
+    // result that needs operator attention, not a publication.
+    if (receipt.ok && receiptPublished(parsePublicationReceipt(receipt.text))) return "published";
     if (existsSync(path.join(directory, PUBLICATION_SKIPPED))) return "skipped";
     return state === "completed" && coverage === "complete" ? "pending" : undefined;
   }

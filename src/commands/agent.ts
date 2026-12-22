@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool, unconfirmedReviewCard, type UnconfirmedReviewCard } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -417,7 +417,20 @@ export type ApprovalResponse =
       /** Flow 464: the Telegram user id that pressed the button and the ISO time on this shell's clock when the press arrived, not Telegram's time (remote answers only). */
       pressedBy?: number;
       pressedAt?: string;
+      /**
+       * With `approved: false`: nobody answered, and this is how long the request waited ("30 min") before it was
+       * withdrawn. A denial like any other for the call, but never a person's refusal.
+       */
+      unanswered?: string;
     };
+
+/** What the model reads when a request was withdrawn unanswered: not a "no", and not an invitation to ask in a loop. */
+export function unansweredDenialText(tool: string, waited: string): string {
+  return (
+    `${tool} did not run: nobody answered its approval within ${waited}, so the request was withdrawn and nothing was changed. ` +
+    "The operator did not refuse it and may not have seen it. Do not ask again in this turn: say what is waiting for their answer."
+  );
+}
 
 /**
  * Optional marks on an approver. Without them a `false` is a person's refusal. `attended: false` is an approver
@@ -4126,6 +4139,9 @@ async function runAgentTurnCore(
   // The counters of no-progress nudges live with the session's history, not with this turn: a new turn (the operator's
   // next message) must not make the gate start counting again from zero.
   let nudgedThisTurn = false;
+  // Cards of a managed review put to a person in this turn and not confirmed: the review waits for that person, so the
+  // gate lets the stop through. Per turn: the operator's next message is a new instruction.
+  const unconfirmedCards: UnconfirmedReviewCard[] = [];
   // Tool calls the session ran, counted where they are dispatched: the history is rewritten in place by compaction, so
   // counting its tool-call messages would drop below the remembered baseline and hide real progress.
   const toolCallRounds = (): number => gateSession.executed;
@@ -4149,6 +4165,16 @@ async function runAgentTurnCore(
     const hasReview = open !== null && (open.packageDir !== "" || open.binding !== undefined);
     return { open: hasReview ? open : null, runSeen: hasReview };
   };
+  /**
+   * Whether `holdReviewGate` could hold a stop in this session at all: the same exclusions it applies first, plus a
+   * `keryx review` run named in the history. A parse of the history only, never the package scan, so a session that
+   * ran no managed review pays nothing for asking.
+   */
+  const reviewGateMayHold = (): boolean =>
+    subagentBudget === undefined &&
+    deps.unattended !== true &&
+    deskReviewOptions()?.orchestrator !== false &&
+    sessionReviewNames(history, deps.cwd ?? process.cwd()).runSeen === true;
   /** The one command a managed review runs next, when the package state names one; undefined outside a review. */
   const reviewConcreteStep = async (): Promise<string | undefined> => {
     const { open } = await scanReviewGate();
@@ -4170,6 +4196,7 @@ async function runAgentTurnCore(
       open,
       runSeen,
       writeRefusal,
+      unconfirmedCard: open === null ? undefined : unconfirmedReviewCard(open, unconfirmedCards),
       continues: reviewGateContinues,
       stalls: gateSession.stalls,
       lastSignature: gateSession.lastSignature,
@@ -4672,12 +4699,26 @@ async function runAgentTurnCore(
       assistantMessage.reasoning = roundReasoning;
     }
 
-    if (assistantText.length > 0) {
+    // A toolless reply that ended on its own in a session that ran a managed review is not final until the review gate
+    // has had its say: a gate that refuses the stop turns it into an interim message (kept in history, so the model sees
+    // what it said) instead of the operator reading a "paused" summary as the answer and then the gate's nudge after it.
+    // The reply is held, not dropped: every way out of the toolless branch below releases it, except the gate holding.
+    // Outside a managed review (no `keryx review` run in this session's history) it is emitted here, as before.
+    let finalTextHeld =
+      assistantText.length > 0 && calls.length === 0 && !roundOutputLimitReached && !errored && reviewGateMayHold();
+    const emitAssistantFinal = (): void => {
       io.onAssistantText?.(assistantText);
       io.onHistoryChange?.("assistant_final");
-    }
+    };
+    const releaseFinalText = (): void => {
+      if (!finalTextHeld) return;
+      finalTextHeld = false;
+      emitAssistantFinal();
+    };
+    if (assistantText.length > 0 && !finalTextHeld) emitAssistantFinal();
 
     if (isAborted()) {
+      releaseFinalText();
       system(TURN_INTERRUPTED_LINE);
       return {};
     }
@@ -4789,6 +4830,7 @@ async function runAgentTurnCore(
     if (calls.length > 0 || assistantText.length > 0) gateSession.emptyRounds = 0;
     if (calls.length === 0) {
       if (deps.hasPendingUserInput?.() === true) {
+        releaseFinalText();
         system("\nA message from the operator is waiting; no reminder is queued ahead of it.\n");
         return {};
       }
@@ -4808,6 +4850,7 @@ async function runAgentTurnCore(
         }
       }
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
+        releaseFinalText();
         const answer = await deps.requestReviewerContext(assistantText);
         if (isAborted()) return { finishReason: "interrupted" };
         if (answer !== undefined) {
@@ -4833,6 +4876,7 @@ async function runAgentTurnCore(
       const repeatedVerbatim = lastToollessText !== undefined && normalizedText === lastToollessText;
       lastToollessText = normalizedText;
       if (shouldReprompt && !repeatedVerbatim && toollessReprompts < MAX_TOOLLESS_REPROMPTS) {
+        releaseFinalText();
         if (roundState.round >= roundState.maxRounds) {
           if (subagentBudget !== undefined) {
             return finishSubagentWithSubmitResult("budget", {
@@ -4890,6 +4934,7 @@ async function runAgentTurnCore(
       // its own test), so a turn with no tasks still ends in one request.
       const alreadyFinished = taskRegistry?.drainUndelivered() ?? [];
       if (alreadyFinished.length > 0) {
+        releaseFinalText();
         history.push({ role: "user", content: scrub(buildTaskNotification(alreadyFinished)), provenance: "tool", ts: now() });
         io.onHistoryChange?.("tool");
         continue;
@@ -4900,6 +4945,7 @@ async function runAgentTurnCore(
       // delivered here instead of being left until the operator's next line.
       const deliveredBus = deps.busInbox?.drainUndelivered() ?? [];
       if (deliveredBus.length > 0) {
+        releaseFinalText();
         untrustedContentSeen ||= holdsExternalReport(deliveredBus);
         untrustedFromOtherSources ||= holdsExternalReport(deliveredBus);
         history.push({ role: "user", content: scrub(buildPeerMessageNotification(deliveredBus)), provenance: "tool", ts: now() });
@@ -4910,6 +4956,7 @@ async function runAgentTurnCore(
       // keryx-external-child-channel §6.1: the child inbox, at the same point and for the same reason.
       const deliveredChildren = deps.childInbox?.drain();
       if (deliveredChildren !== undefined) {
+        releaseFinalText();
         untrustedContentSeen = true;
         // A child's message in the turn: `project_request_answer` loses its exemption (review r2 m2).
         childTextSeen = true;
@@ -4922,6 +4969,7 @@ async function runAgentTurnCore(
           ? taskRegistry.list().filter((t) => t.status === "running" && t.phase === "background")
           : [];
       if (taskRegistry !== undefined && stillRunning.length > 0) {
+        releaseFinalText();
         const holdMs = resolveShellHoldMs();
         let unsubscribe: (() => void) | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4979,7 +5027,10 @@ async function runAgentTurnCore(
       // the `proposed` status. It is emitted only when nothing is actionable,
       // so a half-executed plan still gets the follow-through nudge below.
       const approvalItems = executionPlanApprovalItems(currentPlan);
-      if (approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan)) {
+      const approvalStop = approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan);
+      if (approvalStop) {
+        // The reply is final: the review gate never overrides a plan the operator is asked to approve.
+        releaseFinalText();
         const shown = approvalItems
           .slice(0, 7)
           .map((item) => `- ${item.id}: ${item.title.length > 120 ? `${item.title.slice(0, 119)}…` : item.title}`);
@@ -5003,7 +5054,11 @@ async function runAgentTurnCore(
       const followThroughOn =
         deps.planFollowThrough ??
         (subagentBudget === undefined && deps.unattended !== true && io.permissionMode?.() === "trust");
-      const planHasBlocker = currentPlan?.items.some((item) => item.status === "blocked") ?? false;
+      // A blocked item ends follow-through only outside a managed review: while its package is open, the review (not the
+      // plan) decides when the turn is done, so the other actionable items still get their nudge.
+      const planHasBlocker =
+        (currentPlan?.items.some((item) => item.status === "blocked") ?? false) &&
+        (!followThroughOn || (await readReviewOnce()).open === null);
       if (
         followThroughOn &&
         !planHasBlocker &&
@@ -5012,6 +5067,7 @@ async function runAgentTurnCore(
       ) {
         const progressSignature = `${currentPlan?.items.map((item) => `${item.id}:${item.status}`).join(",")}|${invocationBudget.invoked}`;
         if (progressSignature !== lastFollowThroughSignature) {
+          releaseFinalText();
           lastFollowThroughSignature = progressSignature;
           planFollowThroughCount += 1;
           history.push({
@@ -5034,7 +5090,15 @@ async function runAgentTurnCore(
       // Flow 421: a managed review run is finished when `keryx review complete`
       // accepts the package, not when the model stops. Independent of the plan
       // (a blocked plan item must not end it); unattended children are excluded.
-      if (!(approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan)) && await holdReviewGate()) continue;
+      // The gate runs once per round, here, before a held reply is accepted as final: holding the stop keeps that reply in
+      // history as an interim message, never shown as the turn's answer ahead of the nudge. At the round limit the next
+      // round is the operator's call (`stopAtRoundLimit`), so the reply is shown rather than lost.
+      if (!approvalStop && await holdReviewGate()) {
+        if (roundState.round < roundState.maxRounds) finalTextHeld = false;
+        releaseFinalText();
+        continue;
+      }
+      releaseFinalText();
       // The gate returns false for an aborted turn too: the operator took the turn back, so it ends like the other abort sites.
       if (isAborted()) {
         system(TURN_INTERRUPTED_LINE);
@@ -5410,6 +5474,7 @@ async function runAgentTurnCore(
       if (precomputedResult === undefined && storedAnswer === undefined && selfAnswered === undefined) {
         await rememberAskUserAnswer(call, result, options, now(), reviewRun);
       }
+      if (result.unconfirmedCard !== undefined) unconfirmedCards.push(result.unconfirmedCard);
       io.onToolResult?.(call.name, result);
       tracePhase(`tool ${call.name} result shown`);
       // Scrub secrets/PII from tool output BEFORE it enters provider-bound history
@@ -6585,7 +6650,12 @@ async function executeCallUnbounded(
   // Set when the wrapper below answered "no" from the refusal memory instead of asking, so the model reads
   // "refused earlier" rather than the generic denial text.
   let refusedEarlier = false;
-  const denialOutput = (generic: string): string => (refusedEarlier ? REFUSED_EARLIER : generic);
+  // Set when the request was withdrawn because nobody answered it in time: how long it waited.
+  let unansweredFor: string | undefined;
+  const denialOutput = (generic: string): string =>
+    refusedEarlier ? REFUSED_EARLIER : unansweredFor !== undefined ? unansweredDenialText(call.name, unansweredFor) : generic;
+  /** How a denial is written to an automatic review's record. */
+  const refusalWord = (): string => (unansweredFor !== undefined ? "did not answer" : "refused");
   if (requestApproval !== undefined) {
     const askHuman = requestApproval;
     const reviewAuto = reviewAutoActive();
@@ -6597,9 +6667,11 @@ async function executeCallUnbounded(
       }
       if (!reviewAuto || !reviewAutoGrants(name, meta)) {
         const response = await askHuman(name, toolInput, meta);
+        if (typeof response === "object" && !response.approved) unansweredFor = response.unanswered;
         if (meta !== undefined && !isApprovalFor(response, meta.fingerprint) && personRefused(askHuman, signal)) {
           // The question floor learns of a genuine refusal in every mode; the per-call memory that answers "no" without asking is review-auto's alone.
-          if (reviewAuto) {
+          // Silence keeps a permission question with the operator too, but it is not remembered as their "no" to this call.
+          if (reviewAuto && unansweredFor === undefined) {
             recordOperatorDenial(meta.fingerprint);
             recordOperatorDenial(spelled!);
           } else {
@@ -6868,7 +6940,7 @@ async function executeCallUnbounded(
                 : {}),
               ...(mcpGranted ? { mcpTrusted: true } : {}),
             });
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}: ${command}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}: ${command}`);
       if (!isApprovalFor(response, fingerprint)) {
         const refused = denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed");
         // §2.6: a refused publish under the child-work floor says what is unreviewed and how to clear it.
@@ -6938,7 +7010,7 @@ async function executeCallUnbounded(
               cause: classifyApprovalCause({ hookAsk: gated.hookAsked, untrusted: untrustedOrigin }),
             });
       mark("approved");
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}`);
       if (!isApprovalFor(response, fingerprint)) {
         return { output: denialOutput(untrustedOrigin ? untrustedDenial : "subagent spawn not approved by the user; not executed"), isError: true };
       }
@@ -6967,6 +7039,7 @@ async function executeCallUnbounded(
     // `credentials`: every mode, `auto` included, asks.
     let card: readonly string[] | undefined;
     let cardTitle: string | undefined;
+    let autoModeRefusal: string | undefined;
     if (tool.confirmation !== undefined && tool.confirmationApplies?.(input) !== false) {
       const confirmation = await tool.confirmation(input);
       if ("error" in confirmation) {
@@ -6975,6 +7048,8 @@ async function executeCallUnbounded(
       card = confirmation.card;
       cardTitle = confirmation.title;
       confirmationToken = confirmation.token;
+      autoModeRefusal = confirmation.autoModeRefusal;
+      if (mode === "auto" && autoModeRefusal !== undefined) card = [...card, `Auto mode leaves this to you: ${autoModeRefusal}`];
     }
     const rawDecision = resolveApprovalDecision({
       mode,
@@ -7014,8 +7089,9 @@ async function executeCallUnbounded(
       review.approvesPatchTargets(extractFilePathsFromToolInput(input));
     // Auto mode answers a card whose effect stays in local review state (`autoModeGrant`): the operator chose Auto so the
     // review decides these itself. It holds after untrusted content too: the card is built from the real state, not the
-    // model's words, and every GitHub write keeps its own card. A hook's ask still asks.
-    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && !gated.hookAsked;
+    // model's words, and every GitHub write keeps its own card. A hook's ask still asks, and so does a card past the tool's
+    // own limit for Auto mode (`autoModeRefusal`).
+    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && autoModeRefusal === undefined && !gated.hookAsked;
     if (autoModeCard) {
       review?.record("automatic", call.name, "card answered by Auto mode");
       onAutoApproved?.(call.name, call.input, { destructive, credentials });
@@ -7050,12 +7126,17 @@ async function executeCallUnbounded(
                 untrusted: untrustedOrigin,
               }),
             });
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}`);
       if (!isApprovalFor(response, fingerprint)) {
         if (confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
         return {
           output: denialOutput(untrustedOrigin ? untrustedDenial : card !== undefined ? `${call.name} not confirmed by the operator; nothing was written or installed` : `patch not approved by the user; not executed`),
           isError: true,
+          // Auto mode puts a card to a person only when it may not answer it itself, and the review then waits for that
+          // person. In the other modes a "no" is an answer the review goes on from; only silence leaves it waiting.
+          ...(card !== undefined && (mode === "auto" || unansweredFor !== undefined)
+            ? { unconfirmedCard: { tool: call.name, ...(typeof input["package"] === "string" ? { package: input["package"] } : {}), ...(unansweredFor === undefined ? {} : { unanswered: unansweredFor }) } }
+            : {}),
         };
       }
       if (card !== undefined) {

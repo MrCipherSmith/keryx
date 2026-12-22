@@ -313,12 +313,29 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
 // ---------------------------------------------------------------------------------------------------------------------
 // 3. review_waive_coverage
 
-type CoveragePrepared = { dir: string; files: string[] };
+/**
+ * What Auto mode may accept unreviewed on its own: a few files or mutants, never a hole in the review. Past these the
+ * operator is asked. Decided by the owner on 2026-12-22, after Auto mode had waived 871, 269 and 141 files in three rounds.
+ */
+export const AUTO_MODE_MAX_UNREVIEWED_FILES = 20;
+export const AUTO_MODE_MAX_UNREVIEWED_SHARE = 0.2;
+export const AUTO_MODE_MAX_UNRUN_MUTANTS = 10;
+
+/** Who a record says decided: Auto mode is never called the operator. */
+const decidedBy = (via: string | undefined, at: string): string => via === "auto-mode" ? `by Auto mode (auto-mode, ${at}; no person confirmed it)` : `by the operator (${via ?? "unknown"}, ${at})`;
+
+type CoveragePrepared = { dir: string; files: string[]; inScope: number };
 
 function waiveCoverageSpec(): OperatorConfirmSpec<CoveragePrepared> {
   return {
     name: "review_waive_coverage",
     autoModeGrant: true,
+    autoModeLimit: (prepared) => {
+      if (prepared === undefined) return "the uncovered files could not be read";
+      const { files, inScope } = prepared;
+      return files.length <= AUTO_MODE_MAX_UNREVIEWED_FILES && files.length <= inScope * AUTO_MODE_MAX_UNREVIEWED_SHARE ? undefined
+        : `${files.length} of ${inScope} in-scope files are unreviewed; it accepts at most ${AUTO_MODE_MAX_UNREVIEWED_FILES} and ${AUTO_MODE_MAX_UNREVIEWED_SHARE * 100}%`;
+    },
     description:
       "Accept that the in-scope files no review slice or chunk covered stay unreviewed, so `keryx review complete` passes its coverage gate. Pass the review package. " +
       "Same effect as `keryx review complete --waive-coverage`: records the waiver (the operator's yes, the time, the files); call review_complete afterwards to close the review.",
@@ -341,7 +358,7 @@ function waiveCoverageSpec(): OperatorConfirmSpec<CoveragePrepared> {
             "yes: review complete will pass its coverage gate, and the package records that these files were not reviewed",
           ],
           subject: `package ${name}`,
-          prepared: { dir, files },
+          prepared: { dir, files, inScope: report.counts.inScope },
         };
       } catch (error) {
         return failed(error);
@@ -355,7 +372,7 @@ function waiveCoverageSpec(): OperatorConfirmSpec<CoveragePrepared> {
       }
       const waiver = await recordCoverageWaiver(prepared.dir, confirmation.quote, new Date(confirmation.at), confirmation.confirmedVia, cardPressFields(confirmation));
       if (waiver === undefined) return { output: "No coverage waiver was recorded: the package holds no dispatch record or nothing is uncovered.", isError: true };
-      return { output: `coverage waived by the operator (${waiver.confirmedVia ?? "unknown"}, ${waiver.time}): ${waiver.files.length} file(s) not reviewed. Call review_complete to close the review.` };
+      return { output: `coverage waived ${decidedBy(waiver.confirmedVia, waiver.time)}: ${waiver.files.length} file(s) not reviewed. Call review_complete to close the review.` };
     },
   };
 }
@@ -368,8 +385,8 @@ type ReadinessPrepared = { dir: string; item: string; evidence: string };
 function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<ReadinessPrepared> {
   const readiness = (): ReadinessOptions => ({ prLookup: seams.prLookup ?? trackerPrLookup, prFiles: seams.prFiles ?? githubPrFiles });
   return {
+    // No `autoModeGrant`: a failing readiness item says the review itself is not whole, so only a person accepts it.
     name: "review_waive_readiness",
-    autoModeGrant: true,
     description:
       "Accept one failing item of the review readiness checklist as it is, so the review can complete or be published as a partial review. Pass the review package and the item (its number or id). " +
       "Same effect as `keryx review complete --waive <item>`: records the waiver (the operator's yes, the time) in the manifest and the report header; call review_complete afterwards to close the review.",
@@ -424,7 +441,7 @@ function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<Read
         return { output: "The readiness item changed after the card was shown; nothing was recorded. Ask again.", isError: true };
       }
       const added = await waiveReadiness(prepared.dir, [prepared.item], confirmation.quote, { ...readiness(), now: new Date(confirmation.at), confirmedVia: confirmation.confirmedVia, ...cardPressFields(confirmation) });
-      return { output: `readiness item waived by the operator (${confirmation.confirmedVia}, ${confirmation.at}): ${added.map((waiver) => waiver.item).join(", ")}. Call review_complete to close the review.` };
+      return { output: `readiness item waived ${decidedBy(confirmation.confirmedVia, confirmation.at)}: ${added.map((waiver) => waiver.item).join(", ")}. Call review_complete to close the review.` };
     },
   };
 }
@@ -446,7 +463,15 @@ function decisionSpec(kind: OperatorDecisionKind): OperatorConfirmSpec<DecisionP
   const mutation = kind === "mutation-waiver";
   return {
     name: mutation ? "review_waive_mutation" : "review_override_reviewers",
-    autoModeGrant: true,
+    // Leaving out a required reviewer is the operator's: it is the readiness item `reviewers` by another name.
+    ...(mutation ? {
+      autoModeGrant: true,
+      autoModeLimit: (prepared: DecisionPrepared | undefined) => {
+        const unrun = prepared?.subject.items.length;
+        return unrun !== undefined && unrun <= AUTO_MODE_MAX_UNRUN_MUTANTS ? undefined
+          : `${unrun ?? "an unknown number of"} proposed mutants are unrun; it accepts at most ${AUTO_MODE_MAX_UNRUN_MUTANTS}`;
+      },
+    } : {}),
     description: mutation
       ? "Record the operator's waiver of the mutation pass: the proposed mutants stay unrun and the review records `Not run: mutation pass`. Pass the review package and the reason. " +
         "Same effect as `keryx review waive-mutation` at a terminal. A mutationWaiver quote you write into the dispatch is not accepted on its own."
@@ -516,7 +541,7 @@ function decisionSpec(kind: OperatorDecisionKind): OperatorConfirmSpec<DecisionP
         return { output: "The head, the unrun mutants or the reviewer set changed after the card was shown; nothing was recorded. Ask again.", isError: true };
       }
       await recordOperatorDecision(prepared.dir, { kind, quote: confirmation.quote, reason: prepared.reason, confirmedVia: confirmation.confirmedVia, ...cardPressFields(confirmation), at: confirmation.at, subject: prepared.subject });
-      return { output: `${mutation ? "mutation pass waived" : "reviewer-set override recorded"} by the operator (${confirmation.confirmedVia}, ${confirmation.at}) in operator-decisions.json` };
+      return { output: `${mutation ? "mutation pass waived" : "reviewer-set override recorded"} ${decidedBy(confirmation.confirmedVia, confirmation.at)} in operator-decisions.json` };
     },
   };
 }
@@ -650,12 +675,14 @@ function confirmPlanSpec(): OperatorConfirmSpec<PlanPrepared> {
 // 9. review_decide_premise (flow 459)
 
 /** `digest` is the shown finding's (see `HeldFinding.digest`): apply records only while the finding still reads the same. */
-type PremisePrepared = { dir: string; finding: string; answer: "uphold" | "dismiss"; reason: string; digest: string };
+type PremisePrepared = { dir: string; finding: string; severity: string; answer: "uphold" | "dismiss"; reason: string; digest: string };
 
 function decidePremiseSpec(): OperatorConfirmSpec<PremisePrepared> {
   return {
     name: "review_decide_premise",
     autoModeGrant: true,
+    autoModeLimit: (prepared) => prepared !== undefined && (prepared.answer === "uphold" || ["minor", "info"].includes(prepared.severity)) ? undefined
+      : `dismissing a ${prepared?.severity ?? "held"} finding needs a person; it may uphold one, or dismiss a minor one`,
     description:
       "Record the operator's answer to a finding the premise judge held (verdict challenged or owner-decision): uphold keeps it at its original severity, dismiss records it dismissed-incorrect with the reason as evidence. " +
       "Pass the review package, the finding (its global_id or id), the answer you are asking for and the reason. Same effect as `keryx review decide-premise` at a terminal. A held finding never goes to a fixer before this is answered.",
@@ -698,7 +725,7 @@ function decidePremiseSpec(): OperatorConfirmSpec<PremisePrepared> {
               : "yes: the finding is recorded dismissed-incorrect with your reason as the evidence",
           ],
           subject: `package ${name}, finding ${cardSafe(found.key)}`,
-          prepared: { dir, finding: found.key, answer, reason, digest: found.digest },
+          prepared: { dir, finding: found.key, severity: found.severity, answer, reason, digest: found.digest },
         };
       } catch (error) {
         return failed(error);
@@ -718,7 +745,7 @@ function decidePremiseSpec(): OperatorConfirmSpec<PremisePrepared> {
         { finding: again.finding, answer: prepared.answer, reason: prepared.reason, quote: confirmation.quote, at: confirmation.at, confirmedVia: confirmation.confirmedVia, ...cardPressFields(confirmation) },
         { cwd: ctx.projectRoot, warn: (line) => warnings.push(`warning: ${line}`) },
       );
-      return { output: [`premise question on ${prepared.finding} answered ${prepared.answer} by the operator (${confirmation.confirmedVia}, ${confirmation.at}) in operator-decisions.json and findings.json`, ...warnings].join("\n") };
+      return { output: [`premise question on ${prepared.finding} answered ${prepared.answer} ${decidedBy(confirmation.confirmedVia, confirmation.at)} in operator-decisions.json and findings.json`, ...warnings].join("\n") };
     },
   };
 }
@@ -808,7 +835,7 @@ async function completionFacts(dir: string): Promise<CompletionFacts> {
     }
     coverage = undefined;
   }
-  if (coverage !== undefined) waivers.push(`waiver: coverage, ${coverage.files.length} file(s) not reviewed: "${quoteWhole(coverage.operatorQuote)}"`);
+  if (coverage !== undefined) waivers.push(`waiver: coverage, ${coverage.files.length} file(s) not reviewed: "${quoteWhole(coverage.operatorQuote)}"${coverage.confirmedVia === "auto-mode" ? " (auto-mode)" : ""}`);
   for (const decision of await readOperatorDecisions(dir)) {
     const items = decision.subject?.items ?? [];
     const what = decision.kind === "mutation-waiver" ? "mutation pass not run" : "reviewer override, left out";

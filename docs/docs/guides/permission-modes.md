@@ -80,6 +80,20 @@ have approved"), not about judgement, so it does not change this.
 | `trust` | You. |
 | `auto` | The model picks the recommended option, or the first one, and says so. |
 
+Review cards follow their own rule. `auto` answers the ones whose effect stays in the local
+review, but a gap in the review itself is yours to accept, and the card then says
+`Auto mode leaves this to you` with the reason:
+
+| Card | `auto` answers it |
+|---|---|
+| Waive a failing readiness item, or run fewer reviewers than required | Never |
+| Accept files nobody reviewed | Up to 20 files and 20% of the scope |
+| Skip the mutation pass | Up to 10 unrun mutants |
+| Dismiss a finding the premise judge held | Only a minor one |
+
+What `auto` accepted is counted in the readiness line and listed at the top of the
+published review as `Accepted by Auto mode, no person confirmed it`.
+
 In `auto` the model is told `[auto mode] chose this without asking the user`, so
 it cannot present the choice as yours. It is also told to carry on with that choice
 instead of putting the same question to you again in its reply, and to name it in

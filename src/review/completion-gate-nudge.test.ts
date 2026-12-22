@@ -10,6 +10,7 @@ import {
   reviewGateBackoffMs,
   reviewGateRefusalKey,
   summarizeBlockers,
+  unconfirmedReviewCard,
   type OpenManagedReview,
 } from "./completion-gate";
 
@@ -174,4 +175,24 @@ test("recorded dispatch gaps take precedence over raw files present on disk", ()
   const state = open({ blockers: ["raw observations are not reconciled", "review-logic: reviewer scope is incomplete"] });
   expect(nextStepCommand(state)).toEqual({ step: "dispatch", command: `keryx review next --package ${state.packageDir}` });
   expect(decideReviewGate({ ...idle, open: state })).toMatchObject({ action: "continue", message: expect.stringContaining("before consolidation") });
+});
+
+test("a card of the review that a person did not confirm stops the gate with what is missing, on the first stop", () => {
+  const refused = decideReviewGate({ ...idle, open: open(), unconfirmedCard: { tool: "review_waive_readiness", package: "pkg-r05" } });
+  expect(refused.action).toBe("stop");
+  if (refused.action === "stop") {
+    expect(refused.report).toContain("Review pkg-r05 stays open: the review_waive_readiness card was not confirmed.");
+    expect(refused.report).toContain("22 × unresolved research (open)");
+  }
+  const silent = decideReviewGate({ ...idle, open: open(), unconfirmedCard: { tool: "review_waive_readiness", package: "pkg-r05", unanswered: "30 min" } });
+  expect(silent.action === "stop" && silent.report).toContain("nobody answered the review_waive_readiness card within 30 min");
+});
+
+test("only a card this review's completion waits on counts: by id or directory, never another package or a declined publication", () => {
+  const of = (tool: string, ref: string) => unconfirmedReviewCard(open(), [{ tool, package: ref }])?.tool;
+  expect(of("review_waive_coverage", "pkg-r05")).toBe("review_waive_coverage");
+  expect(of("review_waive_coverage", "/p/.metaproject/reviews/pkg-r05/")).toBe("review_waive_coverage");
+  expect(of("review_waive_coverage", "pkg-r04")).toBeUndefined();
+  expect(of("review_publish", "pkg-r05")).toBeUndefined();
+  expect(unconfirmedReviewCard(open(), [])).toBeUndefined();
 });

@@ -5347,3 +5347,171 @@ test("only the operator's own top-level line switches review-auto on", async () 
     setReviewSystem("inherit");
   }
 });
+
+// Flow 567 T6 (AC4): while a managed review package is open, the review gate runs before a toolless reply is accepted as
+// final. A reply the gate refuses stays in history as an interim message and never reaches `onAssistantText` or the
+// `assistant_final` checkpoint, so the operator does not read a "paused" summary as the answer and then the nudge.
+function managedReviewHistory(): NormalizedMessage[] {
+  return [
+    { role: "user", content: "review PR 7435", provenance: "trusted" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "s1", name: "skill_load", arguments: JSON.stringify({ name: "review-orchestrator" }) }],
+    },
+    { role: "tool", content: "loaded", toolCallId: "s1" } as NormalizedMessage,
+  ];
+}
+
+type ReviewGateScan = NonNullable<AgentDeps["reviewGateState"]>;
+
+const openManagedReview = (cwd: string): Awaited<ReturnType<ReviewGateScan>> => ({
+  reviewId: "pr-1-all",
+  packageDir: path.join(cwd, ".metaproject", "reviews", "pr-1-all"),
+  blockers: ["missing artifacts: report.md"],
+  signature: "open",
+});
+
+async function runToollessReviewTurn(
+  reviewOpen: boolean,
+  rounds: Partial<NormalizedEvent>[][],
+  over: Partial<AgentDeps> = {},
+  options: Parameters<typeof runAgentTurn>[4] = {},
+): Promise<{ history: NormalizedMessage[]; finals: string[]; checkpoints: string[]; requests: NormalizedRequest[] }> {
+  const cwd = await mkdtemp(path.join(tmpdir(), "keryx-review-gate-final-"));
+  const { provider, requests } = scriptedProvider(rounds);
+  const finals: string[] = [];
+  const checkpoints: string[] = [];
+  const io: AgentIO = {
+    write: () => undefined,
+    onSystem: () => undefined,
+    onAssistantText: (text) => finals.push(text),
+    onHistoryChange: (kind) => checkpoints.push(kind),
+  };
+  const history = managedReviewHistory();
+  const reviewGateState: ReviewGateScan = async () => (reviewOpen ? openManagedReview(cwd) : null);
+  await runAgentTurn(
+    io,
+    {
+      provider,
+      providerId: "scripted",
+      modelId: "m",
+      tools: [],
+      systemInstruction: "sys",
+      idSeq: fixedIdSeq(),
+      cwd,
+      maxRounds: 6,
+      reviewGateWait: async () => undefined,
+      reviewGateState,
+      ...over,
+    },
+    history,
+    "continue the review",
+    options,
+  );
+  return { history, finals, checkpoints, requests };
+}
+
+const PAUSED = "Paused: waiting for the reviewers to finish.";
+const reviewNudges = (history: NormalizedMessage[]): NormalizedMessage[] =>
+  history.filter((m) => m.provenance === "harness" && m.content.includes("The managed review"));
+
+test("AC4: with an open review package, a toolless reply the gate refuses is not emitted as final and the nudge is queued", async () => {
+  const { history, finals, checkpoints, requests } = await runToollessReviewTurn(true, [
+    [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "Still waiting." }, { kind: "model_end" }],
+  ]);
+  // The gate held the first stop: the model was asked again.
+  expect(requests).toHaveLength(2);
+  expect(reviewNudges(history)).toHaveLength(1);
+  // The held reply never reached the operator as the turn's answer ...
+  expect(finals).not.toContain(PAUSED);
+  // ... and only the reply the gate let through (nothing changed since the reminder) raised the final checkpoint.
+  expect(finals).toEqual(["Still waiting."]);
+  expect(checkpoints.filter((kind) => kind === "assistant_final")).toHaveLength(1);
+  // It stays in history as an interim message, ahead of the nudge, so the model sees what it said.
+  const pausedAt = history.findIndex((m) => m.role === "assistant" && m.content === PAUSED);
+  const nudgeAt = history.findIndex((m) => m.provenance === "harness" && m.content.includes("The managed review"));
+  expect(pausedAt).toBeGreaterThan(-1);
+  expect(nudgeAt).toBeGreaterThan(pausedAt);
+});
+
+test("AC4: without an open review package, the same toolless reply is final at once, as before", async () => {
+  const { history, finals, checkpoints, requests } = await runToollessReviewTurn(false, [
+    [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "This round must not run." }, { kind: "model_end" }],
+  ]);
+  expect(requests).toHaveLength(1);
+  expect(finals).toEqual([PAUSED]);
+  expect(checkpoints.filter((kind) => kind === "assistant_final")).toHaveLength(1);
+  expect(reviewNudges(history)).toHaveLength(0);
+});
+
+test("AC4: a session that ran no managed review emits the toolless reply first, without scanning for a package", async () => {
+  let scans = 0;
+  const { provider } = scriptedProvider([[{ kind: "text_delta", text: "Here is the answer." }, { kind: "model_end" }]]);
+  const order: string[] = [];
+  const io: AgentIO = {
+    write: () => undefined,
+    onSystem: (text) => order.push(`system:${text.trim()}`),
+    onAssistantText: (text) => order.push(`final:${text}`),
+  };
+  const reviewGateState: ReviewGateScan = async () => {
+    scans += 1;
+    return null;
+  };
+  await runAgentTurn(
+    io,
+    { provider, providerId: "scripted", modelId: "m", tools: [], systemInstruction: "sys", idSeq: fixedIdSeq(), reviewGateState },
+    [],
+    "hello",
+  );
+  expect(scans).toBe(0);
+  expect(order[0]).toBe("final:Here is the answer.");
+});
+
+async function planWithBlockedItem(): Promise<SlateSessionRef> {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-review-gate-blocked-plan-"));
+  await writeSlate(dir, () => ({ anchors: { root: dir, touched: [] }, course: {}, seeds: [] }));
+  await setExecutionPlan(dir, {
+    expectedRevision: 0,
+    items: [
+      { id: "dispatch", title: "Dispatch the reviewers", status: "blocked" },
+      { id: "consolidate", title: "Consolidate the findings", status: "pending" },
+    ],
+  });
+  return { dir, cwd: dir, opened: true };
+}
+
+const followThroughNudges = (history: NormalizedMessage[]): number =>
+  history.filter((m) => m.provenance === "harness" && m.content.includes("actionable items remaining")).length;
+
+test("AC4: a blocked plan item does not disable follow-through while the review package is open", async () => {
+  const slateSession = await planWithBlockedItem();
+  const { history } = await runToollessReviewTurn(
+    true,
+    [
+      [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "Still waiting." }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "Still waiting, again." }, { kind: "model_end" }],
+    ],
+    { planFollowThrough: true },
+    { slateSession },
+  );
+  expect(followThroughNudges(history)).toBe(1);
+});
+
+test("AC4 control: outside a managed review a blocked plan item still stops follow-through", async () => {
+  const slateSession = await planWithBlockedItem();
+  const { history, requests } = await runToollessReviewTurn(
+    false,
+    [
+      [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "This round must not run." }, { kind: "model_end" }],
+    ],
+    { planFollowThrough: true },
+    { slateSession },
+  );
+  expect(followThroughNudges(history)).toBe(0);
+  expect(requests).toHaveLength(1);
+});
