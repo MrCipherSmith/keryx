@@ -751,6 +751,24 @@ on the launch model, and keryx says so in the session (`keryx: this session
 last ran …, but …; it continues on …`). A session this connection has already
 run keeps the model it has now.
 
+**Reasoning effort** is a second config option, of the spec's category
+`thought_level` (id `thought_level`), published next to the model option when
+keryx knows which effort levels the session's model accepts (its capability
+profile's `reasoning.levels`; see
+[Reasoning effort and output budget](#reasoning-effort-and-output-budget)).
+Its values are `off` and then those levels, lowest first; its `currentValue`
+is the level the next turn sends, clamped to them. A model whose levels are
+unknown gets no such option. Choosing one with `session/set_config_option` is
+the same as typing `/reasoning <level>`: the session's own level, the highest
+tier of the precedence, for this session only and never saved, from the next
+turn. Every level `/reasoning` takes is accepted, so a level the model lacks is
+stored as asked and the option shows the level the model gets for it.
+`/reasoning <level>` itself now also sends `config_option_update`. After a model
+switch (`session/set_config_option`, `/model`) the option is rebuilt for the
+new model, and a stored session level that model does not accept is clamped to
+the level it gets for it (the same rule the request uses); the new list goes out
+in the reply or in `config_option_update`.
+
 **When nothing is configured** — no flags, nothing saved, or a provider with
 no usable credential — `keryx acp` still starts and still answers
 `initialize`, writes one line to stderr saying what is missing, and refuses
@@ -780,7 +798,7 @@ promised here.
 |---|---|
 | `initialize` | Negotiates the protocol version and returns keryx's `agentCapabilities`/`agentInfo`. Requesting the version keryx serves gets it back unchanged; requesting a newer one gets keryx's latest supported version — not an error, the spec requires this, and the client then decides whether to proceed or close the connection; a malformed or out-of-range version (not an integer, or outside `uint16`) is refused with a JSON-RPC error. Any other request before `initialize` succeeds is refused, not served. |
 | `session/new` | Creates a keryx session bound to `resolveProjectRoot(cwd)` — the git toplevel above the requested `cwd`, or the requested `cwd` itself outside a repository. `session/list`/`session/load` report this resolved root back, not the `cwd` you sent, so a session opened at `/repo/packages/web` is later listed with `cwd: /repo`. `mcpServers` is accepted: its stdio entries are started (or, when another session on this connection already runs the same list, shared) and the others are reported — see [MCP servers from the client](#mcp-servers-from-the-client). Only a list that does not match the schema (not an array, or an entry with no `name`) is refused, with `-32602`. Refused with the configured message when no provider is configured (see above). The response carries `configOptions` (the model option, see *Switching model from the editor* above), and right after it keryx sends one `available_commands_update` (see [Slash commands](#slash-commands)). |
-| `session/set_config_option` | Switches the session's model from its next turn (`configId: "model"`, `value` one of the option's values) and answers with the complete `configOptions`. Not refused while a turn runs — that turn keeps its model. An unknown option id or value, or a provider that cannot be built, is refused with `-32602` and the reason. |
+| `session/set_config_option` | Switches the session's model from its next turn (`configId: "model"`, `value` one of the option's values), or sets its reasoning effort exactly as `/reasoning <level>` does (`configId: "thought_level"`, `value` one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), and answers with the complete `configOptions`. Not refused while a turn runs — that turn keeps its model and level. An unknown option id or value, or a provider that cannot be built, is refused with `-32602` and the reason. |
 | `session/prompt` | Runs a real harness turn in that session and streams `session/update` notifications (assistant text, reasoning, tool calls and their results) as the turn runs — not buffered to the end — resolving with the spec's `stopReason` (`end_turn`, `max_tokens`, `max_turn_requests`, or `cancelled`) once it finishes. One turn per session at a time: a second `session/prompt` for a session whose turn is still running is refused with `-32600` and `data.condition: "session-busy"` rather than interleaved into the same transcript. Wait for the first turn's response before prompting again; `session/cancel` shortens that wait but does not end it, because the slot is freed by the cancelled turn itself once it observes the abort — a turn parked in a long tool call frees it a moment later, not instantly. |
 | `session/cancel` | A notification (no reply). Aborts the running turn — the same abort path a local hard-stop uses — and settles any `session/request_permission` the turn had open as a local denial, so a pending ask never leaves the client hanging. The turn's `session/prompt` response resolves `stopReason: "cancelled"`, and no further `session/update` for that turn is sent afterwards. Cancelling an unknown or already-finished session is a harmless no-op. |
 | `session/list` | Lists the project's durable sessions — the same store `keryx sessions` and `keryx shell --resume` read. An omitted `cwd` lists the sessions of the ACP process's own project root (refusing an optional parameter would itself be a conformance break); a provided `cwd` filters to that project. One page per call; there is no pagination (`nextCursor`) today. |
@@ -1474,7 +1492,13 @@ session state and still see recent context about the busy main turn.
   then the model's own default effort outranks the level the session started
   with, clamped to the nearest level the session's model publishes, and
   `reasoning`, `/settings` and the Hub panel show the level the next turn
-  sends. A default that reasons is clamped only to a level that reasons (a
+  sends.
+- Over ACP (`keryx acp`, Keryx Desktop) the session's model publishes its
+  accepted levels as a `thought_level` config option, and choosing one is the
+  same as `/reasoning <level>` in that session: the session tier, kept for the
+  session only and not saved to the shell config. A model switch clamps a
+  stored level the new model does not accept. See
+  [`keryx acp`](#acp) for the protocol details. A default that reasons is clamped only to a level that reasons (a
   `minimal` default on a model that publishes `none, low, …` sends `low`, never
   off); on a tie it takes the lower level. A routed turn uses the default and
   the levels of the model it was routed to.

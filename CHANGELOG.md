@@ -13,6 +13,10 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
+### Added
+
+- Keryx Desktop: a reasoning-effort selector next to the model chip, in session and assistant-chat composers. It lists Off and only the levels the selected model and provider accept, from the model's capability profile, and a pick is the same as `/reasoning <level>` (this session only, from the next turn, not saved). A model keryx knows no levels for shows no selector. `keryx acp` publishes the levels as a session config option of the ACP category `thought_level`, so any ACP client gets the selector; `session/set_config_option` sets it, `/reasoning <level>` now also sends `config_option_update`, and a model switch rebuilds the list and clamps a stored level the new model does not accept.
+
 ### Changed
 
 - Keryx Desktop questions in a project session now go through the recommendation journal, as TUI questions do: each gets an arm and a journal record (channel `desktop`), and Desktop preselects the recommended answer only in the arm that preselects. A deviation reveals the recommendation as a note in the chat. Questions in the assistant chat are still not journaled.

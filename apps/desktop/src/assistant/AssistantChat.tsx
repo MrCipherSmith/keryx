@@ -4,7 +4,7 @@ import { Icon } from "../components/Icon";
 import { Banner } from "../components/Status";
 import { Spinner } from "../components/ui";
 import { MOD, usePrefs } from "../lib/prefs";
-import { modelOption } from "../acp/types";
+import { modelOption, thoughtLevelOption } from "../acp/types";
 import { AskUserCard, AskUserDialog, PermissionCard } from "../session/Approvals";
 import { Composer, type ComposerHandle } from "../session/Composer";
 import { QueuePanel } from "../session/QueuePanel";
@@ -158,6 +158,7 @@ export function AssistantChat({ chat, visible, loadPending = assistantPending, o
           commands={state.commands}
           modes={state.modes}
           model={modelOption(state.configOptions)}
+          thoughtLevel={thoughtLevelOption(state.configOptions)}
           sendKey={prefs.sendKey}
           onSend={(text) => chat.submit(text)}
           onStop={chat.cancel}

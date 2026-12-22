@@ -532,6 +532,16 @@ they do in `keryx shell`.
   narrowed to the selected provider. A bare `/model` opens this menu, and
   `/model <name>` switches directly. A model counts as free when the provider's
   model list prices input and output at zero, or its id ends in `:free`.
+- Next to the model chip, the reasoning chip picks how much the model thinks
+  before it answers. It lists **Off** and only the levels the selected model
+  and provider accept (for example Opus 4.6 has no **Extra high**), and shows
+  the level the next turn sends. Picking one is the same as typing
+  `/reasoning <level>`: it applies to this session from the next turn and is
+  not saved. When you switch to a model that lacks the chosen level, keryx
+  moves it to the level that model gets for it, and the chip follows. A model
+  keryx knows no levels for shows no reasoning chip; `/reasoning` still works
+  there. The assistant chat's composer has the same chip, and the session Info
+  panel shows the same level.
 - The plan the agent keeps and the session's token usage are shown alongside
   the conversation.
 - A finished turn has a row under it. **Copy reply** copies the turn's closing

@@ -13,6 +13,7 @@
 
 import type { ProviderPort } from "../harness/provider/types";
 import type { AgentDeps } from "../commands/agent";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import type { AcpSessionConfigOption } from "./protocol";
 
 /** The subset of `AgentDeps` `keryx shell` resolves per provider (flow 287). */
@@ -105,6 +106,42 @@ export function acpModelConfigOption(
       ...(choice.description !== undefined ? { description: choice.description } : {}),
       ...(choice.free === true ? { _meta: { keryx: { free: true } } } : {}),
     })),
+  };
+}
+
+/** The config option id keryx uses for the reasoning effort (category `thought_level`). */
+export const ACP_THOUGHT_LEVEL_CONFIG_ID = "thought_level";
+
+const THOUGHT_LEVEL_NAMES: Readonly<Record<ReasoningEffortLevel, string>> = {
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
+/**
+ * The one `select` option of category `thought_level`: `off` first, then the levels the session's model accepts
+ * (its capability profile's `reasoning.levels`) from lowest to highest. `currentValue` is `current`, the level the
+ * next turn sends, which the caller has already clamped to those levels. `undefined` when the levels are unknown or
+ * empty: keryx then has no effort control to offer for the model, and publishes no option.
+ */
+export function acpThoughtLevelConfigOption(
+  levels: readonly ReasoningEffortLevel[] | "unknown",
+  current: ReasoningEffortLevel,
+): AcpSessionConfigOption | undefined {
+  if (levels === "unknown" || levels.length === 0) return undefined;
+  const offered = REASONING_EFFORT_LEVELS.filter((level) => level === "off" || levels.includes(level));
+  return {
+    id: ACP_THOUGHT_LEVEL_CONFIG_ID,
+    name: "Reasoning",
+    description: "How much the model thinks before it answers, as /reasoning sets it. Applies from the next turn, for this session only.",
+    category: "thought_level",
+    type: "select",
+    currentValue: offered.includes(current) ? current : "off",
+    options: offered.map((level) => ({ value: level, name: THOUGHT_LEVEL_NAMES[level] })),
   };
 }
 

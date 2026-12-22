@@ -61,7 +61,7 @@ import { AskUserCard, PermissionCard } from "./Approvals";
 import { SideQuestionsPanel } from "./SideQuestionsPanel";
 import { QueuePanel } from "./QueuePanel";
 import { desktopReviewRequest, resolveMode, resolveModel, type UiActions } from "./commandRunner";
-import { modelOption, type useAcpSession } from "./useAcpSession";
+import { modelOption, thoughtLevelOption, type useAcpSession } from "./useAcpSession";
 import type { ProjectGitHubAccount } from "../platform/githubAccounts";
 import { reviewSessionTitle, type SessionReviewLink } from "../review/sessionReview";
 import { useProjectLocation } from "../project/ProjectLocation";
@@ -719,6 +719,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             commands={state.commands}
             modes={state.modes}
             model={modelOption(state.configOptions)}
+            thoughtLevel={thoughtLevelOption(state.configOptions)}
             sendKey={prefs.sendKey}
             onSend={send}
             {...(s.canAskSide ? { onSide: s.askSide } : {})}

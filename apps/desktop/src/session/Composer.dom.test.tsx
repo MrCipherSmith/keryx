@@ -233,6 +233,85 @@ test("an account's models show its name on the provider chip and in the menu; th
   await act(() => root.render(null));
 });
 
+// ---- reasoning effort (ACP category thought_level) ---------------------------------------------------
+
+const MODEL_OPTION = {
+  id: "model",
+  name: "Model",
+  category: "model",
+  type: "select",
+  currentValue: "anthropic/claude-opus-4-6",
+  options: [{ value: "anthropic/claude-opus-4-6", name: "claude-opus-4-6", description: "anthropic" }],
+} as unknown as import("../acp/types").ConfigOption;
+
+const THOUGHT_LEVEL = {
+  id: "thought_level",
+  name: "Reasoning",
+  category: "thought_level",
+  type: "select",
+  currentValue: "high",
+  options: [
+    { value: "off", name: "Off" },
+    { value: "low", name: "Low" },
+    { value: "medium", name: "Medium" },
+    { value: "high", name: "High" },
+    { value: "max", name: "Max" },
+  ],
+} as unknown as import("../acp/types").ConfigOption;
+
+const reasoningChip = () => host.querySelector<HTMLElement>('button[aria-label^="Reasoning effort"]');
+
+test("the reasoning selector lists only the levels the model offers, checks the current one and sends a pick by the option id", async () => {
+  await act(() => root.render(null));
+  const calls: string[] = [];
+  await act(() => root.render(createElement(Composer, {
+    ...props("reasoning", createRef()),
+    model: MODEL_OPTION,
+    thoughtLevel: THOUGHT_LEVEL,
+    onModel: (id: string, value: string) => void calls.push(`${id}=${value}`),
+  })));
+  const chip = reasoningChip()!;
+  expect(chip.textContent).toContain("High");
+  // It sits next to the model chip, after it.
+  const model = host.querySelector<HTMLElement>('button[title="Model for this session"]')!;
+  expect(model.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  await act(async () => chip.click());
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+  expect(rows().map((e) => (e.textContent ?? "").trim())).toEqual(["Off", "Low", "Medium", "High", "Max"]);
+  expect(rows().filter((e) => e.getAttribute("aria-checked") === "true").map((e) => (e.textContent ?? "").trim())).toEqual(["High"]);
+  await act(async () => rows().find((e) => e.textContent?.trim() === "Low")!.click());
+  expect(calls).toEqual(["thought_level=low"]);
+  await act(() => root.render(null));
+});
+
+test("picking the level already current sends nothing", async () => {
+  const calls: string[] = [];
+  await act(() => root.render(createElement(Composer, {
+    ...props("reasoning-same", createRef()),
+    model: MODEL_OPTION,
+    thoughtLevel: THOUGHT_LEVEL,
+    onModel: (id: string, value: string) => void calls.push(`${id}=${value}`),
+  })));
+  await act(async () => reasoningChip()!.click());
+  const high = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find((e) => e.textContent?.trim() === "High")!;
+  await act(async () => high.click());
+  expect(calls).toEqual([]);
+  await act(() => root.render(null));
+});
+
+test("no thought_level option, no reasoning selector; a disabled composer disables it", async () => {
+  await act(() => root.render(createElement(Composer, { ...props("no-levels", createRef()), model: MODEL_OPTION })));
+  expect(reasoningChip()).toBeNull();
+  await act(() => root.render(createElement(Composer, {
+    ...props("disabled", createRef()),
+    model: MODEL_OPTION,
+    thoughtLevel: THOUGHT_LEVEL,
+    disabledReason: "keryx is not connected",
+  })));
+  expect(reasoningChip()?.hasAttribute("disabled")).toBe(true);
+  await act(() => root.render(null));
+});
+
 // ---- attachments (page elements picked in the browser panel) -----------------------------------------
 
 const SHOT = "data:image/png;base64,iVBORw0KGgo=";

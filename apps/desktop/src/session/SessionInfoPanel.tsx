@@ -1,6 +1,6 @@
 import { IconButton } from "../components/Button";
 import { memo, useEffect, useMemo, useState } from "react";
-import type { ConfigOption } from "../acp/types";
+import { thoughtLevelOption, type ConfigOption } from "../acp/types";
 import { absoluteTime, copyText, formatTokens, relativeTime } from "../lib/format";
 import { desktopVersion, type GitInfo } from "../platform/commands";
 import { Icon } from "../components/Icon";
@@ -76,7 +76,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({ git, gitRefresh
   const provider = choice && providerOf(choice);
   // An account is shown under its name (as on the composer chip); the id stays in the tooltip.
   const providerLabel = choice && providerLabelOf(choice);
-  const thoughtLevel = state.configOptions.find(option => option.category === "thought_level" || option.id === "thought_level");
+  const thoughtLevel = thoughtLevelOption(state.configOptions);
   const reportedEffort = model?._meta?.keryx?.reasoningEffort;
   const effort = optionName(thoughtLevel) ?? (typeof reportedEffort === "string" ? reportedEffort : undefined);
 

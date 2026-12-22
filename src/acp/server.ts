@@ -87,8 +87,10 @@ import {
 } from "./commands";
 import {
   ACP_MODEL_CONFIG_ID,
+  ACP_THOUGHT_LEVEL_CONFIG_ID,
   acpModelChoice,
   acpModelConfigOption,
+  acpThoughtLevelConfigOption,
   acpModelValue,
   findAcpModelChoice,
   isRecordedModelAChoice,
@@ -221,8 +223,10 @@ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
-import { decideTurnReasoningEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
-import { createModelDefaultEffortReader } from "../harness/routing/session-capability";
+import { decideTurnReasoningEffort, modelOwnDefaultEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
+import { createModelProfileReader } from "../harness/routing/session-capability";
+import { effectiveReasoningEffort } from "../harness/routing/model-capability-resolve";
+import type { ModelCapabilityProfile } from "../harness/routing/model-capability";
 import { reasoningCommandModelOf, reasoningCommandReport, type ReasoningCommandReport } from "../commands/reasoning-report";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
@@ -2132,6 +2136,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     sessionReviews.delete(sessionId);
     switchApplied.delete(sessionId);
     pendingLateModelList.delete(sessionId);
+    sentModelChoices.delete(sessionId);
     sessionReadOnly.delete(sessionId);
     sessionRewinds.delete(sessionId);
     sessionExternalRuns.get(sessionId)?.stop("the session was released");
@@ -2552,6 +2557,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (ticket.seq > (switchApplied.get(sessionId) ?? 0)) {
       switchApplied.set(sessionId, ticket.seq);
       sessionModels.set(sessionId, next);
+      clampReasoningOverride(sessionId, next);
     }
     return true;
   }
@@ -2748,13 +2754,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     );
   }
 
+  /** The model choices each session was last sent, so a change of its reasoning level can resend them without a new listing. */
+  const sentModelChoices = new Map<string, readonly AcpModelChoice[]>();
   async function configOptionsFor(sessionId: string, method: string): Promise<AcpSessionConfigOption[]> {
     const choices = await modelChoices(sessionId, method);
+    sentModelChoices.set(sessionId, choices);
+    return configOptionsWith(sessionId, method, choices);
+  }
+  function configOptionsWith(sessionId: string, method: string, choices: readonly AcpModelChoice[]): AcpSessionConfigOption[] {
     const model = sessionModel(sessionId, method);
     const option = acpModelConfigOption(choices, model.choice);
-    return shellProfile
-      ? [{ ...option, _meta: { keryx: { reasoningEffort: shownReasoning(sessionId, model).effort } } }]
-      : [option];
+    const thoughtLevel = thoughtLevelOption(sessionId, model);
+    return [
+      shellProfile ? { ...option, _meta: { keryx: { reasoningEffort: shownReasoning(sessionId, model).effort } } } : option,
+      ...(thoughtLevel !== undefined ? [thoughtLevel] : []),
+    ];
   }
 
   /** Build the binding for `choice`, or the reason it cannot run. */
@@ -2920,9 +2934,46 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * config options are built for every session on each provider change, and that costs a stat, not a
    * `model-profiles.json` load, while the store is unchanged.
    */
-  const modelDefaultEffortOf = createModelDefaultEffortReader({ dir: options.shellConfigDir });
+  const modelProfileOf = createModelProfileReader({ dir: options.shellConfigDir });
+  function modelProfile(model: SessionModel): ModelCapabilityProfile | undefined {
+    return modelProfileOf(model.binding.providerId, model.binding.modelId);
+  }
   function modelDefaultEffort(model: SessionModel): ReasoningEffortLevel | undefined {
-    return modelDefaultEffortOf(model.binding.providerId, model.binding.modelId);
+    return modelOwnDefaultEffort(modelProfile(model));
+  }
+
+  /**
+   * After a model switch: this session's `/reasoning` level, when the new model does not accept it, becomes the level
+   * that model gets for it (`effectiveReasoningEffort`), so the `thought_level` option names a level the model offers.
+   * Kept as it is while the model's levels are unknown or empty: there is nothing to clamp to.
+   */
+  function clampReasoningOverride(sessionId: string, model: SessionModel): void {
+    const override = reasoningOverrides.get(sessionId);
+    if (override === undefined) return;
+    const profile = modelProfile(model);
+    const clamped = profile === undefined ? undefined : effectiveReasoningEffort(profile, override);
+    if (clamped !== undefined && clamped !== override) reasoningOverrides.set(sessionId, clamped);
+  }
+
+  /**
+   * The `thought_level` option for `model`: the levels its profile accepts, `off` first, and the level the next turn
+   * sends ({@link shownReasoning}) clamped to them. `undefined` when the model's levels are unknown or empty.
+   */
+  function thoughtLevelOption(sessionId: string, model: SessionModel): AcpSessionConfigOption | undefined {
+    const profile = modelProfile(model);
+    if (profile === undefined) return undefined;
+    const levels = profile.reasoning.levels.value;
+    const shown = shownReasoning(sessionId, model).effort;
+    return acpThoughtLevelConfigOption(levels, effectiveReasoningEffort(profile, shown) ?? shown);
+  }
+
+  /**
+   * `/reasoning <level>` and `session/set_config_option` of `thought_level`: this session's own level (tier `session`),
+   * from its next turn, never saved. A shell-profile client is also told through `session_info_update`.
+   */
+  function setReasoningOverride(sessionId: string, level: ReasoningEffortLevel): void {
+    reasoningOverrides.set(sessionId, level);
+    if (shellProfile) sendUpdate(sessionId, { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: level } } });
   }
 
   /** What `/reasoning` speaks about: the provider, model and profile store the session's turns use (see `depsWith`). */
@@ -3521,8 +3572,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (!isReasoningEffortLevel(args)) {
           return `Unknown reasoning effort "${args}"; choose one of: ${REASONING_EFFORT_LEVELS.join(", ")}.`;
         }
-        reasoningOverrides.set(sessionId, args);
-        if (shellProfile) sendUpdate(sessionId, { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: args } } });
+        setReasoningOverride(sessionId, args);
+        // The `thought_level` option's current value moved. Resent with the model choices this session already has: a
+        // level change starts no model listing, and a model with no option has nothing to update.
+        if (thoughtLevelOption(sessionId, model) !== undefined) {
+          const sent = sentModelChoices.get(sessionId);
+          const configOptions = sent !== undefined ? configOptionsWith(sessionId, method, sent) : await configOptionsFor(sessionId, method);
+          sendUpdate(sessionId, { sessionUpdate: "config_option_update", configOptions });
+        }
         const support = report.setLines(args, { saved: false });
         return `Reasoning effort: ${args}, from the next turn (this session only).${support.length > 0 ? ` ${support.join(". ")}.` : ""}`;
       }
@@ -5216,11 +5273,28 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         data: { sessionId },
       });
     }
+    if (configId === ACP_THOUGHT_LEVEL_CONFIG_ID) {
+      // Exactly `/reasoning <level>`: any level it takes, this session only, from the next turn. The option then
+      // shows the level the model gets for it.
+      if (!isReasoningEffortLevel(value)) {
+        refuse(
+          invalidParams(`${method}: unknown reasoning effort "${value}"; choose one of: ${REASONING_EFFORT_LEVELS.join(", ")}`, {
+            configId,
+            value,
+            available: [...REASONING_EFFORT_LEVELS],
+          }),
+        );
+      }
+      touch(sessionId);
+      setReasoningOverride(sessionId, value);
+      return { configOptions: await configOptionsFor(sessionId, method) };
+    }
     if (configId !== ACP_MODEL_CONFIG_ID) {
       refuse(
-        invalidParams(`${method}: keryx has no config option "${configId}"; the only one is "${ACP_MODEL_CONFIG_ID}"`, {
-          configId,
-        }),
+        invalidParams(
+          `${method}: keryx has no config option "${configId}"; its options are "${ACP_MODEL_CONFIG_ID}" and "${ACP_THOUGHT_LEVEL_CONFIG_ID}"`,
+          { configId },
+        ),
       );
     }
     touch(sessionId);

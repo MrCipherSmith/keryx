@@ -1,7 +1,7 @@
 // The model config option's shape and lookup (flow 288, AC5/AC7).
 
 import { describe, expect, test } from "bun:test";
-import { acpModelChoice, acpModelConfigOption, findAcpModelChoice, isRecordedModelAChoice, withProviderLabel } from "./models";
+import { acpModelChoice, acpModelConfigOption, acpThoughtLevelConfigOption, findAcpModelChoice, isRecordedModelAChoice, withProviderLabel } from "./models";
 
 const choices = [
   acpModelChoice("anthropic", "claude-sonnet-5"),
@@ -84,5 +84,39 @@ describe("isRecordedModelAChoice: a pulled session's recorded model and this ser
     // An empty list (the server keeps only the launch model in it) says nothing about the recorded model.
     await expect(isRecordedModelAChoice(far, { launch, listed: [launch], timeoutMs: 1 })).rejects.toThrow();
     await expect(isRecordedModelAChoice(far, { launch, list: async () => [], timeoutMs: 1000 })).rejects.toThrow();
+  });
+});
+
+describe("the thought_level option", () => {
+  test("is one select of category thought_level: off first, then the accepted levels lowest first, current as given", () => {
+    const option = acpThoughtLevelConfigOption(["max", "low", "high"], "high");
+    expect(option).toEqual({
+      id: "thought_level",
+      name: "Reasoning",
+      description: expect.any(String),
+      category: "thought_level",
+      type: "select",
+      currentValue: "high",
+      options: [
+        { value: "off", name: "Off" },
+        { value: "low", name: "Low" },
+        { value: "high", name: "High" },
+        { value: "max", name: "Max" },
+      ],
+    });
+  });
+
+  test("a profile that lists off itself does not list it twice", () => {
+    const options = acpThoughtLevelConfigOption(["off", "medium"], "medium")?.options as { value: string }[] | undefined;
+    expect(options?.map((entry) => entry.value)).toEqual(["off", "medium"]);
+  });
+
+  test("a current level outside the list reads as off, so the select always names one of its options", () => {
+    expect(acpThoughtLevelConfigOption(["low"], "xhigh")?.currentValue).toBe("off");
+  });
+
+  test("unknown or empty levels publish no option", () => {
+    expect(acpThoughtLevelConfigOption("unknown", "off")).toBeUndefined();
+    expect(acpThoughtLevelConfigOption([], "off")).toBeUndefined();
   });
 });

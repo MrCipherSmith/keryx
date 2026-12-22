@@ -134,6 +134,12 @@ test("Agent follows the shown session's model, effort and permission mode, inclu
   expect(await render([MODEL], null)).toMatchObject({
     Provider: "—", Model: "Opus 5.5", "Reasoning effort": "—", "Permission mode": "—",
   });
+  // keryx's own option: the level the model gets for a stored `minimal` is `low`, and that is what Info shows.
+  const keryxEffort = { id: "thought_level", type: "select", category: "thought_level", name: "Reasoning", currentValue: "low",
+    options: [{ value: "off", name: "Off" }, { value: "low", name: "Low" }, { value: "high", name: "High" }] };
+  expect(await render([{ ...model, _meta: { keryx: { reasoningEffort: "minimal" } } }, keryxEffort], null)).toMatchObject({
+    "Reasoning effort": "Low",
+  });
 });
 
 test("REG-R4-W3-F-001: an account's models show its name as the Provider, and the id in the tooltip", async () => {
