@@ -23,6 +23,8 @@ export const OTHER_MAX = 300;
 interface OpenFile {
   names?: { old: string; new: string };
   git: boolean;
+  /** Its `---` and `+++` lines were read, also when they name no file. */
+  headed?: true;
   old?: string | null | undefined;
   new?: string | null | undefined;
   renameFrom?: string;
@@ -49,6 +51,8 @@ export interface ReadPatch {
   readonly hunk?: { readonly path: string; readonly text: string };
   /** False when any line of the patch could not be placed the way git places it. */
   readonly understood: boolean;
+  /** A `---` or `+++` line has a timestamp after the name. */
+  readonly timestamp: boolean;
 }
 
 const ESCAPES: Readonly<Record<string, number>> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
@@ -84,8 +88,12 @@ const DATE_AT_END = /\s(?:\d\d)?\d\d-\d\d-\d\d[\s\d:.+-]*$/;
  * (the epoch), so what the patch does can no longer be told from the names. Git ends a name that holds spaces with a tab.
  */
 function headerPath(raw: string): string | null | undefined {
+  return hasTimestamp(raw) ? undefined : namePath(raw.split("\t")[0] ?? "");
+}
+
+function hasTimestamp(raw: string): boolean {
   const [name = "", ...after] = raw.split("\t");
-  return after.join("") !== "" || DATE_AT_END.test(name) ? undefined : namePath(name);
+  return after.join("") !== "" || DATE_AT_END.test(name);
 }
 
 /**
@@ -138,7 +146,7 @@ function headerFile(open: OpenFile): DiffFile | undefined {
   const path = open.names.new;
   if (!agrees(open.old, path) || !agrees(open.new, path)) return undefined;
   // Git skips a header with nothing under it.
-  if (open.old === undefined && open.mode === undefined && open.created === undefined && open.deleted === undefined && open.binary === undefined) return undefined;
+  if (open.headed === undefined && open.mode === undefined && open.created === undefined && open.deleted === undefined && open.binary === undefined) return undefined;
   const created = open.created === true;
   const deleted = open.deleted === true;
   if ((created && deleted) || (open.old !== undefined && created !== (open.old === null)) || (open.new !== undefined && deleted !== (open.new === null))) return undefined;
@@ -151,6 +159,7 @@ export function readPatch(patch: string): ReadPatch {
   if (lines.at(-1) === "") lines.pop();
   const files: DiffFile[] = [];
   let understood = true;
+  let timestamp = false;
   let open: OpenFile | undefined;
   let hunk: { path: string; text: string } | undefined;
   let hunkOwner: OpenFile | undefined;
@@ -176,20 +185,22 @@ export function readPatch(patch: string): ReadPatch {
     }
     const nextLine = (lines[at] ?? "").replace(/\r$/, "");
     if (line.startsWith("--- ") && nextLine.startsWith("+++ ") && (lines[at + 1] ?? "").startsWith("@@ -")) {
-      if (open?.headerOver === true && open.old === undefined) understood = false;
-      if (open === undefined || !open.git || open.old !== undefined) {
+      if (open?.headerOver === true && open.headed === undefined) understood = false;
+      if (open === undefined || !open.git || open.headed === true) {
         close();
         open = { git: false, added: 0, removed: 0 };
       }
       const [old, next] = [headerPath(line.slice(4)), headerPath(nextLine.slice(4))];
       if (old === undefined || next === undefined) understood = false;
+      if (hasTimestamp(line.slice(4)) || hasTimestamp(nextLine.slice(4))) timestamp = true;
+      open.headed = true;
       open.old = old;
       open.new = next;
       at += 1;
       continue;
     }
     const range = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
-    if (range !== null && open !== undefined && open.old !== undefined) {
+    if (range !== null && open?.headed === true) {
       let old = Number(range[1] ?? 1);
       let next = Number(range[2] ?? 1);
       const start = at - 1;
@@ -220,7 +231,7 @@ export function readPatch(patch: string): ReadPatch {
       if (open !== undefined) open.headerOver = true;
       continue;
     }
-    if (open?.git === true && open.old === undefined && open.headerOver === undefined) {
+    if (open?.git === true && open.headed === undefined && open.headerOver === undefined) {
       const mode = /^(old|new|new file|deleted file) mode (\d{6})$/.exec(line);
       const moved = /^(rename|copy) (from|to) (.+)$/.exec(line);
       const name = moved === null ? undefined : gitName(moved[3] ?? "");
@@ -250,7 +261,7 @@ export function readPatch(patch: string): ReadPatch {
     understood = false;
   }
   close();
-  return { files, understood: understood && files.length > 0, ...(hunk === undefined ? {} : { hunk }) };
+  return { files, understood: understood && files.length > 0, timestamp, ...(hunk === undefined ? {} : { hunk }) };
 }
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : text);
@@ -291,12 +302,18 @@ export function patchArgs(args: unknown): { readonly patch: string; readonly oth
   return { patch: typeof patch === "string" ? patch : "", other: otherArgs(record, typeof patch === "string" ? ["patch"] : []) };
 }
 
-/** The summary of an `apply_patch` call from its whole arguments. Undefined for any other tool, or when no file is named. */
+/** A line only a diff has: without one, a patch that names no file is shown as any other request. */
+const DIFF_LINE = /^(?:diff --git |--- |\+\+\+ |@@ -)/m;
+
+/**
+ * The summary of an `apply_patch` call from its whole arguments. Undefined for any other tool, and for a text that is no
+ * diff. `files` is empty when the diff names none for certain.
+ */
 export function summarizeEdit(tool: string, args: unknown, hasHidden: (text: string) => boolean): EditSummary | undefined {
   if (tool !== "apply_patch") return undefined;
   const { patch, other } = patchArgs(args);
   const read = readPatch(patch);
-  if (read.files.length === 0) return undefined;
+  if (read.files.length === 0 && !DIFF_LINE.test(patch)) return undefined;
   const paths = read.files.flatMap((file) => [file.path, ...(file.from === undefined ? [] : [file.from])]);
   const shown = (path: string): string => clip(redactSensitiveText(path), PATH_MAX);
   const files = read.files.slice(0, FILES_MAX).map((file) => ({ ...file, path: shown(file.path), ...(file.from === undefined ? {} : { from: shown(file.from) }) }));
@@ -312,6 +329,7 @@ export function summarizeEdit(tool: string, args: unknown, hasHidden: (text: str
     other: clip(safeOther, OTHER_MAX),
     complete: read.understood && read.files.length <= FILES_MAX && paths.every((path) => path.length <= PATH_MAX && redactSensitiveText(path) === path) && safeOther.length <= OTHER_MAX,
     hidden: [patch, other, ...paths].some(hasHidden),
+    ...(read.timestamp ? { timestamp: true as const } : {}),
   };
 }
 
@@ -323,13 +341,13 @@ const ACTIONS: readonly unknown[] = ["create", "modify", "delete", "rename", "co
 /** Whether a stored row's `edit` is a summary this module wrote. */
 export function isEditSummary(value: unknown): value is EditSummary {
   if (!isRecord(value)) return false;
-  const { files, total, added, removed, lines, hunk, other, complete, hidden } = value;
-  return Array.isArray(files) && files.length > 0 && files.length <= FILES_MAX && files.every((file) =>
+  const { files, total, added, removed, lines, hunk, other, complete, hidden, timestamp } = value;
+  return Array.isArray(files) && (files.length > 0 || complete === false) && files.length <= FILES_MAX && files.every((file) =>
     isRecord(file) && ACTIONS.includes(file["action"]) && isText(file["path"], PATH_MAX) && isCount(file["added"]) && isCount(file["removed"]) &&
     (file["from"] === undefined || isText(file["from"], PATH_MAX)) && (file["binary"] === undefined || file["binary"] === true) && (file["mode"] === undefined || isText(file["mode"], 6)))
     && [total, added, removed, lines].every(isCount) && (complete !== true || total === files.length)
     && (hunk === undefined || (isRecord(hunk) && isText(hunk["path"], PATH_MAX) && isText(hunk["text"], HUNK_MAX)))
-    && isText(other, OTHER_MAX) && typeof complete === "boolean" && typeof hidden === "boolean";
+    && isText(other, OTHER_MAX) && typeof complete === "boolean" && typeof hidden === "boolean" && (timestamp === undefined || timestamp === true);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -394,11 +412,10 @@ export function renderEditBody(summary: EditSummary, args: { readonly patch: str
   const other = whole ? allOther : clip(show.text(summary.other), OTHER_MAX);
   const files = filesText(summary, whole ? Math.max(FILES_TEXT_MIN, BODY_MAX - patch.length - other.length) : FILES_TEXT_MAX, show.path);
   const listed = summary.complete && files.whole;
-  const head = [
-    `<b>${escapeHtml(totalsText(summary))}</b>`,
-    pre(files.text),
-    ...(summary.complete ? [] : [escapeHtml("The list above may miss or misname a file: part of the patch could not be read for certain.")]),
-  ];
+  const doubt = summary.timestamp === true ? "a timestamp follows a file name in the patch" : "part of the patch could not be read for certain";
+  const head = summary.total === 0
+    ? [escapeHtml(`No file is listed, a list may miss or misname a file: ${doubt}.`)]
+    : [`<b>${escapeHtml(totalsText(summary))}</b>`, pre(files.text), ...(summary.complete ? [] : [escapeHtml(`The list above may miss or misname a file: ${doubt}.`)])];
   const tail = other === "" ? [] : ["Other arguments:", pre(other)];
   if (whole) return { blocks: [...head, pre(patch.replace(/\n$/, ""), "diff"), ...tail], whole, enough: true };
 

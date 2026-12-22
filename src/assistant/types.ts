@@ -107,7 +107,7 @@ export interface DiffFile {
 }
 
 export interface EditSummary {
-  /** At most `FILES_MAX` (diff-summary.ts) of `total`. */
+  /** At most `FILES_MAX` (diff-summary.ts) of `total`. Empty when the patch names no file for certain. */
   readonly files: readonly DiffFile[];
   readonly total: number;
   readonly added: number;
@@ -122,6 +122,8 @@ export interface EditSummary {
   readonly complete: boolean;
   /** The request holds hidden or direction-changing characters, also where it is not shown. */
   readonly hidden: boolean;
+  /** A timestamp follows a file name in the patch, so git may create or delete that file: `complete` is false. */
+  readonly timestamp?: true;
 }
 
 /**

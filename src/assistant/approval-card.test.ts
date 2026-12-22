@@ -208,6 +208,33 @@ describe("a header git reads otherwise than it looks", () => {
     expect(readPatch('--- "a/\\377.ts"\n+++ "b/\\377.ts"\n@@ -1 +1 @@\n-a\n+b\n').understood).toBe(false);
   });
 
+  test("a patch whose every file has a timestamp says so and shows its diff, short or cut", () => {
+    const deletion = `--- a/g.ts\n+++ b/g.ts${EPOCH}\n@@ -1,2 +0,0 @@\n-one\n-two\n`;
+    for (const patch of [deletion, `--- a/f.ts${EPOCH}\n+++ b/f.ts${EPOCH}\n@@ -1 +1 @@\n-one\n+two\n`]) {
+      const card = renderEscalation(patchRow(patch), ON);
+      expect(plain(card.text)).toContain("No file is listed, a list may miss or misname a file: a timestamp follows a file name in the patch.");
+      expect(card.text).toContain(`<pre><code class="language-diff">${patch.trimEnd()}</code></pre>`);
+      expect(card.text).not.toContain("0 files");
+      expect(card.verbs).toEqual(["allow", "deny", "ask"]);
+      expect(checkTelegramHtml(card.text)).toMatchObject({ ok: true });
+    }
+    const row = patchRow(patchOf(`f.ts${EPOCH}`));
+    const edit = summarizeEdit("apply_patch", row.args, hasHiddenChars);
+    expect(isEditSummary(edit)).toBe(true);
+    expect(isEditSummary({ ...edit, complete: true })).toBe(false);
+    // The same from the row of a session that had to cut the arguments.
+    for (const cut of [row, { ...row, args: String(row.args).slice(0, 2_000), edit: edit as EditSummary }]) {
+      const card = renderEscalation(cut, ON);
+      expect(plain(card.text)).toContain("a timestamp follows a file name in the patch.");
+      expect(plain(card.text)).toContain("@@ -1 +1,201 @@\n one\n+line 0 of the file");
+      expect(plain(card.text)).toContain("Approve is not offered here.");
+      expect(card.verbs).toEqual(["deny", "ask"]);
+    }
+    // Another doubt is not blamed on a timestamp, and a text that is no diff keeps the plain card.
+    expect(plain(renderEscalation(patchRow(patchOf("f.ts ")), ON).text)).toContain("misname a file: part of the patch could not be read for certain.");
+    expect(summarizeEdit("apply_patch", { patch: "not a diff" }, hasHiddenChars)).toBeUndefined();
+  });
+
   test("a patch that contradicts itself is not understood", () => {
     const git = (...lines: string[]): string => ["diff --git a/x.ts b/x.ts", ...lines, ""].join("\n");
     const edit = ["--- a/x.ts", "+++ b/x.ts", "@@ -1 +1 @@", "-a", "+b"];
