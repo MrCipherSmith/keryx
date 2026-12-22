@@ -1,6 +1,6 @@
 # ADR-0002: The assistant daemon hosts the assistant chat (the assistant service)
 
-- **Status:** Accepted for slices 1 and 2 (2026-12-20), behind `KERYX_ASSISTANT_SERVICE=1`, off by default. Decisions
+- **Status:** Accepted for slices 1 and 2 (2026-12-20), behind `KERYX_ASSISTANT_SERVICE=1`, off by default at first; on by default since P3 (`switches.service` true, `KERYX_ASSISTANT_SERVICE=0` or the switch turns it off). Decisions
   1–4 and 5–12 are provisional: they hold for these slices and are reviewed before the flag turns on by default.
 - **Scope:** `src/acp/assistant-service.ts`, `src/assistant/service-state.ts`, `src/assistant/process.ts` (`chatHost`),
   `src/assistant/callbacks.ts` (`chatService`), `src/acp/server.ts` (service turns are unwatched),
