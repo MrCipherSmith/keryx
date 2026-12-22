@@ -376,3 +376,69 @@ test("a tool call cut off at the output limit is not run in a managed review: th
   expect(history.some((m) => m.role === "tool" && m.content.includes("invalid input"))).toBe(false);
   expect(history.some((m) => m.provenance === "harness" && m.content.includes("cut off at the output limit"))).toBe(true);
 });
+
+// Flow 567: Auto mode puts a card past its own limit to a person. When the person does not confirm it, the orchestrator
+// tells the model to leave the round open and end with what is missing, so the gate must accept that stop.
+const MISSING = "The round stays open: readiness item 3 is not waived. Not run: mutation testing.";
+
+async function unconfirmedCardTurn(
+  mode: "ask" | "auto",
+  answer: Awaited<ReturnType<NonNullable<AgentIO["requestApproval"]>>>,
+  card: { tool?: string; package?: string } = {},
+): Promise<{ finals: string[]; nudges: number; modelCalls: number; system: string; invoked: number }> {
+  let invoked = 0;
+  const name = card.tool ?? "review_waive_readiness";
+  const tool: InteractiveTool = {
+    definition: { name, description: "a card", inputSchema: { type: "object", properties: { package: { type: "string" } }, required: ["package"], additionalProperties: false }, risk: "write" },
+    autoModeGrant: true,
+    confirmation: async () => ({ card: ["Accept failing readiness item 3?"], token: "t1", autoModeRefusal: "a failing readiness item is a person's decision" }),
+    invoke: async () => {
+      invoked += 1;
+      return { output: "waived", isError: false };
+    },
+  };
+  const { provider, calls } = countingProvider([
+    [
+      { kind: "tool_call_start", toolCallId: "c1", toolName: name },
+      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ package: card.package ?? "pr-1-all" }) },
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: MISSING }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "Asked again." }, { kind: "model_end" }],
+  ]);
+  const finals: string[] = [];
+  const { history, system } = await run(
+    { provider, tools: [tool], reviewGateState: async () => openReview(), reviewGateWait: async () => undefined },
+    {},
+    { permissionMode: () => mode, requestApproval: async () => answer, onAssistantText: (text) => finals.push(text) },
+  );
+  const nudges = history.filter((m) => m.provenance === "harness" && m.content.includes("The managed review")).length;
+  return { finals, nudges, modelCalls: calls(), system: system.join(""), invoked };
+}
+
+test.each<[string, Parameters<typeof unconfirmedCardTurn>[1], string]>([
+  ["the person said no", false, "the review_waive_readiness card was not confirmed"],
+  ["nobody answered", { approved: false, unanswered: "30 min" }, "nobody answered the review_waive_readiness card within 30 min"],
+])("auto mode: a stop after an unconfirmed review card is final at once, with no reminder (%s)", async (_name, answer, reason) => {
+  const r = await unconfirmedCardTurn("auto", answer);
+  expect(r.invoked).toBe(0);
+  expect(r.modelCalls).toBe(2);
+  expect(r.nudges).toBe(0);
+  expect(r.finals).toEqual([MISSING]);
+  expect(r.system).toContain(reason);
+  expect(r.system).toContain("missing artifacts: report.md");
+});
+
+test("ask mode: a card nobody answered ends the turn too, but a plain no still gets the reminder", async () => {
+  const silent = await unconfirmedCardTurn("ask", { approved: false, unanswered: "30 min" });
+  expect(silent.nudges).toBe(0);
+  expect(silent.finals).toEqual([MISSING]);
+  const refused = await unconfirmedCardTurn("ask", false);
+  expect(refused.nudges).toBe(1);
+  expect(refused.finals).not.toContain(MISSING);
+});
+
+test("auto mode: an unconfirmed card of another package, or a declined publication, does not release the open review", async () => {
+  expect((await unconfirmedCardTurn("auto", false, { package: "pr-2-all" })).nudges).toBe(1);
+  expect((await unconfirmedCardTurn("auto", false, { tool: "review_publish" })).nudges).toBe(1);
+});

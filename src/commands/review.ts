@@ -50,6 +50,7 @@ import { releaseSessionReview } from "../review/active-review";
 import { parityLines, readReviewParity, renderParityReport } from "../review/parity";
 import type { PrLookup } from "../review/complete-head-gate";
 import { defaultGitRunner } from "../review/git-base";
+import { openRoundRefusal } from "../review/open-round";
 import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import { checkFilterStats, renderFilterStatsLine } from "../review/filter-stats";
 import { costFrom, renderCostPerFinding, renderScopeEstimate } from "../review/cost";
@@ -919,7 +920,12 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       return;
     }
     if (command === "next") {
-      await runNext(args.slice(1), SLICE_DEPS);
+      // `--run` resolves each reviewer's model with `review tier`, in this process (the code of this build); the wave's
+      // tier lookups share one session and provider catalogue, as `review plan`'s do.
+      let catalog: ReturnType<typeof tierCatalog> | undefined;
+      const nextSeams = { ...seams, tierCatalog: (flags: string[], session: SessionModelContext, dir?: string) =>
+        catalog ??= (seams?.tierCatalog ?? tierCatalog)(flags, session, dir) };
+      await runNext(args.slice(1), { ...SLICE_DEPS, prLookup: nextSeams?.prLookup ?? trackerPrLookup, runReviewStep: (stepArgs) => captureReviewStep(stepArgs, nextSeams) });
       await tickSessionReviewStage(command, args.slice(1));
       return;
     }
@@ -1317,6 +1323,10 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Refused before any lookup: a path given as the id once made a nested `.metaproject` tree under the reviews root.
   const reviewIdRefusal = reviewId === undefined ? undefined : reviewIdProblem(reviewId);
   if (reviewIdRefusal !== undefined) throw new Error(`--review-id: ${reviewIdRefusal}`);
+  if (mode === "ingest" && targetKind === "pr" && reviewId === undefined) {
+    const refusal = await openRoundRefusal(cwd, targetRef, optionValue(args, "--head")?.trim() || undefined);
+    if (refusal !== undefined) throw new Error(refusal);
+  }
   const namedPrIngest = mode === "ingest" && targetKind === "pr" && reviewId !== undefined;
   const head = namedPrIngest && optionValue(args, "--head") === undefined
     ? undefined : await resolveCreateHead(args, targetKind, targetRef, cwd);
@@ -6111,7 +6121,7 @@ Usage:
                           nothing new, or 6 failed rounds, are "Not run" — never a clean
                           pass. NEEDS_CONTEXT is not terminal: its questions are answered,
                           the scope stays open. --result is optional with --next-wave.
-  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
                           What is left to dispatch for the whole package at once: every
                           reviewer's next wave (slices, absolute paths, model, reason
                           missing|retry|stalled|escalated), or "done". Run it after each

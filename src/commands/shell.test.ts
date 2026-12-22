@@ -924,6 +924,8 @@ test("shellCommand wires web_search into the agent TUI tool set", async () => {
     "review_complete",
     "review_confirm_plan",
     "review_decide_premise",
+    // Flow 567: the whole review wave in one call, through spawn_subagent.
+    "review_dispatch",
     "review_override_reviewers",
     "review_publish",
     "review_waive_coverage",

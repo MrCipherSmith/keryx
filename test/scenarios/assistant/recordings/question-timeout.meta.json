@@ -1,5 +1,5 @@
 {
-  "sha": "7713536f3c022aef039df262853d309f225a77b6f9dcceeb3f736ab1f6cb082a",
+  "sha": "b9d6ae335610da2edab1c3d4a6b2c3840e9726b950a37f0779fa4313fb7fb336",
   "tools": [
     "apply_patch",
     "ask_user",
@@ -15,6 +15,7 @@
     "project_session_set_model",
     "projects_list",
     "read_file",
+    "review_dispatch",
     "sessions_list",
     "shell_exec",
     "shell_job_kill",

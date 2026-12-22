@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
 import { boardGh, projectGithubConnection, verifyGithubBindingUnchanged, withCurrentGithubBinding, type GithubConnection } from "./board-github";
+import { autoDecisionsNote } from "./auto-decisions";
+import { passNotInRound, unrecordedPassNote } from "./chunk-findings";
 import { parseDiffHunks, type ReviewComment } from "./bot/post";
 import { screenCommentBody } from "./bot/redaction";
 import { verifyDeskSubject } from "./desk-run-service";
 import { DeskRunStore } from "./desk-run-store";
-import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState } from "./desk-publication-types";
+import { recordDeskPublication } from "./desk-publication-record";
+import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState, type PublicationVerdict } from "./desk-publication-types";
 import type { DeskRunKey } from "./desk-run-types";
 import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay, renderDeskFinding,
   renderDeskReviewReport, REPORT_COMPACTIONS, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding,
@@ -294,6 +297,7 @@ async function prepare(input: {
     ? "**Single-reviewer coverage.**"
     : `**Partial review.** Reviewer coverage or readiness is incomplete.${failing.length ? ` Open checks: ${failing.map(item => item.id).join(", ")}.` : ""}`;
   const reported = verdict.reportedReviewers.length ? ` Reviewers: ${verdict.reportedReviewers.join(", ")}.` : "";
+  const passNote = unrecordedPassNote((await passNotInRound(packageDir).catch(() => null))?.missing ?? []);
   const refuted = recorded.records.flatMap(row => {
     const verification = object(row.verification);
     const evidence = text(verification?.evidence);
@@ -311,7 +315,7 @@ async function prepare(input: {
       ...revision, base: run.baseSha, round: roundNumber, verdict: settings.verdict,
       findings: settings.general ? publishable : publishable.filter(finding => !inBody.includes(finding)),
       bodyFindings: settings.general ? inBody : [], inlineCount: comments.length, omittedCount: settings.general ? 0 : inBody.length,
-      evidenceLevel: deskReportEvidence(report), coverageNote,
+      evidenceLevel: deskReportEvidence(report), coverageNote: [coverageNote, passNote, autoDecisionsNote(readiness.autoDecisions ?? [])].filter(Boolean).join("\n\n"),
       slots,
       ...(settings.general && { refuted }),
       howRun: `${solo ? "Single reviewer" : "Review orchestrator"} · ${run.options?.mode === "auto" ? "Auto" : "Manual"}.${reported}`,
@@ -337,6 +341,7 @@ async function prepare(input: {
   const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion,
     ...(headMoved ? [headMoved.currentHead] : []), ...(merged ? ["merged", mergedHead ?? run.headSha] : [])]);
   const approval = eventFor[settings.verdict] === "APPROVE";
+  const nonEnglish = nonEnglishLine([visibleBody, ...comments.map(comment => comment.body)].join("\n"));
   const templateChanged = request.kind === "automatic" &&
     await json<string>(directory, DESK_TEMPLATE_SELECTION, 128) !== reportTemplateFingerprint(overlay);
   const blockedReason = publishedUrl ? "This review has already been published."
@@ -350,8 +355,8 @@ async function prepare(input: {
     : overlay?.kind === "slots" && !settings.general ? "Enable General comment to include the project report overlay."
     : request.kind === "automatic" && (headMoved || skipped || !complete || overlayWarning || emptyOverlay || templateChanged || overlay?.requiresApproval)
       ? "This review needs a publication decision in Desktop."
-    : !englishReviewText([visibleBody, ...comments.map(comment => comment.body)].join("\n"))
-      ? "GitHub reviews must be written in English. This draft contains non-English prose."
+    : nonEnglish !== undefined
+      ? `GitHub reviews must be written in English. This draft contains non-English prose: "${nonEnglish}". Translate it, or put a quotation in backticks.`
     : approval && !complete ? "A partial review cannot approve. Select Comment only or Request changes."
     : inlineUnavailable ? "The pull request diff is unavailable. Retry or turn off inline comments."
     : comments.length > 100 || body.length > PUBLISHED_BODY_LIMIT || comments.some(comment => comment.body.length > PUBLISHED_BODY_LIMIT)
@@ -377,11 +382,13 @@ function supersededReason({ round, status }: NewerRound): string {
   return `Round ${round} of this review is newer. Publish from that round. You can still save this draft locally.`;
 }
 
-function englishReviewText(body: string): boolean {
+/** The first line with non-English prose, shortened for the message; undefined when there is none. */
+export function nonEnglishLine(body: string): string | undefined {
   // Ignore source quotations and identifiers. Generated prose is requested in English at review time.
   const prose = body.replace(/^`{3,}[^\n]*\n[\s\S]*?^`{3,}[^\n]*$/gm, "").replace(/`+[^`\n]+`+/g, "")
     .replace(/^\s*>.*$/gm, "").replace(/https?:\/\/\S+/g, "");
-  return !/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(prose);
+  const line = prose.split("\n").find(row => /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(row))?.trim();
+  return line === undefined || line.length <= 120 ? line : `${line.slice(0, 119)}…`;
 }
 
 export function requestDeskPublication(cwd: string, key: DeskRunKey, request: PublicationRequest,
@@ -467,6 +474,9 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
     }
   };
+  // A confirmed publication is recorded in the pull request's review.json, once per round and head.
+  const recordPublished = (verdict: PublicationVerdict, url: string) => recordDeskPublication([attempt.cwd, cwd], key,
+    { baseSha: run.baseSha, headSha: run.headSha, sessionId: run.sessionId, prRound: run.prRound }, { verdict, url });
   if (request.kind === "preview") {
     const { state } = await render();
     verifyGithubBindingUnchanged(connection);
@@ -500,6 +510,11 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       verifyGithubBindingUnchanged(connection);
       await save();
       return { ...state, savedAt };
+    }
+    if (state.publishedUrl && (request.kind === "submit" || request.kind === "automatic")) {
+      // Published before a crash lost the record: record it now (once per round and head). The request is refused below.
+      const receipt = await json<unknown>(directory, PUBLICATION_RECEIPT, 4096).catch(() => undefined);
+      await recordPublished(receiptVerdict(receipt) ?? state.settings.verdict, state.publishedUrl);
     }
     if (request.kind === "submit" && request.digest !== state.digest) throw new Error("stale: The review preview changed. Refresh it before submitting.");
     if (!state.canSubmit) throw new Error(`configuration: ${state.blockedReason}`);
@@ -564,7 +579,10 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       throw new Error("unavailable: Submission could not be confirmed. Check the pull request before sending another review.");
     }
     await confirmPublicationReceipt(directory, publishedUrl, { event: outbound.event, verdict: state.settings.verdict });
+    // After the receipt: the post stands whatever recording does, and a failure to record is reported with it.
+    const recorded = await recordPublished(state.settings.verdict, publishedUrl);
     const { skipped: _skipped, ...published } = state;
-    return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published." };
+    return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published.",
+      ...(recorded.kind === "failed" && { reviewStateWarning: recorded.note }) };
   });
 }

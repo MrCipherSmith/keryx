@@ -39,6 +39,25 @@ export type PublicationReceipt = { url?: string; posted?: true };
 
 export const receiptPath = (directory: string): string => path.join(directory, PUBLICATION_RECEIPT);
 
+/**
+ * A receipt file's text as a receipt. Text that is not a JSON object counts as an unknown result (`{}`), never as a
+ * publication. The one parser every reader uses, so Desktop's board and both publishers judge a receipt alike.
+ */
+export function parsePublicationReceipt(raw: string): PublicationReceipt {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const record = value as Record<string, unknown>;
+  return {
+    ...(typeof record.url === "string" && record.url !== "" ? { url: record.url } : {}),
+    ...(record.posted === true ? { posted: true as const } : {}),
+  };
+}
+
 /** The receipt in `directory`, or undefined when there is none. An unreadable receipt counts as an unknown result. */
 export async function readPublicationReceipt(directory: string): Promise<PublicationReceipt | undefined> {
   let raw: string;
@@ -48,19 +67,14 @@ export async function readPublicationReceipt(directory: string): Promise<Publica
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     return {};
   }
-  try {
-    const value = JSON.parse(raw) as unknown;
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    const record = value as Record<string, unknown>;
-    return {
-      ...(typeof record.url === "string" && record.url !== "" ? { url: record.url } : {}),
-      ...(record.posted === true ? { posted: true as const } : {}),
-    };
-  } catch {
-    return {};
-  }
+  return parsePublicationReceipt(raw);
 }
 
+/**
+ * Whether GitHub accepted the review the receipt guards. A url-less receipt with `posted` is a publication: the session
+ * publisher writes it when GitHub accepted a review but named no link (a pull request outside github.com), and
+ * counting it as unpublished would offer a second review of the same round.
+ */
 export const receiptPublished = (receipt: PublicationReceipt | undefined): boolean =>
   receipt !== undefined && (receipt.url !== undefined || receipt.posted === true);
 

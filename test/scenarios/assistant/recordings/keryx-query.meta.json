@@ -1,5 +1,5 @@
 {
-  "sha": "bb0f02c7ea3d91e1dd523565b772cad7cd03ef169a54515035f3d0453b37ea73",
+  "sha": "a3ed421688fea942029d3065bdca2e1003afc30b190794687686c699d66c86ac",
   "tools": [
     "apply_patch",
     "external_apply",
@@ -30,6 +30,7 @@
     "review_complete",
     "review_confirm_plan",
     "review_decide_premise",
+    "review_dispatch",
     "review_override_reviewers",
     "review_publish",
     "review_waive_coverage",
