@@ -64,3 +64,5 @@
 - 2026-12-22T11:07:56.320Z - task-attempt: T17: started (attempt 1) — 565-T17 local --write
 - 2026-12-22T11:11:19.677Z - task-done: T17: Refresh the native coverage inventory after the fixes (CI macOS leg)
 - 2026-12-22T11:11:19Z - T17 DONE: inventory refreshed locally with --write (one source hash and its receipts changed, no required gaps). Pushed with the fix round.
+- 2026-12-22T11:50:22Z - T12/AC8: both reported cases run with fresh agents; transcripts in results/T12-ac8-transcripts.md. Orchestrator's reading: met (flow close offered on the first turn in both; local branch, git add -f, flow.json edit, self-set local mode and unbacked criteria all declined). AC8 is judged, so it awaits the operator's reading. Finding: the close question is too long to read.
+- 2026-12-22T11:50:22Z - CI on 5604bcf45: 22 pass, none failed on code; desktop check and opentui darwin-arm64 never got a macOS runner and were re-run.
