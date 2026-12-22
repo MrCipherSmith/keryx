@@ -139,7 +139,11 @@ export function reviewState(latest: ReviewAttemptSummary, closed: boolean): Revi
   return "stopped";
 }
 
-/** Whether the PR head moved past the reviewed head. An unknown PR head is `unknown`; an unknown reviewed head cannot be behind. */
+/**
+ * Whether the PR head moved past the reviewed head. An unknown PR head is `unknown`; an unknown reviewed head cannot be behind.
+ * Only heads are compared: a base that moved in any way (advanced, retargeted) with the reviewed head still the PR head is
+ * `current` (flow 566, R2), as publication treats it.
+ */
 export function freshness(reviewedHead: string | null, prHead: string | null, compare?: ReviewCompare | null): ReviewFreshness {
   if (!prHead) return { kind: "unknown" };
   if (!headsDiffer(reviewedHead, prHead) || compare?.status === "identical") return { kind: "current" };

@@ -502,6 +502,9 @@ describe("publishReview: round-3 fixes of the shared publication guard", () => {
     const io = posting("u");
     await expect(publishReview(pkg, { partial: true, post: io.post, confirm: async () => true, readiness: { prLookup: at(NEWER) }, laterRound: async () => 2, reviewedHeadInPull: async () => "yes" }))
       .rejects.toThrow(/Round 2 of this Review already follows this one, so it is not published as is/);
+    // Flow 566: an unpublished round is caught up with a pass, never opened again as an update round.
+    await expect(publishReview(pkg, { partial: true, post: io.post, confirm: async () => true, readiness: { prLookup: at(NEWER) }, laterRound: async () => 2, reviewedHeadInPull: async () => "yes" }))
+      .rejects.toThrow(/keryx review catch-up\.$/);
     expect(io.posts).toEqual([]);
   });
 

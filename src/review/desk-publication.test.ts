@@ -175,7 +175,7 @@ test("partial approval, a changed base and a closed pull request cannot send a r
   expect(approval.blockedReason).toContain("cannot approve");
   await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: approval.settings, digest: approval.digest }))
     .rejects.toThrow("cannot approve");
-  // A retargeted or rewritten base: GitHub does not report it ahead of the reviewed base.
+  // A rewritten head on a retargeted base, and a closed pull request: GitHub does not report the head ahead of the reviewed one.
   setCompare("diverged");
   for (const pull of [{ baseRefOid: "e".repeat(40), headRefOid: movedHead }, { state: "CLOSED", headRefOid: movedHead }, { state: "CLOSED" }]) {
     setPull(pull);
@@ -412,14 +412,22 @@ test("local answers reopen without storing rendered GitHub content", async () =>
   expect((await requestDeskPublication(project, key, { kind: "preview", id })).settings.answers).toEqual(answers);
 });
 
-/** Round 2 of the same Review on `movedHead`: its package holds F-002 again plus a new held finding F-003. */
-function updateRound(): { next: string; nextDirectory: string } {
+/** Closes round 1 by skipping its publication (D-C1), so the next range opens round 2 instead of a pass of round 1. */
+const skipRoundOne = () => writeFileSync(path.join(directory, "publication-skipped.json"), "true");
+
+/**
+ * The next attempt of the same Review on `movedHead`: its package holds F-002 again plus a new held finding F-003. While
+ * round 1 is unpublished it is pass 2 of round 1 (flow 566, R1); with `closeFirst` round 1 is skipped first and it is round 2.
+ */
+function updateRound(closeFirst = false): { next: string; nextDirectory: string } {
   const moved = { baseSha: revision.baseSha, headSha: movedHead };
+  if (closeFirst) skipRoundOne();
   const store = new DeskRunStore();
   let next: string;
   let nextDirectory: string;
   try {
     next = store.request(project, key, moved)!;
+    expect(store.byId(next)!.run).toMatchObject(closeFirst ? { round: 2, pass: 1 } : { round: 1, pass: 2 });
     store.end(store.byId(next)!, { state: "partial", phase: "Partial", reason: "Partial fixture",
       result: { reviewed: moved, coverage: "partial", verdict: "REQUEST_CHANGES",
         findings: { blocker: 0, major: 1, minor: 2, info: 0 }, report: "Fixture review." } });
@@ -577,7 +585,7 @@ test("T14 B5: a definitive diverged head is compared once per current head; a fa
 });
 
 test("T14 B6: an attempt superseded by a newer round of its Review is not offered as is", async () => {
-  updateRound();
+  updateRound(true);
   const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: { inline: false, general: true,
     keryxTemplate: true, overlay: true, verdict: "comment", verdictOverride: "comment", answers: { "fixture#F-002": "dismiss" } } });
   expect(preview.headMoved).toBeUndefined();
@@ -641,15 +649,18 @@ test("a base branch that only moved forward keeps the review current: it publish
   expect(preview.headMoved).toBeUndefined();
   expect(preview.merged).toBeUndefined();
   expect(preview.inlineCount).toBeGreaterThan(0);
-  expect(reads("FIXTURE_COMPARE_READS")).toContain(`repos/${key.repo}/compare/${revision.baseSha}...${advancedBase}`);
+  expect(preview.catchUp).toBeUndefined();
+  // Flow 566, R2: the base is not part of the revision, so GitHub is not asked how it moved.
+  expect(reads("FIXTURE_COMPARE_READS")).toBe("");
   const published = await requestDeskPublication(project, key,
     { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
   expect(published.publishedUrl).toContain("#pullrequestreview-");
   expect(posted()).toMatchObject({ event: "REQUEST_CHANGES", commit_id: revision.headSha });
 });
 
-/** Round 2 of the same Review on `movedHead`, left in `state` (queued when only requested). */
+/** Round 2 of the same Review on `movedHead` (round 1 skipped first), left in `state` (queued when only requested). */
 function newerRound(state: "queued" | "failed" | "cancelled"): string {
+  skipRoundOne();
   const store = new DeskRunStore();
   try {
     const next = store.request(project, key, { baseSha: revision.baseSha, headSha: movedHead })!;
@@ -688,9 +699,9 @@ test("T16 B1: a newer round that failed or was cancelled has no result to publis
   }
 });
 
-for (const action of ["archive", "delete"] as const) {
-  test(`T16 B1: a newer round withdrawn by ${action} no longer supersedes the round before it`, async () => {
-    const { next } = updateRound();
+for (const [action, closeFirst] of [["archive", true], ["delete", true], ["archive", false], ["delete", false]] as const) {
+  test(`T16 B1: a newer ${closeFirst ? "round" : "pass"} withdrawn by ${action} no longer supersedes the one before it`, async () => {
+    const { next } = updateRound(closeFirst);
     const store = new DeskRunStore();
     try {
       const newer = store.byId(next)!;
@@ -701,18 +712,24 @@ for (const action of ["archive", "delete"] as const) {
     }
     const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment });
     expect(preview.blockedReason).toBeUndefined();
+    expect(preview.laterPass).toBeUndefined();
     expect(preview.headMoved).toEqual({ reviewedHead: revision.headSha, currentHead: movedHead });
+    // A skipped round is closed: it is no longer caught up. An unpublished one is, to the head the withdrawn pass had.
+    expect(preview.catchUp).toEqual(closeFirst ? undefined : { headSha: movedHead });
   });
 }
 
-test("T16 B2: a superseded attempt on a closed pull request or a changed base gets the closed or moved reason", async () => {
-  updateRound();
+test("T16 B2: a superseded attempt on a closed pull request gets the closed reason; a retargeted base changes nothing (R2)", async () => {
+  updateRound(true);
   setCompare("diverged");
-  for (const pull of [{ state: "CLOSED", headRefOid: movedHead }, { baseRefOid: "e".repeat(40), headRefOid: movedHead }]) {
-    setPull(pull);
-    const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
-    expect(preview.blockedReason).toBe("The pull request is closed or its revision moved. You can still save this draft locally.");
-  }
+  setPull({ state: "CLOSED", headRefOid: movedHead });
+  const closed = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
+  expect(closed.blockedReason).toBe("The pull request is closed or its revision moved. You can still save this draft locally.");
+  expect(closed.catchUp).toBeUndefined();
+  setPull({ baseRefOid: "e".repeat(40), headRefOid: movedHead });
+  const retargeted = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
+  expect(retargeted.blockedReason).toBe("Round 2 of this review is newer. Publish from that round. You can still save this draft locally.");
+  expect(retargeted.catchUp).toBeUndefined();
 });
 
 test("T16: a compare status GitHub does not define is neither trusted nor cached", async () => {
@@ -1219,4 +1236,153 @@ test("flow 521 round 4: re-registering after the pull request was retargeted kee
   } finally {
     store.close();
   }
+});
+
+// Flow 566 (docs/requirements/keryx-review-round-continuation/specification.md): R2, R3, AC4 and AC9.
+
+test("flow 566 AC4: a base-only move, even a retargeted or rewritten base, is current and publishes the reviewed range", async () => {
+  const retargeted = "e".repeat(40);
+  // GitHub would not report this base ahead of the reviewed one; R2 never asks.
+  setCompare("diverged");
+  setPull({ baseRefOid: retargeted });
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, refresh: true,
+    settings: { ...answeredComment, inline: true, verdict: "changes", verdictOverride: "changes" } });
+  // The failure this guards: a base-only move refused as "closed or its revision moved", with nothing offered.
+  expect(preview.blockedReason).toBeUndefined();
+  expect(preview.canSubmit).toBe(true);
+  expect(preview.catchUp).toBeUndefined();
+  expect(preview.headMoved).toBeUndefined();
+  expect(preview.laterPass).toBeUndefined();
+  expect(preview.settings).toMatchObject({ verdict: "changes", inline: true });
+  expect(preview.inlineCount).toBeGreaterThan(0);
+  // The body still names the reviewed range, not the pull request's new base.
+  expect(preview.body).toContain(`Reviewed \`${revision.headSha.slice(0, 12)}\` against \`${revision.baseSha.slice(0, 12)}\``);
+  expect(reads("FIXTURE_COMPARE_READS")).toBe("");
+  const published = await requestDeskPublication(project, key,
+    { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
+  expect(published.publishedUrl).toContain("#pullrequestreview-");
+  expect(posted()).toMatchObject({ event: "REQUEST_CHANGES", commit_id: revision.headSha });
+});
+
+test("flow 566 AC4: a base that moves again between the preview and the write does not make the submit stale", async () => {
+  setPull({ baseRefOid: "e".repeat(40) });
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment });
+  expect(preview.canSubmit).toBe(true);
+  await requestDeskPublication(project, key, { kind: "submit", id, settings: preview.settings, digest: preview.digest },
+    async () => setPull({ baseRefOid: "f".repeat(40) }));
+  expect(posted()).toMatchObject({ event: "COMMENT", commit_id: revision.headSha });
+});
+
+test("flow 566 AC4: a head move with a moved base offers the catch-up first and the head-moved Comment as is", async () => {
+  setPull({ baseRefOid: "e".repeat(40), headRefOid: movedHead });
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment });
+  expect(preview.catchUp).toEqual({ headSha: movedHead });
+  expect(preview.headMoved).toEqual({ reviewedHead: revision.headSha, currentHead: movedHead });
+  // D1 unchanged: the as-is variant is a Comment only, for the reviewed commit, whose first line names it.
+  expect(preview.settings).toMatchObject({ verdict: "comment", verdictOverride: "comment", inline: false });
+  expect(preview.body.split("\n")[0]).toBe(movedLine);
+  expect(preview.canSubmit).toBe(true);
+  // Only the head is compared; the base is not.
+  expect(reads("FIXTURE_COMPARE_READS").trim().split("\n")).toEqual([`repos/${key.repo}/compare/${revision.headSha}...${movedHead}?per_page=1 --jq .status`]);
+  await requestDeskPublication(project, key, { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
+  expect(posted()).toMatchObject({ event: "COMMENT", commit_id: revision.headSha, comments: [] });
+});
+
+test("flow 566 R3: a rewritten head still offers the catch-up; a current head, a closed PR or a skipped round never does", async () => {
+  setHead(movedHead);
+  setCompare("diverged");
+  const rewritten = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment });
+  expect(rewritten.headMoved).toBeUndefined();
+  expect(rewritten.catchUp).toEqual({ headSha: movedHead });
+  expect(rewritten.canSubmit).toBe(false);
+  setHead(revision.headSha);
+  expect((await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment })).catchUp).toBeUndefined();
+  setPull({ state: "CLOSED", headRefOid: movedHead });
+  expect((await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true })).catchUp).toBeUndefined();
+  setHead(movedHead);
+  setCompare("ahead");
+  const skipped = await requestDeskPublication(project, key, { kind: "skip", id });
+  expect(skipped.skipped).toBe(true);
+  expect(skipped.catchUp).toBeUndefined();
+  const after = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
+  expect(after.catchUp).toBeUndefined();
+  expect(after.headMoved).toBeDefined();
+});
+
+test("flow 566 R3: an earlier pass of the round offers its later pass, not a newer round", async () => {
+  const { next } = updateRound();
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment });
+  expect(preview.laterPass).toEqual({ pass: 2, status: "ready", attemptId: next });
+  expect(preview.blockedReason).toBe("Pass 2 of this round is newer. Publish from that pass. You can still save this draft locally.");
+  expect(preview.canSubmit).toBe(false);
+  expect(preview.headMoved).toBeUndefined();
+  expect(preview.catchUp).toBeUndefined();
+  expect(reads("FIXTURE_COMPARE_READS")).toBe("");
+  await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture))
+    .rejects.toThrow("Pass 2 of this round is newer");
+  // At the reviewed head too: the round publishes its last pass.
+  setHead(revision.headSha);
+  expect((await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment })).laterPass?.pass).toBe(2);
+  // The later pass itself is the round's last: it publishes, and is not offered a later pass.
+  setHead(movedHead);
+  const last = await requestDeskPublication(project, key, { kind: "preview", id: next,
+    settings: { ...answeredComment, answers: { "fixture#F-002": "dismiss", "fixture#F-003": "dismiss" } } });
+  expect(last.laterPass).toBeUndefined();
+  expect(last.canSubmit).toBe(true);
+  expect(existsSync(process.env.FIXTURE_BODY!)).toBe(false);
+});
+
+test("flow 566 R3: a later pass that is running or has no result says so", async () => {
+  const store = new DeskRunStore();
+  let pass: string;
+  try {
+    pass = store.request(project, key, { baseSha: revision.baseSha, headSha: movedHead })!;
+    expect(store.byId(pass)!.run).toMatchObject({ round: 1, pass: 2 });
+  } finally {
+    store.close();
+  }
+  setHead(movedHead);
+  const running = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment });
+  expect(running.laterPass).toEqual({ pass: 2, status: "running", attemptId: pass });
+  expect(running.blockedReason).toBe("Pass 2 of this round is still running. Publish from it when it finishes. You can still save this draft locally.");
+  const ending = new DeskRunStore();
+  try {
+    ending.end(ending.byId(pass)!, { state: "failed", phase: "failed", reason: "Fixture", result: null });
+  } finally {
+    ending.close();
+  }
+  const failed = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment });
+  expect(failed.laterPass).toEqual({ pass: 2, status: "no-result", attemptId: pass });
+  expect(failed.blockedReason).toBe("Pass 2 of this round is newer but has no result. Catch the round up again or save this draft locally.");
+});
+
+test("flow 566 AC9: the operator's answers survive passes and are matched by finding id in the next publication draft", async () => {
+  // Pass 1 answers F-002, plus an answer to a finding no later pass has.
+  roundOneDraft({ "fixture#F-002": "dismiss", "fixture#F-404": "uphold" });
+  // Pass 2 (F-002 and the new F-003) saved an answer to F-003 only.
+  const pass2 = updateRound();
+  json(path.join(pass2.nextDirectory, "publication-draft.json"), { savedAt: "2026-11-24T00:00:00.000Z", settings: {
+    inline: false, general: true, keryxTemplate: true, overlay: true, verdict: "comment", verdictOverride: null,
+    answers: { "fixture#F-003": "uphold" } } });
+  // Pass 3, on another head, reports the same findings in another order: answers follow the finding id, not the position.
+  const pass3 = finishedAttempt(key, "d".repeat(40));
+  const findingsFile = path.join(pass3.attemptDirectory, "package", "findings.json");
+  json(findingsFile, [...JSON.parse(readFileSync(path.join(pass2.nextDirectory, "package", "findings.json"), "utf8"))].reverse());
+  const store = new DeskRunStore();
+  try {
+    expect(store.byId(pass3.attemptId)!.run).toMatchObject({ round: 1, pass: 3 });
+  } finally {
+    store.close();
+  }
+  setHead("d".repeat(40));
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id: pass3.attemptId });
+  expect(preview.questions.map(question => question.id).sort()).toEqual(["fixture#F-002", "fixture#F-003"]);
+  expect(preview.settings.answers).toEqual({ "fixture#F-002": "dismiss", "fixture#F-003": "uphold" });
+  expect(preview.blockedReason ?? "").not.toContain("Answer each finding question");
+  // The newer pass's answer to the same finding wins over the older one.
+  json(path.join(pass2.nextDirectory, "publication-draft.json"), { savedAt: "2026-11-24T00:00:00.000Z", settings: {
+    inline: false, general: true, keryxTemplate: true, overlay: true, verdict: "comment", verdictOverride: null,
+    answers: { "fixture#F-002": "uphold", "fixture#F-003": "uphold" } } });
+  expect((await requestDeskPublication(project, key, { kind: "preview", id: pass3.attemptId })).settings.answers)
+    .toEqual({ "fixture#F-002": "uphold", "fixture#F-003": "uphold" });
 });

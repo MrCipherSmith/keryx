@@ -14,12 +14,12 @@ import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskRe
 import { namedGithubEnvironment, reviewCommandOptions, reviewTool } from "./github-cli";
 import { callGitHub, createGhPort, parseGhJson, renderRoundBlock } from "./pr-comments";
 import { premiseHoldState } from "./premise";
-import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, mergedLine, publicationMarker } from "./publication-guard";
+import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, mergedLine, publicationMarker, readPublicationReceipt, receiptPublished } from "./publication-guard";
 import { buildRoundBlock, PUBLISHED_BODY_LIMIT, type ReviewEvent } from "./publish";
 import { computeReadiness, failingItems } from "./readiness";
 import { readRoundNumber } from "./round-record";
 import type { ManagedReviewManifest } from "./types";
-import { earlierRoundAttempts, newerRoundOf, type NewerRound } from "./update-round";
+import { earlierRoundAttempts, laterPassOf, newerRoundOf, passOf, type NewerRound, type RoundPlacement } from "./update-round";
 import { computeVerdict, premiseRecords, type VerdictFinding } from "./verdict";
 
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -35,9 +35,10 @@ type Receipt = { url?: string };
 type Prepared = { state: PublicationState; comments: ReviewComment[]; publicationBody: string; visibleBody: string; discussion?: string };
 type Subject = Awaited<ReturnType<typeof verifyDeskSubject>>;
 type HeadMoved = NonNullable<PublicationState["headMoved"]>;
+type LaterPass = NonNullable<PublicationState["laterPass"]>;
 type PreviewCache = { key: string; expires: number; subject: Subject; placements?: [string, number[]][]; discussion?: string;
   /** GitHub's definitive answer for one current head: ahead of the reviewed head, or not (diverged, behind, identical). */
-  headStatus?: { head: string; ahead: boolean }; baseStatus?: { base: string; ahead: boolean } };
+  headStatus?: { head: string; ahead: boolean } };
 const draftLimit = 3 * PUBLICATION_REQUEST_LIMIT;
 const previewCacheLimit = 2 * PUBLICATION_REQUEST_LIMIT;
 const previewCacheFile = "publication-preview-cache.json";
@@ -114,38 +115,62 @@ async function reviewedHeadInPull(cwd: string, key: DeskRunKey, auth: GithubConn
 }
 
 /**
- * Whether the pull request's base only moved forward from the reviewed base: GitHub reports the current base `ahead` of
- * it. The base branch advancing is routine; with the head unchanged the pull request's own changes are the reviewed ones.
- * A retarget or a rewritten base (`diverged`, `behind`) or any failed read fails closed, as for the head.
+ * The finding answers earlier attempts saved in their publication drafts, by finding id; never their other settings.
+ * `directories` are newest first (the previous pass of the same round, then earlier rounds), and the newest answer to a
+ * finding wins, so an answer survives a pass whose draft did not ask about that finding (flow 566, R1 item 3, AC9).
  */
-async function baseAdvancedFrom(cwd: string, key: DeskRunKey, auth: GithubConnection, cache: PreviewCache,
-  reviewedBase: string, currentBase: string): Promise<boolean> {
-  if (cache.baseStatus?.base === currentBase) return cache.baseStatus.ahead;
-  let status: string;
-  try {
-    status = (await boardGh(cwd, ["api", "--hostname", "github.com",
-      `repos/${key.repo}/compare/${reviewedBase}...${currentBase}?per_page=1`, "--jq", ".status"], auth)).trim();
-  } catch {
-    return false;
-  }
-  if (!["ahead", "behind", "diverged", "identical"].includes(status)) return false;
-  cache.baseStatus = { base: currentBase, ahead: status === "ahead" };
-  return status === "ahead";
-}
-
-/** The finding answers of the newest earlier attempt that saved a publication draft; never its other settings. */
 async function earlierAnswers(directories: readonly string[]): Promise<Record<string, unknown> | undefined> {
+  let answers: Record<string, unknown> | undefined;
   for (const directory of directories) {
     // An unreadable earlier draft only means nothing is pre-selected from it; the current draft does not depend on it.
     const earlier = await json<Draft>(directory, PUBLICATION_DRAFT, draftLimit).catch(() => undefined);
-    if (earlier) return object(object(object(earlier)?.settings)?.answers);
+    const saved = object(object(object(earlier)?.settings)?.answers);
+    if (!saved) continue;
+    answers ??= {};
+    for (const [id, answer] of Object.entries(saved)) if (!Object.hasOwn(answers, id)) answers[id] = answer;
   }
+  return answers;
+}
+
+const withdrawn = (item: RoundPlacement): boolean => item.decision?.action === "delete" || item.decision?.action === "archive";
+
+/**
+ * The later pass of `run`'s own round, when one exists (update-round.ts {@link laterPassOf}): its number, whether it can
+ * be published from, and the attempt that stands for it (the newest with a result, else the newest running, else the
+ * newest). `placements` are newest first.
+ */
+function laterPassFor(placements: readonly RoundPlacement[], run: RoundPlacement): LaterPass | undefined {
+  const pass = laterPassOf(placements, run);
+  if (pass === undefined) return undefined;
+  const attempts = placements.filter(item => item.id !== run.id && item.source !== "existing" && !withdrawn(item) &&
+    item.reviewId === run.reviewId && item.round === run.round && passOf(item) === pass);
+  const ready = attempts.find(item => (item.state === "completed" || item.state === "partial") && !!item.result?.reviewed);
+  const running = attempts.find(item => item.state === "queued" || item.state === "running" || item.state === "cancelling");
+  const stands = ready ?? running ?? attempts[0];
+  if (!stands) return undefined;
+  return { pass, status: ready ? "ready" : running ? "running" : "no-result", attemptId: stands.id };
+}
+
+/** The attempts of `run`'s own round (all its passes, `run` included) whose publication would close the round (R3). */
+function sameRoundAttempts(placements: readonly RoundPlacement[], run: RoundPlacement): RoundPlacement[] {
+  if (run.reviewId === undefined || run.round === undefined) return [run];
+  return [run, ...placements.filter(item => item.id !== run.id && item.source !== "existing" && !withdrawn(item) &&
+    item.reviewId === run.reviewId && item.round === run.round)];
+}
+
+/** Whether one of the directories holds a confirmed publication or a skip decision: the round is closed (R3, D-C1). */
+async function roundClosedIn(directories: readonly string[]): Promise<boolean> {
+  for (const directory of directories) {
+    if (receiptPublished(await readPublicationReceipt(directory))) return true;
+    if (await scopedFile(directory, PUBLICATION_SKIPPED, 64).catch(() => undefined) !== undefined) return true;
+  }
+  return false;
 }
 
 async function prepare(input: {
   cwd: string; directory: string; run: NonNullable<ReturnType<DeskRunStore["byId"]>>["run"];
   key: DeskRunKey; auth: GithubConnection; request: Operation; current: boolean; headMoved?: HeadMoved; cache: PreviewCache;
-  /** The pull request is open on the reviewed base. */
+  /** The pull request is open, on any base: a base-only move does not change what was reviewed (flow 566, R2). */
   open: boolean;
   /** The pull request was merged: the draft is a Comment for it. */
   merged: boolean;
@@ -155,8 +180,12 @@ async function prepare(input: {
   earlier: readonly string[];
   /** A later round of the same Review exists: this attempt is superseded and is not published as is (T14 B6). */
   newerRound?: NewerRound | undefined;
+  /** A later pass of this attempt's round exists: the round publishes its last pass, so this one is not (flow 566). */
+  laterPass?: LaterPass | undefined;
+  /** The round can be caught up to the pull request's head with a new pass (flow 566, R3): the primary action. */
+  catchUp?: { headSha: string } | undefined;
 }): Promise<Prepared> {
-  const { cwd, directory, run, key, auth, request, current, open, merged, mergedHead, headMoved, cache, earlier, newerRound } = input;
+  const { cwd, directory, run, key, auth, request, current, open, merged, mergedHead, headMoved, cache, earlier, newerRound, laterPass, catchUp } = input;
   const packageDir = path.join(directory, "package");
   const target = `https://github.com/${key.repo}/pull/${key.number}`;
   const manifest = await json<ManagedReviewManifest>(directory, "package/manifest.json", 2 * 1024 * 1024);
@@ -341,10 +370,13 @@ async function prepare(input: {
     await json<string>(directory, DESK_TEMPLATE_SELECTION, 128) !== reportTemplateFingerprint(overlay);
   const blockedReason = publishedUrl ? "This review has already been published."
     : receipt ? "A previous submission has an unknown result. Check the pull request before sending another review."
-    // A closed pull request or a changed base comes first: no round of this review can publish then (T16 B2).
-    : !current && !merged && (!open || !headMoved && newerRound === undefined)
+    // A closed pull request comes first: no round of this review can publish then (T16 B2). A base-only move is not a
+    // revision move (flow 566, R2); a head the reviewed commit is no longer in is.
+    : !current && !merged && (!open || !headMoved && newerRound === undefined && laterPass === undefined)
       ? "The pull request is closed or its revision moved. You can still save this draft locally."
     : !current && !merged && newerRound !== undefined ? supersededReason(newerRound)
+    // A round publishes its last pass (flow 566, R3), at whatever head.
+    : laterPass !== undefined ? laterPassReason(laterPass)
     : answerLimitExceeded ? "This review has too many answers to submit together. Split the review into smaller runs."
     : !answered ? "Answer each finding question before publishing."
     : overlay?.kind === "slots" && !settings.general ? "Enable General comment to include the project report overlay."
@@ -366,7 +398,8 @@ async function prepare(input: {
     canSubmit: !blockedReason, digest, ...(blockedReason ? { blockedReason } : {}),
     ...(overlayWarning ? { overlayWarning } : emptyOverlay ? { overlayWarning: "This draft has no project overlay content. Only the Keryx template is shown." } : {}),
     ...(draft ? { savedAt: draft.savedAt } : {}), ...(publishedUrl ? { publishedUrl } : skipped ? { skipped: true } : {}),
-    ...(headMoved && { headMoved }), ...(merged && { merged: true as const }) },
+    ...(catchUp && !publishedUrl && { catchUp }), ...(headMoved && { headMoved }), ...(laterPass && { laterPass }),
+    ...(merged && { merged: true as const }) },
     comments, publicationBody: body, visibleBody, ...(discussion && { discussion }) };
 }
 
@@ -375,6 +408,13 @@ function supersededReason({ round, status }: NewerRound): string {
   if (status === "running") return `Round ${round} of this review is still running. Publish from it when it finishes. You can still save this draft locally.`;
   if (status === "no-result") return `Round ${round} of this review is newer but has no result. Start a new round or save this draft locally.`;
   return `Round ${round} of this review is newer. Publish from that round. You can still save this draft locally.`;
+}
+
+/** Why an earlier pass of a round is not published: the round publishes its last pass (flow 566, R3). */
+function laterPassReason({ pass, status }: LaterPass): string {
+  if (status === "running") return `Pass ${pass} of this round is still running. Publish from it when it finishes. You can still save this draft locally.`;
+  if (status === "no-result") return `Pass ${pass} of this round is newer but has no result. Catch the round up again or save this draft locally.`;
+  return `Pass ${pass} of this round is newer. Publish from that pass. You can still save this draft locally.`;
 }
 
 function englishReviewText(body: string): boolean {
@@ -404,14 +444,16 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   const connection = await projectGithubConnection(cwd, process.env, key.viewer);
   const store = new DeskRunStore(undefined, true);
   const directory = store.directory(request.id);
-  const { attempt, earlier, newerRound } = (() => {
+  const { attempt, earlier, newerRound, laterPass, roundDirectories } = (() => {
     try {
       const found = store.byId(request.id);
-      if (!found) return { attempt: found, earlier: [] as string[], newerRound: undefined };
-      // One rule for the attempts before this round (update-round.ts): same Review, earlier rounds, not withdrawn. The
-      // rules read placement only, so the lean query serves them without reports, receipts or transcripts (T16 B6).
+      if (!found) return { attempt: found, earlier: [] as string[], newerRound: undefined, laterPass: undefined, roundDirectories: [] as string[] };
+      // One rule for the attempts before this round (update-round.ts): same Review, earlier rounds and earlier passes of
+      // this round, not withdrawn. The rules read placement only, so the lean query serves them without reports, receipts
+      // or transcripts (T16 B6).
       const placements = store.roundPlacements(found.key);
-      return { attempt: found, newerRound: newerRoundOf(placements, found.run),
+      return { attempt: found, newerRound: newerRoundOf(placements, found.run), laterPass: laterPassFor(placements, found.run),
+        roundDirectories: sameRoundAttempts(placements, found.run).map(item => store.directory(item.id)),
         earlier: earlierRoundAttempts(placements, found.run).slice(0, answerSourceLimit).map(item => store.directory(item.id)) };
     } finally { store.close(); }
   })();
@@ -427,43 +469,37 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   }
   const cache = await previewSubject(cwd, directory, key, connection, request, run);
   const pr = cache.subject;
-  // The base branch moving forward under an open pull request is routine and does not change what was reviewed.
-  const baseAdvanced = pr.state === "OPEN" && pr.baseRefOid !== run.baseSha && sha.test(pr.baseRefOid) &&
-    await baseAdvancedFrom(cwd, key, connection, cache, run.baseSha, pr.baseRefOid);
-  const open = pr.state === "OPEN" && (pr.baseRefOid === run.baseSha || baseAdvanced);
+  // The revision of a pull request is its head (flow 566, R2): a base that moved in any way (advanced, retargeted,
+  // rewritten) with the reviewed head still current leaves the review current. The body still names the reviewed range.
+  const open = pr.state === "OPEN";
   const current = open && pr.headRefOid === run.headSha;
   // Merged while or after the round ran: the review still reaches the author, as a post-merge Comment only. Merged at
-  // another commit than the reviewed one it is a general comment pinned to the merged head. A superseded round stays
-  // unpublished: a later round of the same Review speaks for it.
-  const merged = pr.state === "MERGED" && newerRound === undefined && sha.test(pr.headRefOid);
+  // another commit than the reviewed one it is a general comment pinned to the merged head. A superseded round or pass
+  // stays unpublished: a later round of the same Review, or the round's later pass, speaks for it.
+  const merged = pr.state === "MERGED" && newerRound === undefined && laterPass === undefined && sha.test(pr.headRefOid);
   const mergedHead = merged && pr.headRefOid !== run.headSha ? pr.headRefOid : undefined;
   if (request.kind === "automatic" && merged) throw new Error("configuration: This review needs a publication decision in Desktop.");
   // Automatic publication never posts the as-is variant, so it is refused before any further GitHub read.
   if (request.kind === "automatic" && open && !current) throw new Error("configuration: This review needs a publication decision in Desktop.");
-  // Same base, a newer head that still contains the reviewed commit: the draft becomes the as-is Comment for it.
-  // An attempt a later round of its Review superseded is never published as is: that round may already cover the new head.
-  const headMoved: HeadMoved | undefined = open && !current && newerRound === undefined && sha.test(pr.headRefOid) &&
+  // A newer head that still contains the reviewed commit, on any base (flow 566, R3): the draft becomes the as-is
+  // Comment for it. An attempt a later round of its Review, or a later pass of its round, superseded is never published
+  // as is: that round or pass may already cover the new head.
+  const headMoved: HeadMoved | undefined = open && !current && newerRound === undefined && laterPass === undefined && sha.test(pr.headRefOid) &&
     await reviewedHeadInPull(cwd, key, connection, cache, run.headSha, pr.headRefOid)
     ? { reviewedHead: run.headSha, currentHead: pr.headRefOid } : undefined;
-  // The write requires the PR exactly as rendered: the reviewed range, or the as-is variant's current head.
-  const expected = headMoved ? { baseSha: run.baseSha, headSha: headMoved.currentHead } : run;
-  const render = () => prepare({ cwd, directory, run, key, auth: connection, request, current, open, merged, mergedHead, ...(headMoved && { headMoved }), cache, earlier, newerRound });
-  // The write requires the PR exactly as rendered. A merged pull request is read again: still merged, at the same commit.
-  // An open one whose base moved is read again too: still open at the rendered head, its base still ahead of the reviewed.
+  // A moved head on an unpublished round: the primary action is a new pass of the same round up to it (R1/R3), whether or
+  // not the reviewed commit is still in the pull request (a rewritten history is a `fallback-first` pass).
+  const catchUp = open && !current && newerRound === undefined && laterPass === undefined && sha.test(pr.headRefOid) &&
+    !await roundClosedIn(roundDirectories) ? { headSha: pr.headRefOid } : undefined;
+  // The head the write requires: the reviewed one, or the as-is variant's current head.
+  const expectedHead = headMoved ? headMoved.currentHead : run.headSha;
+  const render = () => prepare({ cwd, directory, run, key, auth: connection, request, current, open, merged, mergedHead,
+    ...(headMoved && { headMoved }), cache, earlier, newerRound, laterPass, catchUp });
+  // The write requires the PR as rendered, read again: still open at the rendered head (its base may move, R2), or still
+  // merged at the same commit.
   const verifySubject = async (auth: GithubConnection) => {
-    if (!merged && !baseAdvanced) {
-      await verifyDeskSubject(cwd, key, expected, auth);
-      return;
-    }
     const now = await verifyDeskSubject(cwd, key, undefined, auth);
-    if (!merged) {
-      if (now.state !== "OPEN" || now.headRefOid !== expected.headSha ||
-          now.baseRefOid !== pr.baseRefOid && !(sha.test(now.baseRefOid) && await baseAdvancedFrom(cwd, key, auth, cache, run.baseSha, now.baseRefOid))) {
-        throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
-      }
-      return;
-    }
-    if (now.state !== "MERGED" || now.headRefOid !== pr.headRefOid) {
+    if (merged ? now.state !== "MERGED" || now.headRefOid !== pr.headRefOid : now.state !== "OPEN" || now.headRefOid !== expectedHead) {
       throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
     }
   };
@@ -477,7 +513,9 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     if (request.kind === "skip") {
       if (state.publishedUrl) return state;
       await writeFileAtomic(path.join(directory, PUBLICATION_SKIPPED), "true", { mode: 0o600 });
-      return { ...state, skipped: true };
+      // A skipped round is closed (D-C1): it is no longer caught up.
+      const { catchUp: _closed, ...kept } = state;
+      return { ...kept, skipped: true };
     }
     const savedAt = new Date().toISOString();
     if (request.kind === "edit") {

@@ -266,18 +266,18 @@ export async function publishReview(packageDir: string, options: PublishOptions)
   // Owner decision D1: a review of a commit the pull request has moved past is published only as a Comment.
   const moved = movedHead(reviewedHead, pr);
   if (moved !== undefined && event !== "COMMENT") {
-    throw new Error(`The pull request has moved from the reviewed commit ${reviewedHead!.slice(0, 7)} to ${moved.slice(0, 7)}. Run the update round on the new head, or publish this review as is with --event COMMENT.`);
+    throw new Error(`The pull request has moved from the reviewed commit ${reviewedHead!.slice(0, 7)} to ${moved.slice(0, 7)}. Catch the round up to the new head with keryx review catch-up, or publish this review as is with --event COMMENT.`);
   }
   // The same acceptance as Desktop's publish (desk-publication.ts) for the as-is variant: an Attempt a later round of its
   // Review superseded, or a commit the PR no longer contains, is never published as is for a moved head.
   if (moved !== undefined) {
     const later = await options.laterRound?.();
     if (later !== undefined) {
-      throw new Error(`Round ${later} of this Review already follows this one, so it is not published as is. Publish that round, or open its update round with keryx review advance.`);
+      throw new Error(`Round ${later} of this Review already follows this one, so it is not published as is. Publish that round, or, while it is unpublished, catch it up to the new head with keryx review catch-up.`);
     }
     const inPull = await options.reviewedHeadInPull?.(manifest.target.ref, reviewedHead!, moved);
     if (inPull === "no") {
-      throw new Error(`The reviewed commit ${reviewedHead!.slice(0, 7)} is no longer in the pull request's history (force-push or rebase). Run the update round on the new head; this review can only be saved locally.`);
+      throw new Error(`The reviewed commit ${reviewedHead!.slice(0, 7)} is no longer in the pull request's history (force-push or rebase). Catch the round up to the new head with keryx review catch-up; this review can only be saved locally.`);
     }
     if (inPull === "unknown") {
       throw new Error(`GitHub could not say whether the reviewed commit ${reviewedHead!.slice(0, 7)} is still in the pull request, so nothing was posted. Publish again when GitHub answers.`);
