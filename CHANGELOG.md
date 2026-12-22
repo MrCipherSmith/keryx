@@ -7,6 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- Desktop: a session no longer stops on a passing provider failure (an overloaded 403, a 5xx, a cut-off stream). The turn retries it with backoff, as `keryx shell` does, and keeps working; cancel stops the wait. Before, a long review stopped at each one and waited for you to type "continue".
 - A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
 - Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
 

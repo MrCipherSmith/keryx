@@ -4607,6 +4607,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
+        // Same-round recovery, as `keryx shell` and the TUI have: a transient provider failure (an overloaded 403, a 5xx,
+        // a stream cut without model_end) is retried with backoff inside the turn instead of ending it. Without it a
+        // Desktop review stopped on each 403/504 and waited for the operator to type "continue" (five times, 2026-12-22).
+        // Cancelling the turn aborts the wait.
+        recovery: {},
         reviewSessionId: sessionId,
         ...(managedReview && { hasReadySoloReview: async () =>
           registry.canPersist(sessionId)
