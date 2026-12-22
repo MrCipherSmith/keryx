@@ -170,6 +170,11 @@ test("a headless /delegate is one child line; an agent that never started is non
   expect(existsSync(spendDirPath(dataDir(broken.h))) ? childLines(broken.h) : []).toEqual([]);
 });
 
+/** `turn` with token counts in its result line, as claude prints them. */
+const counted = (turn: ReturnType<typeof claudeTurn>): ReturnType<typeof claudeTurn> => ({
+  ...turn,
+  stdout: turn.stdout!.map((line) => (line.includes('"type":"result"') ? JSON.stringify({ ...(JSON.parse(line) as object), usage: { input_tokens: 30, output_tokens: 7 } }) : line)),
+});
 const wakeFinished = (f: { method?: string; params?: unknown }): boolean => f.method === M.childWake && (f.params as Record<string, unknown> | undefined)?.["finished"] === true;
 test("each turn of a managed child is one child line, and a turn whose agent never started is none", async () => {
   const run = async (agent: string, spawn: ScriptedSpawn, ended: (h: ShellHarness) => Promise<unknown>) => {
@@ -184,8 +189,8 @@ test("each turn of a managed child is one child line, and a turn whose agent nev
     await ended(h);
     return { h, sessionId };
   };
-  const { h, sessionId } = await run("claude", scriptedSpawn((call) => claudeTurn(claudeSessionOf(call.argv) ?? "s", JSON.stringify(childReport("NEEDS_CONTEXT")))), (one) => one.waitFor(wakeFinished));
-  expect(childLines(h)).toMatchObject([{ ...externalLine, sessionId }]);
+  const { h, sessionId } = await run("claude", scriptedSpawn((call) => counted(claudeTurn(claudeSessionOf(call.argv) ?? "s", JSON.stringify(childReport("NEEDS_CONTEXT"))))), (one) => one.waitFor(wakeFinished));
+  expect(childLines(h)).toMatchObject([{ ...externalLine, sessionId, tokens: { in: 30, out: 7 } }]);
   // codex reports a process that could not start as a failed turn instead of throwing.
   const broken = await run("codex", scriptedSpawn(() => { throw new Error("ENOENT"); }), (one) => one.waitFor(wakeFinished));
   expect(JSON.stringify(broken.h.frames)).toContain("could not start");

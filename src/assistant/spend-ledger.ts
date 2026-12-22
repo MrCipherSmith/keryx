@@ -26,7 +26,7 @@ export const SPEND_KEEP_DAYS = 90;
 const SPEND_DIRNAME = "spend";
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
-export const SPEND_SURFACES = ["assistant-chat", "acp", "shell", "hub", "external", "child"] as const;
+export const SPEND_SURFACES = ["assistant-chat", "assistant-decider", "acp", "shell", "hub", "external", "child"] as const;
 export type SpendSurface = (typeof SPEND_SURFACES)[number];
 export type SpendCostBasis = "profile-estimate" | "provider-reported" | "unknown";
 

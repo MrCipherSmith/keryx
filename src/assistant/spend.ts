@@ -2,7 +2,7 @@
 // through `readSpend`, so both show the same figures for the same window.
 //
 // `readSpend` reads files and writes nothing; `summariseSpend` is the pure half. Whose spend a call is:
-//   assistant   the assistant chat's own calls, and its subagents'
+//   assistant   the assistant chat's own calls, its subagents', and the assistant's decisions on a session's requests
 //   driven      a project session's calls from the assistant's first send to it on (`driven.jsonl`, joined here)
 //   own         every other session: shown, never the assistant's
 //   external    `keryx agents external run`: its process does not know which session, if any, started it
@@ -137,7 +137,7 @@ export function summariseSpend(input: SpendInput, window: SpendWindow): SpendRep
   const firstSend = new Map<string, number>();
   for (const { sessionId, at } of input.driven) firstSend.set(sessionId, Math.min(firstSend.get(sessionId) ?? Infinity, Date.parse(at)));
   const groupOf = (call: SpendLine): SpendGroup => {
-    if (call.surface === "assistant-chat" || call.parentSurface === "assistant-chat") return "assistant";
+    if (call.surface === "assistant-chat" || call.surface === "assistant-decider" || call.parentSurface === "assistant-chat") return "assistant";
     if (call.surface === "external") return "external";
     const driven = call.sessionId === null ? undefined : firstSend.get(call.sessionId);
     return driven !== undefined && Date.parse(call.at) >= driven ? "driven" : "own";

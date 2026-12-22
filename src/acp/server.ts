@@ -3899,7 +3899,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         emitFleet: (event) => {
           if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
         },
-        onTurnCost: (turn) => spend.child(spendSession(sessionId, state.resolvedRoot), turn),
+        onTurnSpend: (turn) => spend.external(spendSession(sessionId, state.resolvedRoot), turn),
         // Lane 3C (§6.3): an escalated envelope entered the inbox. A running turn's drains deliver it; an idle
         // session gets a wake turn of origin `child-message`, below the cap of consecutive wakes.
         onInboxMessage: (pending) => {

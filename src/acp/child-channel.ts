@@ -55,6 +55,8 @@ import { buildExternalChildEnv, ENV_EXTERNAL_DEPTH } from "../harness/external/e
 import { canonicalExternalAgentId, getExternalAgent } from "../harness/external/registry";
 import type { ExternalRunHandle, ExternalSpawnPort } from "../harness/external/supervise";
 import type { ExternalEvent } from "../harness/external/types";
+import type { NormalizedUsage } from "../harness/provider/types";
+import type { ExternalRunSpend } from "../harness/run-external-factory";
 import { redactSensitiveText } from "../security/service";
 import {
   boundedStderrTail,
@@ -202,8 +204,8 @@ export interface ChildChannelHost {
   /** `initialize.clientCapabilities._meta.keryx.managedChildren` (§7.1). */
   readonly clientShowsChildren: () => boolean;
   readonly emitFleet: (event: ChildFleetEvent) => void;
-  /** A child's turn ended: what its agent says it cost, `null` when it says nothing (the spend ledger). Must not throw. */
-  readonly onTurnCost?: (turn: { readonly agent: string; readonly model: string | undefined; readonly costUsd: number | null }) => void;
+  /** A child's turn ended: the tokens and cost its agent reported, if any (the spend ledger). Must not throw. */
+  readonly onTurnSpend?: (turn: ExternalRunSpend) => void;
   /** Seam of the idle wake (lane 3C): an escalated envelope entered the inbox; `pending` is the inbox size. */
   readonly onInboxMessage?: (pending: number) => void;
   /** Shell-config directory override (tests). */
@@ -742,7 +744,7 @@ export class ChildChannel {
     child.turnAbort = turnAbort;
     const permissions = adapter.tier === "gated" ? this.permissionsFor(child, managed, turnAbort.signal) : undefined;
     let processStarted = false;
-    let costUsd: number | null = null;
+    let usage: NormalizedUsage | undefined;
     let result: AdapterTurnResult;
     try {
       result = await adapter.runTurn(
@@ -767,10 +769,10 @@ export class ChildChannel {
           ...(permissions !== undefined ? { permissions } : {}),
         },
       );
-      costUsd = result.costUsd;
+      usage = result.costUsd === null ? result.tokens : { ...result.tokens, cost: { amount: result.costUsd, currency: "USD" } };
     } finally {
       // Also for a turn that threw half way. One whose agent never came up spent nothing: it is no call at all.
-      if (processStarted) this.host.onTurnCost?.({ agent: record.agent, model: record.model, costUsd });
+      if (processStarted) this.host.onTurnSpend?.({ agent: record.agent, model: record.model, usage });
     }
     delete child.handle;
     delete child.turnAbort;

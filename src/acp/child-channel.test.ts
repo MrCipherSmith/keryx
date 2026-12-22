@@ -124,11 +124,11 @@ describe("managed start (§5.1)", () => {
     const root = await repo();
     const spawn = scriptedSpawn((call, n) => (n === 0 ? editTurn(call, "IN_PROGRESS") : editTurn(call, "DONE", "notes.txt", "b\n")));
     const turns: unknown[] = [];
-    const h = harness(root, { spawn }, { onTurnCost: (turn) => turns.push(turn) });
+    const h = harness(root, { spawn }, { onTurnSpend: (turn) => turns.push(turn) });
     expect((await start(h)).ok).toBe(true);
     await h.channel.settled();
     // The canonical id, whatever alias started it: the ledger has one name per agent.
-    const turn = { agent: "claude-cli", model: undefined, costUsd: 0.01 };
+    const turn = { agent: "claude-cli", model: undefined, usage: { cost: { amount: 0.01, currency: "USD" } } };
     expect(turns).toEqual([turn, turn]);
   }, T);
 

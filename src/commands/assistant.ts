@@ -1124,13 +1124,14 @@ folder (a path) or a project of that name; --from keeps the chat's own (chat), e
 (subagent) or one subagent's (its label or id). --json prints the records with the output's byte
 count and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
 
-spend adds up the model calls recorded in the spend ledger: the assistant chat's, the project sessions'
+spend adds up the model calls recorded in the spend ledger: the assistant chat's (with what the assistant
+spends on judging a session's requests), the project sessions'
 it drives (from its first send to a session on), and your own sessions', which are only shown. The window
 is today, or --since (as in audit), one local --day, or the last --days days; --by lists it per project
 (the default), session or day. A call whose price keryx does not know is counted as unpriced with its
 tokens (or as "tokens unknown" when it was cancelled or its provider reports none), never as $0, and a
 ledger file that cannot be read is named. Not in it: external agents you run in a terminal tab, review and
-wiki workers, digests, the request decider, the model router and one-off keryx commands. Unattended runs keep their own ledger
+wiki workers, digests, the model router and one-off keryx commands. Unattended runs keep their own ledger
 and are listed apart. A keryx records only when it was started with ${SPEND_LEDGER_ENV}=1; the files are
 <data dir>/spend/<date>.jsonl, kept ${SPEND_KEEP_DAYS} days, with no prompt, reply or key in them.
 

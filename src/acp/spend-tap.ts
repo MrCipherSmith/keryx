@@ -27,10 +27,8 @@ export interface AcpSpend {
   call(session: AcpSpendSession, call: ModelCall): void;
   /** Records one provider request of a native subagent the session started. */
   subagent(session: AcpSpendSession, call: ModelCall): void;
-  /** Records one external agent run the session started (`/delegate`, or the model's own request). */
+  /** Records one run of an external agent the session started (`/delegate`, or the model's own request), or one turn of a managed one. */
   external(session: AcpSpendSession, run: ExternalRunSpend): void;
-  /** Records one turn of an external agent the session started: only a cost it reported is known. */
-  child(session: AcpSpendSession, turn: { readonly agent: string; readonly model: string | undefined; readonly costUsd: number | null }): void;
   /** The assistant's send at `at` reached `sessionId` of `project`. */
   driven(at: Date, sessionId: string, project: string): void;
 }
@@ -56,18 +54,6 @@ export function createAcpSpend(options: AcpSpendOptions): AcpSpend {
     },
     subagent: (session, child) => recordSpend({ ...session, ...asChild, ...child }, ledger),
     external: (session, run) => recordSpend({ ...session, ...asChild, ...externalRunCall(run) }, ledger),
-    child: (session, turn) =>
-      recordSpend(
-        {
-          ...session,
-          ...asChild,
-          provider: turn.agent,
-          model: turn.model ?? "default",
-          usage: turn.costUsd === null ? undefined : { cost: { amount: turn.costUsd, currency: "USD" } },
-          estimate: false,
-        },
-        ledger,
-      ),
     driven: (at, sessionId, project) => recordDrivenSession({ at, sessionId, project }, { ...ledger, dir: options.brokerDir }),
   };
 }
