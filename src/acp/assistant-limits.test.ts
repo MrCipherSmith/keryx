@@ -564,7 +564,7 @@ describe("the card in Keryx Desktop", () => {
   test("an errand's card is shown with its own words, and settles the same way", async () => {
     const { registry, asked, cards } = adapter();
     cards.reopened("chat-1");
-    openErrandLimitRecord(registry, "e-20261222-aaaa", { id: "errand-limit-000000000000001-00000000", text: "The errand is paused.", raiseTo: 4 });
+    openErrandLimitRecord(registry, "e-20261222-aaaa", { id: "errand-limit-000000000000001-00000000", text: "The errand is paused.", limitUsd: 2, raiseTo: 4 });
     expect(asked[0]?.params.options).toMatchObject([
       { label: "Raise its limit to $4.00", description: expect.stringContaining("The errand goes on") as string },
       { label: "Finish", description: expect.stringContaining("ends as done") as string },

@@ -626,17 +626,15 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await notice(query.id, "Not allowed.");
       return;
     }
-    if (parsed.verb === "continue" || parsed.verb === "dismiss" || parsed.verb === "finish" || parsed.verb === "cancel") {
+    // Finish and Cancel are on an errand's idle card and on the card of its limit: the id says which.
+    if (errandOfCard(parsed.requestId) !== undefined && (parsed.verb === "continue" || parsed.verb === "finish" || parsed.verb === "cancel")) {
       const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
-      if (errandOfCard(parsed.requestId) !== undefined && parsed.verb !== "dismiss") {
-        const errands = { dir: deps.dir, now: () => new Date(now()), ...deps.errands };
-        await notice(query.id, (await answerErrandCard({ errands, registry, cardId: parsed.requestId, choice: parsed.verb, chatTakesMessages })).message);
-        return;
-      }
-      if (parsed.verb === "finish" || parsed.verb === "cancel") {
-        await notice(query.id, "Unknown request.");
-        return;
-      }
+      const errands = { dir: deps.dir, now: () => new Date(now()), ...deps.errands };
+      await notice(query.id, (await answerErrandCard({ errands, registry, cardId: parsed.requestId, choice: parsed.verb, chatTakesMessages })).message);
+      return;
+    }
+    if (parsed.verb === "continue" || parsed.verb === "dismiss") {
+      const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
       await notice(query.id, answerDoneCard({ ...dirOption, registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, now }).message);
       return;
     }

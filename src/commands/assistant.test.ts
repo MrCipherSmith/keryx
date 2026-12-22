@@ -12,7 +12,7 @@ import { buildPendingView, buildStatusView, type AssistantStatusView, type Pendi
 import { journalOperatorAnswer, listDecisions } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
 import { newPreferenceId, savePreference } from "../assistant/preferences";
-import { readErrands } from "../assistant/errands";
+import { pauseErrand, readErrands } from "../assistant/errands";
 import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "../assistant/paths";
 import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
 import type { AssistantRequest } from "../assistant/types";
@@ -1444,6 +1444,38 @@ describe("assistant errands (ADR-0006)", () => {
     await run(["cancel", id]);
     expect(err.join("\n")).toContain("was already cancelled");
     expect(process.exitCode).toBe(1);
+  });
+
+  test("the owner limits one, reads the limit, and lets a paused one go on; an agent without a terminal does not", async () => {
+    const env = { KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_LIMITS: "1", KERYX_SPEND_LEDGER: "1" };
+    const limited = (args: string[], isTerminal = true) => assistantCommand(["errands", ...args, "--dir", dir], { env, isTerminal });
+    await assistantCommand(["limits", "set", "--per-errand", "2", "--dir", dir], { env });
+    await limited(["start", "Notes", "Write them"]);
+    await limited(["start", "Docs", "Write those", "--limit", "7.5"]);
+    expect(readErrands(dir).errands.map((errand) => errand.limitUsd).sort()).toEqual([2, 7.5]);
+    expect(out.join("\n")).toContain("spend limit: $7.50");
+    const id = readErrands(dir).errands.find((errand) => errand.limitUsd === 2)?.id ?? "";
+    const one = () => readErrands(dir).errands.find((errand) => errand.id === id);
+    pauseErrand(id, "its limit of $2.00 is reached ($2.10 spent)", { dir });
+    out.length = 0;
+    await limited([]);
+    expect(out.join("\n")).toContain("paused: its limit of $2.00 is reached ($2.10 spent)");
+    await limited(["limit", id, "4"], false);
+    for (const bad of ["0", "-1", "lots", "1e9"]) await limited(["limit", id, bad]);
+    expect(one()).toMatchObject({ state: "paused", limitUsd: 2 });
+    await limited(["limit", id, "4"]);
+    expect(one()).toMatchObject({ state: "active", limitUsd: 4 });
+    expect(out.join("\n")).toContain("its spend limit is $4.00. Spent so far: $0.00 (no calls).");
+    expect(out.join("\n")).toContain("It is no longer paused. Tell the assistant chat to go on with it.");
+    // Limits switched off while it was paused: the way out is still there.
+    pauseErrand(id, "its limit is reached", { dir });
+    await run(["limit", id, "none"]);
+    expect(one()).toMatchObject({ state: "active" });
+    expect(one()).not.toHaveProperty("limitUsd");
+    const before = readErrands(dir).errands.length;
+    await run(["start", "More", "Write more", "--limit", "5"]);
+    expect(readErrands(dir).errands).toHaveLength(before);
+    expect(err.join("\n")).toContain("KERYX_ASSISTANT_LIMITS");
   });
 
   test("without a terminal or the flag nothing starts, and no file is written", async () => {

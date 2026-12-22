@@ -18,8 +18,9 @@
 // The end of an errand and its report are one write: `end` and `report: pending` together. The assistant process sends
 // the report and marks it `sent` (errand-publisher.ts).
 //
-// Pausing (for the per-errand limit): `pauseErrand` / `resumeErrand`. `errandTakesWork` is the one check a send for an
-// errand passes, before its approval and again before it leaves.
+// Its own spend limit, `limitUsd`, is on the record from the start and changes only by the owner (`limitErrand`). At the
+// limit the assistant process pauses the errand (`pauseErrand`; errand-limit.ts, errand-book.ts). `errandTakesWork` is the
+// one check a send for an errand passes, before its approval and again before it leaves.
 
 import { randomBytes } from "node:crypto";
 import { readdirSync } from "node:fs";
@@ -32,8 +33,9 @@ import { sanitiseNotifyText } from "../trigger/run-report";
 import { shortenFolders } from "./digest";
 import { hasHiddenChars } from "./escalation";
 import { assistantErrandsDir, assistantErrandsJournalPath, ensureAssistantDir, ERRANDS_DIRNAME, JOURNAL_DIRNAME } from "./paths";
-import { spendOfCalls, spendWords } from "./spend";
-import { localDay, spendLedgerOn } from "./spend-ledger";
+import { isLimitUsd, limitsOn, loadLimits } from "./limits";
+import { damageWords, spendOfCalls, spendWords, unpricedWords } from "./spend";
+import { localDay, SPEND_LEDGER_ENV, spendLedgerOn } from "./spend-ledger";
 
 /** The slice's flag (ADR-0006 S4), off by default: without it there is no errand tool, no file and no recovery. */
 export const ERRANDS_ENV = "KERYX_ASSISTANT_ERRANDS";
@@ -134,12 +136,14 @@ export interface Errand {
   /** The surface of the owner's yes, and the card's request id. */
   readonly createdFrom: { readonly surface: string; readonly requestId: string };
   readonly state: ErrandState;
+  /** What it may cost in dollars; absent, it has no limit of its own. */
+  readonly limitUsd?: number;
   /** Why it is paused, in keryx's words. */
   readonly paused?: { readonly at: string; readonly reason: string };
   readonly links: {
     readonly sessions: readonly ErrandSessionLink[];
     readonly flows: readonly { readonly project: string; readonly flowId: string }[];
-    /** The chat's own turns that this errand's sessions started: their calls are its spend too. */
+    /** The chat's own turns that sent for this errand, or that its sessions started: their calls are its spend too. */
     readonly turns: readonly string[];
   };
   readonly notes: readonly ErrandNote[];
@@ -240,6 +244,7 @@ function isErrand(value: unknown, id: string): value is Errand {
     isRecord(links) && isListOf(links["sessions"], isLink) && isListOf(links["turns"], isText) &&
     isListOf(links["flows"], (flow) => isRecord(flow) && isText(flow["project"]) && isText(flow["flowId"])) &&
     isListOf(value["notes"], isNote) && isOptional(value["idle"], isIdleCard) && isOptional(value["end"], isEnd) &&
+    isOptional(value["limitUsd"], isLimitUsd) &&
     isOptional(value["paused"], (paused) => isRecord(paused) && isTime(paused["at"]) && isText(paused["reason"])) &&
     isOptional(report, (value) => isRecord(value) && (value["state"] === "pending" || value["state"] === "sent") && isOptional(value["tried"], isTries));
   // An ended errand without its end or its report could never be reported: it is damaged, not finished.
@@ -332,7 +337,21 @@ function change(id: string, deps: ErrandDeps, next: (errand: Errand, at: string)
 export interface StartErrandInput {
   readonly name: string;
   readonly goal: string;
+  /** The limit the owner was shown; absent: none. */
+  readonly limitUsd?: number | undefined;
   readonly createdFrom: { readonly surface?: string | undefined; readonly requestId?: string | undefined };
+}
+
+/**
+ * The limit an errand started now begins with: `asked`, else the owner's `perErrandUsd`. None while limits are off. A limit
+ * file that cannot be used is refused: an errand would start without the limit the owner set.
+ */
+export function startLimit(asked: unknown, deps: ErrandDeps = {}): ErrandResult<number | undefined> {
+  if (!limitsOn(deps.env)) return asked === undefined ? { ok: true, value: undefined } : no("spend limits are off here (KERYX_ASSISTANT_LIMITS), so an errand cannot have one");
+  if (asked !== undefined) return isLimitUsd(asked) ? { ok: true, value: asked } : no("an errand's limit must be a number of dollars above 0");
+  const loaded = loadLimits(deps.dir);
+  if (loaded.kind === "refused") return no(`the limit an errand starts with cannot be read: ${loaded.why}`);
+  return { ok: true, value: loaded.kind === "ok" ? loaded.limits.perErrandUsd : undefined };
 }
 
 /** Start an errand the owner just confirmed. The caller has redeemed the card's one-time token, or is the owner's CLI. */
@@ -341,6 +360,8 @@ export function startErrand(input: StartErrandInput, deps: ErrandDeps = {}): Err
   if (!checked.ok) return checked;
   // What the card showed is stored as it is: a text the check would still change was not the one on the card.
   if (checked.value.name !== input.name || checked.value.goal !== input.goal) return no("the name or the goal is not the one that was shown");
+  if (input.limitUsd !== undefined && !isLimitUsd(input.limitUsd)) return no("an errand's limit must be a number of dollars above 0");
+  const limit = input.limitUsd === undefined ? {} : { limitUsd: input.limitUsd };
   const now = timeOf(deps);
   const at = now.toISOString();
   try {
@@ -356,13 +377,14 @@ export function startErrand(input: StartErrandInput, deps: ErrandDeps = {}): Err
         createdAt: at,
         createdFrom: { surface: provenance(input.createdFrom.surface), requestId: provenance(input.createdFrom.requestId) },
         state: "active",
+        ...limit,
         links: { sessions: [], flows: [], turns: [] },
         notes: [],
         activityAt: at,
         idleCards: 0,
       };
       if (!createOwnerOnlyFileExclusive(fileOf(deps.dir, id), `${JSON.stringify(errand, null, 2)}\n`)) continue;
-      journal(deps, id, "started", { name: errand.name, goal: errand.goal, ...errand.createdFrom });
+      journal(deps, id, "started", { name: errand.name, goal: errand.goal, ...limit, ...errand.createdFrom });
       return { ok: true, value: errand };
     }
     return no("no free errand id was found; try again");
@@ -387,7 +409,7 @@ export function errandTakesWork(id: string, dir?: string): ErrandResult<Errand> 
   return no(`errand ${id} ${STATE_WORDS[read.value.state]}${why}`);
 }
 
-/** Pause an active errand: no work is sent for it until `resumeErrand`. The per-errand limit's hook. */
+/** Pause an active errand at its limit: no work is sent for it until `limitErrand`. */
 export function pauseErrand(id: string, reason: string, deps: ErrandDeps = {}): ErrandResult<Errand> {
   const why = sanitiseNotifyText(reason, REASON_MAX, redactSensitiveText);
   const paused = change(id, deps, (errand, at) => (errand.state === "active" ? { ok: true, value: { ...errand, state: "paused", paused: { at, reason: why } } } : no(`errand ${id} ${STATE_WORDS[errand.state]}`)));
@@ -395,14 +417,25 @@ export function pauseErrand(id: string, reason: string, deps: ErrandDeps = {}): 
   return paused;
 }
 
-export function resumeErrand(id: string, deps: ErrandDeps = {}): ErrandResult<Errand> {
-  const resumed = change(id, deps, (errand, at) => {
-    if (errand.state !== "paused") return no(`errand ${id} ${STATE_WORDS[errand.state]}`);
-    const { paused: _paused, ...rest } = errand;
-    return { ok: true, value: { ...rest, state: "active", activityAt: at } };
+/**
+ * The owner gives an open errand another limit, or none with `undefined`, and a paused one goes on: one write. With the
+ * limit still under its spend it is paused again at the next look, and nothing is sent for it until then. `atLeast`: a
+ * card's Raise, which never lowers a limit set since, and changes nothing the second time.
+ */
+export function limitErrand(id: string, limitUsd: number | undefined, deps: ErrandDeps = {}, how: { readonly atLeast?: boolean } = {}): ErrandResult<Errand> {
+  if (limitUsd !== undefined && !isLimitUsd(limitUsd)) return no("an errand's limit must be a number of dollars above 0");
+  let changed = false;
+  const limited = change(id, deps, (errand, at) => {
+    const ended = endedReason(errand);
+    if (ended !== undefined) return no(ended);
+    const { paused: _paused, limitUsd: before, ...rest } = errand;
+    const next = how.atLeast === true && limitUsd !== undefined ? (before === undefined ? undefined : Math.max(before, limitUsd)) : limitUsd;
+    if (errand.state === "active" && next === before) return { ok: true, value: errand };
+    changed = true;
+    return { ok: true, value: { ...rest, ...(next === undefined ? {} : { limitUsd: next }), state: "active", ...(errand.state === "paused" ? { activityAt: at } : {}) } };
   });
-  if (resumed.ok) journal(deps, id, "resumed");
-  return resumed;
+  if (limited.ok && changed) journal(deps, id, "limit", { limitUsd: limited.value.limitUsd ?? null });
+  return limited;
 }
 
 export interface LinkSendInput {
@@ -468,7 +501,7 @@ export function adoptErrandSessions(id: string, held: (chatSession: string) => b
   }));
 }
 
-/** A turn of the chat that one of the errand's sessions started: what it costs is the errand's spend. */
+/** A turn of the chat that sent for the errand, or that one of its sessions started: what it costs is the errand's spend. */
 export function linkErrandTurn(id: string, turnId: string, deps: ErrandDeps = {}): ErrandResult<Errand> {
   return change(id, deps, (errand) => (isEnded(errand) ? { ok: true, value: errand } : { ok: true, value: { ...errand, links: { ...errand.links, turns: [...errand.links.turns, turnId] } } }));
 }
@@ -633,12 +666,16 @@ export const SPEND_NOT_TRACKED = "not tracked";
 export interface ErrandSpend {
   readonly usd: number | null;
   readonly unpricedCalls: number;
+  /** The unpriced calls in words; empty with none. */
+  readonly unpricedText: string;
   readonly words: string;
+  /** Why a limit cannot be checked against `usd`, with the repair: some of the spend may be missing. */
+  readonly problem?: string;
 }
 
 /**
  * What the errand cost so far, from the spend ledger: its sessions' calls until it ended, each counted for the errand that
- * sent to the session last before it, and the chat's turns those sessions started. "not tracked" when nothing is
+ * sent to the session last before it, and the chat's turns that sent for it or that those sessions started. "not tracked" when nothing is
  * recorded here and nothing was.
  */
 export function errandSpend(errand: Errand, deps: ErrandDeps = {}): ErrandSpend {
@@ -651,11 +688,19 @@ export function errandSpend(errand: Errand, deps: ErrandDeps = {}): ErrandSpend 
     sent.set(sessionId, sends.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)));
   }
   const turns = new Set(errand.links.turns);
-  const { totals, incomplete } = spendOfCalls({ since: new Date(errand.createdAt), until: new Date(end) }, { dir: deps.dir, dataDir: deps.dataDir }, (call) => {
+  const { totals, damage } = spendOfCalls({ since: new Date(errand.createdAt), until: new Date(end) }, { dir: deps.dir, dataDir: deps.dataDir }, (call) => {
     if (call.turnId !== undefined && turns.has(call.turnId)) return true;
     const at = Date.parse(call.at);
     return call.sessionId !== null && at < end && sent.get(call.sessionId)?.filter((send) => send.at <= at).at(-1)?.id === errand.id;
   });
-  if (totals.calls === 0 && !incomplete && !spendLedgerOn(deps.env ?? process.env)) return { usd: null, unpricedCalls: 0, words: SPEND_NOT_TRACKED };
-  return { usd: incomplete && totals.calls === 0 ? null : totals.usd, unpricedCalls: totals.unpricedCalls, words: spendWords(totals, incomplete) };
+  const [first] = damage;
+  const incomplete = first !== undefined;
+  const on = spendLedgerOn(deps.env ?? process.env);
+  const problem =
+    first !== undefined
+      ? `${damageWords(first)}${first.whole ? "" : "; to repair it, delete the lines of that file in the keryx data folder that are not complete JSON"}`
+      : on ? undefined : `the spend ledger is off (${SPEND_LEDGER_ENV}=1 turns it on)`;
+  const known = { unpricedCalls: totals.unpricedCalls, unpricedText: totals.unpricedCalls === 0 ? "" : unpricedWords(totals), ...(problem === undefined ? {} : { problem }) };
+  if (totals.calls === 0 && !incomplete && !on) return { ...known, usd: null, words: SPEND_NOT_TRACKED };
+  return { ...known, usd: incomplete && totals.calls === 0 ? null : totals.usd, words: spendWords(totals, incomplete) };
 }

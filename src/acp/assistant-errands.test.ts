@@ -15,7 +15,8 @@ import { saveAssistantTelegramConfig } from "../assistant/config-write";
 import { createDoneCardPublisher, doneCardHold, listDoneCards } from "../assistant/done-card";
 import { renderEscalation } from "../assistant/escalation";
 import { ERRAND_GOAL_MAX, ERRAND_NAME_MAX, type Errand, errandSpend, finishErrand, pauseErrand, readErrand, readErrands, startErrand } from "../assistant/errands";
-import { assistantErrandsDir, assistantErrandsJournalPath } from "../assistant/paths";
+import { setErrandLimit } from "../assistant/limits-write";
+import { assistantErrandsDir, assistantErrandsJournalPath, assistantLimitsPath } from "../assistant/paths";
 import { chatSpent, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import type { SessionFeedDeps } from "../assistant/session-feed";
@@ -120,13 +121,59 @@ describe("the tools", () => {
     expect(again.card).toContain(`Goal: ${errands[0]?.goal}`);
   });
 
+  describe("with spend limits on", () => {
+    const limited = () => {
+      const env = { KERYX_ASSISTANT_LIMITS: "1" };
+      const [status, start] = errandTools({ store: { ...store(), env } }, { listProjects: () => [PROJECT()] }) as [InteractiveTool, InteractiveTool];
+      return { status, start };
+    };
+
+    test("the card shows the limit the errand starts with, and the yes is for that one alone", async () => {
+      expect(setErrandLimit(2, dir).ok).toBe(true);
+      const { start, status } = limited();
+      const card = await cardOf(start, START);
+      expect(card.card).toContain("Spend limit: $2.00. At it the errand is paused and you are asked.");
+      expect((await start.invoke({ ...START, limitUsd: 50 }, press(card.token))).isError).toBe(true);
+      // The owner's setting changed between the card and the yes.
+      const stale = await cardOf(start, START);
+      expect(setErrandLimit(3, dir).ok).toBe(true);
+      expect((await start.invoke(START, press(stale.token))).isError).toBe(true);
+      nothingWritten();
+      const own = await cardOf(start, { ...START, limitUsd: 50 });
+      expect(own.card).toContain("Spend limit: $50.00 (your errands start with $3.00). At it the errand is paused and you are asked.");
+      const out = await start.invoke({ ...START, limitUsd: 50 }, press(own.token));
+      expect(JSON.parse(out.output)).toMatchObject({ started: true, limitUsd: 50 });
+      expect(readErrands(dir).errands).toMatchObject([{ limitUsd: 50 }]);
+      expect((await status.invoke({})).output).toContain('"limitUsd":50');
+    });
+
+    test("no limit set: the card and the errand are as before; a limit that is no amount, or a broken limit file, raises no card", async () => {
+      const { start } = limited();
+      const card = await cardOf(start, START);
+      expect(card.card).toEqual((await cardOf(tools().start, START)).card);
+      expect((await start.invoke(START, press(card.token))).isError).toBe(false);
+      expect(readErrands(dir).errands[0]).not.toHaveProperty("limitUsd");
+      expect(await start.confirmation?.({ ...START, limitUsd: -1 })).toHaveProperty("error");
+      mkdirSync(path.dirname(assistantLimitsPath(dir)), { recursive: true });
+      writeFileSync(assistantLimitsPath(dir), "{}");
+      expect(await start.confirmation?.(START)).toMatchObject({ error: expect.stringContaining("limits.json") as string });
+    });
+
+    test("with limits off no limit is offered, and one passed anyway starts nothing", async () => {
+      const { start } = tools();
+      expect(JSON.stringify(start.definition)).not.toContain("limitUsd");
+      expect(await start.confirmation?.({ ...START, limitUsd: 2 })).toMatchObject({ error: expect.stringContaining("KERYX_ASSISTANT_LIMITS") as string });
+    });
+  });
+
   test("a goal that cannot be shown whole raises no card", async () => {
     const { start } = tools();
     for (const goal of ["", "a\nb", "x\u202Ey", "g".repeat(ERRAND_GOAL_MAX + 1)]) expect(await start.confirmation?.({ ...START, goal })).toHaveProperty("error");
   });
 
   test("the longest name and goal still fit a Telegram card that can be allowed", async () => {
-    const { start } = tools();
+    expect(setErrandLimit(1_234.56, dir).ok).toBe(true);
+    const [, start] = errandTools({ store: { ...store(), env: { KERYX_ASSISTANT_LIMITS: "1" } } }, { listProjects: () => [PROJECT()] }) as [InteractiveTool, InteractiveTool];
     const long = (max: number, start = "") => (start + "<&> word ".repeat(max)).slice(0, max - 1) + "x";
     // A folder of this machine in the goal: other approval cards shorten one, this card shows what is stored.
     const input = { name: long(ERRAND_NAME_MAX), goal: long(ERRAND_GOAL_MAX, `In ${alpha}/docs: `) };
@@ -297,7 +344,7 @@ describe("whose errand a session works for", () => {
     expect(links.ofRequest("alpha-s1", TASK.a)?.id).toBe(b.id);
   });
 
-  test("an ended or paused errand's reply is nobody else's", async () => {
+  test("an ended errand's reply is nobody's; a paused one's is still its own, and a plain send is not", async () => {
     const { links, a, b, sent } = shared();
     sent(a.id, "r1", TASK.a);
     sent(b.id, "r2", TASK.b);
@@ -306,7 +353,8 @@ describe("whose errand a session works for", () => {
     expect(links.replied("r2", "answered")).toBeUndefined();
     expect(sent(undefined, "r3")).toBe(a.id);
     pauseErrand(a.id, "limit", store());
-    expect(links.replied("r1", "answered")).toBeUndefined();
+    expect(links.ofRequest("alpha-s1", TASK.a)?.id).toBe(a.id);
+    expect(links.replied("r1", "answered")?.id).toBe(a.id);
     expect(sent(undefined, "r4")).toBeUndefined();
     expect(get(a.id).links.sessions[0]?.sends.map((send) => send.requestId)).toEqual(["r3"]);
   });
@@ -764,7 +812,7 @@ describe("wire", () => {
     }
   }, TIMEOUT_MS);
 
-  test("the chat's turn a session started counts for the errand", async () => {
+  test("the chat's turn that sent for the errand counts for it, and the one its session started", async () => {
     const { id } = newErrand();
     const { h } = wire([toolRound("c1", "project_session_send", { project: "alpha", text: "write the notes", errand: id }), textRound("Sent."), textRound("Done.", { inputTokens: 5, outputTokens: 7 })], { KERYX_ASSISTANT_ERRANDS: "1", KERYX_SPEND_LEDGER: "1" });
     try {
@@ -774,9 +822,9 @@ describe("wire", () => {
       await drive(h, sessionId, "have alpha write them");
       h.notify(REPLY, { requestId: sends(h)[0]?.id, status: "answered", projectSessionId: "alpha-s1", text: "ok" });
       await until(() => followUpsEnded(h) === 1, "the follow-up turn");
-      expect(get(id).links.turns).toHaveLength(1);
-      // One call, of a model without a known price.
-      expect(errandSpend(get(id), { dir, dataDir: path.join(base, "data"), env: { KERYX_SPEND_LEDGER: "1" } }).unpricedCalls).toBe(1);
+      expect(get(id).links.turns).toHaveLength(2);
+      // Two calls of the turn that sent and one of the turn after the reply, of a model without a known price.
+      expect(errandSpend(get(id), { dir, dataDir: path.join(base, "data"), env: { KERYX_SPEND_LEDGER: "1" } }).unpricedCalls).toBe(3);
     } finally {
       await h.end();
     }

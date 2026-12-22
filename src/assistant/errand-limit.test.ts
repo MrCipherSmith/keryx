@@ -219,6 +219,19 @@ describe("at its limit", () => {
   });
 });
 
+test("a limit the owner set that is reached too gets a card with its own figures", async () => {
+  const row = errand(A, "Notes", 2, spent(2.1));
+  const { tick } = start();
+  await tick();
+  const first = theCard().id;
+  // `errands limit` makes it active, and the next look pauses it again.
+  Object.assign(row, { state: "active", limitUsd: 1, paused: undefined });
+  await tick();
+  expect(registry().get(first)?.state).toBe("withdrawn");
+  expect(theCard().question?.text).toContain("its limit of $1.00 is reached");
+  expect(labels(theCard())[0]).toBe("Raise its limit to $3.00");
+});
+
 describe("the day's limit reached too", () => {
   const dayOver = (): void => {
     limitOf(dir, 1);
@@ -329,6 +342,11 @@ describe("the lines", () => {
     expect(sent("is unknown")).toHaveLength(1);
     expect([changes, openCards()]).toEqual([[], []]);
     expect(errandStop(row, () => row.spend)).toContain("its spend is unknown, so its limit of $2.00 cannot be checked");
+    // How to go on is said to the owner, and in every refused call: with Keryx Desktop alone nobody else says it.
+    for (const text of [sent("is unknown")[0]?.text ?? "", errandStop(row, () => row.spend) ?? ""]) {
+      expect(text).toContain("It goes on by itself once that is repaired. Or finish it");
+      expect(text).toContain(`keryx assistant errands limit ${A} none`);
+    }
     row.spend = spent(0.5);
     expect(errandStop(row, () => row.spend)).toBeUndefined();
   });
@@ -360,7 +378,7 @@ describe("which calls it stops", () => {
   const all = [active, paused, ended];
 
   test("its own sends and turns, and plain sends to its session; other errands and the owner's other work go on", () => {
-    const why = `errand ${A} "${A}" is paused: its limit of $2.00 is reached ($2.10 spent)`;
+    const why = `errand ${A} "${A}" is paused: its limit of $2.00 is reached ($2.10 spent). The operator raises its limit on its card, or with \`keryx assistant errands limit ${A} <usd>\``;
     for (const call of [{ named: A }, { turnErrand: A }, { turnErrand: A, sessionId: "s2" }, { sessionId: "s1" }, { turnErrand: B, sessionId: "s1" }]) expect(stoppedByErrand(call, all, under)).toBe(why);
     expect(stoppedByErrand({ project: "/alpha" }, all, under)).toStartWith(`${why}. The session this project shows may be`);
     for (const call of [{}, { named: B }, { named: B, sessionId: "s1" }, { named: B, turnErrand: A }, { turnErrand: B }, { sessionId: "shared" }, { sessionId: "s3" }, { sessionId: "new" }, { project: "/beta" }]) {
@@ -369,6 +387,6 @@ describe("which calls it stops", () => {
   });
 
   test("an active errand over its limit is stopped before the process has paused it", () => {
-    expect(stoppedByErrand({ named: B }, all, (candidate) => errandStop(candidate, () => spent(2)))).toBe(`errand ${B} "${B}": its limit of $2.00 is reached ($2.00 spent)`);
+    expect(stoppedByErrand({ named: B }, all, (candidate) => errandStop(candidate, () => spent(2)))).toStartWith(`errand ${B} "${B}": its limit of $2.00 is reached ($2.00 spent). The operator raises its limit`);
   });
 });

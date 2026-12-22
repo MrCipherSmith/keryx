@@ -12,7 +12,7 @@
 // A price that is not known is never 0: `usd` is `null` when no call was priced, and `unpricedCalls` says how many were
 // not. A day with no file is a real $0. A file that could not be read is named in `problems`.
 
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { readTurnFileFrom } from "../lib/config-dir";
 import { listProjects, sanitizeForDisplay } from "../lib/project-registry";
@@ -258,6 +258,39 @@ function readLines<T>(file: string, name: string, usable: (value: unknown) => va
 /** The local date `days` days from `at`'s. */
 const dayFrom = (at: Date, days: number): string => localDay(new Date(at.getFullYear(), at.getMonth(), at.getDate() + days));
 
+/** Bytes of ledger text whose lines are kept in memory. */
+const KEPT_BYTES = 16 * 1024 * 1024;
+type DayLines = ReturnType<typeof readLines<SpendLine>>;
+/** The ledger's files as last read. Lines are only ever appended, so a file of the same size and time holds the same ones. */
+const keptDays = new Map<string, { readonly stamp: string; readonly bytes: number; readonly read: DayLines }>();
+
+/** One day's calls. An errand's limit is checked before every model call and reaches back to the errand's start. */
+function readDay(file: string, name: string): DayLines {
+  let stamp: string;
+  let bytes: number;
+  try {
+    const stats = statSync(file);
+    bytes = stats.size;
+    stamp = `${stats.ino}:${stats.size}:${stats.mtimeMs}`;
+  } catch {
+    keptDays.delete(file);
+    return readLines(file, name, isSpendLine);
+  }
+  const kept = keptDays.get(file);
+  if (kept?.stamp === stamp) return kept.read;
+  const read = readLines(file, name, isSpendLine);
+  keptDays.delete(file);
+  // A file that could not be read may be readable at the next look with nothing about it changed.
+  if (read.damage?.whole !== true && bytes <= KEPT_BYTES) keptDays.set(file, { stamp, bytes, read });
+  let total = [...keptDays.values()].reduce((sum, entry) => sum + entry.bytes, 0);
+  for (const [oldest, entry] of keptDays) {
+    if (total <= KEPT_BYTES) break;
+    keptDays.delete(oldest);
+    total -= entry.bytes;
+  }
+  return read;
+}
+
 function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: SpendLine[]; damage: SpendDamage[] } {
   const dir = spendDirPath(dataDir);
   let names: string[];
@@ -277,7 +310,7 @@ function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: S
   for (const name of names) {
     const day = dayOfSpendFile(name);
     if (day === undefined || day < from || day > to) continue;
-    const { lines, damage: found } = readLines(path.join(dir, name), `spend/${name}`, isSpendLine);
+    const { lines, damage: found } = readDay(path.join(dir, name), `spend/${name}`);
     // One at a time: spreading a busy day's lines into `push` can pass the engine's argument limit.
     for (const line of lines) calls.push(line);
     if (found !== undefined && day >= first && day <= last) damage.push(found);
@@ -285,7 +318,7 @@ function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: S
   return { calls, damage };
 }
 
-const damageWords = ({ where, reason, whole }: SpendDamage): string => `${where}${whole ? " " : ": "}${reason}`;
+export const damageWords = ({ where, reason, whole }: SpendDamage): string => `${where}${whole ? " " : ": "}${reason}`;
 
 /** How `SpendDamage.where` names the list of driven sessions. */
 export const DRIVEN_LIST = "assistant/driven.jsonl";
@@ -316,14 +349,14 @@ export async function readSpend(window: SpendWindow, options: ReadSpendOptions =
 }
 
 /** The total of the calls in `window` that `belongs` picks (an errand's spend). Reads only the ledger. */
-export function spendOfCalls(window: SpendWindow, options: Pick<ReadSpendOptions, "dir" | "dataDir">, belongs: (call: SpendLine) => boolean): { readonly totals: SpendTotals; readonly incomplete: boolean } {
+export function spendOfCalls(window: SpendWindow, options: Pick<ReadSpendOptions, "dir" | "dataDir">, belongs: (call: SpendLine) => boolean): { readonly totals: SpendTotals; readonly damage: readonly SpendDamage[] } {
   const { calls, damage } = readCalls(window, options.dataDir ?? options.dir);
   const sum = emptySum();
   for (const call of calls) {
     const at = Date.parse(call.at);
     if (at >= window.since.getTime() && at < window.until.getTime() && belongs(call)) add(sum, call);
   }
-  return { totals: totalsOf(sum), incomplete: damage.length > 0 };
+  return { totals: totalsOf(sum), damage };
 }
 
 function dollars(usd: number): string {

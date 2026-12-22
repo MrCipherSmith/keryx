@@ -13,7 +13,7 @@
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
 //   preferences list [--json] | preferences remove <id>   (the owner's preferences for the chat, ADR-0006)
 //   errands [list] [--json] | errands show <id> [--json]   (the errands the chat pursues for the owner, ADR-0006)
-//   errands start <name> <goal> | errands cancel <id> [--reason <why>]   (the owner only)
+//   errands start <name> <goal> [--limit <usd>] | errands limit <id> <usd>|none | errands cancel <id> [--reason <why>]   (the owner only)
 //   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
 //   spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
@@ -49,8 +49,9 @@ import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantLimitsPath, assistantRightsPath } from "../assistant/paths";
 import { preferencesEnabled, PREFERENCES_ENV, readPreferences, removePreference, type PreferenceDeps } from "../assistant/preferences";
-import { checkErrand, ERRANDS_ENV, errandsEnabled, type ErrandDeps, finishErrand, readErrand, readErrands, startErrand } from "../assistant/errands";
+import { checkErrand, ERRANDS_ENV, errandsEnabled, errandSpend, type ErrandDeps, finishErrand, limitErrand, readErrand, readErrands, startErrand, startLimit } from "../assistant/errands";
 import { errandView } from "../acp/assistant-errands";
+import { createErrandBook } from "../assistant/errand-book";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
@@ -189,7 +190,7 @@ async function runDigest(args: string[], deps: AssistantCommandDeps): Promise<vo
   if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) return fail("Usage: keryx assistant digest [--now] [--send]");
   const dir = dirOf(args);
   const seam = dir === undefined ? {} : { dir };
-  const digest = await readDigest({ ...digestWindow(undefined, new Date()), ...seam });
+  const digest = await readDigest({ ...digestWindow(undefined, new Date()), ...seam, ...(errandsEnabled() ? { errands: createErrandBook(seam) } : {}) });
   if (digest.quiet && !args.includes("--now")) {
     console.log("Nothing to report for the last 24 hours, so no digest would be sent. Print it anyway: keryx assistant digest --now");
     return;
@@ -387,6 +388,9 @@ async function runSpend(args: string[], deps: AssistantCommandDeps): Promise<voi
 }
 
 /** `limits`: the owner's daily spend limit (ADR-0006 §3). */
+/** A plain number of dollars; 0, which no limit can be, for anything else. */
+const dollarsOf = (text: string): number => (/^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0);
+
 function runLimits(args: string[], deps: AssistantCommandDeps): void {
   const [verb, ...rest] = args;
   const dir = dirOf(rest);
@@ -402,7 +406,7 @@ function runLimits(args: string[], deps: AssistantCommandDeps): void {
     if (forErrands !== undefined && optionValue(rest, "--daily") !== undefined) return fail("Set one limit at a time: --daily or --per-errand.");
     const flag = forErrands === undefined ? "--daily" : "--per-errand";
     const text = forErrands ?? optionValue(rest, "--daily") ?? "";
-    const amount = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0;
+    const amount = dollarsOf(text);
     if (!isLimitUsd(amount)) return fail(`${flag} takes a number of dollars above 0, not "${text}". To have no limit, run keryx assistant limits clear${flag === "--daily" ? "" : " --per-errand"}.`);
     const written = forErrands === undefined ? setDailyLimit(amount, dir) : setErrandLimit(amount, dir);
     if (!written.ok) return fail(`The limit was not saved: ${written.detail}.`);
@@ -514,9 +518,9 @@ async function runPreferences(args: string[], deps: AssistantCommandDeps): Promi
 }
 
 const ERRANDS_USAGE =
-  'Usage: keryx assistant errands [list|show <id>] [--json] | keryx assistant errands start "<name>" "<goal>" | keryx assistant errands cancel <id> [--reason "<why>"]';
+  'Usage: keryx assistant errands [list|show <id>] [--json] | keryx assistant errands start "<name>" "<goal>" [--limit <usd>] | keryx assistant errands limit <id> <usd>|none | keryx assistant errands cancel <id> [--reason "<why>"]';
 
-/** `errands [list] | show <id> | start <name> <goal> | cancel <id>`: the assistant chat's errands (ADR-0006). */
+/** `errands [list] | show <id> | start <name> <goal> | limit <id> <usd>|none | cancel <id>`: the assistant chat's errands (ADR-0006). */
 async function runErrands(args: string[], deps: AssistantCommandDeps): Promise<void> {
   const named = args[0] !== undefined && !args[0].startsWith("--");
   const verb = named ? args[0] : "list";
@@ -533,7 +537,7 @@ async function runErrands(args: string[], deps: AssistantCommandDeps): Promise<v
       return;
     }
     if (errands.length === 0) console.log("There are no errands.");
-    for (const { id, state, name, goal, links, activityAt } of errands) console.log(`${id}  ${state}  ${name}\n  goal: ${goal}\n  sessions: ${links.sessions.length}, last activity ${activityAt}`);
+    for (const { id, state, name, goal, links, activityAt, limitUsd, paused } of errands) console.log(`${id}  ${state}  ${name}\n  goal: ${goal}\n${limitUsd === undefined ? "" : `  spend limit: ${usd(limitUsd)}\n`}${paused === undefined ? "" : `  paused: ${paused.reason}\n`}  sessions: ${links.sessions.length}, last activity ${activityAt}`);
     for (const problem of problems) console.error(`Not shown: ${problem}`);
     if (!errandsEnabled(env)) console.log(off);
     return;
@@ -547,18 +551,36 @@ async function runErrands(args: string[], deps: AssistantCommandDeps): Promise<v
     console.log(JSON.stringify(errandView(read.value, store), null, rest.includes("--json") ? 0 : 2));
     return;
   }
-  if (verb !== "start" && verb !== "cancel") return fail(ERRANDS_USAGE);
-  // Both are the owner's word: an agent's shell has no terminal, and its shell_exec of them always asks (command-risk.ts).
+  if (verb !== "start" && verb !== "limit" && verb !== "cancel") return fail(ERRANDS_USAGE);
+  // All are the owner's word: an agent's shell has no terminal, and its shell_exec of them always asks (command-risk.ts).
   if (!(deps.isTerminal ?? process.stdout.isTTY === true)) return fail(`Nothing was changed: errands ${verb} acts as you, so it runs only at a terminal.`);
   if (verb === "start") {
-    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant errands start", { valueFlags: [HIDDEN_DIR_FLAG] });
-    const [name, goal, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    const flags = ["--limit", HIDDEN_DIR_FLAG];
+    rejectUnknownFlags(rest, flags, "assistant errands start", { valueFlags: flags });
+    const [name, goal, ...extra] = positionals(rest, flags);
+    const asked = optionValue(rest, "--limit");
     if (name === undefined || goal === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
     if (!errandsEnabled(env)) return fail(`Nothing was started. ${off}`);
     const checked = checkErrand(name, goal);
-    const started = checked.ok ? startErrand({ ...checked.value, createdFrom: { surface: "cli", requestId: "cli" } }, store) : checked;
+    const limit = startLimit(asked === undefined ? undefined : dollarsOf(asked), store);
+    if (!limit.ok) return fail(`Nothing was started: ${limit.error}.`);
+    const started = checked.ok ? startErrand({ ...checked.value, limitUsd: limit.value, createdFrom: { surface: "cli", requestId: "cli" } }, store) : checked;
     if (!started.ok) return fail(`Nothing was started: ${started.error}.`);
-    console.log(`Started ${started.value.id}: ${started.value.name}\n  goal: ${started.value.goal}\nTell the assistant chat to work on it; it sees the errand from its next turn.`);
+    const { limitUsd } = started.value;
+    console.log(`Started ${started.value.id}: ${started.value.name}\n  goal: ${started.value.goal}${limitUsd === undefined ? "" : `\n  spend limit: ${usd(limitUsd)}`}\nTell the assistant chat to work on it; it sees the errand from its next turn.`);
+    return;
+  }
+  if (verb === "limit") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant errands limit", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [id, amount, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (id === undefined || amount === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+    const before = readErrand(id, dir);
+    const limited = limitErrand(id, amount === "none" ? undefined : dollarsOf(amount), store);
+    if (!limited.ok) return fail(`Nothing was changed: ${limited.error}.`);
+    const { limitUsd } = limited.value;
+    console.log(`${id}: ${limitUsd === undefined ? "no limit of its own" : `its spend limit is ${usd(limitUsd)}`}. Spent so far: ${errandSpend(limited.value, store).words}.`);
+    if (before.ok && before.value.state === "paused") console.log("It is no longer paused. Tell the assistant chat to go on with it.");
+    if (limitUsd !== undefined) noteLimitsOff(env);
     return;
   }
   rejectUnknownFlags(rest, ["--reason", HIDDEN_DIR_FLAG], "assistant errands cancel", { valueFlags: ["--reason", HIDDEN_DIR_FLAG] });
@@ -1304,7 +1326,8 @@ Usage:
   keryx assistant preferences list [--json]
   keryx assistant preferences remove <id>
   keryx assistant errands [list|show <id>] [--json]
-  keryx assistant errands start "<name>" "<goal>"
+  keryx assistant errands start "<name>" "<goal>" [--limit <usd>]
+  keryx assistant errands limit <id> <usd>|none
   keryx assistant errands cancel <id> [--reason "<why>"]
   keryx assistant attach
   keryx assistant projects [--refresh] [--json]
@@ -1409,8 +1432,9 @@ KERYX_ASSISTANT_PREFERENCES=1 (off by default). An agent's shell_exec of prefere
 errands lists the errands: small goals the assistant chat pursues for you with the project sessions it drives,
 kept across restarts. show prints one with its sessions, flows, notes and spend. The chat proposes an errand on a
 card with its exact goal, and nothing starts until you say yes; errands start starts one yourself. An errand gives the
-chat no new right. When one ends you get one report in Telegram; errands cancel ends one at any time. start and cancel
-run only at a terminal, and an agent's shell_exec of them always asks you. Errands need
+chat no new right. When one ends you get one report in Telegram; errands cancel ends one at any time. An errand
+starts with the limit of limits set --per-errand, or its own with --limit; errands limit gives an open one another
+limit or none, and one its limit had paused goes on. start, limit and cancel run only at a terminal, and an agent's shell_exec of them always asks you. Errands need
 ${ERRANDS_ENV}=1 for the assistant (off by default).
 
 attach connects standard input and output to the assistant chat the assistant service runs

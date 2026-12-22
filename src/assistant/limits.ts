@@ -201,6 +201,8 @@ export interface ErrandCard {
   /** The registry record's id. */
   readonly id: string;
   readonly text: string;
+  /** The limit when the card was raised. */
+  readonly limitUsd: number;
   /** What "Raise" sets. */
   readonly raiseTo: number;
   readonly message?: LimitCardMessage;
@@ -277,7 +279,7 @@ export const turnStoppedText = (why: string): string =>
   `⏸ This turn stops here: ${why}. Its last step finished; no further model call is made. Change the limit with \`keryx assistant limits set --daily <usd>\`.`;
 
 /** The same for a turn about an errand that is at its own limit. */
-export const errandTurnStoppedText = (why: string): string => `⏸ This turn stops here: ${why}. Its last step finished; no further model call is made for that errand. You are asked about it on its card.`;
+export const errandTurnStoppedText = (why: string): string => `⏸ This turn stops here: ${why}. Its last step finished; no further model call is made in it.`;
 
 /** The result of a tool that would start model work. */
 export const toolRefusedText = (tool: string, why: string): string => `${tool} refused: ${why}. Nothing was started. Tell the operator, and do not try another way`;

@@ -54,6 +54,10 @@ export function errandStanding(errand: Pick<LimitedErrand, "limitUsd">, spend: (
 // ---- which sends and turns it stops ----
 
 const called = (errand: Pick<LimitedErrand, "id" | "name">): string => `errand ${errand.id} "${errand.name}"`;
+/** How the owner lets a stopped errand go on. The command works where no card is shown: Keryx Desktop without the assistant. */
+const raiseWay = ({ id }: Pick<LimitedErrand, "id">): string => `The operator raises its limit on its card, or with \`keryx assistant errands limit ${id} <usd>\``;
+const knowWay = ({ id }: Pick<LimitedErrand, "id">): string =>
+  `It goes on by itself once that is repaired. Or finish it, or take its limit away with \`keryx assistant errands limit ${id} none\``;
 const overWords = (limitUsd: number, spentUsd: number): string => `its limit of ${usd(limitUsd)} is reached (${usd(spentUsd)} spent)`;
 
 /**
@@ -61,11 +65,11 @@ const overWords = (limitUsd: number, spentUsd: number): string => `its limit of 
  * assistant process pauses on its next look, and nothing is sent until then either.
  */
 export function errandStop(errand: LimitedErrand, spend: () => ErrandSpendNow): string | undefined {
-  if (errand.state === "paused") return `${called(errand)} is paused${errand.paused === undefined ? "" : `: ${errand.paused.reason}`}`;
+  if (errand.state === "paused") return `${called(errand)} is paused${errand.paused === undefined ? "" : `: ${errand.paused.reason}`}. ${raiseWay(errand)}`;
   if (errand.state !== "active") return undefined;
   const standing = errandStanding(errand, spend);
-  if (standing.kind === "over") return `${called(errand)}: ${overWords(standing.limitUsd, standing.spentUsd)}`;
-  if (standing.kind === "unknown") return `${called(errand)}: its spend is unknown, so its limit of ${usd(standing.limitUsd)} cannot be checked: ${standing.why}`;
+  if (standing.kind === "over") return `${called(errand)}: ${overWords(standing.limitUsd, standing.spentUsd)}. ${raiseWay(errand)}`;
+  if (standing.kind === "unknown") return `${called(errand)}: its spend is unknown, so its limit of ${usd(standing.limitUsd)} cannot be checked: ${standing.why}. ${knowWay(errand)}`;
   return undefined;
 }
 
@@ -127,7 +131,7 @@ export interface ErrandBook {
   open(): readonly LimitedErrand[];
   spend(id: string): ErrandSpendNow;
   pause(id: string, reason: string): boolean;
-  /** One write: the limit is at least `limitUsd`, and the errand is active again. Done before: true, and nothing changes. */
+  /** One write: the limit is at least `limitUsd`, and the errand is active again; then the chat is told. Done before: true, and the limit does not change. */
   raise(id: string, limitUsd: number): boolean;
   end(id: string, how: "finish" | "cancel"): Promise<boolean>;
 }
@@ -178,7 +182,7 @@ export const errandWarningText = (errand: LimitedErrand, spentUsd: number, limit
 export const errandUnpricedText = (errand: LimitedErrand, unpricedText: string, limitUsd: number): string =>
   `⚠️ Part of the spend of the errand "${errand.name}" has no known price: ${unpricedText}. Such calls are not counted in dollars, so its limit of ${usd(limitUsd)} does not see them. Work goes on.`;
 export const errandUnknownText = (errand: LimitedErrand, why: string, limitUsd: number): string =>
-  `⚠️ The spend of the errand "${errand.name}" is unknown, so its limit of ${usd(limitUsd)} cannot be checked and nothing more is sent for it: ${why}.`;
+  `⚠️ The spend of the errand "${errand.name}" is unknown, so its limit of ${usd(limitUsd)} cannot be checked and nothing more is sent for it: ${why}. ${knowWay(errand)}.`;
 
 /** The day's card says which errands reached their own limit too. */
 export const alsoOverText = (errands: readonly Pick<LimitedErrand, "name">[]): string | undefined =>
@@ -191,9 +195,9 @@ function newErrandCard(errand: LimitedErrand, standing: Extract<ErrandStanding, 
     `The errand "${errand.name}" is paused: ${overWords(standing.limitUsd, standing.spentUsd)}. Nothing more is sent for it until you choose; your other work goes on.`,
     ...(standing.unpriced > 0 ? [`Not in that figure: ${standing.unpricedText}.`] : []),
     ...(note === undefined ? [] : [note]),
-    "Counted: the calls of its sessions, and the assistant's turns about them. A session already at work finishes its turn.",
+    "Counted: its sessions' calls, and the chat's turns that sent for it or that its sessions started. A session already at work finishes its turn.",
   ];
-  return { id: `errand-limit-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`, text: lines.join("\n"), raiseTo: nextLimit(standing.limitUsd, standing.spentUsd, standing.limitUsd) };
+  return { id: `errand-limit-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`, text: lines.join("\n"), limitUsd: standing.limitUsd, raiseTo: nextLimit(standing.limitUsd, standing.spentUsd, standing.limitUsd) };
 }
 
 export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): ErrandWatch {
@@ -268,8 +272,8 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
       const lines: ErrandLine[] = [];
       for (const [id, entry] of Object.entries(state().errands ?? {})) {
         if (open.some((errand) => errand.id === id)) continue;
-        // It ended, or can no longer be read. What it was told goes with it once no card is left.
-        withdraw(id, "the errand is over");
+        // It ended, has no limit any more, or cannot be read. What it was told goes with it once no card is left.
+        withdraw(id, "the errand ended, or has no limit now");
         if (entry.card === undefined) put(id, undefined);
       }
       for (const errand of open) {
@@ -283,7 +287,11 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
         if (standing.unpriced > 0) lines.push({ id, mark: "unpriced", text: errandUnpricedText(errand, standing.unpricedText, standing.limitUsd) });
         if (errand.state === "paused") {
           if (dayHolds) withdraw(id, "the daily limit is reached; you are asked again once the day goes on");
-          else ask(errand, standing);
+          else {
+            // The owner set another limit that is reached too: the card's figures are of the old one.
+            if (entryOf(id).card?.limitUsd !== standing.limitUsd) withdraw(id, "its limit was changed");
+            ask(errand, standing);
+          }
           continue;
         }
         withdraw(id, "the errand goes on");

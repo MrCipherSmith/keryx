@@ -225,6 +225,8 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "keryx assistant rights $VERB",
       'keryx assistant errands start "Release notes" "Write them"',
       "keryx assistant errands cancel e-20261222-abcd",
+      "keryx assistant errands limit e-20261222-abcd 50",
+      "bash -c 'keryx assistant errands lim\"\"it e-20261222-abcd none'",
       "keryx assistant errands $VERB x",
       // The daily spend limit (ADR-0006 §3), and starting a keryx that does not check it.
       "keryx assistant limits set --daily 1000",
