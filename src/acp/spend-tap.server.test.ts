@@ -41,7 +41,7 @@ function ledgerText(h: ShellHarness): string {
   const dir = spendDirPath(dataDir(h));
   return readdirSync(dir).map((name) => readFileSync(path.join(dir, name), "utf8")).join("");
 }
-const ledger = (h: ShellHarness): Record<string, unknown>[] => ledgerText(h).trimEnd().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+const ledger = (h: ShellHarness): Record<string, unknown>[] => ledgerText(h).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>);
 
 const TWO_CALLS = [toolRound("c1", "update_plan", { note: "SECRET-TOOL-INPUT" }, { inputTokens: 100, outputTokens: 10 }), textRound("SECRET-REPLY", { inputTokens: 200, outputTokens: 20 })];
 

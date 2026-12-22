@@ -29,7 +29,7 @@ const usd = (amount: number) => ({ inputTokens: 1000, outputTokens: 100, cost: {
 const call = (over: Partial<SpendCall> = {}): SpendCall => ({ sessionId: "s1", projectRoot: "/work/alpha", surface: "acp", provider: "openrouter", model: "m", usage: usd(1), ...over });
 const read = (window: SpendWindow): Promise<SpendReport> => readSpend(window, { dir });
 const dayFile = (at: Date): string => path.join(spendDirPath(dir), `${localDay(at)}.jsonl`);
-const linesOf = (at: Date): Record<string, unknown>[] => readFileSync(dayFile(at), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+const linesOf = (at: Date): Record<string, unknown>[] => readFileSync(dayFile(at), "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>);
 const DAY20 = dayWindow("2026-12-20")!;
 
 describe("recordSpend", () => {
@@ -118,6 +118,48 @@ describe("recordSpend", () => {
     expect(report.problems).toEqual([]);
     expect(report.total).toMatchObject({ calls: writers * each, usd: writers * each });
   }, 60_000);
+});
+
+describe("a writer that dies mid-line while others append", () => {
+  test("costs no other process a record, whenever it happens", async () => {
+    const [writers, each] = [4, 150];
+    const go = path.join(dir, "go");
+    const start = (name: string, body: string): Bun.Subprocess => {
+      const script = path.join(dir, `${name}.ts`);
+      writeFileSync(
+        script,
+        `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+         import { recordSpend } from ${JSON.stringify(path.join(import.meta.dir, "spend-ledger.ts"))};
+         writeFileSync(${JSON.stringify(dir)} + "/ready-${name}", "");
+         while (!existsSync(${JSON.stringify(go)})) await Bun.sleep(1);
+         ${body}`,
+      );
+      return Bun.spawn([process.execPath, script], { stderr: "inherit" });
+    };
+    // What a dead writer leaves: the start of a record. It lands at every point of the others' appends.
+    recordSpend(call({ sessionId: "first" }), options(dec(20)));
+    const stop = path.join(dir, "stop");
+    const tearing = start("tearing", `while (!existsSync(${JSON.stringify(stop)})) for (let n = 0; n < 20; n++) appendFileSync(${JSON.stringify(dayFile(dec(20)))}, '{"v":1,"at":"2026-');`);
+    const good = Array.from({ length: writers }, (_, w) =>
+      start(`good${w}`, `for (let n = 0; n < ${each}; n++) recordSpend(
+        { sessionId: "good${w}-" + n, projectRoot: "/work", surface: "acp", provider: "openrouter", model: "m", usage: { cost: { amount: 1, currency: "USD" } } },
+        { env: { KERYX_SPEND_LEDGER: "1" }, dataDir: ${JSON.stringify(dir)}, now: () => new Date(2026, 11, 20, 12), onError: (message) => { console.error(message); process.exitCode = 1; } });`));
+    const names = ["tearing", ...good.map((_, w) => `good${w}`)];
+    while (!names.every((name) => existsSync(path.join(dir, `ready-${name}`)))) await Bun.sleep(5);
+    writeFileSync(go, "");
+    expect(await Promise.all(good.map((child) => child.exited))).toEqual(good.map(() => 0));
+    writeFileSync(stop, "");
+    await tearing.exited;
+    const report = await read(DAY20);
+    expect(report.total).toMatchObject({ calls: writers * each + 1, usd: writers * each + 1 });
+    expect(report.incomplete).toBe(true);
+  }, 60_000);
+
+  test("blank lines are no damage", async () => {
+    recordSpend(call(), options(dec(20)));
+    writeFileSync(dayFile(dec(20)), `\n\n${readFileSync(dayFile(dec(20)), "utf8")}\n\n`);
+    expect(await read(DAY20)).toMatchObject({ incomplete: false, problems: [], total: { calls: 1 } });
+  });
 });
 
 describe("pruneSpendLedger", () => {

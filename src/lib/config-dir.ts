@@ -409,20 +409,21 @@ export function appendOwnerOnlyLine(file: string, line: string): void {
 }
 
 /**
- * Append one record to a private regular file, refusing links and unsafe permissions. A file that does not end in a
- * newline (a writer that died mid-line) gets one first, as the request journal's second write does: the torn line stays
- * one unreadable line instead of swallowing this one.
+ * Append one record to a private regular file, refusing links and unsafe permissions.
+ *
+ * The record brings its own newline before it as well as after it, in one write: a line another writer left unfinished
+ * (it died, the disk was full) stays one unreadable line and never swallows this one. Looking at the file's end first
+ * instead would leave a gap in which another process can write, and records were lost in it. So the file has blank
+ * lines between its records, and a reader must skip them.
  */
 export function appendPrivateRecord(file: string, line: string): void {
-  const fd = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
     const info = fstatSync(fd);
     if (!info.isFile() || (process.platform !== "win32" && (info.mode & 0o077) !== 0) || info.nlink !== 1) {
       throw new Error("Private journal requires an owner-only regular file.");
     }
-    const last = Buffer.alloc(1);
-    const torn = info.size > 0 && readSync(fd, last, 0, 1, info.size - 1) === 1 && last[0] !== 0x0a;
-    const bytes = Buffer.from(`${torn ? "\n" : ""}${line}\n`);
+    const bytes = Buffer.from(`\n${line}\n`);
     if (writeSync(fd, bytes) !== bytes.length) throw new Error("Incomplete private journal write.");
   } finally {
     closeSync(fd);
