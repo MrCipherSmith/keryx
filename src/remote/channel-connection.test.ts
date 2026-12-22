@@ -1,7 +1,10 @@
 // The connected bot in `channels-status`: its names, its health, and that Telegram can neither delay nor fail the answer.
-import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { ensureKeryxSubdir } from "../lib/config-dir";
+import { recordBotIdentity } from "./bot-identity";
 import { BotProbe, groupTitleText, MAX_GROUP_TITLE_CHARS, type ProbeApi } from "./bot-probe";
-import { commitChannelRecord } from "./channel-record";
+import { commitChannelRecord, disconnectChannelRecord } from "./channel-record";
 import { ChannelsClient } from "./channels-client";
 import { saveBotToken } from "./config";
 import { desktopTelegramChannel } from "./desktop-telegram-channel";
@@ -9,7 +12,7 @@ import type { ChannelsStatusResponse, TelegramConnection } from "./protocol";
 import { makeRig, type Rig, type ServeInstance } from "./remote.http.test-helpers";
 import { FAKE_CHAT_ID, testConfig, until } from "./remote.test-helpers";
 import { telegramGroupUrl } from "./topic-url";
-import { BotApiError } from "./types";
+import { BotApiError, type BotApi } from "./types";
 
 const SECRET = "abcdefghijklmnopqrstuv";
 const USER_ID = 90_113_377;
@@ -138,6 +141,41 @@ test("another poller holding the token is a conflict, while running and at start
   expect((await connectionWhen(made, "conflict")).botUsername).toBeDefined();
 });
 
+test("a service that is still starting is checking, not broken", async () => {
+  const made = await pairedRig();
+  const getUpdates = made.api.getUpdates.bind(made.api);
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let polled = false;
+  made.api.getUpdates = async (...args: Parameters<BotApi["getUpdates"]>) => {
+    polled = true;
+    await held;
+    return getUpdates(...args);
+  };
+  const starting = serve(made);
+  try {
+    await until(() => polled, "the first poll");
+    // Past the first check of the bot too: it is fine, and still nobody polls for it.
+    await until(async () => (await status(made)).telegram.connection?.groupTitle === "Keryx", "the title");
+    const during = (await status(made)).telegram;
+    expect(during.state).toBe("off");
+    expect(during.connection?.health).toBe("checking");
+  } finally {
+    release();
+  }
+  await starting;
+  await connectionWhen(made, "ok");
+});
+
+test("a hub that is off because the assistant has its bot says so", async () => {
+  const made = await pairedRig();
+  const token = `${(await made.api.getMe()).id}:${SECRET}`;
+  writeFileSync(`${ensureKeryxSubdir(["assistant"], made.dir)}/bot-token`, `${token}\n`, { mode: 0o600 });
+  recordBotIdentity("assistant", token, made.dir);
+  await serve(made);
+  expect((await status(made)).telegram).toMatchObject({ state: "off", connection: { health: "bot-in-use" } });
+});
+
 test("a hub that could not start is not shown as connected", async () => {
   const made = await pairedRig();
   made.api.failNext("getUpdates", new BotApiError("network", "getUpdates: request failed"));
@@ -161,6 +199,32 @@ test("a failed test message says why and makes the next status check again", asy
   made.api.setDown(false);
   made.api.setTokenRejected(true);
   expect(await send()).toEqual({ ok: false, code: "token-rejected" });
+  made.api.setTokenRejected(false);
+  made.api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 400 Bad Request: not enough rights to send text messages", { status: 400 }), 5);
+  expect(await send()).toEqual({ ok: false, code: "send-failed" });
+});
+
+test("a request to wait is its own test result and leaves the connection as it was", async () => {
+  const made = await pairedRig();
+  await serve(made);
+  await connectionWhen(made, "ok");
+  made.api.rateLimitNext("sendMessage", 5, 5);
+  expect(await desktopTelegramChannel({ action: "test", expectedRevision: 1 }, new ChannelsClient({ dir: made.dir }))).toEqual({ ok: false, code: "rate-limited" });
+  expect((await status(made)).telegram.connection?.health).toBe("ok");
+});
+
+test("a test message that arrives ends a problem that is over, and leaves a healthy answer alone", async () => {
+  const made = await pairedRig();
+  // The clock stands still, so only the test message can cause another check.
+  await serve(made, { now: () => 1_000_000 });
+  made.api.failNext("getMe", new BotApiError("network", "getMe: request failed"));
+  await connectionWhen(made, "unreachable");
+  const send = () => desktopTelegramChannel({ action: "test", expectedRevision: 1 }, new ChannelsClient({ dir: made.dir }));
+  expect(await send()).toMatchObject({ ok: true });
+  expect((await status(made)).telegram.connection?.health).not.toBe("unreachable");
+  await connectionWhen(made, "ok");
+  expect(await send()).toMatchObject({ ok: true });
+  expect((await status(made)).telegram.connection?.health).toBe("ok");
 });
 
 test("the group link comes only from its own action and against the current revision", async () => {
@@ -177,6 +241,14 @@ test("a group no link can be built for offers none", async () => {
   await serve(made);
   expect((await status(made)).telegram.connection?.groupLink).toBe(false);
   expect(await desktopTelegramChannel({ action: "group-link", expectedRevision: 1 }, new ChannelsClient({ dir: made.dir }))).toEqual({ ok: false, code: "no-link" });
+});
+
+test("a disconnected record gives no group link", async () => {
+  const made = await pairedRig();
+  const removed = await disconnectChannelRecord(1, made.dir);
+  if (!removed.ok) throw new Error("fixture could not disconnect");
+  await serve(made);
+  expect(await desktopTelegramChannel({ action: "group-link", expectedRevision: removed.value.revision }, new ChannelsClient({ dir: made.dir }))).toEqual({ ok: false, code: "no-link" });
 });
 
 test("a disconnected machine reports no connection", async () => {
@@ -216,29 +288,129 @@ test("an answer nobody refreshed for long is not repeated as healthy", async () 
   expect(probe.read(target)).toEqual({ health: "checking", botUsername: "example_bot", groupTitle: "Team" });
 });
 
-test("a late answer about the previous channel is dropped", async () => {
+/** `healthy`, with `getChat` answered by hand. */
+function held(title: string): { api: ProbeApi; answer(): void; asked(): number } {
+  let resolveChat: (() => void) | undefined;
+  let asked = 0;
+  const api = healthy(title);
+  return {
+    asked: () => asked,
+    answer: () => resolveChat?.(),
+    api: { ...api, getChat: (input) => { asked += 1; return new Promise((resolve) => { resolveChat = () => resolve(api.getChat(input)); }); } },
+  };
+}
+
+test("another bot starts without the old names, and a late answer about the old one is dropped", async () => {
   const probe = new BotProbe();
-  let answer: (() => void) | undefined;
-  const slow: ProbeApi = { ...healthy("Old"), getChat: () => new Promise((resolve) => { answer = () => resolve({ id: -1001, type: "supergroup", title: "Old", is_forum: true }); }) };
-  probe.read({ botId: 1, chatId: -1001, revision: 1, open: () => slow });
+  const old = held("Old");
+  const next = held("New");
+  const before = { botId: 1, chatId: -1001, revision: 1, open: () => old.api };
+  const current = { botId: 2, chatId: -1002, revision: 2, open: () => next.api };
+  probe.read(before);
   await settled();
-  const current = { botId: 2, chatId: -1002, revision: 2, open: () => healthy("New") };
-  probe.read(current);
-  answer?.();
+  expect(probe.read(before).botUsername).toBe("example_bot");
+  expect(probe.read(current)).toEqual({ health: "checking" });
+  await settled();
+  // The check of the new bot is still waiting, so whatever changes now came from the old one.
+  old.answer();
+  await settled();
+  expect(probe.read(current)).toEqual({ health: "checking", botUsername: "example_bot" });
+  expect(next.asked()).toBe(1);
+  next.answer();
   await settled();
   expect(probe.read(current)).toMatchObject({ health: "ok", groupTitle: "New" });
 });
 
-test("being told to slow down is not a broken connection", async () => {
-  let now = 0;
-  const probe = new BotProbe({ now: () => now });
-  let api = healthy("Team");
-  const target = { botId: 1, chatId: -1001, revision: 1, open: () => api };
-  probe.read(target);
-  await settled();
-  api = { ...api, getMe: async () => { throw new BotApiError("rate-limited", "getMe: 429", { status: 429, retryAfterSec: 5 }); } };
-  now += 61_000;
+test("a new revision of the same channel is checked at once and keeps the names", async () => {
+  const probe = new BotProbe();
+  const target = { botId: 1, chatId: -1001, revision: 1, open: () => healthy("Team") };
   probe.read(target);
   await settled();
   expect(probe.read(target).health).toBe("ok");
+  expect(probe.read({ ...target, revision: 2 })).toEqual({ health: "checking", botUsername: "example_bot", groupTitle: "Team" });
+  await settled();
+  expect(probe.read({ ...target, revision: 2 }).health).toBe("ok");
+});
+
+test("reads during a check start no second one, and its time limit does not keep the process alive", async () => {
+  const timers = spyOn(globalThis, "setTimeout");
+  try {
+    const probe = new BotProbe({ timeoutMs: 12_345 });
+    const slow = held("Team");
+    const target = { botId: 1, chatId: -1001, revision: 1, open: () => slow.api };
+    probe.read(target);
+    await settled();
+    for (let read = 0; read < 5; read += 1) probe.read(target);
+    await settled();
+    expect(slow.asked()).toBe(1);
+    const limits = timers.mock.calls.flatMap(([, ms], index) => (ms === 12_345 ? [timers.mock.results[index]?.value as unknown as NodeJS.Timeout] : []));
+    expect(limits).toHaveLength(2);
+    for (const timer of limits) expect(timer.hasRef()).toBe(false);
+    slow.answer();
+    await settled();
+  } finally {
+    timers.mockRestore();
+  }
+});
+
+test("a slow Telegram that answers every call is not a silent one", async () => {
+  const later = <T>(value: Promise<T>): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), 120));
+  const api = healthy("Team");
+  const target = { botId: 1, chatId: -1001, revision: 1, open: (): ProbeApi => ({ getMe: () => later(api.getMe()), getChat: (input) => later(api.getChat(input)), getChatMember: (input) => later(api.getChatMember(input)) }) };
+  // The three calls together take longer than the limit of one.
+  const probe = new BotProbe({ timeoutMs: 300 });
+  await until(() => probe.read(target).health !== "checking", "an answer");
+  expect(probe.read(target).health).toBe("ok");
+});
+
+test("being told to slow down is not a broken connection, and is obeyed", async () => {
+  let now = 0;
+  let limited = false;
+  let asked = 0;
+  const probe = new BotProbe({ now: () => now });
+  const target = {
+    botId: 1, chatId: -1001, revision: 1,
+    open: (): ProbeApi => ({ ...healthy("Team"), getMe: async () => {
+      asked += 1;
+      if (limited) throw new BotApiError("rate-limited", "getMe: 429", { status: 429, retryAfterSec: 40 });
+      return { id: 1, username: "example_bot" };
+    } }),
+  };
+  const read = async () => {
+    probe.read(target);
+    await settled();
+    return probe.read(target).health;
+  };
+  expect(await read()).toBe("ok");
+  limited = true;
+  now += 61_000;
+  expect(await read()).toBe("ok");
+  expect(asked).toBe(2);
+  now += 39_000;
+  await read();
+  expect(asked).toBe(2);
+  now += 1_000;
+  await read();
+  expect(asked).toBe(3);
+  // The answer from before the refusals still gets old.
+  for (let minute = 0; minute < 60; minute += 1) {
+    now += 60_000;
+    await read();
+  }
+  expect(await read()).toBe("checking");
+  limited = false;
+  now += 60_000;
+  expect(await read()).toBe("ok");
+});
+
+test("a check asked for again still waits as long as Telegram said", async () => {
+  let asked = 0;
+  const probe = new BotProbe({ now: () => 0 });
+  const target = { botId: 1, chatId: -1001, revision: 1, open: (): ProbeApi => ({ ...healthy("Team"), getMe: async () => { asked += 1; throw new BotApiError("rate-limited", "getMe: 429", { status: 429, retryAfterSec: 5 }); } }) };
+  probe.read(target);
+  await settled();
+  probe.recheck();
+  expect(probe.read(target).health).toBe("checking");
+  await settled();
+  expect(asked).toBe(1);
 });

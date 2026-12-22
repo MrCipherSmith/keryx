@@ -300,6 +300,16 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
     return { ok: true };
   };
 
+  let hubStarts = 0;
+  const startHub = async (): Promise<RemoteStartResult> => {
+    hubStarts += 1;
+    try {
+      return await exclusive(startHubNow);
+    } finally {
+      hubStarts -= 1;
+    }
+  };
+
   const controller = new ChannelsController({
     ...(options.experimentalChannelControl === true ? { experimentalControl: true } : {}),
     ...(options.probe === undefined ? {} : { probe: options.probe }),
@@ -309,7 +319,8 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       machine,
       hub: () => hub,
       hubReason: () => hubReason,
-      startHub: () => exclusive(startHubNow),
+      hubStarting: () => hubStarts > 0,
+      startHub,
       stopHub: (reason) => exclusive(() => stopHubNow(reason)),
       settle: () => exclusive(async () => undefined),
       ...(options.candidateApi !== undefined ? { openCandidate: options.candidateApi } : options.api === undefined ? {} : { openCandidate: () => options.api! }),
@@ -593,7 +604,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       }
       surface.setChannels((route, request) => controller.handle(route, request));
       // The plane is up. Whether the hub starts depends on the files on disk, and is reported, not fatal.
-      return exclusive(startHubNow);
+      return startHub();
     },
     stop,
   };

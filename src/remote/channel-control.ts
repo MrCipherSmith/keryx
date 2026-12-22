@@ -21,8 +21,8 @@ export interface ChannelControlOptions {
   openCandidate?: (token: string) => BotApi;
   updateConfig?: (expectedRevision: number | null, patch: Record<string, unknown>) => Promise<{ ok: true; revision: number; config: RemoteConfig } | { ok: false; code: "conflict" | "unavailable" | "invalid"; reason: string }>;
   channelAction?: (action: "test" | "disconnect", expectedRevision: number | null) => Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; code: ChannelActionFailure; reason: string }>;
-  /** A test message was refused: what was known about the connection no longer holds. */
-  onTestFailed?: () => void;
+  /** What came of a test message: it can say more than the last check of the connection. */
+  onTested?: (result: "sent" | ChannelActionFailure) => void;
   activate?: (candidate: { token: string; api: BotApi; bot: ChannelBotIdentity; config: RemoteConfig; expectedRevision: number | null; stillOwned: () => boolean; stillActive: () => boolean }) => Promise<{ ok: true; revision: number } | { ok: false; reason: string }>;
   pairing?: Pick<PairingOptions, "ttlMs" | "code" | "timers" | "pollTimeoutSec" | "pollBackoffMs" | "pollSleep">;
 }
@@ -73,7 +73,7 @@ export class ChannelControl {
       if (this.pending !== undefined) return fail(409, "conflict", "A channel operation is active.");
       if (this.options.channelAction === undefined) return fail(503, "unavailable", "Channel action is unavailable.");
       const result = await this.options.channelAction(doc.action, revision);
-      if (!result.ok && doc.action === "test" && result.code !== "conflict") this.options.onTestFailed?.();
+      if (doc.action === "test") this.options.onTested?.(result.ok ? "sent" : result.code);
       return result.ok ? ok(result.body) : fail(result.code === "conflict" ? 409 : 503, result.code, result.reason);
     }
     if (doc.action === "group-link") {

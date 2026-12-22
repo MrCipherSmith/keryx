@@ -12,7 +12,8 @@
 
 import { type ChannelRecord, loadChannelRecord } from "./channel-record";
 import { BotProbe, type BotProbeOptions, botUsernameText, type ProbeApi } from "./bot-probe";
-import { ChannelControl, type ChannelControlOptions } from "./channel-control";
+import { sameBotReason } from "./bot-identity";
+import { type ChannelActionFailure, ChannelControl, type ChannelControlOptions } from "./channel-control";
 import { redactSensitiveText } from "../security/service";
 import { readConfigFile } from "../lib/config-dir";
 import type { OpenBotApiResult } from "./bootstrap";
@@ -30,6 +31,8 @@ export interface ChannelsHost {
   dir?: string | undefined;
   machine: string;
   hub(): RemoteHub | undefined;
+  /** A start of the hub is queued or in flight: it is neither running nor failed yet. */
+  hubStarting?(): boolean;
   /** Why the hub is not running, when it is not and something is configured. */
   hubReason(): string | undefined;
   /** (Re)start the hub from the files on disk. */
@@ -85,7 +88,7 @@ export class ChannelsController {
     switch (route) {
       case "channels-control":
         if (this.options.experimentalControl !== true) return Promise.resolve(fail(503, "activation-unavailable", "Revisioned channel control is not available yet."));
-        this.control ??= new ChannelControl({ dir: this.host.dir, onTestFailed: () => this.probe.recheck(), hasActiveHub: () => this.host.hub() !== undefined, ...(this.host.updateConfig === undefined ? {} : { updateConfig: this.host.updateConfig }), ...(this.host.channelAction === undefined ? {} : { channelAction: this.host.channelAction }), ...(this.host.openCandidate === undefined ? {} : { openCandidate: this.host.openCandidate }), ...(this.host.activateCandidate === undefined ? {} : { activate: this.host.activateCandidate }), ...(this.options.pairing === undefined ? {} : { pairing: this.options.pairing }) });
+        this.control ??= new ChannelControl({ dir: this.host.dir, onTested: (result) => this.tested(result), hasActiveHub: () => this.host.hub() !== undefined, ...(this.host.updateConfig === undefined ? {} : { updateConfig: this.host.updateConfig }), ...(this.host.channelAction === undefined ? {} : { channelAction: this.host.channelAction }), ...(this.host.openCandidate === undefined ? {} : { openCandidate: this.host.openCandidate }), ...(this.host.activateCandidate === undefined ? {} : { activate: this.host.activateCandidate }), ...(this.options.pairing === undefined ? {} : { pairing: this.options.pairing }) });
         return this.control.handle(_request);
       case "channels-status":
         return Promise.resolve(this.status());
@@ -173,11 +176,22 @@ export class ChannelsController {
     };
   }
 
+  /** A test message that disagrees with the last check makes the next status check again. */
+  private tested(result: "sent" | ChannelActionFailure): void {
+    // A changed revision and a request to wait say nothing about the connection.
+    if (result === "conflict" || result === "rate-limited" || (result === "sent" && !this.probe.hasProblem())) return;
+    this.probe.recheck();
+  }
+
   /** A bot nobody polls does not work, whatever its rights; a problem the check found says more than "not running". */
   private health(checked: TelegramConnectionHealth): TelegramConnectionHealth {
     const hub = this.host.hub();
     if (hub === undefined) {
-      if (this.host.hubReason() === POLLER_CONFLICT_REASON) return "conflict";
+      // The reason is still that of the last run, so it says nothing about the start in flight.
+      if (this.host.hubStarting?.() === true) return checked === "ok" ? "checking" : checked;
+      const reason = this.host.hubReason();
+      if (reason === POLLER_CONFLICT_REASON) return "conflict";
+      if (reason === sameBotReason("hub")) return "bot-in-use";
       return checked === "ok" || checked === "checking" ? "not-running" : checked;
     }
     // Between a conflict and the stop that follows it the hub is still here.

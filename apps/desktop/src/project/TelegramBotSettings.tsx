@@ -179,7 +179,7 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
       if (!result.ok && request.action === "test") { setNeedsRefresh(true); setTestResult({ sent: false, text: testFailureMessage(result.code) }); }
       else if (!result.ok) { setOperation(null); setNeedsRefresh(true); setActionError(failureMessage(result.code)); }
       else if (request.action === "test" && "delivered" in result.value && result.value.delivered) setTestResult({ sent: true, text: connection?.groupTitle ? `Test message sent to ${connection.groupTitle}, General topic.` : "Test message sent to the General topic of the group." });
-      else if (request.action === "disconnect" && "deleted" in result.value) { setOperation(null); setChangingToken(false); setNotice(result.value.remaining > 0 ? "Bot disconnected. Some topics could not be removed." : "Bot disconnected."); }
+      else if (request.action === "disconnect" && "deleted" in result.value) { setOperation(null); setNotice(result.value.remaining > 0 ? "Bot disconnected. Some topics could not be removed." : "Bot disconnected."); }
       else if ("operationId" in result.value && (result.value.state === "cancelled" || result.value.state === "connected")) { setOperation(null); }
       else if ("operationId" in result.value) { setChangingToken(false); setOperation(withoutSpentCode(result.value)); }
       else { setNeedsRefresh(true); setActionError("The result is uncertain. Refresh the channel status before retrying."); }

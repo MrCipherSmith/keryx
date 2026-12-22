@@ -11,6 +11,7 @@ const problemText: Readonly<Record<Problem, string>> = {
   "no-manage-topics": "The bot has no Manage Topics right. Make it an administrator with Manage Topics in the group settings.",
   "topics-off": "Topics are off in the group. Turn them on in the group settings.",
   conflict: "Another program uses this bot token. Stop it, then restart the local service.",
+  "bot-in-use": "The assistant on this machine uses this bot. Create a second bot with BotFather, then use Change bot token here.",
   "not-running": "The bot is not running. Restart the local service.",
   unknown: "The service reports a problem this version of Desktop does not know. Update Desktop.",
 };
@@ -29,11 +30,14 @@ function writers(count: number): string {
   return count === 1 ? "1 Telegram account can write to this bot." : `${count} Telegram accounts can write to this bot.`;
 }
 
-// The mode is for sessions shared from a terminal shell. A turn that comes from Telegram to a Desktop session always asks.
+// The saved mode is where a turn from Telegram starts in a terminal shell; the shell's own /mode wins once it was used.
+// A turn from Telegram in a Desktop session always asks, whatever mode that session has.
 const modeText: Readonly<Record<"ask" | "trust", string>> = {
-  trust: "Trust mode: in terminal sessions, ordinary commands in the project run without a question. Dangerous ones still ask. Desktop sessions always ask.",
+  trust: "Trust mode: ordinary commands in the project run without a question. Dangerous ones still ask.",
   ask: "Ask mode: commands that need permission ask first.",
 };
+
+const modeScope = "This is the default for Telegram messages to terminal sessions, until /mode changes it there. Telegram messages to Desktop sessions always ask.";
 
 /** Which bot this machine is connected to, in which group, and whether it works. */
 export function TelegramBotCard({ state, reason, connection, onOpenGroup }: {
@@ -52,7 +56,7 @@ export function TelegramBotCard({ state, reason, connection, onOpenGroup }: {
         <div className="settings-row-title">{connection?.botUsername ? `@${connection.botUsername}` : "Bot name unknown"}</div>
         <p className="settings-row-help">Group: {connection?.groupTitle ?? "name unknown"}</p>
         {connection?.allowedUsers !== undefined ? <p className="settings-row-help">{writers(connection.allowedUsers)}</p> : null}
-        {connection?.permissionMode ? <p className="settings-row-help">{modeText[connection.permissionMode]}</p> : null}
+        {connection?.permissionMode ? <p className="settings-row-help">{modeText[connection.permissionMode]} {modeScope}</p> : null}
         {!connection ? <p className="settings-row-help">This local service does not report the bot, the group or their state. Update and restart it to see them.</p> : null}
         {problem ? <p className="field-error" role="alert">{problem}</p> : null}
         {detail ? <p className="settings-row-help">Service message: {detail}</p> : null}

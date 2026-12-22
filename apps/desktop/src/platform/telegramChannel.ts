@@ -21,7 +21,7 @@ export interface TelegramChannelStatus {
   telegram: { state: string; reason?: string; sessions: number; connection?: unknown };
 }
 /** `unknown`: a newer service reported something this Desktop has no word for. It is not `ok`. */
-const HEALTHS = ["ok", "checking", "unreachable", "token-rejected", "bot-removed", "no-manage-topics", "topics-off", "conflict", "not-running"] as const;
+const HEALTHS = ["ok", "checking", "unreachable", "token-rejected", "bot-removed", "no-manage-topics", "topics-off", "conflict", "bot-in-use", "not-running"] as const;
 export type TelegramConnectionHealth = (typeof HEALTHS)[number] | "unknown";
 export interface TelegramConnection {
   health: TelegramConnectionHealth;

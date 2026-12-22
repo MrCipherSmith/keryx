@@ -109,7 +109,7 @@ export interface ChannelsRendering {
 /** Whether the connected bot can work, as last checked. Only `ok` is a working connection. */
 export type TelegramConnectionHealth =
   | "ok"
-  /** No recent answer yet; a check is running. */
+  /** No recent answer yet: a check is running, or the service is still starting. */
   | "checking"
   /** Telegram does not answer. */
   | "unreachable"
@@ -121,6 +121,8 @@ export type TelegramConnectionHealth =
   | "topics-off"
   /** Another poller holds the token. */
   | "conflict"
+  /** The hub is off because the assistant on this machine uses the same bot. */
+  | "bot-in-use"
   /** The hub is not running for another reason; `telegram.reason` says why. */
   | "not-running";
 
