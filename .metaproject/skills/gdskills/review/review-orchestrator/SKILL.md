@@ -14,7 +14,7 @@ triggers:
   - "review --hierarchical"
 metadata:
   author: "MrCipherSmith"
-  version: "1.19.0"
+  version: "1.20.0"
   category: "review"
   compatible_harnesses: "cursor,codex,zed,opencode,claude"
 license: "MIT"
@@ -167,7 +167,7 @@ One payload file per dispatch (`reviewer-input.schema.json`) plus one prompt. Ea
 **Driver**
 - [ ] S `drivers/<reviewer>-w<n>.json` carries `model` (line D) and `result` under `<package>/raw/` ← `slice` wrote it with `model` empty; a dispatch with no driver gets one ("Slices, waves and results" 4).
 
-**Prompt text**
+**Prompt text** — opens with this sentence as written: «Send every read and search whose arguments you already know in one message: first your instructions, the input and the slices, then each group of lookups that do not depend on each other. Wait for a result only when the next call needs it.»
 - [ ] T Test output: the path of `research-evidence/verify-tests-to-run-<n>.txt`, or the `Not run: tests-to-run (<reason>)` line ← "Round plan" 3.
 - [ ] U Severity and finding fields: point to `## Severity (canonical)` in `.metaproject/skills/gdskills/review/review-orchestrator/SKILL.md` and to `reviewer-finding.schema.json`; do not restate the rubric.
 - [ ] V The cross-repo rule, pasted as written in "Cross-repo contracts are read, not assumed" (the one quoted sentence there, `info` not `major`) ← Context Pack.

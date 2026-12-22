@@ -98,3 +98,9 @@
 ## 2026-12-23 Subagent report (part of T11, AC11)
 - The owner asked to start on the subagent skills ("Да, начинай скилы сабагентов"). The report is `subagents.md`; candidates S1 to S4 are there, none is chosen yet.
 - T11 stays open: its second measurement (AC10) needs real rounds made with the merged skill.
+
+## 2026-12-23 S1 chosen and written
+- The owner chose S1 ("Да, делай S1"); S2, S3 and S4 are not chosen.
+- One sentence, `BATCH_LOOKUPS`, goes into every reviewer prompt: the keryx shell wave, the Desktop plan and the hand-written brief in `review-orchestrator`. `task-implementer` has its own wording at the start of its research phase.
+- The reviewers' own skill files are unchanged: the prompt reaches all of them, and each extra line there would be read by every run.
+- Not verified: no test was run locally, and no round has been run with the new text. A round has to be compared on findings as well as spend.
