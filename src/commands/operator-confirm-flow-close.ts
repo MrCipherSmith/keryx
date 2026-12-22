@@ -6,8 +6,7 @@
 // "Gates changed; ask again." when HEAD, the failing gates (name and detail) or the transition changed since.
 // HEAD is read twice over: the completion check's own `exceptionContext.head` (the commit its gates were
 // evaluated at, which is what the card's gates speak for) and the working tree's HEAD (what the closure records).
-import { closeQuestion, failingGatesText, parseCloseArguments, parseReopenReason, workingTreeHead, type CloseArguments } from "../flow/closure";
-import type { FlowService } from "../flow/service";
+import { closeQuestion, failingGatesText, parseCloseArguments, parseReopenReason, workingTreeHead, type CloseArguments, type FlowService } from "../flow/service";
 import type { FlowCompletionCheck, OperatorConfirmation as FlowOperatorConfirmation } from "../flow/types";
 import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
 import type { OperatorConfirmation, OperatorConfirmSpec } from "./operator-confirm-tools";

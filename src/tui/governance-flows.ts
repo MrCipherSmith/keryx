@@ -6,7 +6,7 @@
 import path from "node:path";
 import { completionFixHint } from "../flow/service";
 import type { FlowCompleteResult, FlowCompletionCheck, GateOutcome } from "../flow/types";
-import { closedCountsByKind } from "../governance/report";
+import { closedCountsByKind } from "../governance/service";
 import { renderEffectLine, renderSummaryLine, type FlowGovernance, type GovernanceReport } from "../governance/service";
 import { formatHygieneTags, type FlowHygiene } from "./flow-hygiene";
 

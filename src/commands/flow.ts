@@ -25,7 +25,7 @@ import {
   uncommittedFlowStateNote,
   validateCriterionName,
 } from "../flow/service";
-import { readPackageStorage } from "../flow/package-storage";
+import { readPackageStorage } from "../flow/service";
 import { durableExternalCommentsGate } from "../flow/review-gate";
 import { flowStateSchema } from "../flow/schema";
 import {

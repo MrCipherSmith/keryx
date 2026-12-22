@@ -1,10 +1,12 @@
 {
-  "sha": "87871983c8550c1a1844232aa7547cfb95c27b398eb56631967ebd95aef9ac41",
+  "sha": "bb0f02c7ea3d91e1dd523565b772cad7cd03ef169a54515035f3d0453b37ea73",
   "tools": [
     "apply_patch",
     "external_apply",
+    "flow_close",
     "flow_complete_exceptions",
     "flow_confirm",
+    "flow_reopen",
     "get_cwd",
     "keryx_query",
     "learn_accept",
