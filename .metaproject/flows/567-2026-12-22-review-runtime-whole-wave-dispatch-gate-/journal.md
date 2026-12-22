@@ -76,3 +76,7 @@
 - The wave worked; four defects fixed: raw/ held the rendered terminal session (now the final reply, read from the child events file); token use was lost (now a KERYX_USAGE line, a retry keeps the first attempt cost); a missing session model failed once per reviewer (now one refusal before anything is built, documented in --help); each child left a project session and joined the bus (now a temporary KERYX_DATA_DIR and KERYX_BUS=off).
 - Checked with the real keryx shell child against a loopback stub model: raw/ is exactly the reply plus the usage line, no session or bus file remains. No provider was called.
 - `review start --reviewers` does not limit the round: slice writes drivers for the required set. That code is identical to main, so it predates this PR; `review next --reviewers` is the flag that limits a wave.
+
+## After merging main 6a4d75ed7 (Auto mode limits), 2026-12-22
+- The Desktop permission cap already covered cards past Auto mode's limit (one asker for every request), but its denial read as "not confirmed by the operator" and was remembered as a refusal. The answer now carries `unanswered`; the model reads "nobody answered". This closes the T7 concern about the generic denial text. Silence still keeps permission questions with the human.
+- The review gate lets a stop through when a card of the open review was put to a person and not confirmed: any "no" in Auto mode, silence in every mode. Declined publications and other packages do not count.

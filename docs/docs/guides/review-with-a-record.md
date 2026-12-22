@@ -300,9 +300,12 @@ next launch on the same head does not land in the round you dismissed.
 keryx writes `paused`; the model does not choose it. While a review package is open, a reply without tool calls is
 checked by the review gate before it counts as the turn's answer. If the review is not complete, the reply stays an
 interim message and keryx's reminder follows. A blocked plan item does not stop the plan while the package is open.
+One stop is let through: when a card Auto mode leaves to you is not confirmed, or nobody answers a review card in any
+mode, only you can move the review on. The round stays open and the turn ends with what is missing.
 
 Waits for you are bounded. A permission request in Desktop that nobody answers is withdrawn and the call denied after 30
-minutes (`KERYX_ACP_PERMISSION_TIMEOUT_MS`). A reviewer's deadline pauses while it waits on you, for at most 60 minutes
+minutes (`KERYX_ACP_PERMISSION_TIMEOUT_MS`), the cards Auto mode leaves to you included. The agent is told that nobody
+answered, not that you refused. A reviewer's deadline pauses while it waits on you, for at most 60 minutes
 in total (`KERYX_SUBAGENT_MAX_PAUSED_MS`); past that it stops with a timeout that names the cap.
 
 Two things the controls rely on:

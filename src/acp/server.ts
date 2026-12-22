@@ -72,7 +72,7 @@ import { emitSessionSyncSignal } from "../session/sync/signal";
 const UNNAMED_SESSION_TITLES = new Set(["New session", "Untitled session", "Untitled", ""]);
 import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
-import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
+import { AcpPermissionUnanswered, createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
 import { rebindReviewDispatch } from "../harness/tool/builtin/review-dispatch-tool";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
@@ -2464,7 +2464,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return result as AcpRequestPermissionResponse;
     };
     // While the session is shared, every pending ask is visible to the Hub; it may answer only an eligible one.
-    return async (ask): Promise<AcpRequestPermissionResponse | undefined> => {
+    return async (ask): Promise<AcpRequestPermissionResponse | AcpPermissionUnanswered | undefined> => {
       const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
@@ -2475,7 +2475,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // an answer that arrives after the withdrawal is absorbed by the request table, never applied.
         const wait = turn.permissionWait ?? desktopPermissionWait(sessionId);
         // Nobody answered in time: this ask's own request is closed (the app's card too) and the call is denied.
-        return await raceWithPermissionWait({
+        let unanswered: AcpPermissionUnanswered | undefined;
+        const answer = await raceWithPermissionWait({
           ms: wait.ms,
           ask: (waitOwn) => {
             own = waitOwn;
@@ -2484,8 +2485,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           closeOwn: (id) => {
             closeClientRequest(sessionId, id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
           },
-          timedOut: () => wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call"),
+          timedOut: () => {
+            unanswered = new AcpPermissionUnanswered(permissionWaitText(wait.ms));
+            wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call");
+          },
         });
+        return unanswered ?? answer;
       } finally {
         hub?.close();
         if (cardRaised !== undefined && own.requestId !== undefined && ask.approval !== undefined) cardRaised(ask.approval.tool, ask.approval.input, own.requestId);

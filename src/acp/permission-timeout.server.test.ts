@@ -64,10 +64,11 @@ describe("AC5: an unanswered Desktop permission request is denied at its cap", (
       expect(cancel).toBeDefined();
       expect(JSON.stringify(cancel?.params)).toContain(String(ask.id));
 
-      // The call returned the normal denial and ran nothing.
+      // The call was denied and ran nothing, and the model is told nobody answered, not that the operator said no.
       const shell = callsOf(h.frames, "shell_exec");
       expect(shell.announced).toHaveLength(1);
-      expect(JSON.stringify(shell.updates)).toContain("not approved by the user; not executed");
+      expect(JSON.stringify(shell.updates)).toContain("nobody answered its approval within 1 s");
+      expect(JSON.stringify(shell.updates)).not.toContain("not approved by the user");
       expect(existsSync(marker)).toBe(false);
 
       // The operator is told the approval timed out.

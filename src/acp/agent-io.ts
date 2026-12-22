@@ -39,10 +39,18 @@ export interface AcpPermissionRequest {
  * connection ended with the question open, or it answered something that is
  * not an answer. Every one of those is a denial here (see
  * {@link createAcpAgentIo}); none of them is an approval-by-default.
+ *
+ * {@link AcpPermissionUnanswered} means it was asked and nobody answered in time:
+ * also a denial, but one the model is told apart from the operator's "no".
  */
 export type AcpPermissionAsker = (
   request: AcpPermissionRequest,
-) => Promise<AcpRequestPermissionResponse | undefined>;
+) => Promise<AcpRequestPermissionResponse | AcpPermissionUnanswered | undefined>;
+
+/** The request was withdrawn at its wait limit; `waited` is that limit in words ("30 min"). Built by the host only. */
+export class AcpPermissionUnanswered {
+  constructor(readonly waited: string) {}
+}
 
 /**
  * ACP `kind` per tool name — what the client uses to pick an icon and a
@@ -374,6 +382,10 @@ export function createAcpAgentIo(
       // The client could not be asked. A call nobody authorised does not run.
       closePseudoToolCall(tool, toolCallId, false, subagent);
       return false;
+    }
+    if (response instanceof AcpPermissionUnanswered) {
+      closePseudoToolCall(tool, toolCallId, false, subagent);
+      return { approved: false, unanswered: response.waited };
     }
     const approved = approvalFromPermissionResponse(response, options, meta?.fingerprint, meta?.mcpTrustAvailable === true);
     // `ApprovalResponse` is `boolean | {approved, fingerprint?}` (the

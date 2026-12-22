@@ -2672,7 +2672,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         try {
           const answer = await parentApprove(tool, preview, childMeta);
           if (closed || composed.signal.aborted) return false;
-          return answer === true || (typeof answer === "object" && answer !== null && answer.approved === true) ? answer : false;
+          // A request withdrawn unanswered keeps that mark, so the child is not told a person refused it.
+          return answer === true || (typeof answer === "object" && answer !== null && (answer.approved === true || answer.unanswered !== undefined)) ? answer : false;
         } finally {
           pendingApprovals -= 1;
           if (pendingApprovals === 0) for (const listener of approvalWaitListeners) listener(false);

@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool, unconfirmedReviewCard, type UnconfirmedReviewCard } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -417,7 +417,20 @@ export type ApprovalResponse =
       /** Flow 464: the Telegram user id that pressed the button and the ISO time on this shell's clock when the press arrived, not Telegram's time (remote answers only). */
       pressedBy?: number;
       pressedAt?: string;
+      /**
+       * With `approved: false`: nobody answered, and this is how long the request waited ("30 min") before it was
+       * withdrawn. A denial like any other for the call, but never a person's refusal.
+       */
+      unanswered?: string;
     };
+
+/** What the model reads when a request was withdrawn unanswered: not a "no", and not an invitation to ask in a loop. */
+export function unansweredDenialText(tool: string, waited: string): string {
+  return (
+    `${tool} did not run: nobody answered its approval within ${waited}, so the request was withdrawn and nothing was changed. ` +
+    "The operator did not refuse it and may not have seen it. Do not ask again in this turn: say what is waiting for their answer."
+  );
+}
 
 /**
  * Optional marks on an approver. Without them a `false` is a person's refusal. `attended: false` is an approver
@@ -4126,6 +4139,9 @@ async function runAgentTurnCore(
   // The counters of no-progress nudges live with the session's history, not with this turn: a new turn (the operator's
   // next message) must not make the gate start counting again from zero.
   let nudgedThisTurn = false;
+  // Cards of a managed review put to a person in this turn and not confirmed: the review waits for that person, so the
+  // gate lets the stop through. Per turn: the operator's next message is a new instruction.
+  const unconfirmedCards: UnconfirmedReviewCard[] = [];
   // Tool calls the session ran, counted where they are dispatched: the history is rewritten in place by compaction, so
   // counting its tool-call messages would drop below the remembered baseline and hide real progress.
   const toolCallRounds = (): number => gateSession.executed;
@@ -4180,6 +4196,7 @@ async function runAgentTurnCore(
       open,
       runSeen,
       writeRefusal,
+      unconfirmedCard: open === null ? undefined : unconfirmedReviewCard(open, unconfirmedCards),
       continues: reviewGateContinues,
       stalls: gateSession.stalls,
       lastSignature: gateSession.lastSignature,
@@ -5457,6 +5474,7 @@ async function runAgentTurnCore(
       if (precomputedResult === undefined && storedAnswer === undefined && selfAnswered === undefined) {
         await rememberAskUserAnswer(call, result, options, now(), reviewRun);
       }
+      if (result.unconfirmedCard !== undefined) unconfirmedCards.push(result.unconfirmedCard);
       io.onToolResult?.(call.name, result);
       tracePhase(`tool ${call.name} result shown`);
       // Scrub secrets/PII from tool output BEFORE it enters provider-bound history
@@ -6632,7 +6650,12 @@ async function executeCallUnbounded(
   // Set when the wrapper below answered "no" from the refusal memory instead of asking, so the model reads
   // "refused earlier" rather than the generic denial text.
   let refusedEarlier = false;
-  const denialOutput = (generic: string): string => (refusedEarlier ? REFUSED_EARLIER : generic);
+  // Set when the request was withdrawn because nobody answered it in time: how long it waited.
+  let unansweredFor: string | undefined;
+  const denialOutput = (generic: string): string =>
+    refusedEarlier ? REFUSED_EARLIER : unansweredFor !== undefined ? unansweredDenialText(call.name, unansweredFor) : generic;
+  /** How a denial is written to an automatic review's record. */
+  const refusalWord = (): string => (unansweredFor !== undefined ? "did not answer" : "refused");
   if (requestApproval !== undefined) {
     const askHuman = requestApproval;
     const reviewAuto = reviewAutoActive();
@@ -6644,9 +6667,11 @@ async function executeCallUnbounded(
       }
       if (!reviewAuto || !reviewAutoGrants(name, meta)) {
         const response = await askHuman(name, toolInput, meta);
+        if (typeof response === "object" && !response.approved) unansweredFor = response.unanswered;
         if (meta !== undefined && !isApprovalFor(response, meta.fingerprint) && personRefused(askHuman, signal)) {
           // The question floor learns of a genuine refusal in every mode; the per-call memory that answers "no" without asking is review-auto's alone.
-          if (reviewAuto) {
+          // Silence keeps a permission question with the operator too, but it is not remembered as their "no" to this call.
+          if (reviewAuto && unansweredFor === undefined) {
             recordOperatorDenial(meta.fingerprint);
             recordOperatorDenial(spelled!);
           } else {
@@ -6915,7 +6940,7 @@ async function executeCallUnbounded(
                 : {}),
               ...(mcpGranted ? { mcpTrusted: true } : {}),
             });
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}: ${command}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}: ${command}`);
       if (!isApprovalFor(response, fingerprint)) {
         const refused = denialOutput(untrustedGate ? untrustedDenial : "command not approved by the user; not executed");
         // §2.6: a refused publish under the child-work floor says what is unreviewed and how to clear it.
@@ -6985,7 +7010,7 @@ async function executeCallUnbounded(
               cause: classifyApprovalCause({ hookAsk: gated.hookAsked, untrusted: untrustedOrigin }),
             });
       mark("approved");
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}`);
       if (!isApprovalFor(response, fingerprint)) {
         return { output: denialOutput(untrustedOrigin ? untrustedDenial : "subagent spawn not approved by the user; not executed"), isError: true };
       }
@@ -7101,12 +7126,17 @@ async function executeCallUnbounded(
                 untrusted: untrustedOrigin,
               }),
             });
-      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}`);
+      review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : refusalWord()}`);
       if (!isApprovalFor(response, fingerprint)) {
         if (confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
         return {
           output: denialOutput(untrustedOrigin ? untrustedDenial : card !== undefined ? `${call.name} not confirmed by the operator; nothing was written or installed` : `patch not approved by the user; not executed`),
           isError: true,
+          // Auto mode puts a card to a person only when it may not answer it itself, and the review then waits for that
+          // person. In the other modes a "no" is an answer the review goes on from; only silence leaves it waiting.
+          ...(card !== undefined && (mode === "auto" || unansweredFor !== undefined)
+            ? { unconfirmedCard: { tool: call.name, ...(typeof input["package"] === "string" ? { package: input["package"] } : {}), ...(unansweredFor === undefined ? {} : { unanswered: unansweredFor }) } }
+            : {}),
         };
       }
       if (card !== undefined) {

@@ -262,8 +262,18 @@ describe("Auto mode answers a card that allows it, and only that card, only in a
     expect(refused.asked[0]!.meta?.card).toEqual([...CARD, "Auto mode leaves this to you: 31 is more than 30"]);
     expect(refused.autoApproved).toEqual([]);
     expect(refused.applied).toEqual([]);
+    expect(refused.toolOutput).toContain("test_lift_ceiling not confirmed by the operator");
     const confirmed = await turn({ mode: "auto", autoModeGrant: true, autoModeLimit: "31 is more than 30", answer: yes });
     expect(confirmed.applied.map((entry) => entry.confirmation.confirmedVia)).toEqual(["tui-card"]);
+  });
+
+  test("such a card nobody answered applies nothing and does not read as the operator's no", async () => {
+    const result = await turn({ mode: "auto", autoModeGrant: true, autoModeLimit: "31 is more than 30", answer: () => ({ approved: false, unanswered: "30 min" }) });
+    expect(result.asked).toHaveLength(1);
+    expect(result.applied).toEqual([]);
+    expect(result.toolOutput).toContain("nobody answered its approval within 30 min");
+    expect(result.toolOutput).toContain("The operator did not refuse it");
+    expect(result.toolOutput).not.toContain("not confirmed by the operator");
   });
 
   test("an invoke marked as answered by Auto mode applies nothing past the limit either", async () => {

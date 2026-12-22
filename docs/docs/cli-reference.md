@@ -1013,7 +1013,8 @@ option id, a malformed answer, a JSON-RPC error answer, or the client simply
 going away all deny it, and the tool call is left unexecuted. A request nobody
 answers is withdrawn and the call denied after 30 minutes;
 `KERYX_ACP_PERMISSION_TIMEOUT_MS` changes that (held between 1 second and 24
-hours). The turn then
+hours), and the model is told that nobody answered, not that the operator
+refused. After any other denial the turn
 continues (or ends) exactly as it would after a local denial — same message,
 same history entry, same next steps — so a client cannot distinguish "the
 operator said no" from "the ACP wire said no" by the turn's behaviour.
