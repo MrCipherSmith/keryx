@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
 import { boardGh, projectGithubConnection, verifyGithubBindingUnchanged, withCurrentGithubBinding, type GithubConnection } from "./board-github";
+import { autoDecisionsNote } from "./auto-decisions";
 import { parseDiffHunks, type ReviewComment } from "./bot/post";
 import { screenCommentBody } from "./bot/redaction";
 import { verifyDeskSubject } from "./desk-run-service";
@@ -311,7 +312,7 @@ async function prepare(input: {
       ...revision, base: run.baseSha, round: roundNumber, verdict: settings.verdict,
       findings: settings.general ? publishable : publishable.filter(finding => !inBody.includes(finding)),
       bodyFindings: settings.general ? inBody : [], inlineCount: comments.length, omittedCount: settings.general ? 0 : inBody.length,
-      evidenceLevel: deskReportEvidence(report), coverageNote,
+      evidenceLevel: deskReportEvidence(report), coverageNote: [coverageNote, autoDecisionsNote(readiness.autoDecisions ?? [])].filter(Boolean).join("\n\n"),
       slots,
       ...(settings.general && { refuted }),
       howRun: `${solo ? "Single reviewer" : "Review orchestrator"} · ${run.options?.mode === "auto" ? "Auto" : "Manual"}.${reported}`,

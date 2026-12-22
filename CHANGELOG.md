@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Auto mode no longer accepts holes in a review for you. It never waives a failing readiness item or leaves out a required reviewer, accepts at most 20 unreviewed files (and 20% of the scope) and 10 unrun mutants, and dismisses only minor findings the premise judge held. Past that keryx shows you the card, with the reason. What Auto mode did accept is counted in the readiness line and listed at the top of the published review, and is no longer recorded as the operator's decision. A review in Auto mode can therefore wait for your answer. Run `keryx skills install` in a project to update its review instructions.
+
 ### Fixed
 
 - Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once. A claim with a bare id such as `F-001` is still refused, because every wave numbers its findings from one, but the refusal now lists the full ids it could mean. The review skills now give the verifier that full id: it often starts before the findings are gathered, when the id they asked for did not exist yet. Run `keryx skills install` in a project to get them.

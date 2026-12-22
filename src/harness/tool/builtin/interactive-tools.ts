@@ -164,6 +164,8 @@ export interface InteractiveTool {
         readonly token?: string;
         /** Flow 456: the question the dialog asks (`ApprovalMeta.cardTitle`). Absent: the schedule wording. */
         readonly title?: string;
+        /** Why Auto mode may not answer this card although the tool has `autoModeGrant`: the operator is asked instead. */
+        readonly autoModeRefusal?: string;
       }
     | { readonly error: string }
   >;

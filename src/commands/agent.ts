@@ -6967,6 +6967,7 @@ async function executeCallUnbounded(
     // `credentials`: every mode, `auto` included, asks.
     let card: readonly string[] | undefined;
     let cardTitle: string | undefined;
+    let autoModeRefusal: string | undefined;
     if (tool.confirmation !== undefined && tool.confirmationApplies?.(input) !== false) {
       const confirmation = await tool.confirmation(input);
       if ("error" in confirmation) {
@@ -6975,6 +6976,8 @@ async function executeCallUnbounded(
       card = confirmation.card;
       cardTitle = confirmation.title;
       confirmationToken = confirmation.token;
+      autoModeRefusal = confirmation.autoModeRefusal;
+      if (mode === "auto" && autoModeRefusal !== undefined) card = [...card, `Auto mode leaves this to you: ${autoModeRefusal}`];
     }
     const rawDecision = resolveApprovalDecision({
       mode,
@@ -7014,8 +7017,9 @@ async function executeCallUnbounded(
       review.approvesPatchTargets(extractFilePathsFromToolInput(input));
     // Auto mode answers a card whose effect stays in local review state (`autoModeGrant`): the operator chose Auto so the
     // review decides these itself. It holds after untrusted content too: the card is built from the real state, not the
-    // model's words, and every GitHub write keeps its own card. A hook's ask still asks.
-    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && !gated.hookAsked;
+    // model's words, and every GitHub write keeps its own card. A hook's ask still asks, and so does a card past the tool's
+    // own limit for Auto mode (`autoModeRefusal`).
+    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && autoModeRefusal === undefined && !gated.hookAsked;
     if (autoModeCard) {
       review?.record("automatic", call.name, "card answered by Auto mode");
       onAutoApproved?.(call.name, call.input, { destructive, credentials });

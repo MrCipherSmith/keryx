@@ -1,4 +1,5 @@
 import { LIGHT_FIXED_REVIEWERS } from "./coverage";
+import { autoModeDecisions } from "./auto-decisions";
 import { withCompletionLock } from "./completion-lock";
 import type { CompletionWriter } from "./completion-write";
 import { hostQuestionFields, type HostQuestion } from "./types";
@@ -68,6 +69,8 @@ export type ReadinessReport = {
   review: string;
   verdict: "READY" | "NOT READY";
   items: ReadinessItem[];
+  /** What Auto mode accepted unchecked or dismissed, one line each (`./auto-decisions.ts`). Absent when there is none. */
+  autoDecisions?: string[];
   /** Non-blocking notes, e.g. "N tests listed to run; none recorded as run". Absent when there is none. */
   warnings?: string[];
 };
@@ -538,14 +541,18 @@ export async function computeReadiness(packageDir: string, options: ReadinessOpt
     return { ...spec, status: "fail", evidence: verdict.evidence, repair: verdict.repair };
   });
   const testsNotRun = testsNotRunWarning(packageDir);
-  return { schemaVersion: 1, review: manifest.reviewId, verdict: items.every((item) => item.status !== "fail") ? "READY" : "NOT READY", items, ...(testsNotRun === undefined ? {} : { warnings: [testsNotRun] }) };
+  const autoDecisions = await autoModeDecisions(packageDir, manifest.readiness_waivers);
+  return { schemaVersion: 1, review: manifest.reviewId, verdict: items.every((item) => item.status !== "fail") ? "READY" : "NOT READY", items, ...(autoDecisions.length === 0 ? {} : { autoDecisions }), ...(testsNotRun === undefined ? {} : { warnings: [testsNotRun] }) };
 }
 
 export const failingItems = (report: ReadinessReport): ReadinessItem[] => report.items.filter((item) => item.status === "fail");
 
+/** READY reached with Auto mode's own waivers says so in the same line. */
+const autoSuffix = (report: ReadinessReport): string => report.autoDecisions === undefined ? "" : ` with ${report.autoDecisions.length} Auto mode decision(s)`;
+
 /** The checklist as the CLI, `review status` and the panel print it. */
 export function renderReadiness(report: ReadinessReport): string[] {
-  const lines = [`readiness: ${report.verdict} (${report.review})`];
+  const lines = [`readiness: ${report.verdict}${autoSuffix(report)} (${report.review})`, ...(report.autoDecisions ?? []).map((line) => `  accepted by Auto mode, no person confirmed it: ${line}`)];
   for (const item of report.items) {
     const mark = item.status === "pass" ? "pass  " : item.status === "waived" ? "waived" : "FAIL  ";
     lines.push(`  ${item.number}. [${mark}] ${item.id}: ${item.title}`);
@@ -561,7 +568,7 @@ export function renderReadiness(report: ReadinessReport): string[] {
 /** One line with the verdict and the failing item ids, for a status screen. */
 export function readinessLine(report: ReadinessReport): string {
   const failing = failingItems(report);
-  return failing.length === 0 ? `readiness: ${report.verdict}` : `readiness: ${report.verdict} — ${failing.length} failing: ${failing.map((item) => item.id).join(", ")}`;
+  return failing.length === 0 ? `readiness: ${report.verdict}${autoSuffix(report)}` : `readiness: ${report.verdict}${autoSuffix(report)} — ${failing.length} failing: ${failing.map((item) => item.id).join(", ")}`;
 }
 
 /** The verdict and each failing item with what is missing; one projection for the depth tab, the readline text and `review status`. */
@@ -605,7 +612,7 @@ export const withoutPartialHeader = (report: string): string => report.split(/\r
 
 /** The first lines of report.md: one line per waived item, replacing any earlier set. */
 export function partialHeader(waivers: readonly ReadinessWaiver[]): string[] {
-  return waivers.map((waiver) => `Partial review: ${waiver.item} waived by the operator: ${waiver.operator_quote}`);
+  return waivers.map((waiver) => `Partial review: ${waiver.item} waived by ${waiver.confirmedVia === "auto-mode" ? "Auto mode" : "the operator"}: ${waiver.operator_quote}`);
 }
 
 async function writePartialHeader(packageDir: string, waivers: readonly ReadinessWaiver[], write: CompletionWriter = writeFileAtomic): Promise<void> {
