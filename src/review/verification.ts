@@ -44,7 +44,7 @@
  * not a verification method and does not appear in {@link VERIFICATION_METHODS}.
  */
 
-import { claimTargetsById } from "./finding-key";
+import { claimHint, claimTargetsById } from "./finding-key";
 import {
   DEFAULT_VERIFICATION_MODE,
   REASONING_CAPPED_VERDICT,
@@ -217,7 +217,7 @@ export function mergeVerifications<T extends StructuredReviewFinding>(
       rejections.push({
         finding: name,
         reason: "unknown-finding",
-        detail: "this round reported no such finding. A verifier cannot introduce one.",
+        detail: `this round reported no such finding. A verifier cannot introduce one.${claimHint(findings, claim.finding)}`,
       });
       continue;
     }

@@ -12,21 +12,23 @@ export function rawFindingKey(stem: string, reviewerId: string): string {
 type Keyed = { id?: string | undefined; global_id?: string | undefined };
 
 /**
- * The findings a claim's id names, tried in order and stopping at the first step that names any:
- * 1. the exact `global_id` or `id`;
- * 2. the id without a package prefix (`<package>#<id>`);
- * 3. findings whose id ends with `:<claim id>` — a reviewer's short id (`VDS-001`) or a stem-prefixed one
- *    (`review-logic-w1:F-001`) against a longer canonical id.
- * More than one match is returned as is, so the caller reports it as ambiguous with the candidates' global ids.
- * A claim never introduces a finding: every step returns findings of this round only.
+ * The findings a claim's id names: the exact `global_id` or `id`, else the finding whose id ends with the claim's
+ * wave-qualified id (`review-logic-w1:F-001` names `review-logic-w1:review-logic-w1:F-001`, a key older rounds hold).
+ *
+ * A bare reviewer id (`F-001`) never resolves by its ending, even when one finding carries it: reviewers restart their
+ * ids in every wave, so the one left in the round may be another wave's, and a verdict would land on the wrong finding.
+ * {@link claimHint} names the candidates instead. An id with `#` is a global id and matches exactly or not at all.
  */
 export function claimTargetsById<T extends Keyed>(findings: readonly T[], claimId: unknown): T[] {
-  if (typeof claimId !== "string" || claimId.trim() === "") return [];
-  const id = claimId.trim();
-  const exact = findings.filter((finding) => finding.global_id === id || finding.id === id);
-  if (exact.length > 0) return exact;
-  const local = id.includes("#") ? id.slice(id.lastIndexOf("#") + 1) : id;
-  const unprefixed = local === id ? [] : findings.filter((finding) => finding.id === local);
-  if (unprefixed.length > 0) return unprefixed;
-  return findings.filter((finding) => typeof finding.id === "string" && finding.id.endsWith(`:${local}`));
+  if (typeof claimId !== "string" || claimId === "") return [];
+  const exact = findings.filter((finding) => finding.global_id === claimId || finding.id === claimId);
+  if (exact.length > 0 || claimId.includes("#") || !claimId.includes(":")) return exact;
+  return findings.filter((finding) => finding.id?.endsWith(`:${claimId}`) === true);
+}
+
+/** For a refused bare id: the full ids of the findings that end with it, or "" when there are none. */
+export function claimHint(findings: readonly Keyed[], claimId: unknown): string {
+  if (typeof claimId !== "string" || claimId === "" || claimId.includes("#")) return "";
+  const candidates = findings.filter((finding) => finding.id?.endsWith(`:${claimId}`) === true).slice(0, 5);
+  return candidates.length === 0 ? "" : ` An id must name its wave; findings ending in it: ${candidates.map((finding) => finding.global_id ?? finding.id).join(", ")}.`;
 }

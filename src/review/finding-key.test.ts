@@ -1,7 +1,7 @@
 // A reviewer's own stem-prefixed id is not prefixed twice, and a verifier or premise claim finds its finding by the id
 // it was shown (2026-12-22: 5 of 5 verifier claims rejected "unknown-finding" against `stem:stem:id` keys).
 import { describe, expect, test } from "bun:test";
-import { claimTargetsById, rawFindingKey } from "./finding-key";
+import { claimHint, claimTargetsById, rawFindingKey } from "./finding-key";
 
 describe("rawFindingKey", () => {
   test("adds the stem to a bare reviewer id", () => {
@@ -23,25 +23,27 @@ describe("claimTargetsById", () => {
     { id: "review-logic-w2:F-001", global_id: "pkg#review-logic-w2:F-001" },
   ];
 
-  test("an exact id or global id wins", () => {
+  test("an exact id or global id names its finding", () => {
     expect(claimTargetsById(findings, "review-logic-w2:F-001")).toEqual([findings[2]!]);
     expect(claimTargetsById(findings, "pkg#review-logic-w2:F-001")).toEqual([findings[2]!]);
   });
-  test("a package-prefixed id from another package still names the local finding", () => {
-    expect(claimTargetsById(findings, "other#review-logic-w2:F-001")).toEqual([findings[2]!]);
-  });
-  test("a reviewer's short id names the one finding that ends with it", () => {
-    expect(claimTargetsById(findings, "VDS-001")).toEqual([findings[0]!]);
-  });
-  test("a stem-prefixed id names a finding stored with the doubled stem", () => {
+  test("a wave-qualified id names a finding stored with the doubled stem", () => {
     expect(claimTargetsById(findings, "review-logic-w1:F-001")).toEqual([findings[1]!]);
   });
-  test("a short id two findings end with is returned as both, for an ambiguous rejection", () => {
-    expect(claimTargetsById(findings, "F-001")).toHaveLength(2);
+  test("a bare id names nothing even when one finding ends with it: that one may be another wave's", () => {
+    expect(claimTargetsById(findings, "VDS-001")).toEqual([]);
+    expect(claimHint(findings, "VDS-001")).toContain("pkg#review-vantage-design-system-w1:VDS-001");
+    expect(claimTargetsById(findings, "F-001")).toEqual([]);
   });
-  test("an id no finding carries names nothing: a claim never introduces a finding", () => {
-    expect(claimTargetsById(findings, "logic-w2-F-001")).toEqual([]);
-    expect(claimTargetsById(findings, "")).toEqual([]);
-    expect(claimTargetsById(findings, 7)).toEqual([]);
+  test("another wave's id, another package's global id and a '#' in place of ':' name nothing", () => {
+    expect(claimTargetsById(findings, "review-logic-w3:F-001")).toEqual([]);
+    expect(claimTargetsById(findings, "other#review-logic-w2:F-001")).toEqual([]);
+    expect(claimTargetsById(findings, "review-logic-w2#F-001")).toEqual([]);
+  });
+  test("an invented or empty id names nothing and gets no hint", () => {
+    for (const id of ["logic-w2-F-001", "", 7]) {
+      expect(claimTargetsById(findings, id)).toEqual([]);
+      expect(claimHint(findings, id)).toBe("");
+    }
   });
 });

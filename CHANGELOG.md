@@ -7,7 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
-- Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once, and a claim also finds its finding by the reviewer's short id when only one finding carries it; two candidates are refused as ambiguous with their full ids.
+- Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once. A claim with a bare id such as `F-001` is still refused, because every wave numbers its findings from one, but the refusal now lists the full ids it could mean.
 - A reviewer-input payload saved in a review package's `drivers/` folder is no longer counted as a second dispatch of that reviewer.
 - The "optional roles not run" line keryx adds to a review report is English. The Russian line made every review that skipped an optional role fail the English check at publication; a report that still carries it gets the line replaced.
 
