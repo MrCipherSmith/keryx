@@ -11,6 +11,7 @@
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
+//   preferences list [--json] | preferences remove <id>   (the owner's preferences for the chat, ADR-0006)
 //   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
 //   run (hidden, foreground loop the detached child executes)
@@ -22,8 +23,7 @@
 // at all, so a token typed on the command line is refused without being echoed.
 //
 // The write verbs (flow 541, task T9, AC7, AC8) go through the same validators the loaders use:
-// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer;
-// the assistant process never imports it).
+// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer).
 //
 // There is no `reset-breaker` verb: the breaker is phase A2.
 
@@ -37,6 +37,7 @@ import { revokeDecision } from "../assistant/journal";
 import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
+import { preferencesEnabled, PREFERENCES_ENV, readPreferences, removePreference, type PreferenceDeps } from "../assistant/preferences";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
@@ -321,6 +322,44 @@ async function runCapabilities(args: string[]): Promise<void> {
     return;
   }
   console.log(renderCapabilityInventory(rows, enabled).trimEnd());
+}
+
+/** `preferences list | remove <id>`: the owner's preferences for the assistant chat (ADR-0006). Saving one needs its card. */
+async function runPreferences(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const verb = args[0];
+  const rest = args.slice(1);
+  const env = deps.env ?? process.env;
+  const dir = dirOf(rest);
+  const store: PreferenceDeps = { env, ...(dir === undefined ? {} : { dir }) };
+  if (verb === "list") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant preferences list", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const { preferences, unused, problem } = readPreferences(store);
+    if (problem !== undefined) return fail(`The preferences cannot be read: ${problem}`);
+    const enabled = preferencesEnabled(env);
+    if (rest.includes("--json")) {
+      const rows = preferences.map(({ id, text, why, requestId, where, confirmedAt }) => ({ id, text, why, source: { confirmedBy: "owner", card: requestId, where, at: confirmedAt } }));
+      console.log(JSON.stringify({ enabled, preferences: rows, unused }));
+      return;
+    }
+    if (preferences.length === 0) console.log("No preferences are saved. The assistant chat proposes one on a card; you confirm it there.");
+    for (const { id, text, why, requestId, where, confirmedAt } of preferences) {
+      console.log(`${id}  ${text}\n  why: ${why}\n  confirmed ${confirmedAt} on ${where} (card ${requestId})`);
+    }
+    for (const entry of unused) console.log(`${entry.id}  not used: ${entry.why}`);
+    if (!enabled) console.log(`The assistant chat does not use preferences: ${PREFERENCES_ENV}=1 is not set here.`);
+    return;
+  }
+  if (verb === "remove") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant preferences remove", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [id, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (id === undefined || extra.length > 0) return fail("Name one preference: keryx assistant preferences remove <id> (keryx assistant preferences list shows the ids).");
+    const removed = await removePreference(id, "cli", store);
+    if (!removed.ok) return fail(`Nothing was removed: ${removed.error}.`);
+    console.log(`Removed ${removed.value.id}. The assistant stops reading it from its next turn; its memory entry stays, marked deprecated.`);
+    if (removed.value.warning !== undefined) console.error(`Warning: ${removed.value.warning}`);
+    return;
+  }
+  fail("Usage: keryx assistant preferences list [--json] | keryx assistant preferences remove <id>");
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -1002,6 +1041,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
   if (command === "rights") return runRights(rest, deps);
+  if (command === "preferences") return runPreferences(rest, deps);
   if (command === "run") return runForeground(rest, deps);
   if (command === "attach") return runAttach(rest);
   if (command === "projects") return runProjects(rest);
@@ -1038,6 +1078,8 @@ Usage:
   keryx assistant config show [--json]
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
+  keryx assistant preferences list [--json]
+  keryx assistant preferences remove <id>
   keryx assistant attach
   keryx assistant projects [--refresh] [--json]
 
@@ -1106,6 +1148,12 @@ document on standard input, refuses one that sets a floor class or the default t
 it), and writes the file read-only with its revision one above the previous file. With
 --expected-revision <n> (the revision you read; 0 for no file) it refuses with "(stale)" and writes
 nothing when the file is at another revision. The running assistant reads it on its next request.
+
+preferences list prints your preferences for the assistant chat, each with the card you confirmed it on
+(--json: the same, for a program). The chat proposes one on a card with its exact text, and nothing is saved until
+you say yes; the text is kept in your memory (~/.keryx/memory/decisions). preferences remove takes one out of use
+from the chat's next turn; its memory entry stays, marked deprecated. The chat uses preferences only with
+KERYX_ASSISTANT_PREFERENCES=1 (off by default). An agent's shell_exec of preferences remove always asks you.
 
 attach connects standard input and output to the assistant chat the assistant service runs
 (switches.service), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it

@@ -30,6 +30,7 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { ANSWER_VERBS, type AnswerInput, type AnswerResult, type AnswerVerb } from "../assistant/request-answer";
+import type { PreferenceDeps } from "../assistant/preferences";
 import type { ProjectRequestRow } from "./assistant-project-requests";
 import type { SessionFeed } from "../assistant/session-feed";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
@@ -235,6 +236,11 @@ export interface AcpAssistantToolsInput {
    */
   readonly askProject?: AskProjectFn;
   readonly stopProject?: StopProjectFn;
+  /**
+   * The owner's preferences (`assistant-preferences.ts`, ADR-0006): present only with `KERYX_ASSISTANT_PREFERENCES=1`;
+   * absent → the preference tools are not offered at all.
+   */
+  readonly preferences?: PreferenceDeps;
 }
 
 /** How `project_request_answer` may answer one request: the chat itself, or only with the operator's confirmation card. */

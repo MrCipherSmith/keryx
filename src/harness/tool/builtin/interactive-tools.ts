@@ -16,6 +16,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import type { NormalizedToolDefinition } from "../../provider/types";
 import type { AgentDeps, AgentIO } from "../../../commands/agent";
+import type { CardChoice, ConfirmedCard } from "../../../lib/operator-card";
 import { resolveSpillReadable } from "../output-spill";
 
 /** The content-returning result of an interactive tool invocation. */
@@ -91,6 +92,10 @@ export interface InteractiveToolContext {
   /** Flow 464 (AC1): the Telegram user id that pressed the remote card, and when. Set only with `confirmationVia: "remote"`. */
   confirmationPressedBy?: number;
   confirmationPressedAt?: string;
+  /** The operator pressed the card's second yes: the id of the `choice` its `confirmation` returned. Absent: the plain yes. */
+  confirmationChoice?: string;
+  /** The card the operator answered, as the host recorded it: its request id and the surface it was answered on. */
+  confirmationCard?: ConfirmedCard;
   /**
    * Flow 425: untrusted external content was read earlier in this turn. `ask_user` copies it onto the question, so
    * the review arbiter can tell a question that may have been shaped by that content and never decide it.
@@ -164,6 +169,8 @@ export interface InteractiveTool {
         readonly token?: string;
         /** Flow 456: the question the dialog asks (`ApprovalMeta.cardTitle`). Absent: the schedule wording. */
         readonly title?: string;
+        /** A second yes (`ApprovalMeta.cardChoice`): a surface that cannot show it offers the plain yes only. */
+        readonly choice?: CardChoice;
       }
     | { readonly error: string }
   >;

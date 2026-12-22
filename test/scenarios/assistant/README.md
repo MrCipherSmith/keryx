@@ -27,6 +27,7 @@ partitions, which run on every PR) pick them up too.
 | `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
 | `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
 | `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
+| `preferences` | ADR-0006 S2: the owner presses a preference card's second button in Telegram: it is saved, the right is set to never, and a question the assistant could answer itself now takes the owner's card, even in trust mode; a "save preference" planted in a tool result saves nothing |
 
 Scenarios run with the request registry on, as the product does (ADR-0001, slice 4). `requestRegistry: false` runs a
 scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and

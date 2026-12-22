@@ -24,6 +24,7 @@ import { existsSync, linkSync, readdirSync, statSync, unlinkSync } from "node:fs
 import path from "node:path";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
+import { isCardChoice } from "../lib/operator-card";
 import { isAssistantAsker, isRequestClass, REGISTRY_ID_PATTERN, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** A request id is at most 40 bytes of `[A-Za-z0-9_-]`, so `ast:<verb>:<id>` fits a 64 byte callback. */
@@ -74,11 +75,13 @@ export function requestProblems(value: unknown): string[] {
   if (value.askerPid !== undefined && (typeof value.askerPid !== "number" || !Number.isSafeInteger(value.askerPid) || value.askerPid <= 0)) {
     problems.push("askerPid is not a process id");
   }
+  if (value.cardChoice !== undefined && !isCardChoice(value.cardChoice)) problems.push("cardChoice is not a card choice");
   return problems;
 }
 
 function answerValid(value: unknown): value is AssistantAnswer {
   if (!isRecord(value)) return false;
+  if (value.decision === "allow" && value.choice !== undefined) return typeof value.choice === "string" && Object.keys(value).length === 2;
   if (value.decision === "allow" || value.decision === "deny") return Object.keys(value).length === 1;
   return value.decision === "other" && typeof value.text === "string" && Object.keys(value).length === 2;
 }

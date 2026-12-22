@@ -52,6 +52,8 @@ export interface WorldOptions {
   readonly permissionWaitMs?: number;
   /** The request registry (ADR-0001) is on, as in the product; `false` runs the v1 close paths (`KERYX_REQUEST_REGISTRY=0`). */
   readonly requestRegistry?: boolean;
+  /** The owner's preferences are on (ADR-0006, `KERYX_ASSISTANT_PREFERENCES=1`). */
+  readonly preferences?: boolean;
 }
 
 export interface World extends Daemon {
@@ -172,7 +174,12 @@ export async function startWorld(options: WorldOptions): Promise<World> {
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
       assistant: {
-        env: { KERYX_REQUEST_REGISTRY: options.requestRegistry === false ? "0" : "1" },
+        // The owner's home is always the scenario's own: nothing here reads or writes the real one.
+        env: {
+          KERYX_REQUEST_REGISTRY: options.requestRegistry === false ? "0" : "1",
+          KERYX_HOME: path.join(base, "home"),
+          ...(options.preferences === true ? { KERYX_ASSISTANT_PREFERENCES: "1" } : {}),
+        },
         dir,
         relayAvailable: () => true,
         pollMs: 10,

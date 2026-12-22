@@ -215,7 +215,8 @@ function escapeDeclines(e: React.KeyboardEvent<HTMLElement>, decline: () => void
  */
 function OperatorCardPrompt({ pending, queued, onAnswer, card }: PermissionProps & { card: OperatorCard }) {
   const options = pending.req.options ?? [];
-  const allow = options.find((o) => o.kind === "allow_once");
+  // The first allow is the plain yes; one after it is the card's second yes, named by keryx (`ApprovalMeta.cardChoice`).
+  const [allow, ...choices] = options.filter((o) => o.kind === "allow_once");
   const reject = defaultReject(options);
   const decline = () => onAnswer(pending, reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" });
   return (
@@ -229,6 +230,11 @@ function OperatorCardPrompt({ pending, queued, onAnswer, card }: PermissionProps
       footer={
         <div className="approval-main">
           <Button onClick={decline}>No</Button>
+          {choices.map((choice) => (
+            <Button key={choice.optionId} onClick={() => onAnswer(pending, { outcome: "selected", optionId: choice.optionId })}>
+              {visibleText(choice.name)}
+            </Button>
+          ))}
           <Button variant="primary" disabled={!allow} onClick={() => allow && onAnswer(pending, { outcome: "selected", optionId: allow.optionId })}>
             Yes
           </Button>

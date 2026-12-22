@@ -221,7 +221,8 @@ export interface ApprovalLegContext {
   onAnswered?: (actor: RegistryAnswerActor) => void;
 }
 
-export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
+/** `choice`: the operator pressed the card's second yes (`ApprovalMeta.cardChoice`). */
+export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny"; choice?: true }) => boolean) => void;
 
 export interface AskLegContext {
   sessionId: string;
@@ -443,6 +444,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
+          ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
           ...sessionNameField(context.sessionName),
           ...sessionTaskField(context.sessionTask),
           ...askerField,
@@ -450,11 +452,14 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
         };
         void relay(request, signal).then((result) => {
           if (result.kind !== "answered" || signal.aborted) return;
-          const decision = result.answer.decision;
-          if (decision !== "allow" && decision !== "deny") return;
+          const { answer } = result;
+          if (answer.decision !== "allow" && answer.decision !== "deny") return;
           context.onAnswered?.(brokerAnswerActor(result));
+          // Only the choice this row offered is the second yes; one it did not offer claims nothing below.
+          const second = answer.decision === "allow" && answer.choice !== undefined;
+          const known = !second || answer.choice === request.cardChoice?.id;
           // The race settled elsewhere first: the row's answer did not decide the call, and the journal says so.
-          if (!claim({ decision })) journalSuperseded(request);
+          if (!known || !claim({ decision: answer.decision, ...(second ? { choice: true as const } : {}) })) journalSuperseded(request);
         }).catch(() => undefined);
       };
     },

@@ -1,8 +1,9 @@
 // The operator-side writer of `rights.json` (flow 541, task T9, R25, AC8).
 //
-// This is NOT part of the assistant process. The assistant decides from `rights.json` and never writes
-// it (specification section 2); the only importer of this module is `keryx assistant rights set`
-// (src/commands/assistant.ts), the operator's own command, and rights-write.test.ts holds that.
+// This is NOT part of the assistant process. The assistant decides from `rights.json` and never writes it
+// (specification section 2). Two modules import this one, and rights-write.test.ts holds that: `keryx assistant
+// rights set` (src/commands/assistant.ts), the operator's own command, and rights-tighten.ts, which can only set a
+// class to `never` and runs only on the operator's press of a preference card's second button (ADR-0006).
 //
 // What a write guarantees:
 //   - the document is validated by the loader's own rules (`parseRights`): a floor class or the

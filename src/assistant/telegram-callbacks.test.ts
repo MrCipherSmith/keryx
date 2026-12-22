@@ -57,6 +57,47 @@ function handler(telegram = TELEGRAM) {
 const noticeTexts = (): (string | undefined)[] => api.answeredCallbacks.map((entry) => entry.text);
 const operatorAnswers = () => listDecisions(dir).filter((entry) => entry.decidedBy === "operator");
 
+describe("a card with a second yes (ADR-0006)", () => {
+  const CARD: Partial<AssistantRequest> = {
+    kind: "permission",
+    tool: "preference_save",
+    class: "self-request",
+    args: "Save this preference?\nText: Use bun.",
+    cardChoice: { id: "save-and-tighten", label: "Save, always ask me: shell commands" },
+  };
+
+  test("has its own button naming what it does; the press answers allow with the choice, and the message says which", async () => {
+    const { messageId } = await post(api, dir, "r1", CARD);
+    expect(api.message(messageId)?.inlineKeyboard?.slice(0, 2)).toEqual([
+      [
+        { text: "✅ Allow", callback_data: "ast:allow:r1", style: "success" },
+        { text: "❌ Deny", callback_data: "ast:deny:r1", style: "danger" },
+      ],
+      [{ text: "✅ Save, always ask me: shell commands", callback_data: "ast:alt:r1" }],
+    ]);
+    await handler().handle([press(api, "alt", "r1", { messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow", choice: "save-and-tighten" }, decidedBy: "operator" } });
+    expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
+    expect(operatorAnswers()).toMatchObject([{ answer: { decision: "allow", choice: "save-and-tighten" } }]);
+  });
+
+  test("the plain Allow carries no choice", async () => {
+    const { messageId } = await post(api, dir, "r1", CARD);
+    await handler().handle([press(api, "allow", "r1", { messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered" });
+    expect(operatorAnswers()[0]?.answer).toEqual({ decision: "allow" });
+  });
+
+  test("a forged press on a card without one, or by a stranger, answers nothing", async () => {
+    const plain = await post(api, dir, "r1");
+    await handler().handle([press(api, "alt", "r1", { messageId: plain.messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    const card = await post(api, dir, "r2", CARD);
+    await handler().handle([press(api, "alt", "r2", { messageId: card.messageId, fromId: STRANGER_ID })]);
+    expect(requestStatus("r2", dir)).toMatchObject({ status: "pending" });
+  });
+});
+
 describe("an allowed press", () => {
   test("allow resolves the row with the operator's answer and closes the message", async () => {
     const { messageId } = await post(api, dir);

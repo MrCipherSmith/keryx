@@ -11,6 +11,7 @@ import { submitRequest } from "../assistant/broker";
 import { buildPendingView, buildStatusView, type AssistantStatusView, type PendingView } from "../assistant/display";
 import { journalOperatorAnswer, listDecisions } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
+import { newPreferenceId, savePreference } from "../assistant/preferences";
 import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "../assistant/paths";
 import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
 import type { AssistantRequest } from "../assistant/types";
@@ -1210,5 +1211,47 @@ describe("autostart", () => {
       process.exitCode = 0;
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe("assistant preferences (ADR-0006)", () => {
+  const env = () => ({ KERYX_HOME: path.join(dir, "home") });
+  const run = (...args: string[]) => assistantCommand(["preferences", ...args, "--dir", dir], { env: env() });
+  async function save(text: string): Promise<string> {
+    const saved = await savePreference({ id: newPreferenceId(), text, why: "said so", confirmation: { requestId: "req-1", where: "telegram" } }, { dir, env: env() });
+    if (!saved.ok) throw new Error(saved.error);
+    return saved.value.id;
+  }
+
+  test("list shows each preference with its source, for a person and for a program", async () => {
+    await run("list");
+    expect(out.join("\n")).toContain("No preferences are saved.");
+    const id = await save("Use bun.");
+    out.length = 0;
+    await run("list");
+    expect(out.join("\n")).toContain(`${id}  Use bun.`);
+    expect(out.join("\n")).toContain("on telegram (card req-1)");
+    expect(out.join("\n")).toContain("KERYX_ASSISTANT_PREFERENCES=1 is not set");
+    out.length = 0;
+    await run("list", "--json");
+    expect(JSON.parse(out.join("\n"))).toMatchObject({ enabled: false, preferences: [{ id, text: "Use bun.", source: { confirmedBy: "owner", card: "req-1", where: "telegram" } }], unused: [] });
+  });
+
+  test("remove takes one out of use and refuses an unknown id", async () => {
+    const id = await save("Use bun.");
+    await run("remove", id);
+    expect(out.join("\n")).toContain(`Removed ${id}.`);
+    out.length = 0;
+    await run("list", "--json");
+    expect(JSON.parse(out.join("\n"))).toMatchObject({ preferences: [] });
+    expect(process.exitCode ?? 0).toBe(0);
+    await run("remove", id);
+    expect(err.join("\n")).toContain("Nothing was removed");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("there is no verb that saves one", async () => {
+    await run("save", "Use bun.");
+    expect(err.join("\n")).toContain("Usage: keryx assistant preferences list");
   });
 });
