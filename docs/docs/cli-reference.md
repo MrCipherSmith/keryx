@@ -645,6 +645,23 @@ differences:
   while the session runs a turn or a command or has a queued prompt. The tool
   result is `{applied, model, sessionId, reason?}`. It is `write`-risk like
   the send, with an ACP kind of `other`; the saved default model never changes.
+  `project_session_ask {project, question}` and `project_session_stop
+  {project, sessionId?, thenSend?}` go to a client that also set
+  `_meta.keryx.assistantSessionControl: true`. An ask goes out marked
+  `{ask: true, question, text: ""}`, and the client answers `{opened: true,
+  sessionId, ask: {answer | error, status}}` from the project's open session's
+  Side path (`_keryx/side_question`, which now answers an idle held session
+  too); `status` carries `busy`, `turnRunningMs`, `lastTool`, `queueLength`,
+  `queuePaused` and `waitingOnCard`. It is `read`-risk and its result is
+  untrusted. A stop is `write`-risk and always takes the operator's
+  confirmation card naming one session (`sessionId`, or the only session of
+  that project the chat sent work to; otherwise it is refused before the
+  card); it goes out marked `{stop: true, projectSessionId}` with no text, or, with `thenSend`, as a send of that text marked `stop`
+  (so its reply follows like a send's; a paused queue stays paused and
+  sends only that text). The client answers `{opened: true,
+  sessionId, queued?, stop: {stopped, queueLength, queuePaused}, sent?:
+  false, sendReason?}`. Keryx Desktop answers both only for a project one of
+  its views already shows (`not-open` otherwise) and opens nothing for them.
 
   Desktop answers once per request: `{opened: true, sessionId, queued?: true,
   paused?: true}` or `{opened: false, reason}`. When the project's session is

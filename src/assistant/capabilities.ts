@@ -66,6 +66,8 @@ export const CHAT_TOOL_CAPABILITIES: Readonly<Record<string, DeclaredCapability>
   keryx_query: { capability: "read", why: "runs only the keryx verbs below, each a read" },
   project_session_send: { capability: "change-with-card", why: "sends work to a project's session, which then acts on it" },
   project_session_set_model: { capability: "change-with-card", why: "switches a project session onto another model" },
+  project_session_ask: { capability: "read", why: "asks a project session a Side question; it never starts or stops a turn" },
+  project_session_stop: { capability: "change-with-card", why: "stops a project session's running turn; the operator always sees its card" },
   project_request_answer: {
     capability: "change-with-card",
     why: "answers a project session's request: itself when the request allows it, else the operator's answer on a card",

@@ -125,6 +125,9 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   project_request_answer: "other",
   // Switches another project session's model: it reads, edits and runs nothing itself.
   project_session_set_model: "other",
+  // Asks or stops another project's session through Keryx Desktop: neither reads a file nor runs a command here.
+  project_session_ask: "other",
+  project_session_stop: "other",
 };
 
 /**
@@ -140,8 +143,16 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
  *                           reads, edits and runs nothing itself.
  *   `project_session_set_model` switches the model of a project session the assistant
  *                           chat drives (owner decision 2026-12-18), through Keryx Desktop.
+ *   `project_session_ask` / `project_session_stop` ask a project session a Side question, or stop its turn, through
+ *                           Keryx Desktop (owner decisions 2026-12-22).
  */
-export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send", "project_request_answer", "project_session_set_model"]);
+export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>([
+  "project_session_send",
+  "project_request_answer",
+  "project_session_set_model",
+  "project_session_ask",
+  "project_session_stop",
+]);
 
 /**
  * The ACP `kind` for a tool by name, for a `tool_call`/`tool_call_update`.

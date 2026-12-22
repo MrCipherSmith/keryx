@@ -18,6 +18,10 @@ test("a new-session text takes the view's empty start session on the chat's mode
   expect(typeof execFileSync(process.execPath, [fixture, "assistant-new-session"], { timeout: 15000, stdio: "pipe" }).toString()).toBe("string");
 });
 
+test("project_session_stop with a text over the real hook: the turn is cancelled, only that text goes next, and a queue the operator paused stays paused", () => {
+  expect(typeof execFileSync(process.execPath, [fixture, "assistant-stop"], { timeout: 15000, stdio: "pipe" }).toString()).toBe("string");
+});
+
 // ---- the hook over an injected channel (no IPC mocks: nothing to leak) ----
 
 let root: Root;
