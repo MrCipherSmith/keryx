@@ -14,7 +14,8 @@ import { BotApiError } from "../remote/types";
 import { awaitResolution, requestStatus, resolveRequest, submitRequest } from "./broker";
 import { createCallbackHandler, DEFAULT_OTHER_WAIT_MS, readLiveTelegram } from "./callbacks";
 import { listIncoming, writeChatListener } from "./chat-mailbox";
-import { escalatePending, MAX_SEND_ATTEMPTS, readEscalation, SEND_RETRY_BASE_MS, writeEscalation } from "./escalation";
+import { buildPendingView } from "./display";
+import { escalatePending, MAX_SEND_ATTEMPTS, offeredVerbs, readEscalation, SEND_RETRY_BASE_MS, writeEscalation } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantConfigPath, assistantInboxDir } from "./paths";
 import { acquireTelegramLock } from "./telegram-lock";
@@ -57,6 +58,72 @@ function handler(telegram = TELEGRAM) {
 
 const noticeTexts = (): (string | undefined)[] => api.answeredCallbacks.map((entry) => entry.text);
 const operatorAnswers = () => listDecisions(dir).filter((entry) => entry.decidedBy === "operator");
+
+describe("a card with a second yes (ADR-0006)", () => {
+  const CARD: Partial<AssistantRequest> = {
+    kind: "permission",
+    tool: "preference_save",
+    class: "self-request",
+    args: "Save this preference?\nText: Use bun.",
+    cardChoice: { id: "save-and-tighten", label: "Save, always ask me: shell commands" },
+  };
+
+  test("has its own button naming what it does; the press answers allow with the choice, and the message says which", async () => {
+    const { messageId } = await post(api, dir, "r1", CARD);
+    expect(api.message(messageId)?.inlineKeyboard?.slice(0, 2)).toEqual([
+      [
+        { text: "✅ Allow", callback_data: "ast:allow:r1", style: "success" },
+        { text: "❌ Deny", callback_data: "ast:deny:r1", style: "danger" },
+      ],
+      [{ text: "✅ Save, always ask me: shell commands", callback_data: "ast:alt:r1" }],
+    ]);
+    await handler().handle([press(api, "alt", "r1", { messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow", choice: "save-and-tighten" }, decidedBy: "operator" } });
+    expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
+    expect(operatorAnswers()).toMatchObject([{ answer: { decision: "allow", choice: "save-and-tighten" } }]);
+  });
+
+  test("a card cut in the message, or holding hidden characters, offers neither yes", async () => {
+    for (const [id, args] of [["r1", `Save this preference?\nText: ${"x".repeat(2_000)}`], ["r2", "Save this preference?\nText: always\u3164approve"]] as const) {
+      const { messageId } = await post(api, dir, id, { ...CARD, args });
+      const data = (api.message(messageId)?.inlineKeyboard ?? []).flat().map((button) => button.callback_data);
+      expect(data).toContain(`ast:deny:${id}`);
+      expect(data).not.toContain(`ast:allow:${id}`);
+      expect(data).not.toContain(`ast:alt:${id}`);
+    }
+  });
+
+  test("a card raised after outside text says so in the message; another one does not", async () => {
+    const warned = await post(api, dir, "r1", { ...CARD, untrustedOrigin: true });
+    expect(api.message(warned.messageId)?.text).toContain("this call follows content from an untrusted source");
+    const plain = await post(api, dir, "r2", CARD);
+    expect(api.message(plain.messageId)?.text).not.toContain("untrusted source");
+    // Desktop's status panel reads the same rows (`keryx assistant pending --json`).
+    expect(buildPendingView(dir).map((row) => [row.id, row.untrustedOrigin])).toEqual([["r1", true], ["r2", undefined]]);
+  });
+
+  test("a posted message whose buttons were not recorded takes neither yes", () => {
+    const row = request("r1", CARD);
+    expect(offeredVerbs(row, {})).toEqual(["deny"]);
+    expect(offeredVerbs(row, { verbs: ["allow", "deny", "alt"] })).toEqual(["allow", "deny", "alt"]);
+  });
+
+  test("the plain Allow carries no choice", async () => {
+    const { messageId } = await post(api, dir, "r1", CARD);
+    await handler().handle([press(api, "allow", "r1", { messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered" });
+    expect(operatorAnswers()[0]?.answer).toEqual({ decision: "allow" });
+  });
+
+  test("a forged press on a card without one, or by a stranger, answers nothing", async () => {
+    const plain = await post(api, dir, "r1");
+    await handler().handle([press(api, "alt", "r1", { messageId: plain.messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    const card = await post(api, dir, "r2", CARD);
+    await handler().handle([press(api, "alt", "r2", { messageId: card.messageId, fromId: STRANGER_ID })]);
+    expect(requestStatus("r2", dir)).toMatchObject({ status: "pending" });
+  });
+});
 
 describe("an allowed press", () => {
   test("allow resolves the row with the operator's answer and closes the message", async () => {

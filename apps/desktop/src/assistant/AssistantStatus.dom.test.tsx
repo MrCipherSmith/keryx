@@ -315,6 +315,20 @@ test("a pending card shows the project folder, the session, the kind, the excerp
   expect(cards[0]!.querySelector("time")).not.toBeNull();
 });
 
+test("a request raised after outside text warns on its card and in its dialog; another one does not", async () => {
+  const warning = "This call follows content from an untrusted source";
+  await mount(async () => withPending([{ ...permission, untrustedOrigin: true }]));
+  expect(host.querySelector('ul[aria-label="Pending requests"] > li')?.textContent).toContain(warning);
+  await openCard();
+  expect(dialog()?.textContent).toContain(warning);
+});
+
+test("a request raised without outside text shows no warning", async () => {
+  await mount(async () => withPending([permission]));
+  await openCard();
+  expect(document.body.textContent).not.toContain("untrusted source");
+});
+
 test("clicking a card opens the dialog with the full text and moves focus inside; Escape closes and focus returns to the card", async () => {
   await mount(async () => withPending([permission]));
   expect(dialog()).toBeNull();

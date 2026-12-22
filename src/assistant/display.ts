@@ -45,6 +45,8 @@ export interface PendingView {
   verbs: RequestDetailView["verbs"];
   options?: RequestDetailView["options"];
   allowFreeform?: boolean;
+  /** The call follows content from outside: the card warns, as the app's own card and the Telegram message do. */
+  untrustedOrigin?: true;
 }
 
 export interface SessionView {
@@ -115,6 +117,7 @@ export function pendingViewOf(request: AssistantRequest): PendingView {
     status: "pending",
     ...(request.sessionName !== undefined && request.sessionName.trim().length > 0 ? { sessionName: clean(request.sessionName) } : {}),
     ...requestDetailView(request),
+    ...(request.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
   };
 }
 

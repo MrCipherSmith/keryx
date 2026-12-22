@@ -75,6 +75,7 @@ import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
+import { preferencesBlock, preferencesEnabled, type PreferenceDeps } from "../assistant/preferences";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
 import {
@@ -1834,6 +1835,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
 
+  /** Where the owner's preferences are kept (ADR-0006 S2): the assistant chat with the flag on only. */
+  const preferencesEnv = options.assistant?.env ?? process.env;
+  const ownerPreferences: PreferenceDeps | undefined = profile === "assistant" && preferencesEnabled(preferencesEnv)
+    ? { env: preferencesEnv, ...(options.assistant?.dir === undefined ? {} : { dir: options.assistant.dir }) }
+    : undefined;
+
+  /** `instruction` with the owner's confirmed preferences after it, read for each turn; unchanged when there are none. */
+  const withPreferences = (instruction: string): string => {
+    const block = ownerPreferences === undefined ? undefined : preferencesBlock(ownerPreferences);
+    return block === undefined ? instruction : `${instruction}\n\n${block}`;
+  };
+
   /** The rebuild in flight for the `@` popup; opening it again joins that one. */
   let bookRebuild: Promise<AddressBook | undefined> | undefined;
 
@@ -1897,6 +1910,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
+    ...(ownerPreferences === undefined ? {} : { preferences: ownerPreferences }),
     listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
     refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
     ...(addressBookEnabled() ? { addressBook: true } : {}),
@@ -2578,6 +2592,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         });
       } finally {
         hub?.close();
+        if (own.requestId !== undefined && ask.cardAnswered !== undefined) {
+          // The registry record names the card and where it was answered.
+          const record = requestBridge.states(sessionId, [own.requestId])[0]?.request;
+          const where = record?.settled?.where;
+          ask.cardAnswered({ requestId: record?.id ?? own.requestId, ...(where === undefined ? {} : { where }) });
+        }
         if (cardRaised !== undefined && own.requestId !== undefined && ask.approval !== undefined) cardRaised(ask.approval.tool, ask.approval.input, own.requestId);
       }
     };
@@ -4392,7 +4412,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       providerId,
       modelId,
       tools,
-      systemInstruction: buildAgentSystemInstruction(undefined, {
+      systemInstruction: withPreferences(buildAgentSystemInstruction(undefined, {
         providerId,
         modelId,
         toolNames,
@@ -4400,7 +4420,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Flow 523: the desktop's Run button and the result note that comes back from it — for a client
         // that returns Run results, and never on a Telegram turn, whose operator has no Run button.
         ...(shellProfile && telegram === undefined && clientTakesTerminalResults(state.clientCapabilities) ? { clientReturnsRunResults: true } : {}),
-      }),
+      })),
       controlNonce: controlNonceFor(sessionId),
       idSeq,
       // keryx-external-child-channel §6.1: the first inbox an ACP turn drains (turn start for origin

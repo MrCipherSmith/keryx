@@ -282,6 +282,29 @@ describe("the permission leg", () => {
     expect(line.note).toContain("was not acted on");
   });
 
+  test("an allow with a choice the card did not offer claims nothing", async () => {
+    const claims: unknown[] = [];
+    const meta = { fingerprint: "f", card: ["Save this preference?", "Text: Use bun."], cardTitle: "Save this preference?", untrustedOrigin: true, cardChoice: { id: "save-and-tighten", label: "Save, always ask me: questions" } } as const;
+    const raise = async (choice: string) => {
+      const before = new Set(listDecisions(dir).map((entry) => entry.requestId));
+      seamOf().approvalLeg(context({ tool: "preference_save", input: '{"text":"Use bun."}', meta }))(new AbortController().signal, (answer) => {
+        claims.push(answer);
+        return true;
+      });
+      const row = await waitFor(() => listPending(dir).find((pending) => !before.has(pending.id)));
+      // The row carries the warning, and the card without the call's JSON under it.
+      expect(row).toMatchObject({ untrustedOrigin: true, args: "Save this preference?\nText: Use bun." });
+      resolveRequest(row.id, { status: "answered", answer: { decision: "allow", choice }, decidedBy: "operator" }, dir);
+      return row.id;
+    };
+    const unknown = await raise("another-choice");
+    await waitFor(() => listDecisions(dir).find((entry) => entry.requestId === unknown && String(entry.note ?? "").startsWith("superseded")));
+    expect(claims).toEqual([]);
+    await raise("save-and-tighten");
+    await waitFor(() => (claims.length > 0 ? true : undefined));
+    expect(claims).toEqual([{ decision: "allow", choice: true }]);
+  });
+
   test("a deadline leaves the human legs to decide", async () => {
     const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 30, pollMs: 5 });
     if (seam === undefined) throw new Error("expected a seam");

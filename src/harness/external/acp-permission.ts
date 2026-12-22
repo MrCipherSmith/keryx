@@ -30,6 +30,8 @@
 // agent offered no `reject_once` (the spec reads `cancelled` as "do not run").
 
 import { hcAgentLaunchesOf, isDestructiveCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../../lib/command-risk";
+import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../../lib/owner-files";
+import { withoutPlainReads } from "../../assistant/shell-answerable";
 import {
   resolveApprovalDecision,
   type ApprovalGateDecision,
@@ -129,9 +131,11 @@ export function classifyAcpToolCall(toolCall: AcpToolCallUpdate, worktree: strin
       return { ...base, risk: "read", destructive: false, credentials: pathCredentials, reasons };
     }
     case "edit":
-    case "move":
-      if (pathCredentials) reasons.push("touches the agent's own permission/credential files");
-      return { ...base, risk: "write", destructive: false, credentials: pathCredentials, reasons };
+    case "move": {
+      const credentials = pathCredentials || pathsTouchOwnerFiles(paths, worktree);
+      if (credentials) reasons.push("touches the agent's own permission/credential files");
+      return { ...base, risk: "write", destructive: false, credentials, reasons };
+    }
     case "delete":
       reasons.push("deletes");
       return { ...base, risk: "destructive", destructive: true, credentials: pathCredentials, reasons };
@@ -139,7 +143,7 @@ export function classifyAcpToolCall(toolCall: AcpToolCallUpdate, worktree: strin
       const command = commandTextOf(toolCall.rawInput);
       const destructive = command.length > 0 && isDestructiveCommand(command);
       if (destructive) reasons.push("the command is classified destructive");
-      const credentials = pathCredentials || (command.length > 0 && touchesAgentCredentials(command));
+      const credentials = pathCredentials || (command.length > 0 && (touchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), worktree)));
       // Flow 299: `flow confirm` shares SAC's confirm-review floor.
       const sacReviewConfirmation = command.length > 0 && touchesHumanConfirmation(command);
       // Flow 486: `hc run <agent>` asks whatever the mode; a foreign agent has no session grant to pass it.

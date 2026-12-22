@@ -18,6 +18,7 @@ import type { BusClient } from "../bus/client";
 import { createLeaseView, createPauseLease } from "../bus/pause";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import type { ToolRisk } from "../harness/tool/types";
+import { applyPatchTool } from "../harness/tool/builtin/apply-patch-tool";
 import { shellExecTool } from "../harness/tool/builtin/shell-exec-tool";
 // RED: flow 173 (background shell jobs) T2/T3 — this module does not exist
 // yet. Colocated sibling of `shell-exec-tool.ts`; see this flow's journal.md.
@@ -260,6 +261,38 @@ for (const mode of ["ask", "trust", "auto"] as const) {
     );
     expect(approvalCalls).toBe(1);
     expect(ran()).toBe(false);
+  });
+}
+
+// PR #1743 review: from the assistant's workspace the owner's memory is one `..` away, and no word of these commands is a
+// name the credential check knows. A shell command and a patch both ask, in `trust` and `auto` too.
+for (const mode of ["trust", "auto"] as const) {
+  test(`${mode} mode asks for a relative path into the owner's memory and for \`assistant rights set\``, async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "keryx-owner-files-mode-"));
+    const savedHome = process.env["KERYX_HOME"];
+    process.env["KERYX_HOME"] = home;
+    try {
+      const store = path.join(home, ".keryx");
+      const patch = "--- /dev/null\n+++ b/memory/decisions/x.md\n@@ -0,0 +1 @@\n+x\n";
+      for (const [name, risk, cwd, input] of [
+        ["shell_exec", "shell", path.join(store, "assistant"), { command: "cp x.md ../memory/decisions/x.md" }],
+        ["shell_exec", "shell", path.join(store, "assistant"), { command: "cat r.json | keryx assistant rights set" }],
+        ["apply_patch", "write", store, { patch }],
+      ] as const) {
+        // The patch goes through the real tool: it is what says which folder the patch is applied in.
+        const { tool, ran } = fakeTool(name, risk);
+        const [field] = Object.keys(input) as [string];
+        const definition = { ...tool.definition, inputSchema: { type: "object", properties: { [field]: { type: "string" } }, required: [field], additionalProperties: false } };
+        let asked = 0;
+        const io: AgentIO = { write: () => {}, requestApproval: async () => { asked += 1; return false; }, permissionMode: () => mode };
+        await runAgentTurn(io, { provider: scriptedProvider(callScript(name, JSON.stringify(input))), providerId: "s", modelId: "m", tools: [name === "apply_patch" ? applyPatchTool(cwd) : { ...tool, definition, workingDirectory: cwd }], systemInstruction: "sys", idSeq }, [], "go");
+        expect({ input, asked, ran: ran() }).toEqual({ input, asked: 1, ran: false });
+      }
+    } finally {
+      if (savedHome === undefined) delete process.env["KERYX_HOME"];
+      else process.env["KERYX_HOME"] = savedHome;
+      await rm(home, { recursive: true, force: true });
+    }
   });
 }
 

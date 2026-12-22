@@ -56,6 +56,8 @@ export interface WorldOptions {
   readonly permissionWaitMs?: number;
   /** The chat records its model calls in the spend ledger (ADR-0006 S1), in the broker directory: `keryx assistant spend --dir` reads it there. */
   readonly spendLedger?: boolean;
+  /** The owner's preferences are on (ADR-0006, `KERYX_ASSISTANT_PREFERENCES=1`). */
+  readonly preferences?: boolean;
   /** The switch `doneCard` is on: a driven turn that ends is one card in Telegram (done-card.ts). */
   readonly doneCard?: boolean;
   /** The speech process (`kesha`) the daemon runs for a voice note and a spoken recap; the scenario injects a fake. */
@@ -187,7 +189,12 @@ export async function startWorld(options: WorldOptions): Promise<World> {
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
       assistant: {
-        env: { KERYX_SPEND_LEDGER: options.spendLedger === true ? "1" : "0" },
+        // The owner's home is always the scenario's own: nothing here reads or writes the real one.
+        env: {
+          KERYX_SPEND_LEDGER: options.spendLedger === true ? "1" : "0",
+          KERYX_HOME: path.join(base, "home"),
+          ...(options.preferences === true ? { KERYX_ASSISTANT_PREFERENCES: "1" } : {}),
+        },
         dir,
         relayAvailable: () => true,
         pollMs: 10,

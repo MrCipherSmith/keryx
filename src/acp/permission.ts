@@ -138,6 +138,12 @@ export interface AcpPermissionReasons {
   foreignRoot?: string;
 }
 
+/**
+ * A card's second yes (`ApprovalMeta.cardChoice`). Of kind `allow_once`, and offered AFTER the plain one: a client or a
+ * remote leg that knows no second button takes the first `allow_once` and gives the plain yes.
+ */
+export const CARD_CHOICE_OPTION_ID = "allow_once_choice";
+
 /** The escalation reasons `meta` carries — the same fields {@link permissionIsEscalated} reads. */
 export function acpPermissionReasons(meta?: ApprovalMeta): AcpPermissionReasons {
   const reasons: AcpPermissionReasons = {};
@@ -187,6 +193,10 @@ export function permissionOptionsFor(meta?: ApprovalMeta): readonly AcpPermissio
   // client remembers nothing.
   if (meta?.mcpTrustAvailable === true) {
     return [OPTION_ALLOW_ONCE, OPTION_ALLOW_SESSION, OPTION_REJECT_ONCE, OPTION_REJECT_ALWAYS];
+  }
+  if (meta?.card !== undefined && meta.cardChoice !== undefined) {
+    const choice: AcpPermissionOption = { optionId: CARD_CHOICE_OPTION_ID, name: meta.cardChoice.label, kind: "allow_once" };
+    return [OPTION_ALLOW_ONCE, choice, OPTION_REJECT_ONCE, OPTION_REJECT_ALWAYS];
   }
   return permissionIsEscalated(meta)
     ? [OPTION_ALLOW_ONCE, OPTION_REJECT_ONCE, OPTION_REJECT_ALWAYS]

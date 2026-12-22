@@ -544,16 +544,24 @@ describe("only the operator's command imports the writer", () => {
     expect(LOADS_WRITER.test('import { loadRights } from "./rights";')).toBe(false);
   });
 
-  test("no production module but src/commands/assistant.ts loads rights-write", () => {
+  /** Production modules (relative to `src/`) that load a module matching `loads`. */
+  function importersOf(loads: RegExp): string[] {
     const root = path.join(import.meta.dir, "..");
     const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
       (file) => /\.[cm]?[jt]sx?$/.test(file) && !file.includes(".test.") && !file.includes("node_modules"),
     );
     expect(files.length).toBeGreaterThan(200);
-    const importers = files
-      .filter((file) => !file.endsWith(`rights-write.ts`))
-      .filter((file) => LOADS_WRITER.test(readFileSync(path.join(root, file), "utf8")))
-      .map((file) => file.split(path.sep).join("/"));
-    expect(importers).toEqual(["commands/assistant.ts"]);
+    return files
+      .filter((file) => loads.test(readFileSync(path.join(root, file), "utf8")))
+      .map((file) => file.split(path.sep).join("/"))
+      .sort();
+  }
+
+  test("only the operator's command and the tighten-only module load rights-write", () => {
+    expect(importersOf(LOADS_WRITER)).toEqual(["assistant/rights-tighten.ts", "commands/assistant.ts"]);
+  });
+
+  test("only the preference card's tools load rights-tighten", () => {
+    expect(importersOf(/["'`][^"'`]*\brights-tighten(?:\.[cm]?[jt]s)?["'`]/)).toEqual(["acp/assistant-preferences.ts"]);
   });
 });
