@@ -113,7 +113,28 @@ export function spawnToolSpawner(spawnTool: InteractiveTool, ctx: InteractiveToo
   };
 }
 
+/** How to rebuild a `review_dispatch` tool over another `spawn_subagent`, keyed by the tool this module built. */
+const REBIND = new WeakMap<InteractiveTool, (spawnTool: InteractiveTool) => InteractiveTool>();
+
+/**
+ * Point every `review_dispatch` in `tools` at the `spawn_subagent` in the same list. A host that wraps `spawn_subagent`
+ * after the roster is built (the ACP server adds the host tool-call id and the subagent audit observer) calls this, so
+ * reviewers spawned by `review_dispatch` go through the same wrapped tool as a direct spawn. A list with no
+ * `spawn_subagent`, or no `review_dispatch` built here, comes back unchanged.
+ */
+export function rebindReviewDispatch(tools: InteractiveTool[]): InteractiveTool[] {
+  const spawnTool = tools.find((tool) => tool.definition.name === "spawn_subagent");
+  if (spawnTool === undefined) return tools;
+  return tools.map((tool) => REBIND.get(tool)?.(spawnTool) ?? tool);
+}
+
 export function reviewDispatchTool(deps: ReviewDispatchToolDeps): InteractiveTool {
+  const tool = buildReviewDispatchTool(deps);
+  REBIND.set(tool, (spawnTool) => reviewDispatchTool({ ...deps, spawnTool }));
+  return tool;
+}
+
+function buildReviewDispatchTool(deps: ReviewDispatchToolDeps): InteractiveTool {
   return {
     definition: {
       name: REVIEW_DISPATCH_TOOL,

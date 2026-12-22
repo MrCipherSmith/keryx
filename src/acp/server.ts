@@ -74,6 +74,7 @@ import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
+import { rebindReviewDispatch } from "../harness/tool/builtin/review-dispatch-tool";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
 import {
@@ -4509,6 +4510,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             tool.definition.name === "spawn_subagent" ? withSubagentToolObserver(tool, shellTap.subagents) : tool,
           );
         }
+        // `review_dispatch` spawns each reviewer through `spawn_subagent`: rebuild it over the wrapped tool above, so its
+        // reviewers carry the host tool-call id and report to the audit tap like a direct spawn.
+        deps.tools = rebindReviewDispatch(deps.tools);
         // A turn starts with a fresh subagent budget, as the shell's turn driver does.
         subagentBudgetResets.get(sessionId)?.();
         // `/plan on`: read fresh by every gated call, as the readline shell's own flag is.

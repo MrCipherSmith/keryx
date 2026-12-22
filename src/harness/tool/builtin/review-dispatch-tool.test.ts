@@ -7,7 +7,7 @@ import path from "node:path";
 import { reviewCommand } from "../../../commands/review";
 import type { ReviewerModelBlock } from "../../../review/dispatch-wave";
 import type { InteractiveTool } from "./interactive-tools";
-import { REVIEW_DISPATCH_TOOL, reviewDispatchTool, reviewerSpawnInput } from "./review-dispatch-tool";
+import { REVIEW_DISPATCH_TOOL, rebindReviewDispatch, reviewDispatchTool, reviewerSpawnInput } from "./review-dispatch-tool";
 
 const ORIGINAL_CWD = process.cwd();
 const realLog = console.log;
@@ -91,6 +91,32 @@ test("one call dispatches the wave through spawn_subagent: read-only, slices and
   expect((call.context_files as string[]).some((file) => file.startsWith(".metaproject/reviews/r1/slices/"))).toBe(true);
   expect((call.review_wave as { package: string }).package).toBe(".metaproject/reviews/r1");
   expect(await readFile(path.join(pkg, "raw", "review-logic-w1.txt"), "utf8")).toContain("KERYX_USAGE");
+});
+
+test("rebindReviewDispatch points review_dispatch at the host's wrapped spawn_subagent", async () => {
+  const unwrapped: Array<Record<string, unknown>> = [];
+  const inner = fakeSpawn(unwrapped);
+  const viaWrapper: Array<Record<string, unknown>> = [];
+  // What the ACP host does after the roster is built: replace spawn_subagent with a wrapper around it.
+  const wrapped: InteractiveTool = {
+    definition: inner.definition,
+    async invoke(input, ctx) {
+      viaWrapper.push(input);
+      return inner.invoke(input, ctx);
+    },
+  };
+  const dispatch = reviewDispatchTool({ cwd: root, spawnTool: inner, resolveModel: async () => ({ model: MODEL }), wait: async () => {} });
+  const tools = rebindReviewDispatch([wrapped, dispatch]);
+  expect(tools[0]).toBe(wrapped);
+  expect(tools[1]).not.toBe(dispatch);
+  expect(tools[1]!.definition.name).toBe(REVIEW_DISPATCH_TOOL);
+
+  expect((await tools[1]!.invoke({ package: ".metaproject/reviews/r1", reviewers: ["review-logic"] })).isError).toBe(false);
+  expect(viaWrapper.map((call) => call.label)).toEqual(["review-logic"]);
+
+  // No spawn_subagent in the list, or a tool this module did not build: unchanged.
+  expect(rebindReviewDispatch([dispatch])[0]).toBe(dispatch);
+  expect(rebindReviewDispatch([wrapped])).toEqual([wrapped]);
 });
 
 test("a package outside the project, or one with no manifest, is refused without spawning", async () => {

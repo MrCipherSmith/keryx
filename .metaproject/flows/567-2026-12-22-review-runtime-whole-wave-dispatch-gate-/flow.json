@@ -11,7 +11,7 @@
   "title": "Review runtime: whole-wave dispatch, gate before final reply, bounded waits, Desktop publish record",
   "status": "in-progress",
   "createdAt": "2026-12-22T10:40:46.652Z",
-  "updatedAt": "2026-12-22T10:52:11.532Z",
+  "updatedAt": "2026-12-22T11:03:01.403Z",
   "source": {
     "type": "description",
     "ref": null
@@ -93,7 +93,7 @@
       "id": "T5",
       "title": "Whole-wave review dispatch: review_dispatch tool and review next --run; skill text",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -107,7 +107,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
@@ -190,6 +191,20 @@
       "id": "T10",
       "title": "CI green on the draft PR",
       "kind": "verify",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)",
+      "kind": "implement",
       "status": "todo",
       "dependsOn": [],
       "attempts": {
@@ -294,6 +309,16 @@
       "at": "2026-12-22T10:52:11.532Z",
       "event": "task-done",
       "detail": "T7: Bounded waits: permission request cap, absolute paused-time cap"
+    },
+    {
+      "at": "2026-12-22T11:03:01.151Z",
+      "event": "task-done",
+      "detail": "T5: Whole-wave review dispatch: review_dispatch tool and review next --run; skill text"
+    },
+    {
+      "at": "2026-12-22T11:03:01.403Z",
+      "event": "task-added",
+      "detail": "T11: ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)"
     }
   ],
   "acKinds": {

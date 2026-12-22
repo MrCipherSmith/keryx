@@ -46,3 +46,8 @@
 - review_dispatch is excluded from unattended runs and denied with spawn_subagent.
 - Concerns: ACP server wraps spawn_subagent with host toolCallId/subagent observer after the roster is built, review_dispatch held the unwrapped tool (fix task T11); agent-loop spawn_subagent special-cases do not apply (one delegate approval per wave in ask mode); inputs omit optional brief fields (layers, known_findings, pr/memory/rules); wave-batched not sliding window; --run child not tested end to end.
 - Tests not run locally (CI rule).
+- 2026-12-22T11:03:01.151Z - task-done: T5: Whole-wave review dispatch: review_dispatch tool and review next --run; skill text
+- 2026-12-22T11:03:01.403Z - task-added: T11: ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)
+
+## T11 (2026-12-22) done by the orchestrator
+- Small fix from the T5 concern, made inline rather than dispatched (two edits and one test): rebindReviewDispatch rebuilds review_dispatch over the ACP-wrapped spawn_subagent; server.ts calls it after the wrappers. health --changed eslint,typescript PASS; tests not run locally.
