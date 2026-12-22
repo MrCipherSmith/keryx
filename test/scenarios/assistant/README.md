@@ -27,12 +27,13 @@ partitions, which run on every PR) pick them up too.
 | `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
 | `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
 | `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
+| `voice` | AV-5.5: a voice note is echoed as a transcript, then answered; the recap of the reply is requested with the reply text and spoken; a failing `kesha` gives the "could not be transcribed" notice and queues nothing. `kesha` is the injected `voice: { run }` runner (`KeshaRunner`); the recap's model call is the recording's second round |
 
 Scenarios run with the request registry on, as the product does (ADR-0001, slice 4). `requestRegistry: false` runs a
 scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and
 `request-registry` covers the same cases with the registry on.
 
-Not yet: a real project session on a fixture repo (here the project side is the broker row a session raises).
+Not yet: service mode (the chat hosted by the daemon's own process, `chatService`); the harness only hosts the app-side chat, so the service path is not covered. A real project session on a fixture repo (here the project side is the broker row a session raises).
 
 Reads of async state wait with `until(...)`; a scenario never reads a Telegram message, an edit or a frame the instant after
 the thing that causes it.
