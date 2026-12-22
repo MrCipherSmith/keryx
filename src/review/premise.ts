@@ -27,6 +27,7 @@
 import { createHash } from "node:crypto";
 import { actorKey } from "./verification";
 import { DISPLAY_ID_FORM, displayIdHasHash } from "./display-id";
+import { claimHint, claimTargetsById } from "./finding-key";
 import {
   HELD_PREMISE_VERDICTS,
   PREMISE_VERDICTS,
@@ -251,7 +252,8 @@ function mergedKeyNames(key: string, id: string): boolean {
 function claimTargets<T extends StructuredReviewFinding>(findings: readonly T[], id: unknown): T[] {
   const direct = findings.filter((finding) => finding.global_id === id || finding.id === id);
   if (direct.length > 0 || typeof id !== "string" || id === "") return direct;
-  return findings.filter((finding) => finding.merged_from?.some((key) => mergedKeyNames(key, id)) === true);
+  const merged = findings.filter((finding) => finding.merged_from?.some((key) => mergedKeyNames(key, id)) === true);
+  return merged.length > 0 ? merged : claimTargetsById(findings, id);
 }
 
 /** The severities a `downgraded` premise may land on: `minor` is the floor, and nothing is downgraded to `blocker`. */
@@ -382,7 +384,7 @@ export function mergePremises<T extends StructuredReviewFinding>(
         "unknown-finding",
         displayIdHasHash(claim.finding_id)
           ? `this round reported no such finding: ${hashInDisplayIdDetail(claim.finding_id)}`
-          : "this round reported no such finding. A premise judge cannot introduce one.",
+          : `this round reported no such finding. A premise judge cannot introduce one.${claimHint(findings, claim.finding_id)}`,
       );
       continue;
     }

@@ -508,6 +508,16 @@ test("C-04: a non-JSON HTTP error keeps OpenAI's generic status message", async 
   expect(events).toHaveLength(1);
   expect(events[0]?.kind).toBe("provider_error");
   expect(events[0]?.error?.kind).toBe("unavailable");
-  expect(events[0]?.error?.message).toBe("OpenAI API returned HTTP 503");
+  expect(events[0]?.error?.message).toBe("OpenAI API returned HTTP 503 (untyped body)");
   expect(JSON.stringify(events)).not.toContain("opaque upstream body");
+});
+
+test("a non-JSON 403 names its media type and the edge, never its body", async () => {
+  const { fetch: fetchMock } = makeFetchMock(() => new Response("<html>Just a moment...</html>",
+    { status: 403, headers: { "content-type": "text/html; charset=UTF-8", "cf-ray": "8f00-AMS" } }));
+  const provider = new OpenAiProvider({ fetch: fetchMock, grant: validGrant() });
+  const events = await collectEvents(provider.stream(buildRequest("html-403"), { attemptId: "html-403" }));
+
+  expect(events[0]?.error?.message).toBe("OpenAI API returned HTTP 403 (text/html body, Cloudflare)");
+  expect(JSON.stringify(events)).not.toContain("Just a moment");
 });

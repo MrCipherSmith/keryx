@@ -42,6 +42,13 @@ export type DriverRecords = {
   dropped: Array<{ file: string; reviewer: string; unusable: number }>;
 };
 
+/** A reviewer-input payload (`reviewer-input.schema.json`), not a driver: named `*-input.json`, or the schema's fields with no reply path. */
+export function isReviewerInputPayload(name: string, value: object): boolean {
+  if (name.endsWith("-input.json")) return true;
+  const record = value as Record<string, unknown>;
+  return record.result === undefined && ("review_context" in record || "scope_mode" in record);
+}
+
 /** Reads `<input-dir>/drivers/*.json`: what each dispatch handed a reviewer, the file its reply goes to, and the rule file it ran under. */
 export async function readDrivers(inputDir: string, root: string): Promise<DriverRecords> {
   const payloadSlices: Record<string, string[]> = {};
@@ -56,6 +63,9 @@ export async function readDrivers(inputDir: string, root: string): Promise<Drive
   for (const file of await jsonFiles(path.join(inputDir, "drivers"))) {
     const driver = await readJson<DriverFile>(file);
     if (typeof driver?.reviewer !== "string") continue;
+    // A reviewer-input payload saved next to the drivers carries `reviewer` too, but it is not a dispatch: counting it
+    // made one reviewer look dispatched twice (2026-12-22). A payload has the input schema's fields and no reply path.
+    if (isReviewerInputPayload(path.basename(file), driver)) continue;
     payloadDispatchCounts[driver.reviewer] = (payloadDispatchCounts[driver.reviewer] ?? 0) + 1;
     replyReviewers.add(driver.reviewer);
     const slices = readSliceIds(driver.slices, "assigned");

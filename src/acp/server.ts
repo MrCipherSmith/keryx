@@ -472,6 +472,9 @@ const KERYX_MCP_RUNTIME: AcpKeryxMcpSource = {
  */
 const SHUTDOWN_TURN_GRACE_MS = 2_000;
 
+/** Retries of one model round before a provider failure ends a Desktop turn: with the capped backoff, five to seven minutes. */
+const DESKTOP_RECOVERY_MAX_RETRIES = 12;
+
 /** Registry on: how a vetted question's Desktop answer the projected decision could not use is recorded. */
 const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
 /** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
@@ -4630,6 +4633,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
+        // Same-round recovery, as `keryx shell` and the TUI have: a transient provider failure (an overloaded 403, a 5xx,
+        // a stream cut without model_end) is retried with backoff inside the turn instead of ending it. Without it a
+        // Desktop review stopped on each 403/504 and waited for the operator to type "continue" (five times, 2026-12-22).
+        // Cancelling the turn aborts the wait. Bounded, unlike the shell's: nobody may be watching a Desktop session, so
+        // a provider that stays down ends the turn with its error rather than leaving it probing for good.
+        recovery: { maxRetries: DESKTOP_RECOVERY_MAX_RETRIES },
         reviewSessionId: sessionId,
         ...(managedReview && { hasReadySoloReview: async () =>
           registry.canPersist(sessionId)
