@@ -1,12 +1,11 @@
 // A project session's `ask_user` and `session/request_permission` through the request registry (assistant v2 P2
 // slice 2, ADR-0001), on the wire of the `shell` profile (a project session in Keryx Desktop):
 //
-//   - flag on: the Desktop answer is one `answered` transition, journaled as a `project-session` record naming the
-//     project, and reaches the client as one `_keryx/request` update;
-//   - flag on: the turn cancelled is one `withdrawn` transition; the client hears ACP's `$/cancel_request` and the
-//     registry event; an answer that crosses the withdrawal is refused naming the state and the place;
-//   - flag on: a project-session request a process that ended left open is expired at start;
-//   - flag off: no registry update, no journal, as before.
+//   - the Desktop answer is one `answered` transition, journaled as a `project-session` record naming the project, and
+//     reaches the client as one `_keryx/request` update;
+//   - the turn cancelled is one `withdrawn` transition; the client hears ACP's `$/cancel_request` and the registry
+//     event; an answer that crosses the withdrawal is refused naming the state and the place;
+//   - a project-session request a process that ended left open is expired at start.
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";

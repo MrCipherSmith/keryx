@@ -241,8 +241,8 @@ pending requests *after* the load, so a replay would arrive before the card it s
 
 Only records this process opened answer (`owner` is the registry's own): a client request id (`acp-agent-7`) is per
 process, so the same id in an earlier process's record is another request. Unknown ids are left out, and an open record
-is answered as `open`, so the view can tell the two apart. The ids are capped at 200 per call. With the registry off the
-method is not served (-32601), and the view keeps its cards and goes by live updates, as before; it is not advertised in
+is answered as `open`, so the view can tell the two apart. The ids are capped at 200 per call. With the registry off (until
+slice 7 removed the switch) the method was not served (-32601), and the view keeps its cards and goes by live updates, as before; it is not advertised in
 `initialize._meta.keryx.extensions` because it depends on the switch, and Desktop treats -32601 as "no catch-up".
 
 **The decision on the record (decision).** An `answered` permission's history entry carries `decision: "allow" | "deny"`,
@@ -333,7 +333,9 @@ it led to:
 
 Compatibility: a Desktop from this release with a keryx older than 0.6.10 (or one run with `KERYX_REQUEST_REGISTRY=0`)
 no longer drops a card on the v1 update; ACP's `$/cancel_request`, which that keryx sends with every close, still drops
-it. Desktop ships its own keryx, so only a custom keryx path can pair them.
+it. Desktop ships its own keryx, but two cases still pair it with another one: a custom keryx path, and a remote
+session (`useAcpSession` with `sshHost`), which runs whatever keryx the SSH host has installed. Both keep working on
+`$/cancel_request`; neither gets the `_keryx/request` catch-up (-32601, read as "no catch-up").
 
 Tests that pinned v1 are gone (the flag-off suites, the `desktop-answer` and `question-timeout` scenarios, which
 `request-registry` covers with the registry); tests that asserted the v1 update now assert the `_keryx/request` one.
