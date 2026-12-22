@@ -8,6 +8,8 @@ All notable changes to `keryx` are documented here. The format follows
 ### Fixed
 
 - Desktop: a session no longer stops on a passing provider failure (an overloaded 403, a 5xx, a cut-off stream). The turn retries it with backoff for about five minutes and keeps working; cancel stops the wait, and a provider that stays down ends the turn with its error. Before, a long review stopped at each one and waited for you to type "continue".
+- A review of a merged pull request can be published as a Comment again when an imported review package for the same pull request sits in a later round. That package no longer supersedes the round you reviewed, so the publish dialog stops saying the pull request is closed or its revision moved.
+- A review with many findings can be published again. When the body is over GitHub's 60,000-character limit, Desktop shortens it step by step instead of refusing it: first minor, pre-existing and scope findings keep only their claim, then blocker and major findings drop their evidence, and last, minor findings are counted. The body says what was shortened. A body you edited yourself is never shortened.
 
 ## [0.7.1] - 2026-12-22
 
