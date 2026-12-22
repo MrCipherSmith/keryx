@@ -1,4 +1,4 @@
-import { acceptedGateArgs, confirmCompletionExceptions } from "./flow-completion-confirm";
+import { acceptedGateArgs, confirmCompletionExceptions, confirmOperatorAction } from "./flow-completion-confirm";
 import { randomInt } from "node:crypto";
 import path from "node:path";
 import { optionValue } from "../lib/args";
@@ -56,6 +56,7 @@ import type {
   AttemptCliOutcome,
   FlowService,
   FlowServiceDeps,
+  FlowClosure,
   FlowSignature,
   FlowCompletionCheck,
   FlowStatus,
@@ -243,6 +244,10 @@ function flowStatusLabel(status: FlowStatus): string {
   if (status === "blocked") {
     return style.red(status);
   }
+  // Flow 565: terminal like `done`, but never complete — dim, not green.
+  if (status === "closed") {
+    return style.dim(status);
+  }
   if (status === "in-progress" || status === "implemented" || status === "completing") {
     return style.cyan(status);
   }
@@ -380,6 +385,10 @@ export async function flowCommand(args: string[]): Promise<void> {
         return await runBlock(args.slice(1));
       case "unblock":
         return await runSimple(args.slice(1), "unblock");
+      case "close":
+        return await runClose(args.slice(1));
+      case "reopen":
+        return await runReopen(args.slice(1));
       case "check":
         return await runCheck();
       case "renumber":
@@ -555,6 +564,7 @@ async function runList(args: string[] = []): Promise<void> {
           dir: flow.dir,
           ...(flow.cleanCompletion === undefined ? {} : { cleanCompletion: flow.cleanCompletion }),
           ...(flow.exceptions === undefined ? {} : { exceptions: flow.exceptions }),
+          ...(flow.closure === undefined ? {} : { closure: flow.closure }),
         })),
         null,
         2,
@@ -596,8 +606,13 @@ async function runList(args: string[] = []): Promise<void> {
     ];
     const hygieneMarker = tags.length > 0 ? ` ${style.yellow(tags.map((tag) => `[${tag}]`).join(" "))}` : "";
     const marker = (shared.has(flow.id) ? ` ${style.red(`${symbols.cross} duplicate id`)}` : "") + hygieneMarker;
+    // Flow 565: a closed flow shows its kind in place of the status, and why, so it never reads as `done`.
+    const statusTag = flow.status === "closed" && flow.closure
+      ? `${style.dim("[")}${flowStatusLabel(flow.status)}${style.dim(`:${flow.closure.kind}]`)}`
+      : `${style.dim("[")}${flowStatusLabel(flow.status)}${style.dim("]")}`;
+    const closedWhy = flow.status === "closed" && flow.closure ? ` ${style.dim(`— ${closureReasonShort(flow.closure.reason)}`)}` : "";
     console.log(
-      `  ${style.bold(flow.id)}${marker} ${style.dim("[")}${flowStatusLabel(flow.status)}${style.dim("]")} ${flow.title} ${style.dim(`(tasks ${flow.tasksDone}/${flow.tasksTotal})`)}`,
+      `  ${style.bold(flow.id)}${marker} ${statusTag} ${flow.title} ${style.dim(`(tasks ${flow.tasksDone}/${flow.tasksTotal})`)}${closedWhy}`,
     );
     console.log(`     ${style.dim(flow.dir)}`);
   }
@@ -638,11 +653,43 @@ async function printClosedFlowStateNote(cwd: string, flow: { id: string; status:
   if (text !== null) note(text);
 }
 
+/** Flow 565: the reason `flow list` shows for a closed flow, cut to 60 characters. */
+const CLOSURE_REASON_WIDTH = 60;
+
+function closureReasonShort(reason: string): string {
+  return reason.length <= CLOSURE_REASON_WIDTH ? reason : `${reason.slice(0, CLOSURE_REASON_WIDTH - 1)}…`;
+}
+
+/** Flow 565: the `flow status` block of a closed flow — everything the operator was shown when they said yes. */
+function printClosure(closure: FlowClosure): void {
+  console.log(`  closed:  ${closure.kind} ${style.dim(`(from ${closure.fromStatus}${closure.fromPreviousStatus ? `, before that ${closure.fromPreviousStatus}` : ""})`)}`);
+  console.log(`    reason:     ${closure.reason}`);
+  console.log(`    by:         ${closure.closedBy.value ?? "unknown"} ${style.dim(`[${closure.closedBy.basis}]`)} at ${closure.closedAt}`);
+  const host = closure.hostQuestion ? ` ${style.dim(`(${closure.hostQuestion.source}:${closure.hostQuestion.ref})`)}` : "";
+  console.log(`    confirmed:  ${closure.confirmedVia}${host}; operator: ${closure.operatorWords.trim()}`);
+  if (closure.supersededBy !== undefined) console.log(`    superseded by: ${closure.supersededBy}`);
+  if (closure.pr !== undefined) console.log(`    PR:         ${closure.pr.url} ${style.dim(`(${closure.pr.state})`)}`);
+  console.log(`    head:       ${closure.head ?? style.dim("unknown")}`);
+  console.log(`    transition: ${closure.transition.allowed ? "allowed" : "not allowed"} ${style.dim(`(${closure.transition.detail})`)}`);
+  const failing = closure.gates.filter((gate) => gate.status === "fail");
+  console.log(`    failing gates: ${failing.length === 0 ? style.dim("none") : ""}`);
+  for (const gate of failing) console.log(`      ${gate.name}: ${gate.detail}`);
+  console.log(`    ${style.dim(`Undo with: keryx flow reopen <id> --reason "<why>"`)}`);
+}
+
 async function runStatus(args: string[]): Promise<void> {
   const id = requireId(args);
   const flow = await getService().get({ cwd: process.cwd(), id });
+  // Flow 565: the flow state as stored, `closure` and `closureHistory` included.
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(flow, null, 2));
+    return;
+  }
   banner(`flow ${flow.id}`, flow.title);
   console.log(`  status:  ${flowStatusLabel(flow.status)}`);
+  if (flow.status === "closed" && flow.closure) {
+    printClosure(flow.closure);
+  }
   if ((await readPackageStorage(process.cwd())) === "local") {
     console.log("  storage: local");
   }
@@ -1647,6 +1694,48 @@ async function runCheck(): Promise<void> {
   }
 }
 
+/**
+ * Flow 565: `keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>" [--pr <url>]
+ * [--superseded-by <flow-id|url>] [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]`.
+ * The service refuses bad arguments, a terminal status and a flow that passes its gates before anyone is
+ * asked; the operator then answers the question on the terminal or through the host.
+ */
+async function runClose(args: string[]): Promise<void> {
+  const id = requireId(args);
+  const cwd = process.cwd();
+  const flow = await getService().close({
+    cwd,
+    id,
+    kind: optionValue(args, "--kind"),
+    reason: optionValue(args, "--reason"),
+    pr: optionValue(args, "--pr"),
+    supersededBy: optionValue(args, "--superseded-by"),
+    ...(await signerIdentityArgs(cwd, optionValue(args, "--signed-by"))),
+    confirm: (question) => confirmOperatorAction({ question, args, cwd, label: "flow close" }),
+  });
+  const closure = flow.closure;
+  console.log(
+    `  ${style.green(symbols.ok)} Flow ${flow.id} ${style.cyan(symbols.arrow)} ${flowStatusLabel(flow.status)}${closure ? ` ${style.dim(`(${closure.kind})`)}` : ""}`,
+  );
+  if (closure) {
+    note(`failing gates at closing: ${closure.gates.filter((gate) => gate.status === "fail").map((gate) => gate.name).join(", ") || "none"}`);
+  }
+  note(`Undo with: keryx flow reopen ${flow.id} --reason "<why>"`);
+}
+
+/** Flow 565: `keryx flow reopen <id> --reason "<why>" [--answered-by … --question-text … --answer-text …]`. */
+async function runReopen(args: string[]): Promise<void> {
+  const id = requireId(args);
+  const cwd = process.cwd();
+  const flow = await getService().reopen({
+    cwd,
+    id,
+    reason: optionValue(args, "--reason"),
+    confirm: (question) => confirmOperatorAction({ question, args, cwd, label: "flow reopen" }),
+  });
+  console.log(`  ${style.green(symbols.ok)} Flow ${flow.id} ${style.cyan(symbols.arrow)} ${flowStatusLabel(flow.status)}`);
+}
+
 async function runRenumber(args: string[]): Promise<void> {
   const ref = requireId(args);
   const to = optionValue(args, "--to");
@@ -1842,8 +1931,8 @@ function printHelp(): void {
   helpTitle("keryx flow", "agent-first managed work (flows)");
   helpUsage([
     'keryx flow init (--issue <url> | --title "<t>") [--slug <s>] [--base <branch>] [--owner "<name>"] [--require-confirmation]',
-    "keryx flow list",
-    "keryx flow status <id>",
+    "keryx flow list [--json]   (a closed flow shows [closed:<kind>] and its reason)",
+    "keryx flow status <id> [--json]",
     "keryx flow freeze <id>",
     "keryx flow freeze <id> --yes   (or KERYX_NONINTERACTIVE=1: skip the no-verification-kind prompt; the warning is journaled)",
     "keryx flow start <id>",
@@ -1871,6 +1960,9 @@ function printHelp(): void {
     "keryx flow confirm <id> [--merged]   (mint a completion confirmation token; needs a terminal and a typed challenge)",
     'keryx flow recover <id> --reason "<why>"   (move a flow left in `completing` back to `in-progress`)',
     'keryx flow block <id> --reason "<why>"   /   flow unblock <id>',
+    'keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>]',
+    '  [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (end a flow without completing it; the operator confirms; refused when it passes its gates)',
+    'keryx flow reopen <id> --reason "<why>" [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (undo a close: the flow returns to the status it was closed from)',
     "keryx flow check",
     'keryx flow renumber <dir> --to <id> --reason "<why>"   (repair a duplicate id)',
     "keryx flow repair-reviews   (re-point review records of flows renumbered before renumber rewrote them)",

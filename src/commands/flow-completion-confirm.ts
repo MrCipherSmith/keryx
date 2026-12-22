@@ -1,7 +1,8 @@
-import { hiddenInCard } from "../lib/card-safe";
+import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
 import { isAutonomousEnv, readRunProfile } from "../review/run-profile";
 import { completionExceptionQuestion, formatCompletionException, type CompletionExceptionSelection, type CompletionExceptionContext } from "../flow/service";
-import { completionHostAnswer } from "./review-operator";
+import type { OperatorConfirmation } from "../flow/types";
+import { completionHostAnswer, flowHostAnswer, type FlowHostVerb } from "./review-operator";
 
 export class CompletionConfirmationError extends Error {}
 
@@ -35,22 +36,89 @@ async function ttyAnswer(prompt: string): Promise<string> {
   } finally { closeSync(fd); }
 }
 
+/** What a confirmation reads from the process it runs in. Every field defaults to the real one; tests replace them. */
+export type OperatorAnswerSeams = {
+  env?: Readonly<Record<string, string | undefined>>;
+  isTerminal?: boolean;
+  readAnswer?: (question: string) => Promise<string>;
+};
+
+const PLAIN_YES = /^(yes|y|да)$/iu;
+const HOST_FLAGS = ["--answered-by", "--answer-text", "--question-text"] as const;
+
+/** Whether `args` carries `flag`, as `--flag value` or `--flag=value`. */
+function hasFlag(args: readonly string[], flag: string): boolean {
+  return args.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+}
+
+/** True when nobody can be asked at this terminal: a nested agent shell, an unattended or autonomous run, no TTY. */
+function noOperatorTerminal(cwd: string, seams: OperatorAnswerSeams): boolean {
+  const env = seams.env ?? process.env;
+  return env["KERYX_TOOL_CALL"] === "1" || env["KERYX_UNATTENDED"] === "1" || isAutonomousEnv(env) ||
+    readRunProfile(cwd)?.mode === "unattended" ||
+    !(seams.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true));
+}
+
+/**
+ * The terminal half of every operator confirmation: refuse where no operator can answer, refuse text the terminal
+ * would show differently from how it is stored, ask `prompt`, and return the operator's words for a plain yes.
+ */
+async function terminalOperatorAnswer(
+  prompt: string,
+  shown: readonly string[],
+  cwd: string,
+  seams: OperatorAnswerSeams,
+  refusals: { noOperator: string; hidden: string },
+  Refusal: new (message: string) => Error,
+): Promise<{ operatorWords: string; confirmedVia: "terminal" } | undefined> {
+  if (noOperatorTerminal(cwd, seams)) throw new Refusal(refusals.noOperator);
+  if (shown.some(hiddenInCard)) throw new Refusal(refusals.hidden);
+  const answer = await (seams.readAnswer ?? ttyAnswer)(`${prompt}\nType yes/да to accept: `);
+  if (!PLAIN_YES.test(answer.trim())) return undefined;
+  return { operatorWords: answer, confirmedVia: "terminal" as const };
+}
+
 export async function confirmCompletionExceptions(
   args: string[], selected: readonly CompletionExceptionSelection[], id: string, cwd: string,
-  seams: { env?: Readonly<Record<string, string | undefined>>; isTerminal?: boolean; readAnswer?: (question: string) => Promise<string> } = {},
+  seams: OperatorAnswerSeams = {},
   context?: CompletionExceptionContext,
 ) {
   const env = seams.env ?? process.env;
-  if (args.some((arg) => arg === "--answered-by" || arg.startsWith("--answered-by="))) {
+  if (hasFlag(args, "--answered-by")) {
     return completionHostAnswer(args, selected, id, cwd, env, context);
   }
-  if (env["KERYX_TOOL_CALL"] === "1" || env["KERYX_UNATTENDED"] === "1" || isAutonomousEnv(env) || readRunProfile(cwd)?.mode === "unattended" ||
-      !(seams.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) {
-    throw new CompletionConfirmationError("Exception completion needs the operator's terminal, host question or flow_complete_exceptions card.");
+  return terminalOperatorAnswer(completionExceptionQuestion(id, selected, context), selected.map(formatCompletionException), cwd, seams, {
+    noOperator: "Exception completion needs the operator's terminal, host question or flow_complete_exceptions card.",
+    hidden: "Exception text contains hidden characters; nothing recorded.",
+  }, CompletionConfirmationError);
+}
+
+/** Refused before the operator is asked: nobody can answer here, or the question holds what a terminal would hide. */
+export class OperatorActionRefusal extends Error {}
+
+/** The host verb each operator-confirmed flow action records its host question under. */
+const HOST_VERB_OF: Readonly<Record<string, FlowHostVerb>> = { "flow close": "flow-close", "flow reopen": "flow-reopen" };
+
+/**
+ * Flow 565: the operator's yes to one `keryx flow` action (`flow close`, `flow reopen`), through the terminal or a
+ * host question: the shared path exception completion also uses. `question` is the exact text the operator
+ * answers; a host answer must carry it verbatim. Returns `undefined` for any terminal answer but a plain yes, and
+ * throws, asking nobody, wherever no operator can be asked (`KERYX_TOOL_CALL`, `KERYX_UNATTENDED`, an autonomous
+ * or unattended run, no TTY) or the question holds hidden characters. `label` is the verb as typed; its card is the
+ * same name with an underscore.
+ */
+export async function confirmOperatorAction(
+  options: { question: string; args: readonly string[]; cwd: string; label: string },
+  seams: OperatorAnswerSeams = {},
+): Promise<OperatorConfirmation | undefined> {
+  const { question, args, cwd, label } = options;
+  const env = seams.env ?? process.env;
+  // Any one host flag selects the host channel: a half-given host answer is refused, never asked at the terminal instead.
+  if (HOST_FLAGS.some((flag) => hasFlag(args, flag))) {
+    return flowHostAnswer(args, question, HOST_VERB_OF[label] ?? "flow-close", { verb: label, action: label, question: `${label} question` }, cwd, env);
   }
-  const lines = selected.map(formatCompletionException);
-  if (lines.some(hiddenInCard)) throw new CompletionConfirmationError("Exception text contains hidden characters; nothing recorded.");
-  const answer = await (seams.readAnswer ?? ttyAnswer)(`${completionExceptionQuestion(id, selected, context)}\nType yes/да to accept: `);
-  if (!/^(yes|y|да)$/iu.test(answer.trim())) return undefined;
-  return { operatorWords: answer, confirmedVia: "terminal" as const };
+  return terminalOperatorAnswer(question, [question], cwd, seams, {
+    noOperator: `${label} needs the operator's terminal, a host question or the ${label.replace(/\s+/g, "_")} card; nothing was written.`,
+    hidden: `${label}: the question ${HIDDEN_IN_CARD}; nothing was written.`,
+  }, OperatorActionRefusal);
 }

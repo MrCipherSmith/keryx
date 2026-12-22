@@ -112,7 +112,8 @@ describe("confirmOperatorAction: host question", () => {
   });
 
   test("refuses missing or malformed host references and texts", async () => {
-    await expect(confirmOperatorAction({ ...OPTIONS, args: hostArgs().slice(5) }, { env: {} })).rejects.toThrow();
+    // Drops `--answered-by <host:ref>` (index 5 and 6); the answer and question texts are left without a host reference.
+    await expect(confirmOperatorAction({ ...OPTIONS, args: hostArgs().slice(7) }, { env: {} })).rejects.toThrow();
     await expect(confirmOperatorAction({ ...OPTIONS, args: ["--answered-by", "codex:q1", "--answer-text", "yes"] }, { env: {} })).rejects.toThrow();
     await expect(confirmOperatorAction({ ...OPTIONS, args: hostArgs(QUESTION, "yes", "no-colon") }, { env: {} })).rejects.toThrow();
   });

@@ -291,7 +291,7 @@ const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{
 const shortened = (text: string): string => JSON.stringify(text.trim().slice(0, 80));
 
 /** The `--answered-by` value as `<source>:<ref>`, split on the first colon (a ref may hold colons: a poll id plus a message id). */
-function parseAnsweredBy(raw: string | undefined, command: HostVerb | "flow-complete" | "complete"): Pick<HostQuestion, "source" | "ref"> {
+function parseAnsweredBy(raw: string | undefined, command: HostVerb | FlowHostVerb | "complete"): Pick<HostQuestion, "source" | "ref"> {
   const refuse = (why: string): never => {
     throw new Error(
       `--answered-by must be <source>:<ref>: <source> one of ${HOST_QUESTION_SOURCES.join(", ")} and <ref> the host's own id for the question, not empty, at most ${REF_MAX_LENGTH} characters, no control characters` +
@@ -346,9 +346,9 @@ function refuseOtherChoice(answerText: string, answer: "uphold" | "dismiss"): vo
   }
 }
 
-function requireText(flag: "--answer-text" | "--question-text", value: string | undefined, command: HostVerb | "flow-complete" | "complete"): string {
+function requireText(flag: "--answer-text" | "--question-text", value: string | undefined, command: HostVerb | FlowHostVerb | "complete"): string {
   if (value === undefined || value.trim() === "") throw new Error(`${flag} "<text>" is required and must not be blank: it holds ${flag === "--answer-text" ? "the operator's own words" : "the question as it was asked"}. See \`keryx review ${command} --help\`.`);
-  const limit = flag === "--question-text" && (command === "flow-complete" || command === "complete") ? 100_000 : MAX_OPERATOR_TEXT_LENGTH;
+  const limit = flag === "--question-text" && (command === "flow-complete" || command === "flow-close" || command === "flow-reopen" || command === "complete") ? 100_000 : MAX_OPERATOR_TEXT_LENGTH;
   if (value.length > limit) throw new Error(`${flag} is ${value.length} characters; at most ${limit} are recorded. Pass the operator's words or the question as asked, shortened. See \`keryx review ${command} --help\`.`);
   return value;
 }
@@ -538,6 +538,56 @@ async function journalHostQuestion(command: HostVerb, host: HostAnswer, choice: 
   }
 }
 
+/** The `keryx flow` verbs that take an operator's yes through a host question (flow 565). */
+export type FlowHostVerb = "flow-complete" | "flow-close" | "flow-reopen";
+
+/** How one flow verb words its host-question refusals. */
+export type FlowHostRefusals = {
+  /** The verb as typed, e.g. `flow complete`. */
+  readonly verb: string;
+  /** What needs the plain yes, e.g. `Exception completion`. */
+  readonly action: string;
+  /** What must be asked verbatim, e.g. `completion question`. */
+  readonly question: string;
+};
+
+/**
+ * Flow 565: the host-question channel every operator-confirmed `keryx flow` verb shares (exception completion,
+ * `flow close`, `flow reopen`). Refuses a nested agent shell and every unattended shape, a malformed host reference,
+ * anything but a plain yes, hidden characters, and a question that is not `expected` verbatim.
+ */
+export function flowHostAnswer(
+  args: readonly string[],
+  expected: string,
+  command: FlowHostVerb,
+  refusals: FlowHostRefusals,
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { operatorWords: string; confirmedVia: "host-question"; hostQuestion: HostQuestion } {
+  if (env["KERYX_TOOL_CALL"] === "1" || env["KERYX_UNATTENDED"] === "1" ||
+      isAutonomousEnv(env) || readRunProfile(cwd)?.mode === "unattended") {
+    throw new Error(`${refusals.verb} --answered-by is refused in a nested agent shell or unattended run; use the operator card.`);
+  }
+  const own = [...args];
+  const by = parseAnsweredBy(optionValue(own, "--answered-by"), command);
+  const answerText = requireText("--answer-text", optionValue(own, "--answer-text"), command);
+  const questionText = requireText("--question-text", optionValue(own, "--question-text"), command);
+  if (!/^(yes|y|да)$/iu.test(answerText.trim())) {
+    throw new Error(`${refusals.action} requires the operator's plain yes; nothing was recorded.`);
+  }
+  if (hiddenInCard(questionText) || hiddenInCard(answerText) || hiddenInCard(by.ref)) {
+    throw new Error("Host question and answer must contain no hidden or control characters.");
+  }
+  if (questionText !== expected) {
+    throw new Error(`Ask the current ${refusals.question} verbatim: ${expected}`);
+  }
+  return {
+    operatorWords: answerText,
+    confirmedVia: "host-question",
+    hostQuestion: { ...by, questionText, answerText, time: new Date().toISOString() },
+  };
+}
+
 /** Bind the host answer to every current refusal, reason and the flow identity. */
 export function completionHostAnswer(
   args: string[],
@@ -547,28 +597,14 @@ export function completionHostAnswer(
   env: Readonly<Record<string, string | undefined>> = process.env,
   context?: CompletionExceptionContext,
 ): { operatorWords: string; confirmedVia: "host-question"; hostQuestion: HostQuestion } {
-  if (env["KERYX_TOOL_CALL"] === "1" || env["KERYX_UNATTENDED"] === "1" ||
-      isAutonomousEnv(env) || readRunProfile(cwd)?.mode === "unattended") {
-    throw new Error("flow complete --answered-by is refused in a nested agent shell or unattended run; use the operator card.");
-  }
-  const by = parseAnsweredBy(optionValue(args, "--answered-by"), "flow-complete");
-  const answerText = requireText("--answer-text", optionValue(args, "--answer-text"), "flow-complete");
-  const questionText = requireText("--question-text", optionValue(args, "--question-text"), "flow-complete");
-  if (!/^(yes|y|да)$/iu.test(answerText.trim())) {
-    throw new Error("Exception completion requires the operator's plain yes; nothing was recorded.");
-  }
-  if (hiddenInCard(questionText) || hiddenInCard(answerText) || hiddenInCard(by.ref)) {
-    throw new Error("Host question and answer must contain no hidden or control characters.");
-  }
-  const expected = completionExceptionQuestion(flowId, selected, context);
-  if (questionText !== expected) {
-    throw new Error(`Ask the current completion question verbatim: ${expected}`);
-  }
-  return {
-    operatorWords: answerText,
-    confirmedVia: "host-question",
-    hostQuestion: { ...by, questionText, answerText, time: new Date().toISOString() },
-  };
+  return flowHostAnswer(
+    args,
+    completionExceptionQuestion(flowId, selected, context),
+    "flow-complete",
+    { verb: "flow complete", action: "Exception completion", question: "completion question" },
+    cwd,
+    env,
+  );
 }
 
 /** Parse the existing host-question protocol; completion validates its package snapshot separately. */
