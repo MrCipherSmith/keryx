@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sessionFlags, type SessionInfo } from "../acp/types";
 import { errMessage } from "../lib/format";
+import { takesWork } from "../flows/model";
 import type { FlowCard } from "../platform/commands";
 import { FLOW_LINK_WINDOW_MS, resolveFlowLinks, type PendingFlowLink } from "./prWork";
 
@@ -22,7 +23,8 @@ export interface FlowLinkOffer {
  * cannot tell who made it, so the user confirms. `accept(sessionId)` writes the link through `link` and
  * keeps the offer (`linking`) until the write answers: it goes on success, and stays with its `error` on a
  * failure, so Link can be pressed again. `dismiss(sessionId)` drops the offer and writes nothing; a package
- * once offered is never offered again. An offer whose session has meanwhile got a Flow is dropped.
+ * once offered is never offered again. An offer whose session has meanwhile got a Flow is dropped; a closed Flow
+ * counts as none, since "Fix findings" asks for a new one there.
  * `actions` keeps its identity.
  */
 export function usePendingFlowLinks(flows: readonly FlowCard[], loaded: boolean, sessions: readonly SessionInfo[],
@@ -38,8 +40,10 @@ export function usePendingFlowLinks(flows: readonly FlowCard[], loaded: boolean,
   const claimed = useRef(new Set<string>());
   const flowOf = useCallback((sessionId: string) => {
     const session = sessions.find(item => item.sessionId === sessionId);
-    return session && sessionFlags(session).flow;
-  }, [sessions]);
+    const dir = session && sessionFlags(session).flow;
+    const card = flows.find(item => item.dir === dir);
+    return card && !takesWork(card) ? undefined : dir;
+  }, [sessions, flows]);
   useEffect(() => {
     if (!pending.length) return;
     const pass = resolveFlowLinks(pending, flows.map(flow => flow.dir), flowOf, claimed.current, nowRef.current());

@@ -19,7 +19,7 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { useToast } from "../components/Toasts";
 import { StatusPill } from "./FlowsBoard";
 import { useFlowAction } from "./useFlowAction";
-import { closureLine, criteriaCountOf, flowRef, isTerminal, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
+import { closureLine, criteriaCountOf, flowRef, isTerminal, isUnreadable, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
 
 const ACTION_ICON: Record<StateActionId, IconName> = {
   freeze: "snowflake",
@@ -274,11 +274,11 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
             <Button size="sm" onClick={() => void load()}>Try again</Button>
           </Banner>
         ) : null}
-        {c.error ? (
+        {isUnreadable(c) ? (
           <Banner tone="danger">
             <Icon name="alert" size={14} />
             <span>
-              <code>flow.json</code> could not be read: {c.error}
+              <code>flow.json</code> could not be read, so this flow takes no action until the file is repaired: {c.error ?? "it names no status"}
             </span>
           </Banner>
         ) : null}
@@ -582,10 +582,10 @@ function Tasks({
   onDone: (t: FlowTaskRow) => void;
   onAttempt: (t: FlowTaskRow) => void;
 }) {
-  const terminal = isTerminal(d.card);
+  const readOnly = isTerminal(d.card) || isUnreadable(d.card);
   return (
     <div className="tasks">
-      {!terminal ? (
+      {!readOnly ? (
         <div className="tasks-toolbar">
           <Button size="sm" onClick={onAdd}>
             <Icon name="plus" size={13} /> Add task
@@ -623,7 +623,7 @@ function Tasks({
                 </div>
                 {t.dispositionReason ? <div className="task-reason">{t.dispositionReason}</div> : null}
               </div>
-              {t.status !== "done" && !terminal ? (
+              {t.status !== "done" && !readOnly ? (
                 <div className="task-actions">
                   <Button size="sm" variant="ghost" onClick={() => onAttempt(t)} disabled={busy !== null}>
                     Attempt…
@@ -748,7 +748,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
 
   return (
     <div className="gates">
-      {!isTerminal(d.card) ? (
+      {!isTerminal(d.card) && !isUnreadable(d.card) ? (
         <section>
           <div className="gate-readiness-heading">
             <h3 className="section-title">Completion readiness</h3>

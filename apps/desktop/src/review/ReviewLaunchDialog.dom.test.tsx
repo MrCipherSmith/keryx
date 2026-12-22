@@ -109,6 +109,27 @@ test("effective defaults are shown and require Apply", async () => {
   expect(closed).toBe(1);
 });
 
+test("a closed Flow is not preselected for the PR, and stays selectable with its status shown", async () => {
+  const url = board.cards[0]!.url;
+  const closed: FlowCard = { ...flow("010", url), status: "closed", updatedAt: "2026-12-02T00:00:00Z" };
+  const open: FlowCard = { ...flow("020", url), status: "in-progress", updatedAt: "2026-12-01T00:00:00Z" };
+  const sent: Array<string | undefined> = [];
+  const launch = async (flows: FlowCard[], pick?: string) => {
+    await act(async () => root.render(null));
+    await render({ ...defaults, flows, onApply: async (_key, _revision, options) => { sent.push(options.flowId); } });
+    if (pick !== undefined) await choose(flowSelector(), pick);
+    const value = flowSelector().value;
+    await click(btn("Start review"));
+    return value;
+  };
+  expect(await launch([closed, open])).toBe("020");
+  expect([...flowSelector().options].map(option => option.textContent))
+    .toEqual(["Standalone review", "#010 · Work 010 · Closed", "#020 · Work 020"]);
+  expect(await launch([closed])).toBe("");
+  expect(await launch([closed], "010")).toBe("010");
+  expect(sent).toEqual(["020", undefined, "010"]);
+});
+
 test("an unsupported session token cap is explained and prevents submitting the launch", async () => {
   let starts = 0;
   await render({ ...defaults, onApply: async () => { starts++; } }, { host: "geekom" });

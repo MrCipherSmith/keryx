@@ -20,6 +20,7 @@ import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
 import { ReviewLaunchDialog, type ReviewLaunchDialogProps, type ReviewLaunchModel } from "./ReviewLaunchDialog";
 import type { ReviewCard } from "./types";
 import { sessionBadge } from "./prWork";
+import { takesWork } from "../flows/model";
 import "./ReviewDetail.css";
 
 /** What a board action asked of the review interface, tied to the revision it was clicked on. */
@@ -299,7 +300,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
       onRefresh={() => void local.request({ kind: "status" })}
       onAnswer={answerQuestion} />}
     {!sessionOwnsAction && launchCard && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launchCard} stale={revisionChanged}
-      models={reviewModels} flows={projectFlows ?? []} defaultFlow={associatedFlow?.id} runCommand={runCommand}
+      models={reviewModels} flows={projectFlows ?? []} defaultFlow={[associatedFlow, flow].find(item => item && takesWork(item))?.id} runCommand={runCommand}
       onRunSnapshot={onRunSnapshot} onStarted={() => local.request({ kind: "status" })} onClose={() => setLaunchCard(null)} />}
   </div>;
 }

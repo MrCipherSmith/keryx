@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../components/Icon";
 import { Menu, type MenuItem } from "../components/Menu";
 import type { SessionInfo, SessionSubject } from "../acp/types";
+import { takesWork } from "../flows/model";
 import { flowStage, prReviewAction, prSubject, reviewSlotState, type PrFlowOffer, type PrWorkIndex, type SubjectSessionTarget } from "./prWork";
 import { reviewProgressText } from "./ReviewProgress";
 import { reviewNote } from "./model";
@@ -35,7 +36,8 @@ export function PrWorkRow({ card, work, onReview }: { card: ReviewCard; work: Pr
   const subject = prSubject(card, work.repo, work.repositoryId);
   const sessions = work.index.sessions(subject);
   const flow = work.index.flows(card, sessions)[0];
-  const offer = flow ? undefined : work.flowOffer?.(sessions);
+  // A closed Flow holds the slot only until a new package is offered.
+  const offer = flow && takesWork(flow) ? undefined : work.flowOffer?.(sessions);
   const state = reviewSlotState(card.localReview);
   const action = prReviewAction(card);
   // A review waiting on the viewer (an answer, a publication decision) gets the warn tone; the text says which.

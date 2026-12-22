@@ -24,6 +24,7 @@ import { PanelResizer } from "./PanelResizer";
 import type { ReviewLaunchModel } from "./ReviewLaunchDialog";
 import { RunLaunchDialog, type ReviewIntent } from "./ReviewWorkspace";
 import { badgeWithSessionActivity, prReviewAction, sessionBadge } from "./prWork";
+import { takesWork } from "../flows/model";
 import type { SessionMark } from "../session/reducer";
 import "./ReviewDetail.css";
 
@@ -320,7 +321,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, in
       </>}
     </div>
     {launch && reviewModels && <RunLaunchDialog cwd={cwd} subject={subject} card={launch.card} stale={!!revisionChanged}
-      models={reviewModels} flows={projectFlows ?? []} defaultFlow={associatedFlow?.id} runCommand={runCommand}
+      models={reviewModels} flows={projectFlows ?? []} defaultFlow={[associatedFlow, flow].find(item => item && takesWork(item))?.id} runCommand={runCommand}
       onRunSnapshot={onRunSnapshot} onStarted={() => local.request({ kind: "status" })} onClose={reason => {
         setLaunch(null);
         if (reason === "cancel" && launch.fromBoard) onCancelBoardLaunch?.();

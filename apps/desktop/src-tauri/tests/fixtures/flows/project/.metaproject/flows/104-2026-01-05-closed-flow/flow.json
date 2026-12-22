@@ -7,19 +7,92 @@
   "createdAt": "2026-01-05T10:00:00.000Z",
   "updatedAt": "2026-01-06T10:00:00.000Z",
   "acConfirmed": {},
-  "tasks": [{ "id": "T1", "title": "Implement", "kind": "implement", "status": "todo", "dependsOn": [] }],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Implement",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": []
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-01-06T10:00:00.000Z",
+      "event": "closed",
+      "detail": "abandoned via terminal: no longer needed (from blocked; failing gates: acceptance-criteria: no criteria found; pull-request: no PR recorded; tasks: not done: T1; transition: \"blocked\" cannot move to completing; complete runs from \"implemented\" (or \"in-progress\" with a merged commit))"
+    }
+  ],
+  "pr": {
+    "url": null
+  },
+  "gates": {
+    "tasks": true
+  },
   "closure": {
     "kind": "abandoned",
     "reason": "no longer needed",
     "closedAt": "2026-01-06T10:00:00.000Z",
-    "closedBy": { "value": "alice", "basis": "stated" },
+    "closedBy": {
+      "value": "alice",
+      "basis": "stated",
+      "source": "`--signed-by` flag"
+    },
     "confirmedVia": "terminal",
     "operatorWords": "yes",
     "fromStatus": "blocked",
     "fromPreviousStatus": "in-progress",
     "head": null,
-    "gates": [],
-    "transition": { "allowed": false, "detail": "blocked" }
-  },
-  "history": [{ "at": "2026-01-06T10:00:00.000Z", "event": "closed", "detail": "abandoned: no longer needed" }]
+    "gates": [
+      {
+        "name": "acceptance-criteria",
+        "status": "fail",
+        "detail": "no criteria found"
+      },
+      {
+        "name": "pull-request",
+        "status": "fail",
+        "detail": "no PR recorded"
+      },
+      {
+        "name": "base-branch",
+        "status": "skipped",
+        "detail": "not recorded: this flow never named a base branch, so there is nothing to compare the merge against. Not a pass — `keryx flow init --base <branch>` or `flow implemented --pr <url>` records one."
+      },
+      {
+        "name": "tasks",
+        "status": "fail",
+        "detail": "not done: T1"
+      },
+      {
+        "name": "owner",
+        "status": "skipped",
+        "detail": "owner gate not enabled for this package (created before the gate); flows created by this keryx version opt in automatically"
+      },
+      {
+        "name": "folder-committed",
+        "status": "skipped",
+        "detail": "folder-committed gate not enabled for this package (created before the gate); flows created by this keryx version opt in automatically"
+      },
+      {
+        "name": "review",
+        "status": "skipped",
+        "detail": "review gate not enabled for this package (created before the gate); flows created by this keryx version opt in automatically"
+      },
+      {
+        "name": "health",
+        "status": "pass",
+        "detail": "health gate: pass"
+      },
+      {
+        "name": "confirmation",
+        "status": "skipped",
+        "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+      }
+    ],
+    "transition": {
+      "allowed": false,
+      "detail": "\"blocked\" cannot move to completing; complete runs from \"implemented\" (or \"in-progress\" with a merged commit)"
+    }
+  }
 }

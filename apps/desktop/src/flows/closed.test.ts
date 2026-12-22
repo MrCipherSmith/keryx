@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { validateAgainstSchemaObject } from "../../../../src/contracts/validator";
+import { flowStateSchema } from "../../../../src/flow/schema";
 import type { FlowCard } from "../platform/commands";
 import { closureLine, isTerminal, laneOf, nextStepHint, stateActions, terminalCommands } from "./model";
 import { flowNeed, needsYouFlows } from "./needsYouFlows";
@@ -59,11 +63,29 @@ describe("closed flows (flow 565)", () => {
     expect(nextStepHint(closed({ status: "ready" }), 3)).toBe("Next: start the flow.");
   });
 
+  test("a flow whose status cannot be read takes no state action either, and is not counted as finished", () => {
+    for (const card of [{ status: "unknown", blocked: false }, { status: "unknown", blocked: false, error: "flow.json: bad" }]) {
+      const actions = stateActions(card, 3);
+      expect(actions.map((a) => a.id)).toEqual(["freeze", "start", "block", "next"]);
+      expect(actions.filter((a) => a.enabled || a.primary)).toEqual([]);
+      expect(isTerminal(card)).toBe(false);
+    }
+  });
+
   test("a closed flow needs nothing from the user", () => {
     expect(flowNeed(closed())).toBeNull();
     const ready = closed({ id: "566", dir: "566-ready", status: "ready" });
     const blocked = closed({ id: "567", dir: "567-blocked", status: "blocked", blocked: true, previousStatus: "ready" });
     expect(needsYouFlows([closed(), ready, blocked]).map((f) => f.card.dir)).toEqual(["567-blocked", "566-ready"]);
+  });
+
+  // The Rust reader's tests use this package: it must be a record `flow close` can write.
+  test("the closed fixture carries the gate snapshot of a real close", () => {
+    const file = new URL("../../src-tauri/tests/fixtures/flows/project/.metaproject/flows/104-2026-01-05-closed-flow/flow.json", import.meta.url);
+    const flow = JSON.parse(readFileSync(fileURLToPath(file), "utf8"));
+    expect(validateAgainstSchemaObject(flowStateSchema(), flow)).toMatchObject({ valid: true });
+    const failed = flow.closure.gates.filter((gate: { status: string }) => gate.status === "fail").map((gate: { name: string }) => gate.name);
+    expect(failed).toEqual(["acceptance-criteria", "pull-request", "tasks"]);
   });
 
   test("the only terminal command offered is a reopen", () => {

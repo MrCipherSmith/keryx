@@ -4,7 +4,8 @@ import type { FlowCard, FlowDetail } from "../platform/commands";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { useFlows } from "./useFlows";
 
-// Flow 565: a closed flow is read-only in the detail panel and on the board. Every absence is checked against an open
+// Flow 565: a closed flow is read-only in the detail panel and on the board. A flow whose status cannot be read is too: the
+// core refuses its every action. Every absence is checked against an open
 // card rendered the same way, so an assertion cannot pass because the control was never there.
 
 const open: FlowCard = {
@@ -17,6 +18,12 @@ const closed: FlowCard = {
   ...open, id: "3", dir: "003-closed", commandRef: "003-closed", title: "Closed flow", status: "closed",
   closureKind: "abandoned", closureReason: "no longer needed", closedAt: "2026-12-22T10:00:00.000Z",
 };
+/** What the core sends for a flow.json it could not read, and for one that names no status. */
+const broken: FlowCard = {
+  ...open, id: "4", dir: "004-broken", commandRef: "004-broken", title: "Broken flow", status: "unknown",
+  error: "flow.json: expected value at line 1",
+};
+const statusless: FlowCard = { ...open, id: "5", dir: "005-statusless", commandRef: "005-statusless", title: "Statusless flow", status: "unknown" };
 const cards = [open, done, closed];
 
 const detailOf = (card: FlowCard): FlowDetail => ({
@@ -30,7 +37,7 @@ const detailOf = (card: FlowCard): FlowDetail => ({
 const realBackend = { ...(await import("../platform/backend")) };
 mock.module("../platform/backend", () => ({
   invoke: async (command: string, args?: Record<string, unknown>) => {
-    const card = cards.find((c) => c.dir === args?.dir);
+    const card = [...cards, broken, statusless].find((c) => c.dir === args?.dir);
     if (command === "flows_get" && card) return detailOf(card);
     throw new Error(`Unexpected command ${command}`);
   },
@@ -118,6 +125,24 @@ describe("the detail panel", () => {
     expect(host.querySelector(".gates")).not.toBeNull();
     expect(bodyButtons()).toEqual([]);
   });
+
+  for (const [card, why] of [[broken, "flow.json: expected value at line 1"], [statusless, "it names no status"]] as const) {
+    test(`a flow whose status cannot be read offers no action and every tab says why: ${card.title}`, async () => {
+      await show(card);
+      expect(headerButtons()).toEqual(["Work on this flow", "Actions"]);
+      for (const [id, body] of [["tasks", ".tasks"], ["gates", ".gates"]] as const) {
+        await tab(id);
+        expect(host.querySelector(body)).not.toBeNull();
+        expect(bodyButtons()).toEqual([]);
+        expect(host.querySelector('[role="tabpanel"]')?.textContent)
+          .toContain(`flow.json could not be read, so this flow takes no action until the file is repaired: ${why}`);
+      }
+      expect(await enabledActions()).toEqual(["Terminal commands"]);
+      const hints = [...host.querySelectorAll('[role="menu"] [role="menuitem"]')]
+        .filter((item) => item.textContent?.includes("The flow's status could not be read. Repair its flow.json first."));
+      expect(hints).toHaveLength(4);
+    });
+  }
 });
 
 describe("the board", () => {

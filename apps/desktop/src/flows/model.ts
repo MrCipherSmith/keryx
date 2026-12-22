@@ -69,6 +69,16 @@ export function isTerminal(card: Pick<FlowCard, "status">): boolean {
   return card.status === "done" || card.status === "closed";
 }
 
+/** False for a closed flow: the core refuses its task verbs, so it is never picked for a session or a review on its own. */
+export function takesWork(flow: Pick<FlowCard, "status">): boolean {
+  return flow.status !== "closed";
+}
+
+/** The core could not read the flow's status (no readable flow.json, or no status in it), so it refuses every action. */
+export function isUnreadable(card: Pick<FlowCard, "status"> & Partial<Pick<FlowCard, "error">>): boolean {
+  return !!card.error || card.status === "unknown";
+}
+
 /** Blocked flows sit in the lane they were blocked from. */
 export function laneOf(card: FlowCard): LaneId {
   const status = card.blocked || card.status === "blocked" ? (card.previousStatus ?? "in-progress") : card.status;
@@ -101,13 +111,15 @@ export interface StateAction {
  * The flow's state buttons, in lifecycle order, with keryx's own transition rules
  * (`src/flow/machine.ts`): freeze moves initializing → ready (it needs at least one
  * real criterion), start moves ready → in-progress, a blocked flow takes only
- * unblock, and a done flow takes nothing. Every button is listed; the ones keryx
+ * unblock, and a done, closed or unreadable flow takes nothing. Every button is listed; the ones keryx
  * would refuse are off and say why, so the next step is visible.
  */
-export function stateActions(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): StateAction[] {
+export function stateActions(card: Pick<FlowCard, "status" | "blocked"> & Partial<Pick<FlowCard, "error">>, criteriaCount: number): StateAction[] {
   // Flow 565: a closed flow takes no action. Reopening needs the operator's confirmation in a terminal or an agent session.
-  if (card.status === "closed") {
-    const hint = "The flow is closed. Reopen it in a terminal or an agent session first.";
+  // A flow whose status cannot be read may be closed, so the core refuses it too.
+  if (card.status === "closed" || isUnreadable(card)) {
+    const hint = card.status === "closed" ? "The flow is closed. Reopen it in a terminal or an agent session first."
+      : "The flow's status could not be read. Repair its flow.json first.";
     return [
       { id: "freeze", label: "Freeze criteria…", enabled: false, hint, primary: false },
       { id: "start", label: "Start", enabled: false, hint, primary: false },
