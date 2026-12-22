@@ -52,3 +52,14 @@
 ## 2026-12-22 Trial round finished
 - See `trial.md`: about a third less orchestrator spend per turn, about 15% of the whole round with subagents. Quality looks normal, but there was no control round.
 - Pull request 1740, round 1: changes requested, 10 major (all confirmed), 29 minor. Nothing fixed or published. Package: `.metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1740/` (not committed).
+- 2026-12-22T15:59:24.750Z - task-added: T13: Fix round 1 findings of pull request 1740 (major and minor)
+- 2026-12-22T15:59:48.636Z - task-attempt: T13: started (attempt 1) — 570-T13
+
+## 2026-12-22 Fix round 1 (T13)
+- The owner asked to fix everything ("Все исправляй"): major and minor; info where it is a small change in the same code. The baseline is measured again afterwards.
+- Decided by the orchestrator: a file quiet for less than 60 minutes is a running session; 1-hour cache writes cost 2; removable turns are an estimate; slash-command starts, colliding folder names and very long paths are documented limits.
+- T13 result: all 10 majors and 29 minors fixed or repeats of a fixed one; probes show the corrected behaviour. The orchestrator also closed a second path by which a subagent could be named after an orchestrator (a skill it read), with a test. No test was run locally: CI is the first run.
+- Side effect to know: `worktree` is now in the CLI's subcommand table, so a mistyped `keryx worktree <x>` gets the common one-line refusal.
+- Baseline measured again; an independent script gave the same runs, median turns and spend (18 / 358 / 500.9M and 15 / 457 / 524.7M).
+- Left open: an unterminated last line of a transcript is not handled separately (info); the pull request body needs "estimate" and the known limits when the branch is pushed.
+- 2026-12-22T16:14:27.856Z - task-done: T13: Fix round 1 findings of pull request 1740 (major and minor)

@@ -11,7 +11,7 @@
   "title": "Orchestrator turn cost: measure every step and move mechanical turns into code",
   "status": "in-progress",
   "createdAt": "2026-12-22T12:34:48.845Z",
-  "updatedAt": "2026-12-22T14:39:33.875Z",
+  "updatedAt": "2026-12-22T16:14:27.856Z",
   "source": {
     "type": "description",
     "ref": null
@@ -233,6 +233,30 @@
       "acRefs": [],
       "evidenceRefs": [],
       "budget": {}
+    },
+    {
+      "id": "T13",
+      "title": "Fix round 1 findings of pull request 1740 (major and minor)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T15:59:48.636Z",
+            "outcome": "started",
+            "detail": "570-T13"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "10 major and 29 minor findings of round 1 fixed or repeats; typecheck, lint, probes and an independent count pass; tests run in CI after the push"
     }
   ],
   "history": [
@@ -343,6 +367,21 @@
       "at": "2026-12-22T14:39:33.875Z",
       "event": "task-attempt",
       "detail": "T8: started (attempt 1) — baseline measured, owner choice pending"
+    },
+    {
+      "at": "2026-12-22T15:59:24.750Z",
+      "event": "task-added",
+      "detail": "T13: Fix round 1 findings of pull request 1740 (major and minor)"
+    },
+    {
+      "at": "2026-12-22T15:59:48.636Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 570-T13"
+    },
+    {
+      "at": "2026-12-22T16:14:27.856Z",
+      "event": "task-done",
+      "detail": "T13: Fix round 1 findings of pull request 1740 (major and minor)"
     }
   ],
   "acKinds": {

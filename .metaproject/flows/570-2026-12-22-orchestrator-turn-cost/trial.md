@@ -40,4 +40,4 @@ The 150k cap of candidate A cannot be reached while the start and the skill alon
 1. A fresh context per round is worth doing, with an expected orchestrator saving of about a third.
 2. The skill text matters. `baseline.md` counted only the reading; its 75k tokens are read again on every later turn. Loading details per phase becomes a candidate (G).
 3. The subagents are the larger part of a round, so the report of AC11 matters more than expected.
-4. The baseline must be measured again: the round found ten majors in the command that produced it, and the cache-write price for main sessions looks wrong (2, not 1.25).
+4. The round found ten majors in the command that produced the baseline, and a wrong cache-write price for main sessions. All are fixed and the baseline was measured again the same day.

@@ -29,9 +29,9 @@ Candidates the probe already shows, to be confirmed by step 4 (turns per session
 - A run starts at the turn that loads the skill (a read of its `SKILL.md` or a `Skill` call) and ends with the session. Earlier turns are not charged to the skill. Editing or searching a skill file does not start a run.
 - Transcripts: the current project and its keryx worktrees only, from the Claude Code config folder; the folder is a parameter, so tests use fixtures.
 - Step names come from checked-in lists. A tool, command or role outside them is shown as a fixed generic name, so no text from a transcript can reach the output.
-- Removable turns: in an unbroken chain of turns whose calls are all `code` (or all `batch`), every turn after the first. This is an upper bound, because a later call may need the earlier result; the output says so.
+- Removable turns: in an unbroken chain of turns whose calls are all `code` (or all `batch`), every turn after the first. This is an estimate: a later call may need the earlier result, and mixed turns are not counted; the output says so.
 - Context carried into the run: the context at the run's first turn minus the session's start context, and what re-reading it cost. It is the estimate for "run a round in a fresh context".
-- Prices are weights (cache write 1.25, cache read 0.1, output 5), not money, and the output says so.
+- Prices are weights (input 1, cache write 1.25 for 5 minutes and 2 for 1 hour, 1.25 when the lifetime is not recorded, cache read 0.1, output 5), not money, and the output says so.
 
 State × event matrix: not applicable — a read-only CLI report over files, no state held between events.
 
