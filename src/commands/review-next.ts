@@ -1,3 +1,4 @@
+import { runBounded } from "../harness/parallel/bounded-run";
 import { optionValue } from "../lib/args";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { DispatchWaveRefused, dispatchWave, renderDispatchWave, reviewTierResolver, type DispatchWaveDeps } from "../review/dispatch-wave";
@@ -95,6 +96,7 @@ async function runWave(input: { packageDir: string; reviewers: string[] | undefi
       {
         spawn: seams.spawn ?? cliReviewerSpawner(),
         resolveModel,
+        runWave: seams.runWave ?? runBounded,
         ...(seams.wait === undefined ? {} : { wait: seams.wait }),
         ...(seams.next === undefined ? {} : { next: seams.next }),
       },

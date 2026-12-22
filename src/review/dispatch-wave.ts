@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { executeWaves, planWaves, type ChildTask } from "../harness/parallel/scheduler";
 import { AGENT_CONDUCT_DISPATCH_CONSTRAINT } from "../lib/agent-conduct";
 import { writeFileAtomic } from "../lib/fs";
 import { deskReviewOptions, sessionReviewOptions } from "./autonomous-profile";
@@ -20,10 +19,10 @@ import { DEFAULT_REVIEW_PARALLEL } from "./wave-limits";
  *
  * `review next` hands out every reviewer's next dispatch at once; this builds each reviewer's input from its driver and
  * the slice manifest, validates it against `reviewer-input.schema.json`, writes it to `<package>/inputs/` (never
- * `drivers/`), fills the driver's `model` from the `review tier` resolver, spawns the whole wave through the wave
- * scheduler bounded by `maxParallel`, saves each reply to the driver's `result`, and asks `review next` again.
+ * `drivers/`), fills the driver's `model` from the `review tier` resolver, spawns the whole wave through the injected
+ * wave runner bounded by `maxParallel`, saves each reply to the driver's `result`, and asks `review next` again.
  *
- * The spawner and the model resolver are injected: the `review_dispatch` agent tool spawns through the session's own
+ * The spawner, the model resolver and the wave runner are injected: the `review_dispatch` agent tool spawns through the session's own
  * `spawn_subagent`, `keryx review next --run` through a headless `keryx shell`, and a test through a fake.
  */
 
@@ -86,6 +85,8 @@ export type DispatchWaveDeps = {
   spawn: (request: ReviewerSpawn) => Promise<SpawnReply>;
   /** The `review tier` answer for one dispatch. */
   resolveModel: (dispatch: NextDispatch) => Promise<ResolvedModel>;
+  /** Runs every item, at most `maxParallel` in flight, and answers by id (both front ends pass the wave scheduler's). */
+  runWave: <T, R>(items: readonly { id: string; value: T }[], maxParallel: number, run: (value: T) => Promise<R>) => Promise<Map<string, R>>;
   /** Injected wait for the backoff before the retry. Default: a timer. */
   wait?: (ms: number) => Promise<void>;
   /** Default: the real `reviewNext`. */
@@ -221,7 +222,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
     }
   }
 
-  const first = await runBounded(ready, maxParallel, deps.spawn);
+  const first = await runReviewers(ready, maxParallel, deps);
   const retry: Prepared[] = [];
   let backoff = 0;
   for (const prepared of ready) {
@@ -239,7 +240,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
   const notRun: DispatchWaveResult["notRun"] = [];
   if (retry.length > 0) {
     await wait(backoff);
-    const second = await runBounded(retry, maxParallel, deps.spawn);
+    const second = await runReviewers(retry, maxParallel, deps);
     for (const prepared of retry) {
       const outcome = second.get(taskKey(prepared.dispatch)) ?? { status: "failed" as const, detail: "the spawner returned no outcome" };
       results.set(taskKey(prepared.dispatch), entryOf(prepared, outcome, 2));
@@ -273,23 +274,12 @@ function entryOf(prepared: Prepared, outcome: Outcome, attempts: number): Dispat
 }
 
 /**
- * Every reviewer of the list at once, at most `maxParallel` in flight, through the same wave scheduler the agent loop's
- * concurrent `spawn_subagent` batch uses. A spawn that throws is that reviewer's `failed`, so no wave ever rejects and a
- * failure never stops its siblings or the waves after it.
+ * The list through the injected bounded runner. A spawn that throws is that reviewer's `failed`, so no wave ever rejects
+ * and a failure never stops its siblings or the waves after it.
  */
-async function runBounded(list: readonly Prepared[], maxParallel: number, spawn: DispatchWaveDeps["spawn"]): Promise<Map<string, Outcome>> {
-  if (list.length === 0) return new Map();
-  // Nominal runtime: the scheduler is used for its bounded, ordered waves; each child's real deadline is the spawner's.
-  const nominal = 60_000;
-  const tasks: Array<ChildTask & { prepared: Prepared }> = list.map((prepared) => ({
-    taskId: taskKey(prepared.dispatch),
-    dependsOn: [],
-    budgetRequest: { reservationId: taskKey(prepared.dispatch), maxRuntimeMs: nominal },
-    prepared,
-  }));
-  const plan = planWaves(tasks, { maxConcurrency: maxParallel, parentRemaining: { maxRuntimeMs: nominal * tasks.length } });
-  if (!plan.ok) throw new Error(`the reviewer wave could not be planned: ${plan.reason}`);
-  return executeWaves(tasks, plan.waves, { run: (task) => runOne(task.prepared, spawn) });
+function runReviewers(list: readonly Prepared[], maxParallel: number, deps: DispatchWaveDeps): Promise<Map<string, Outcome>> {
+  const items = list.map((prepared) => ({ id: taskKey(prepared.dispatch), value: prepared }));
+  return deps.runWave(items, maxParallel, (prepared) => runOne(prepared, deps.spawn));
 }
 
 async function runOne(prepared: Prepared, spawn: DispatchWaveDeps["spawn"]): Promise<Outcome> {

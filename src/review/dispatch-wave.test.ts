@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../commands/review";
+import { runBounded as runWave } from "../harness/parallel/bounded-run";
 import { checkDispatch } from "./dispatch-check";
 import {
   classifyReply,
@@ -85,6 +86,7 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
     const spawned: ReviewerSpawn[] = [];
     const result = await dispatchWave({ packageDir: pkg, reviewers: ["review-logic"] }, {
       spawn: async (request) => { spawned.push(request); return { text: reply(request.reviewer, request.slices) }; },
+      runWave,
       resolveModel,
       wait: noWait,
     });
@@ -108,6 +110,7 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
     const asked: string[] = [];
     await dispatchWave({ packageDir: pkg, reviewers: ["review-logic"] }, {
       spawn: async (request) => ({ text: reply(request.reviewer, request.slices) }),
+      runWave,
       resolveModel: async (dispatch) => { asked.push(dispatch.reviewer); return { model: { ...MODEL, tier: "deep" }, modelClass: "expert" }; },
       wait: noWait,
     });
@@ -121,6 +124,7 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
   test("each reply is saved to the driver's result, then `review next` runs and the shape is {results, notRun, next}", async () => {
     const result = await dispatchWave({ packageDir: pkg, reviewers: ["review-logic"] }, {
       spawn: async (request) => ({ text: reply(request.reviewer, request.slices) }),
+      runWave,
       resolveModel,
       wait: noWait,
     });
@@ -141,6 +145,7 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
         await writeFile(request.resultPath, `host copy\n${reply(request.reviewer, request.slices)}KERYX_USAGE {}\n`);
         return { text: reply(request.reviewer, request.slices), saved: true };
       },
+      runWave,
       resolveModel,
       wait: noWait,
     });
@@ -155,6 +160,7 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
     const started: string[] = [];
     const result = await dispatchWave({ packageDir: pkg, maxParallel: 2 }, {
       next,
+      runWave,
       resolveModel,
       wait: noWait,
       spawn: async (request) => {
@@ -175,7 +181,7 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
   test("maxParallel comes from plan.json's launch options when no option is given", async () => {
     await writeFile(path.join(pkg, "plan.json"), JSON.stringify({ launchOptions: { maxParallel: 3 } }));
     const { next } = await syntheticWave(["review-a"]);
-    const result = await dispatchWave({ packageDir: pkg }, { next, resolveModel, wait: noWait, spawn: async (request) => ({ text: reply(request.reviewer, request.slices) }) });
+    const result = await dispatchWave({ packageDir: pkg }, { next, runWave, resolveModel, wait: noWait, spawn: async (request) => ({ text: reply(request.reviewer, request.slices) }) });
     expect(result.maxParallel).toBe(3);
   });
 
@@ -183,6 +189,7 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
     let spawned = 0;
     const result = await dispatchWave({ packageDir: pkg, reviewers: ["review-logic"] }, {
       spawn: async (request) => { spawned += 1; return { text: reply(request.reviewer, request.slices) }; },
+      runWave,
       resolveModel: async () => ({ model: { ...MODEL, dispatchable: false } }),
       wait: noWait,
     });
@@ -199,6 +206,7 @@ describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn ne
     const waits: number[] = [];
     const result = await dispatchWave({ packageDir: pkg, emptyBackoffMs: 1234 }, {
       next,
+      runWave,
       resolveModel,
       wait: async (ms) => { waits.push(ms); },
       spawn: async (request) => {
@@ -219,6 +227,7 @@ describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn ne
     const waits: number[] = [];
     const result = await dispatchWave({ packageDir: pkg }, {
       next,
+      runWave,
       resolveModel,
       wait: async (ms) => { waits.push(ms); },
       spawn: async () => { calls += 1; return { text: "STATUS: RATE_LIMITED\nretry-after: 7" }; },
@@ -234,6 +243,7 @@ describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn ne
     let calls = 0;
     const result = await dispatchWave({ packageDir: pkg }, {
       next,
+      runWave,
       resolveModel,
       wait: noWait,
       spawn: async (request) => { calls += 1; return { text: calls === 1 ? "" : reply(request.reviewer, request.slices) }; },
@@ -248,6 +258,7 @@ describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn ne
     const calls = new Map<string, number>();
     const result = await dispatchWave({ packageDir: pkg, maxParallel: 3 }, {
       next,
+      runWave,
       resolveModel,
       wait: noWait,
       spawn: async (request) => {
@@ -273,6 +284,7 @@ describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn ne
     let spawned = 0;
     await expect(dispatchWave({ packageDir: pkg }, {
       next: (async () => ({ ...real, planAuthorized: false })) as NonNullable<DispatchWaveDeps["next"]>,
+      runWave,
       resolveModel,
       wait: noWait,
       spawn: async () => { spawned += 1; return { text: "" }; },

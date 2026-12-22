@@ -110,6 +110,7 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   recall_step: "read",
   history_search: "search",
   spawn_subagent: "think",
+  review_dispatch: "think",
   plan_get: "think",
   plan_set: "think",
   plan_update: "think",

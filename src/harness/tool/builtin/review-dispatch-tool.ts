@@ -18,6 +18,7 @@ import {
   type ReviewerSpawn,
   type SpawnReply,
 } from "../../../review/dispatch-wave";
+import { runBounded } from "../../parallel/bounded-run";
 import type { JobRegistry } from "./background-job-registry";
 import type { InteractiveTool, InteractiveToolContext } from "./interactive-tools";
 import { keryxSelfCommand } from "./metaproject-tools";
@@ -175,6 +176,7 @@ function buildReviewDispatchTool(deps: ReviewDispatchToolDeps): InteractiveTool 
           { packageDir, ...(reviewers === undefined || reviewers.length === 0 ? {} : { reviewers }) },
           {
             spawn: spawnToolSpawner(deps.spawnTool, ctx),
+            runWave: runBounded,
             resolveModel: deps.resolveModel ?? reviewTierResolver(keryxReviewRunner(root, deps.jobRegistry)),
             ...(deps.wait === undefined ? {} : { wait: deps.wait }),
             ...(deps.next === undefined ? {} : { next: deps.next }),
