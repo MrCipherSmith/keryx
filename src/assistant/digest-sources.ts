@@ -30,9 +30,10 @@ import { isDoneRecord } from "./done-card";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
 import { readSessionTopics } from "./session-topics";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
+import { type ErrandBook, errandLimitRows } from "./errand-limit";
 import { isLimitRecord } from "./limit-card";
-import { limitVerdict, limitWords } from "./limits";
-import { assistantSpendWords, readSpend } from "./spend";
+import { limitsOn, limitVerdict, limitWords } from "./limits";
+import { assistantSpendByProject, assistantSpendWords, readSpend } from "./spend";
 import { spendLedgerOn } from "./spend-ledger";
 import { listRequestIds, readRequest } from "./store";
 import { processIsAlive } from "./telegram-runtime";
@@ -61,7 +62,7 @@ function ledgerSpend(options: DigestSourceOptions, problems: Problems): DigestSp
     const damage = report.assistantDamage;
     for (const { where, reason, whole } of damage) problems[whole ? "missing" : "damage"](`spend:${where}`, reason, where.replace(".jsonl", ""), reason);
     const quiet = report.assistantTotal.calls === 0;
-    return quiet && damage.length === 0 && !spendLedgerOn(options.env ?? process.env) ? undefined : { words: assistantSpendWords(report), quiet };
+    return quiet && damage.length === 0 && !spendLedgerOn(options.env ?? process.env) ? undefined : { words: assistantSpendWords(report), byProject: assistantSpendByProject(report), quiet };
   };
 }
 
@@ -75,6 +76,8 @@ export interface DigestSourceOptions extends DigestWindow {
   readonly isAlive?: (pid: number) => boolean;
   /** Default: the spend ledger. `undefined` from it: the digest says spend is not tracked yet. */
   readonly spend?: DigestSpendReader;
+  /** The errands with their limits; absent with errands off. */
+  readonly errands?: Pick<ErrandBook, "open" | "spend"> | undefined;
   /** The keys of the problems earlier digests named (`Digest.problems`). Absent: every problem is news. */
   readonly reported?: ReadonlySet<string>;
   /** The home folder, written "~" in the text. Default: this account's. */
@@ -322,6 +325,7 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
   else if (audit.problems.length > 0) problems.damage("shell-audit", audit.problems.join("\n"), "shell audit journal", "it is damaged, so shell commands may be missing here");
   const commands = audit.records.filter((record) => inWindow(record.startedAt));
   const limit = limitWords(limitVerdict({ dir: options.dir, dataDir: options.dataDir, env: options.env, now: () => until }));
+  const errandLimits = options.errands === undefined || !limitsOn(options.env ?? process.env) ? [] : errandLimitRows(options.errands);
   let spend: DigestInput["spend"];
   try {
     spend = await (options.spend ?? ledgerSpend(options, problems))({ since, until });
@@ -348,6 +352,7 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
     problems: problems.list,
     ...(spend === undefined ? {} : { spend }),
     ...(limit === undefined ? {} : { limit }),
+    ...(errandLimits.length === 0 ? {} : { errandLimits }),
   };
 }
 

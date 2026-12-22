@@ -13695,7 +13695,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f8054bcab4938725183229e062084bc1aa93a5d3ab87824094147156998eb788"
+      "receiptDigest": "08bc9fe463e822e62bb1c8bea1f73a3a1b6ad6640fa2a8233de04ed33364c773"
     },
     {
       "variantId": "intake.list",
@@ -13703,7 +13703,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b83aee0314e4563fcfd903dc713f7da55e7f17dfba5904f377956c286692575d"
+      "receiptDigest": "3dd82c6e6dc472b9d2ed91d38f6ecc334907ba14cae3f13fd0f4ba7531c94529"
     },
     {
       "variantId": "intake.pause",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4eaa42d6ecd07e550fd62f3bccba6e0606a82ff8c2d317cbebff10ce42c73e97"
+      "receiptDigest": "0eb2d3adb27b421918b0acf6f35929158b5d1786170a5f95fdc9cb07fe160f72"
     },
     {
       "variantId": "add-ref.folder",

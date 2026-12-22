@@ -349,6 +349,21 @@ export function spendWords(totals: SpendTotals, incomplete = false): string {
 /** The assistant total, as `keryx assistant spend` and the digest say it. */
 export const assistantSpendWords = (report: SpendReport): string => spendWords(report.assistantTotal, report.assistantDamage.length > 0);
 
+/** The assistant total by where it was spent, costliest first: the chat itself, then each project whose sessions it drives. */
+export function assistantSpendByProject(report: SpendReport): readonly { readonly name: string; readonly words: string }[] {
+  const sums = new Map<string, { usd: number; unpriced: number }>();
+  for (const { group, projectRoot, usd, unpricedCalls } of report.sessions) {
+    if (group !== "assistant" && group !== "driven") continue;
+    // Two projects may share a folder name; the digest shows no path, so they are one line there.
+    const name = group === "assistant" ? GROUP_WORDS.assistant : path.basename(projectRoot) || projectRoot;
+    const sum = sums.get(name) ?? { usd: 0, unpriced: 0 };
+    sums.set(name, { usd: sum.usd + (usd ?? 0), unpriced: sum.unpriced + unpricedCalls });
+  }
+  return [...sums]
+    .sort(([, a], [, b]) => b.usd - a.usd)
+    .map(([name, { usd, unpriced }]) => ({ name, words: `${dollars(usd)}${unpriced === 0 ? "" : ` and ${plural(unpriced, "unpriced call")}`}` }));
+}
+
 export const SPEND_BY = ["project", "session", "day"] as const;
 export type SpendBy = (typeof SPEND_BY)[number];
 

@@ -50,6 +50,15 @@ export function setDailyLimit(dailyUsd: number, dir?: string): WriteLimitsResult
   }));
 }
 
+/** Set the limit an errand starts with; undefined removes it. The daily limit, and a raise of it for today, stay. */
+export function setErrandLimit(perErrandUsd: number | undefined, dir?: string): WriteLimitsResult {
+  return update(dir, (now) => {
+    const { perErrandUsd: _old, ...rest } = now ?? { version: 1 as const, warnAt: DEFAULT_WARN_AT };
+    if (perErrandUsd !== undefined) return { ...rest, perErrandUsd };
+    return rest.dailyUsd === undefined ? undefined : rest;
+  });
+}
+
 /** Remove the daily limit; the file goes with it unless it holds another one. */
 export function clearDailyLimit(dir?: string): WriteLimitsResult {
   return update(dir, (now) => (now?.perErrandUsd === undefined ? undefined : { version: 1, perErrandUsd: now.perErrandUsd, warnAt: now.warnAt }));

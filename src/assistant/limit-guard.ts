@@ -4,7 +4,9 @@
 //   check()   the service's queue asks before it sends the next turn. At the limit, or with the spend unknown, the turn
 //             stays queued and one card asks the owner.
 //   tick()    once per poll: takes the owner's answer from the registry, warns once a day at 80 % and once a
-//             day of calls without a price, and keeps the card's Telegram message in step.
+//             day of calls without a price, and keeps the card's Telegram message in step. The errands' own limits are
+//             looked after in the same place (errand-limit.ts): this is the one writer of the state, and the one that
+//             knows whether the day's limit holds, which decides whose card the owner sees.
 //
 // The answer's effect is recorded before it is used. "Allow one turn" becomes `allow` in the state in the same write that
 // takes the card away, and `allow` is gone from the file before the turn is sent. A crash at any point can cost the owner
@@ -14,16 +16,20 @@ import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml, isNotModified } from "../remote/format-html";
 import { type InlineKeyboard, isBotApiError } from "../remote/types";
 import { callbackData } from "./escalation";
-import { limitChoiceOf, limitChoicesOf, newLimitCard, openLimitRecord } from "./limit-card";
+import { alsoOverText, createErrandWatch, type ErrandBook, toldOf, withTold } from "./errand-limit";
+import { errandChoicesOf, type LimitChoice, limitChoiceOf, limitChoicesOf, newLimitCard, openLimitRecord } from "./limit-card";
 import {
   type KnownSpend,
   LIMIT_COUNTS,
   type LimitCard,
+  type LimitCardMessage,
   type LimitCardKind,
   type LimitDeps,
   type LimitState,
   type LimitVerdict,
+  limitsOn,
   limitVerdict,
+  loadLimits,
   reachesWarning,
   readLimitState,
   stopHolds,
@@ -73,6 +79,8 @@ export interface LimitGuard extends LimitGate {
 
 export interface LimitGuardOptions extends LimitDeps {
   readonly registry: RequestRegistry;
+  /** The errands, for their own limits; absent with errands off. */
+  readonly errands?: ErrandBook | undefined;
   readonly onEvent?: ((kind: string, detail: string) => void) | undefined;
 }
 
@@ -121,6 +129,8 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     return true;
   };
 
+  const watch = options.errands === undefined || !limitsOn(options.env ?? process.env) ? undefined : createErrandWatch(options.errands, { registry, state: () => state, save, now: time, event });
+
   /** The state without its card; one that is in Telegram is kept aside until its buttons are gone. */
   const withoutCard = ({ card, ...rest }: LimitState): LimitState =>
     card?.message === undefined ? rest : { ...rest, closing: [...(rest.closing ?? []), { id: card.id, message: card.message }] };
@@ -166,7 +176,14 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
   const raise = (kind: LimitCardKind, spend: KnownSpend | UnknownSpend, waiting: number): void => {
     if (state.card !== undefined && state.card.kind !== kind) withdraw("where the assistant's spend stands has changed");
     if (state.card !== undefined) return;
-    const card = newLimitCard(kind, spend, { waiting, now: time(), ...(note === undefined ? {} : { note }) });
+    let also: string | undefined;
+    if (watch !== undefined && kind !== "stopped") {
+      // Both limits reached at once are one card: an errand's own follows when the day goes on.
+      watch.pauseDue();
+      also = alsoOverText(watch.paused());
+    }
+    const notes = [note, also].filter((line) => line !== undefined);
+    const card = newLimitCard(kind, spend, { waiting, now: time(), ...(notes.length === 0 ? {} : { note: notes.join("\n") }) });
     // In the state first: a card nobody wrote down could be answered and then have no effect.
     if (!save({ ...state, card })) return;
     note = undefined;
@@ -221,7 +238,8 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
 
   // ---- Telegram ----
 
-  const keyboard = (card: LimitCard): InlineKeyboard => limitChoicesOf(card).map(({ id, label }) => [{ text: label, callback_data: callbackData(id, card.id) }]);
+  const keyboard = (cardId: string, choices: readonly { readonly id: LimitChoice; readonly label: string }[]): InlineKeyboard =>
+    choices.map(({ id, label }) => [{ text: label, callback_data: callbackData(id, cardId) }]);
 
   /** One message to the general topic. False: not now, tried again later. A refusal is final: no retry mends it. */
   const post = async (telegram: TopicContext, message: Parameters<typeof sendToAssistantTopic>[1]): Promise<{ readonly messageId?: number } | false> => {
@@ -238,16 +256,27 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     }
   };
 
-  const postCard = async (telegram: TopicContext): Promise<void> => {
-    const { card } = state;
-    if (card === undefined || card.message !== undefined || sendAfter > time()) return;
+  /** `keep`: the state with the card's message in it; undefined when the card is no longer there. */
+  const postCard = async (telegram: TopicContext, card: Pick<LimitCard, "id" | "text" | "message">, choices: Parameters<typeof keyboard>[1], keep: (message: LimitCardMessage) => LimitState | undefined): Promise<void> => {
+    if (card.message !== undefined || sendAfter > time()) return;
     const text = `💰 ${escapeHtml(card.text)}`;
-    const sent = await post(telegram, { text, parseMode: "HTML", inlineKeyboard: keyboard(card) });
+    const sent = await post(telegram, { text, parseMode: "HTML", inlineKeyboard: keyboard(card.id, choices) });
     if (sent === false) return;
     const message = { chatId: telegram.telegram.chatId, messageId: sent.messageId ?? 0, text };
     // The card may have been answered or replaced while the message was on its way.
-    if (state.card?.id === card.id) save({ ...state, card: { ...card, message } });
-    else save({ ...state, closing: [...(state.closing ?? []), { id: card.id, message }] });
+    save(keep(message) ?? { ...state, closing: [...(state.closing ?? []), { id: card.id, message }] });
+  };
+
+  const postCards = async (telegram: TopicContext): Promise<void> => {
+    const { card } = state;
+    if (card !== undefined) await postCard(telegram, card, limitChoicesOf(card), (message) => (state.card?.id === card.id ? { ...state, card: { ...card, message } } : undefined));
+    for (const [id, { card: asked }] of Object.entries(state.errands ?? {})) {
+      if (asked === undefined) continue;
+      await postCard(telegram, asked, errandChoicesOf(asked), (message) => {
+        const entry = state.errands?.[id];
+        return entry?.card?.id === asked.id ? { ...state, errands: { ...state.errands, [id]: { ...entry, card: { ...asked, message } } } } : undefined;
+      });
+    }
   };
 
   const closingLine = (id: string): string => {
@@ -281,22 +310,32 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
   };
 
   /**
-   * A line told once a day. The day is marked before the line goes out, so neither a restart nor a crash sends a second
+   * A line told once: `last` is what was told of it, and `mark` the state with another. It is marked before the line goes out, so neither a restart nor a crash sends a second
    * one; only a send Telegram did not take is tried again. It waits for a surface that can show it.
    */
-  const tellOnce = async (mark: "warned" | "unpriced", day: string, text: string, on: LimitTick): Promise<void> => {
-    const last = state[mark];
-    const before: ToldOnce = last?.day === day ? last : { day };
+  const tellOnce = async (before: ToldOnce, mark: (told: ToldOnce) => LimitState, text: string, on: LimitTick): Promise<void> => {
     if (before.telegram !== undefined) return;
     let told = before;
-    if (before.app === undefined && on.notice !== undefined && save({ ...state, [mark]: { ...before, app: true } })) {
+    if (before.app === undefined && on.notice !== undefined && save(mark({ ...before, app: true }))) {
       if (on.notice(text)) told = { ...before, app: true };
-      else save({ ...state, [mark]: before });
+      else save(mark(before));
     }
     if (on.telegram === undefined || sendAfter > time()) return;
-    if (!save({ ...state, [mark]: { ...told, telegram: "sending" } })) return;
+    if (!save(mark({ ...told, telegram: "sending" }))) return;
     const sent = await post(on.telegram, { text: escapeHtml(text), parseMode: "HTML" });
-    save({ ...state, [mark]: sent === false ? told : { ...told, telegram: "done" } });
+    save(mark(sent === false ? told : { ...told, telegram: "done" }));
+  };
+
+  /** Once per poll interval, after the day: an errand's card is not shown while the day's limit holds. */
+  const lookAtErrands = async (day: LimitVerdict, on: LimitTick): Promise<void> => {
+    if (watch === undefined) return;
+    const stopped = day.kind !== "off" && stopHolds(state, day);
+    const reachedNow = watch.pauseDue();
+    // Nothing may be waiting in the queue, and then no card says yet that the day's limit is reached.
+    if (reachedNow && !stopped && (day.kind === "over" || day.kind === "unknown")) raise(day.kind, day, 0);
+    const limits = loadLimits(dir);
+    const lines = watch.look(stopped || day.kind === "over" || day.kind === "unknown", limits.kind === "ok" ? limits.limits.warnAt : undefined);
+    for (const { id, mark, text } of lines) await tellOnce(toldOf(state, id, mark) ?? { day: localDay(now()) }, (told) => withTold(state, id, mark, told), text, on);
   };
 
   const listeners = new Set<() => void>();
@@ -313,16 +352,21 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     },
     async tick(on) {
       applyAnswer();
+      await watch?.answers();
       const at = time();
       if (at - watchedAt >= WATCH_MS || at < watchedAt) {
         watchedAt = at;
         const spend = look();
         if (spend.kind === "under" || spend.kind === "over") {
-          for (const { mark, text } of dueWarnings(spend)) await tellOnce(mark, spend.day, text, on);
+          for (const { mark, text } of dueWarnings(spend)) {
+            const last = state[mark];
+            await tellOnce(last?.day === spend.day ? last : { day: spend.day }, (told) => ({ ...state, [mark]: told }), text, on);
+          }
         }
+        await lookAtErrands(spend, on);
       }
       if (on.telegram === undefined) return;
-      await postCard(on.telegram);
+      await postCards(on.telegram);
       await closeCards(on.telegram);
     },
     dispose: unsubscribe,

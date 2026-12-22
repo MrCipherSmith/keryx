@@ -16,7 +16,8 @@
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
 //   spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
 //         (what the assistant, the sessions it drives and the operator's own sessions spent, ADR-0006)
-//   limits show [--json] | limits set --daily <usd> | limits clear (the daily spend limit, ADR-0006 §3)
+//   limits show [--json] | limits set --daily <usd> | limits set --per-errand <usd> | limits clear [--per-errand]
+//         (the daily spend limit and the one an errand starts with, ADR-0006 §3)
 //   digest [--now] [--send] (the daily digest of the last 24 hours, AV-5.3)
 //   run (hidden, foreground loop the detached child executes)
 //
@@ -38,7 +39,7 @@ import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, set
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
 import { dayWindow, lastDaysWindow, readSpend, renderSpendText, SPEND_BY, type SpendBy } from "../assistant/spend";
 import { isLimitUsd, LIMIT_COUNTS, LIMITS_ENV, limitsOn, limitVerdict, loadLimits, readLimitState, stopHolds, usd } from "../assistant/limits";
-import { clearDailyLimit, setDailyLimit } from "../assistant/limits-write";
+import { clearDailyLimit, setDailyLimit, setErrandLimit } from "../assistant/limits-write";
 import { localDay, pruneSpendLedger, SPEND_KEEP_DAYS, SPEND_LEDGER_ENV, spendLedgerOn } from "../assistant/spend-ledger";
 import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
 import { revokeDecision } from "../assistant/journal";
@@ -391,13 +392,21 @@ function runLimits(args: string[], deps: AssistantCommandDeps): void {
     return showLimits(rest.includes("--json"), dir, env);
   }
   if (verb === "set") {
-    rejectUnknownFlags(rest, ["--daily", HIDDEN_DIR_FLAG], "assistant limits set", { valueFlags: ["--daily", HIDDEN_DIR_FLAG] });
-    const text = optionValue(rest, "--daily") ?? "";
-    const daily = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0;
-    if (!isLimitUsd(daily)) return fail(`--daily takes a number of dollars above 0, not "${text}". To have no limit, run keryx assistant limits clear.`);
-    const written = setDailyLimit(daily, dir);
+    const flags = ["--daily", "--per-errand", HIDDEN_DIR_FLAG];
+    rejectUnknownFlags(rest, flags, "assistant limits set", { valueFlags: flags });
+    const forErrands = optionValue(rest, "--per-errand");
+    if (forErrands !== undefined && optionValue(rest, "--daily") !== undefined) return fail("Set one limit at a time: --daily or --per-errand.");
+    const flag = forErrands === undefined ? "--daily" : "--per-errand";
+    const text = forErrands ?? optionValue(rest, "--daily") ?? "";
+    const amount = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0;
+    if (!isLimitUsd(amount)) return fail(`${flag} takes a number of dollars above 0, not "${text}". To have no limit, run keryx assistant limits clear${flag === "--daily" ? "" : " --per-errand"}.`);
+    const written = forErrands === undefined ? setDailyLimit(amount, dir) : setErrandLimit(amount, dir);
     if (!written.ok) return fail(`The limit was not saved: ${written.detail}.`);
-    console.log(`Daily limit: ${usd(daily)}. ${LIMIT_COUNTS}`);
+    if (forErrands !== undefined) {
+      console.log(`Limit of an errand: ${usd(amount)}, for errands started from now on.`);
+      return noteLimitsOff(env);
+    }
+    console.log(`Daily limit: ${usd(amount)}. ${LIMIT_COUNTS}`);
     const today = limitVerdict({ dir, env });
     const state = readLimitState(dir);
     // The stop is the owner's own answer: only a higher limit, or Resume on its card, takes it back.
@@ -405,13 +414,14 @@ function runLimits(args: string[], deps: AssistantCommandDeps): void {
     return noteLimitsOff(env);
   }
   if (verb === "clear") {
-    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant limits clear", { valueFlags: [HIDDEN_DIR_FLAG] });
-    const written = clearDailyLimit(dir);
+    rejectUnknownFlags(rest, ["--per-errand", HIDDEN_DIR_FLAG], "assistant limits clear", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const forErrands = rest.includes("--per-errand");
+    const written = forErrands ? setErrandLimit(undefined, dir) : clearDailyLimit(dir);
     if (!written.ok) return fail(`The limit was not removed: ${written.detail}.`);
-    console.log("No daily limit is set.");
+    console.log(forErrands ? "Errands started from now on have no limit of their own." : "No daily limit is set.");
     return;
   }
-  fail("Usage: keryx assistant limits show [--json] | set --daily <usd> | clear");
+  fail("Usage: keryx assistant limits show [--json] | set --daily <usd> | set --per-errand <usd> | clear [--per-errand]");
 }
 
 function showLimits(json: boolean, dir: string | undefined, env: Readonly<Record<string, string | undefined>>): void {
@@ -429,6 +439,7 @@ function showLimits(json: boolean, dir: string | undefined, env: Readonly<Record
   const limits = file.kind === "ok" ? file.limits : undefined;
   if (limits?.dailyUsd === undefined) console.log("No daily limit is set. Set one with keryx assistant limits set --daily <usd>.");
   else console.log(`Daily limit: ${usd(limits.dailyUsd)}, with a warning at ${Math.round(limits.warnAt * 100)} %. ${LIMIT_COUNTS}`);
+  if (limits?.perErrandUsd !== undefined) console.log(`An errand starts with a limit of ${usd(limits.perErrandUsd)}.`);
   if (limits?.today?.day === localDay(new Date())) console.log(`Raised for today: ${usd(limits.today.usd)}`);
   if (today.kind === "unknown") console.log(`Today's spend is unknown: ${today.why}`);
   if (today.kind === "under" || today.kind === "over") console.log(`Spent today: ${usd(today.spentUsd)}${today.unpriced === 0 ? "" : `, plus ${today.unpricedText}, not counted in dollars`}`);
@@ -1215,8 +1226,8 @@ Usage:
   keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
   keryx assistant spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
   keryx assistant limits show [--json]
-  keryx assistant limits set --daily <usd>
-  keryx assistant limits clear
+  keryx assistant limits set --daily <usd> | --per-errand <usd>
+  keryx assistant limits clear [--per-errand]
   keryx assistant capabilities [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
@@ -1295,6 +1306,9 @@ before its next model call, and the chat sends nothing to project sessions. When
 read, the card says so and work waits the same way. It works only in an assistant started with
 ${LIMITS_ENV}=1 and ${SPEND_LEDGER_ENV}=1 (both off by default). An agent's shell_exec of limits set or
 clear always asks you. The file is <config dir>/assistant/limits.json.
+limits set --per-errand is the limit an errand started from then on begins with; its card shows it. You are
+warned once at 80 % of it. At the limit that errand is paused, the rest goes on, and a card offers to raise
+its limit, to finish the errand or to cancel it.
 
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
