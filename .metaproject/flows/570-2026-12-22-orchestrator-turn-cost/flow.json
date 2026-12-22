@@ -1,0 +1,471 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "570",
+  "slug": "orchestrator-turn-cost",
+  "title": "Orchestrator turn cost: measure every step and move mechanical turns into code",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T12:34:48.845Z",
+  "updatedAt": "2026-12-22T19:38:18.812Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:c02da3ba636ead89deb4eb1631e18e07bbdcd884a9b846971cacfb6e52cc4031",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "origin": {
+    "kind": "human-request",
+    "quote": "И я бы использовал подход для review-orchestrator и flow-orchestrator поскольу это самые частые скилы, и далее их скилы сабагентов",
+    "source": "owner, Claude session in keryx, 2026-12-22"
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Scaffold row; the work is in T5-T12 (tests in each implement task, review before completion)"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Scaffold row; the work is in T5-T12 (tests in each implement task, review before completion)"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Scaffold row; the work is in T5-T12 (tests in each implement task, review before completion)"
+    },
+    {
+      "id": "T5",
+      "title": "Transcript reader and fixtures (AC1, AC5)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:40:50.693Z",
+            "outcome": "started",
+            "detail": "570-T5-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Step table and verdict rules (AC2, AC3)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:40:51.028Z",
+            "outcome": "started",
+            "detail": "570-T5-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "keryx skills cost command and docs (AC4, AC6)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:40:51.311Z",
+            "outcome": "started",
+            "detail": "570-T5-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Baseline for both orchestrators; owner picks the steps (AC7)",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T14:39:33.875Z",
+            "outcome": "started",
+            "detail": "baseline measured, owner choice pending"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T9",
+      "title": "review-orchestrator: approved steps, after flows 566 and 567 (AC8)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T10",
+      "title": "flow-orchestrator: approved steps (AC9)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "Second measurement and subagent report (AC10, AC11)",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T12",
+      "title": "CHANGELOG, CLI reference, CI (AC12)",
+      "kind": "docs",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T13",
+      "title": "Fix round 1 findings of pull request 1740 (major and minor)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T15:59:48.636Z",
+            "outcome": "started",
+            "detail": "570-T13"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "10 major and 29 minor findings of round 1 fixed or repeats; typecheck, lint, probes and an independent count pass; tests run in CI after the push"
+    },
+    {
+      "id": "T14",
+      "title": "Fix round 2 findings of pull request 1740 (major and minor)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T13"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T19:25:02.405Z",
+            "outcome": "started",
+            "detail": "570-T14"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T12:34:48.845Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T12:34:49.215Z",
+      "event": "task-added",
+      "detail": "T5: Transcript reader and fixtures (AC1, AC5)"
+    },
+    {
+      "at": "2026-12-22T12:34:49.498Z",
+      "event": "task-added",
+      "detail": "T6: Step table and verdict rules (AC2, AC3)"
+    },
+    {
+      "at": "2026-12-22T12:34:49.760Z",
+      "event": "task-added",
+      "detail": "T7: keryx skills cost command and docs (AC4, AC6)"
+    },
+    {
+      "at": "2026-12-22T12:34:50.021Z",
+      "event": "task-added",
+      "detail": "T8: Baseline for both orchestrators; owner picks the steps (AC7)"
+    },
+    {
+      "at": "2026-12-22T12:34:50.297Z",
+      "event": "task-added",
+      "detail": "T9: review-orchestrator: approved steps, after flows 566 and 567 (AC8)"
+    },
+    {
+      "at": "2026-12-22T12:34:50.566Z",
+      "event": "task-added",
+      "detail": "T10: flow-orchestrator: approved steps (AC9)"
+    },
+    {
+      "at": "2026-12-22T12:34:50.831Z",
+      "event": "task-added",
+      "detail": "T11: Second measurement and subagent report (AC10, AC11)"
+    },
+    {
+      "at": "2026-12-22T12:34:51.096Z",
+      "event": "task-added",
+      "detail": "T12: CHANGELOG, CLI reference, CI (AC12)"
+    },
+    {
+      "at": "2026-12-22T12:40:35.430Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-22T12:40:35.745Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-22T12:40:36.060Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-22T12:40:36.364Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-22T12:40:36.672Z",
+      "event": "frozen",
+      "detail": "12 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T12:40:36.984Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-22T12:40:50.693Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 570-T5-T7"
+    },
+    {
+      "at": "2026-12-22T12:40:51.028Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 570-T5-T7"
+    },
+    {
+      "at": "2026-12-22T12:40:51.311Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 570-T5-T7"
+    },
+    {
+      "at": "2026-12-22T12:54:45.443Z",
+      "event": "task-done",
+      "detail": "T5: Transcript reader and fixtures (AC1, AC5)"
+    },
+    {
+      "at": "2026-12-22T12:54:45.735Z",
+      "event": "task-done",
+      "detail": "T6: Step table and verdict rules (AC2, AC3)"
+    },
+    {
+      "at": "2026-12-22T12:54:45.997Z",
+      "event": "task-done",
+      "detail": "T7: keryx skills cost command and docs (AC4, AC6)"
+    },
+    {
+      "at": "2026-12-22T14:39:33.875Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — baseline measured, owner choice pending"
+    },
+    {
+      "at": "2026-12-22T15:59:24.750Z",
+      "event": "task-added",
+      "detail": "T13: Fix round 1 findings of pull request 1740 (major and minor)"
+    },
+    {
+      "at": "2026-12-22T15:59:48.636Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 570-T13"
+    },
+    {
+      "at": "2026-12-22T16:14:27.856Z",
+      "event": "task-done",
+      "detail": "T13: Fix round 1 findings of pull request 1740 (major and minor)"
+    },
+    {
+      "at": "2026-12-22T19:25:01.812Z",
+      "event": "task-added",
+      "detail": "T14: Fix round 2 findings of pull request 1740 (major and minor)"
+    },
+    {
+      "at": "2026-12-22T19:25:02.405Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 570-T14"
+    },
+    {
+      "at": "2026-12-22T19:38:18.812Z",
+      "event": "task-done",
+      "detail": "T14: Fix round 2 findings of pull request 1740 (major and minor)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/metrics/skill-runs"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/metrics/skill-runs"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/metrics/skill-runs"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/commands/skills-cost.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/metrics/skill-runs"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/commands/skills-cost.test.ts"
+    },
+    "AC7": {
+      "kind": "judged"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/review src/gdskills"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/flow src/gdskills"
+    },
+    "AC10": {
+      "kind": "judged"
+    },
+    "AC11": {
+      "kind": "judged"
+    },
+    "AC12": {
+      "kind": "judged"
+    }
+  }
+}
