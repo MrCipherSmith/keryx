@@ -7,6 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- A review with many findings can be published again. When the body is over GitHub's 60,000-character limit, Desktop shortens it step by step instead of refusing it: first minor, pre-existing and scope findings keep only their claim, then blocker and major findings drop their evidence, and last, minor findings are counted. The body says what was shortened. A body you edited yourself is never shortened.
 - A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
 - Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
 

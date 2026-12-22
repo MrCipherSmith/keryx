@@ -1,0 +1,59 @@
+// A round with many findings must still fit GitHub's review body: the report shortens itself in steps instead of
+// leaving publication refused (a 79-finding post-merge review on 2026-12-22 could not be published at all).
+import { describe, expect, test } from "bun:test";
+import { REPORT_COMPACTIONS, renderDeskReviewReport, type DeskReportFinding, type ReportCompaction } from "./desk-review-report";
+
+const long = (label: string) => `${label} `.repeat(120).trim();
+const finding = (id: string, severity: DeskReportFinding["severity"], over: Partial<DeskReportFinding> = {}): DeskReportFinding => ({
+  id, severity, problem: `Problem of ${id}`, file: "src/a.ts", line: 3, locationClass: "in-diff",
+  evidence: long(`evidence-${id}`), impact: `impact-${id}`, suggested_fix: `fix-${id}`, ...over,
+});
+
+const findings = [
+  finding("MAJ-1", "major"),
+  finding("MIN-1", "minor"),
+  finding("MIN-2", "minor"),
+  finding("PRE-1", "major", { locationClass: "pre-existing" }),
+];
+
+const render = (compaction: ReportCompaction) => renderDeskReviewReport({
+  repo: "o/r", head: "b".repeat(40), base: "a".repeat(40), round: 1, verdict: "comment", findings,
+  evidenceLevel: "static only", howRun: "Review orchestrator · Auto.", compaction,
+});
+
+describe("renderDeskReviewReport compaction", () => {
+  test("level 0 is the full report and says nothing about shortening", () => {
+    const body = render(0);
+    expect(body).toContain("Evidence: evidence-MIN-1");
+    expect(body).toContain("Evidence: evidence-MAJ-1");
+    expect(body).not.toContain("Shortened to fit");
+  });
+
+  test("level 1 keeps minor and pre-existing claims only, and major details", () => {
+    const body = render(1);
+    expect(body).toContain("MIN-1. Problem of MIN-1");
+    expect(body).not.toContain("evidence-MIN-1");
+    expect(body).not.toContain("evidence-PRE-1");
+    expect(body).toContain("Evidence: evidence-MAJ-1");
+    expect(body).toContain("Shortened to fit GitHub's review size limit");
+  });
+
+  test("level 2 drops major evidence but keeps its impact and fix", () => {
+    const body = render(2);
+    expect(body).not.toContain("evidence-MAJ-1");
+    expect(body).toContain("Impact: impact-MAJ-1");
+    expect(body).toContain("Fix: fix-MAJ-1");
+  });
+
+  test("level 3 counts minor findings instead of listing them", () => {
+    const body = render(3);
+    expect(body).toContain("2 minor finding(s) are not listed here.");
+    expect(body).not.toContain("MIN-1");
+    expect(body).toContain("MAJ-1. Problem of MAJ-1");
+  });
+
+  test("every level is shorter than the one before", () => {
+    const lengths = REPORT_COMPACTIONS.map(level => render(level).length);
+    for (let index = 1; index < lengths.length; index++) expect(lengths[index]!).toBeLessThan(lengths[index - 1]!);
+  });
+});
