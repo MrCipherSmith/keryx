@@ -126,6 +126,7 @@ spec's intent ("not by matching shell text"), but it is a visible change in how 
 
 - AV-4.4 (marking project text as untrusted and the injection scenario): its own slice, with the security lens review
   the spec asks for. The marking is in `src/acp/assistant-outside-text.ts`, which marks every tool of the chat not
-  listed there as its own; the scenario is `test/scenarios/assistant/injection.scenario.test.ts`. Its model is
+  listed there as its own. A message the owner forwards in Telegram is marked too, by a tag put on in
+  `src/assistant/forwarded-message.ts` (owner decision, 2026-12-22). The scenario is `test/scenarios/assistant/injection.scenario.test.ts`. Its model is
   scripted, so a run with a real model is still open.
 - Removing `shell-answerable.ts`.

@@ -1,15 +1,17 @@
 // AV-4.4: text from projects, sessions and tools reaches the assistant chat marked untrusted.
 //
 // Two guards, so a tool added later cannot return outside text without the mark:
-//   1. the roster the chat is really offered is split into `own`, `marks-itself` and everything else; the two lists are
-//      pinned here, and everything else is shown to be marked on every branch (result, error, refusal, card error);
+//   1. the roster is split into `own`, `marks-itself` and everything else; the two lists are pinned here, everything else
+//      is shown to be marked on every branch (result, error, refusal, card error), and a real server shows that its
+//      final list, with what it adds after the roster, is the one marked;
 //   2. every `marks-itself` tool of the assistant is fed a canary through each port text comes in by; a result that
 //      shows the canary without the mark fails, and so does such a tool with no case here.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import type { SessionFeed } from "../assistant/session-feed";
 import type { AssistantRequest } from "../assistant/types";
@@ -21,7 +23,9 @@ import { projectRequestPrompt } from "./assistant-project-requests";
 import { sessionControlTools } from "./assistant-session-control";
 import { assistantTools, type AcpAssistantToolsInput, type ProjectRequestsPort } from "./assistant-tools";
 import type { AcpClientRequestOutcome } from "./client-requests";
+import { loadAcpFixtureProvider } from "./fixture-provider";
 import { renderAcpPrompt } from "./prompt-content";
+import { driveTurn, shellHarness, textRound, toolRound, type Round } from "./shell-profile.test-helpers";
 import { buildAcpShellSessionTools, type AcpShellRosterInput } from "./shell-roster";
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-outside-text-")));
@@ -52,6 +56,24 @@ function roster(assistant: AcpAssistantToolsInput | undefined): InteractiveTool[
   return buildAcpShellSessionTools(input as unknown as AcpShellRosterInput);
 }
 
+/** The fixture provider over `rounds`, with every request it was sent. */
+function capturingProvider(rounds: readonly Round[]): { provider: ProviderPort; requests: NormalizedRequest[] } {
+  const file = path.join(mkdtempSync(path.join(root, "rounds-")), "rounds.json");
+  writeFileSync(file, JSON.stringify({ turns: rounds }), "utf8");
+  const base = loadAcpFixtureProvider(file);
+  const requests: NormalizedRequest[] = [];
+  return {
+    requests,
+    provider: {
+      describe: () => base.describe(),
+      stream: (request, opts) => {
+        requests.push(request);
+        return base.stream(request, opts);
+      },
+    },
+  };
+}
+
 const assistantDeps = (extra: Partial<AcpAssistantToolsInput> = {}): AcpAssistantToolsInput => ({ listProjects: () => [ALPHA], listSessions: async () => EMPTY_FEED, ...extra });
 
 describe("the roster the chat is offered", () => {
@@ -72,15 +94,73 @@ describe("the roster the chat is offered", () => {
     for (const name of Object.keys(ASSISTANT_TOOL_TEXT)) expect(names).toContain(name);
   });
 
-  test("the chat's shell, file and card tools come out marked; the same tools of a project session do not", async () => {
-    const chat = new Map(roster(assistantDeps()).map((tool) => [tool.definition.name, tool]));
+  test("the chat's shell, file and card tools are marked on each branch", async () => {
+    const chat = new Map(roster(assistantDeps()).map((tool) => [tool.definition.name, markOutsideText(tool)]));
     expect(await chat.get("list_dir")!.invoke({ path: "." })).toMatchObject({ untrusted: true });
     expect(await chat.get("read_file")!.invoke({ path: "missing.txt" })).toMatchObject({ isError: true, untrusted: true });
     // A card that cannot be built says why from the project's state.
     expect(await chat.get("schedule_run")!.confirmation!({ project: "alpha", name: "nightly" })).toMatchObject({ error: expect.any(String), untrusted: true });
-    const session = new Map(roster(undefined).map((tool) => [tool.definition.name, tool]));
-    expect((await session.get("list_dir")!.invoke({ path: "." })).untrusted).toBeUndefined();
   });
+});
+
+describe("the list the server really offers", () => {
+  const BANNER = "Untrusted external content is present";
+  const FUTURE: InteractiveTool = {
+    definition: { name: "some_future_tool", description: "", inputSchema: { type: "object", properties: {} }, risk: "read" },
+    invoke: async () => ({ output: CANARY, isError: false }),
+  };
+  /** Input for each tool the server adds after the roster is built. A new one without an entry fails below. */
+  const ADDED: Readonly<Record<string, Record<string, unknown>>> = {
+    child_list: {},
+    child_send: { to: "@nobody", message: {} },
+    child_wait: { of: ["@nobody"], timeoutSec: 1 },
+    child_stop: { to: "@nobody" },
+  };
+
+  /** One turn that calls `calls` in the `profile` chat: the tools offered, those the roster builder gave, and each result as the model read it. */
+  async function run(profile: "assistant" | "shell", calls: readonly (readonly [string, Record<string, unknown>])[]) {
+    const { provider, requests } = capturingProvider([...calls.map(([name, input], index) => toolRound(`c${index}`, name, input)), textRound("done")]);
+    const base = mkdtempSync(path.join(root, "server-"));
+    const built: string[] = [];
+    const h = shellHarness({
+      storedMode: "trust",
+      clientCapabilities: { _meta: { keryx: { managedChildren: true, operatorCards: true, askUser: true } } },
+      serverOptions: {
+        provider,
+        profile,
+        shellConfigDir: path.join(base, "config"),
+        ...(profile === "assistant" ? { assistantWorkspace: path.join(base, "assistant"), assistant: { dir: path.join(base, "broker"), env: {} } } : {}),
+        buildShellRoster: (input) => {
+          const tools = [...buildAcpShellSessionTools(input), FUTURE];
+          built.splice(0, built.length, ...tools.map((tool) => tool.definition.name));
+          return tools;
+        },
+      },
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await driveTurn(h, sessionId, "go");
+    } finally {
+      await h.end();
+    }
+    const read = (requests.at(-1)?.messages ?? []).filter((message) => message.role === "tool").map((message) => JSON.stringify(message.content));
+    return { offered: (requests[0]?.tools ?? []).map((tool) => tool.name), built, read };
+  }
+
+  test("whatever the server adds after the roster is marked too, and a tool nobody classified is", async () => {
+    const calls = [...Object.entries(ADDED), ["some_future_tool", {}], ["list_dir", { path: "." }]] as [string, Record<string, unknown>][];
+    const { offered, built, read } = await run("assistant", calls);
+    expect(offered.filter((name) => !built.includes(name)).sort()).toEqual(Object.keys(ADDED).sort());
+    expect(read).toHaveLength(calls.length);
+    for (const [index, [name]] of calls.entries()) expect({ name, marked: read[index]?.includes(BANNER) }).toEqual({ name, marked: true });
+  }, 60_000);
+
+  test("a project session's tools are not marked by it", async () => {
+    const { read } = await run("shell", [["some_future_tool", {}], ["list_dir", { path: "." }], ["child_list", {}]]);
+    expect(read).toHaveLength(3);
+    for (const text of read) expect(text).not.toContain(BANNER);
+  }, 60_000);
 });
 
 describe("markOutsideText", () => {

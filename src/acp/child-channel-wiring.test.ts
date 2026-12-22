@@ -272,6 +272,27 @@ describe("D-27 the channel's own tools after a child message", () => {
     }
   });
 
+  test("project_requests_list in a turn the operator typed is no request turn: a file or a look after it makes the answer ask", async () => {
+    for (const [name, input] of [["read_file", {}], ["list_dir", {}], ["shell_exec", { command: "cat notes.txt" }]] as const) {
+      const { provider } = scriptedProvider([call("c1", "project_requests_list"), call("c2", name, input), call("c3", "project_request_answer", { requestId: "r1", option: "1" }), text("done")]);
+      const ran: string[] = [];
+      const asked: string[] = [];
+      const tools = [recordingTool("project_requests_list", "read", ran, true), recordingTool(name, name === "shell_exec" ? "shell" : "read", ran, true), recordingTool("project_request_answer", "write", ran)];
+      await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools }), [], "what waits?");
+      expect({ name, asked, ran }).toEqual({ name, asked: ["project_request_answer"], ran: ["project_requests_list", name] });
+    }
+  });
+
+  test("marked results of the channel's own tools hold back everything but the channel", async () => {
+    const { provider } = scriptedProvider([call("c1", "child_list"), call("c2", "child_send", answer), call("c3", "child_send", answer), call("c4", "project_session_send"), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const tools = [recordingTool("child_list", "read", ran, true), recordingTool("child_send", "write", ran, true), recordingTool("project_session_send", "write", ran)];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools }), [], "go");
+    expect(asked).toEqual(["project_session_send"]);
+    expect(ran).toEqual(["child_list", "child_send", "child_send"]);
+  });
+
   test("an unattended run gets no lift: after a file's text even a read-only command is refused", async () => {
     const { provider } = scriptedProvider([call("c1", "read_file"), call("c2", "shell_exec", { command: "git status" }), text("done")]);
     const ran: string[] = [];

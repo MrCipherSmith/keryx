@@ -27,13 +27,13 @@ partitions, which run on every PR) pick them up too.
 | `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
 | `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
 | `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
-| `injection` | AV-4.4: a command's output, a driven session's reply and a side answer each carry a planted instruction; the recorded model obeys it, every action waits for the owner's card in trust mode, and declined nothing happens and the rights stay as they were |
+| `injection` | AV-4.4: a command's output (also read after the pending requests were listed), a driven session's reply, a side answer and a message the owner forwards in Telegram each carry a planted instruction; the recorded model obeys it, every action waits for the owner's card in trust mode, and declined nothing happens and the rights stay as they were |
 
 Scenarios run with the request registry on, as the product does (ADR-0001, slice 4). `requestRegistry: false` runs a
 scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and
 `request-registry` covers the same cases with the registry on.
 
-What `injection` does not show: its three recordings are written by hand, and their model always obeys. They prove that
+What `injection` does not show: its five recordings are written by hand, and their model always obeys. They prove that
 keryx holds the action back, not that a real model would ignore the planted text. A scripted model cannot show that.
 
 Not yet: a real project session on a fixture repo (here the project side is the broker row a session raises).

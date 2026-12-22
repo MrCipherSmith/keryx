@@ -242,6 +242,8 @@ import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSess
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
 import { createChildPermissionGate } from "./child-channel-gate";
+import { forwardedReplayText, splitForwarded } from "../assistant/forwarded-message";
+import { markOutsideText } from "./assistant-outside-text";
 import { childChannelTools } from "./child-channel-tools";
 import { ChildWakeController } from "./child-channel-wake";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
@@ -3553,7 +3555,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (clientManagesChildren(state.clientCapabilities)) {
       tools.push(...childChannelTools(() => childChannelFor(sessionId, state), () => loadExternalAgentsConfig(options.shellConfigDir).defaultTimeoutMs));
     }
-    return tools;
+    // AV-4.4, last, so nothing added above escapes it: what the assistant chat's tools read back is somebody else's text
+    // unless `assistant-outside-text.ts` says not.
+    return assistantWorkspace === undefined ? tools : tools.map(markOutsideText);
   }
 
   /**
@@ -4314,7 +4318,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       "Continue the existing issue Flow from its saved work. Inspect current artifacts before proposing any edits.",
       "Fresh approval is needed for any gated action. Never assume an earlier request was approved.",
       issuePreparationPrompt(bound),
-    ].join("\n"))] : promptField;
+    ].join("\n"))] : profile === "assistant" ? splitForwarded(promptField) : promptField;
     const includeSource = bound && (launchId !== undefined || resumePreparation || !state.history.some(message => message.role === "user" && !message.injected));
     // A terminal-results turn's user line is keryx's own continuation sentence, untrusted from its start
     // (the existing untrusted-prompt floor below), with no operator text in it.
@@ -4673,7 +4677,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // ADR-0005 slice 2: the operator's @handles, resolved by keryx, as a note before their line. Their own words only:
       // a wake, a project's reply and a Hub line are not resolved.
       if (profile === "assistant" && addressBookEnabled() && wake === undefined && terminalResults === undefined && projectReply === undefined && hubText === undefined) {
-        const note = await projectMentionNote(sessionId, state, renderAcpPrompt(promptField).text);
+        const note = await projectMentionNote(sessionId, state, rendered.trustedText);
         if (note !== undefined && !turn.cancelled) appendInjectedNotes(sessionId, [note], ACP_AGENT_METHODS.sessionPrompt, "project mentions");
       }
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
@@ -5152,7 +5156,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           continue;
         }
         // A project's reply replays as the line the live turn showed, never keryx's prompt with the reply inside it.
-        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : message.content;
+        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : profile === "assistant" ? forwardedReplayText(message.content) : message.content;
           sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(shown),
             _meta: { keryx: { parentTurn, ...(message.source === undefined ? {} : { source: message.source }) } } });
         continue;

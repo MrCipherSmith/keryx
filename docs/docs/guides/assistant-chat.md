@@ -66,6 +66,8 @@ The same holds for all other text that neither you nor keryx wrote: what a comma
 
 - After the chat's own commands and files, a read-only shell command still runs without asking. So does a routine one that **trust** always allows.
 - Your own project list (`projects_list`) is not treated as untrusted.
+- When a project's request starts the turn, the chat may take a quick look (a file, a folder, a read-only command) and then answer that request itself, if it is one the assistant may answer. Text it read in that look can steer the answer, and no card is shown. Dangerous requests always wait for you.
+- A message you forward to the assistant in Telegram counts as somebody else's text for the turn it starts. What you write yourself is a separate message and a separate turn.
 - The rule covers the turn in which the text was read, not later turns.
 - In **auto**, some review cards are still answered for you.
 
@@ -241,8 +243,9 @@ The assistant's Telegram messages start with an icon and a bold header: 👤 You
 - **Topics of the earlier design.** A project topic made by an earlier version gets no new posts. A message written there still reaches the chat with the project named, and it is closed the same way once its folder is gone.
 - **Context on a request card.** A request relayed from a session shows, folded, what that session's turn was asked to do ("Working on"): one short line, redacted. This text leaves the machine for Telegram with the rest of the card, but is not sent to the model.
 - **Voice in.** A voice or audio message (up to 20 MB) is transcribed locally with the optional `kesha` tool, shown as a folded transcript and handled like text.
+- **Forwarded messages.** A text or voice message you forward is somebody else's words. The assistant reads it and answers you about it, but an action it asks for waits for your card, also in **trust**. It never counts as your reply to **Other answer**. Files, photos and captions are not read.
 - **Voice out.** A turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote). The model is told this, so it does not say it cannot reply by voice.
-- **In the app.** A message that came from Telegram shows a Telegram mark, the topic name and, for a voice note, a mic. The assistant chat has the same voice controls as a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
+- **In the app.** A message that came from Telegram shows a Telegram mark, the topic name, a mic for a voice note, and "Forwarded" for a forwarded message. The assistant chat has the same voice controls as a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
 
 ## Configure it in Settings → Assistant
 

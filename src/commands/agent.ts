@@ -5246,7 +5246,7 @@ async function runAgentTurnCore(
       // own shell and file tools read (never in an unattended run): a lookup, not an act.
       const isReadOnlyShell = (): boolean => call.name === READ_ONLY_SHELL_TOOL && readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
       const readOnlyShellLookup =
-        !untrustedFromOtherSources && !childTextSeen && (projectRequestSeen || (localOutputSeen && deps.unattended !== true)) && isReadOnlyShell();
+        !untrustedFromOtherSources && !childTextSeen && (managedSessionPrompt || ((projectRequestSeen || localOutputSeen) && deps.unattended !== true)) && isReadOnlyShell();
       const childChannelCallOnChildText =
         readOnlyShellLookup ||
         (!untrustedFromOtherSources && !localOutputSeen &&
@@ -5460,15 +5460,18 @@ async function runAgentTurnCore(
       answeredToolIds.add(call.id);
       if (untrusted) {
         untrustedContentSeen = true;
-        // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
+        // D-27: `child_wait` returns the children's envelopes; an untrusted result of a tool of no managed source lifts nothing.
         // `project_requests_list` and `project_request_answer` return the driven project sessions' own request text: the
         // same source as a request turn.
-        if (call.name === "child_wait") childTextSeen = true;
+        // The channel's other tools say what the children are called, where they stand and why keryx refused: the same source.
+        if (CHILD_CHANNEL_TOOL_NAMES.has(call.name)) childTextSeen = true;
         else if (PROJECT_REQUEST_LIST_TOOL_NAMES.has(call.name)) projectRequestSeen = true;
         else if (LOCAL_READ_TOOL_NAMES.has(call.name)) {
           // The quick look a request turn is allowed (owner decision 2026-12-18) leaves the turn as it was: the request is
           // still what it holds, and `project_request_answer`'s own rule still keeps every dangerous one for the operator.
-          const lookOnRequest = projectRequestSeen && (call.name === "read_file" || call.name === "list_dir" || isReadOnlyShell());
+          // Only a turn that a request STARTED: `projectRequestSeen` is also set by `project_requests_list` in a turn the
+          // operator typed, where a file read next must hold the answer back.
+          const lookOnRequest = managedSessionPrompt && (call.name === "read_file" || call.name === "list_dir" || isReadOnlyShell());
           if (!lookOnRequest) localOutputSeen = true;
         }
         else untrustedFromOtherSources = true;

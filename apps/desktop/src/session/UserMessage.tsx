@@ -63,6 +63,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
               <Icon name="telegram" size={12} label="From Telegram" />
               {origin.topic ? <span className="tg-origin-topic">{origin.topic}</span> : null}
               {origin.voice ? <Icon name="mic" size={12} label="Voice note" /> : null}
+              {origin.forwarded ? <span className="tg-origin-topic">Forwarded</span> : null}
             </span>{" "}
             {origin.text}
           </>
