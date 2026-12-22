@@ -11,6 +11,7 @@ import { REVIEWS_USAGE, runReviewReviews } from "./review-reviews";
 import { ADVANCE_USAGE, runReviewAdvance } from "./review-advance";
 import { CATCH_UP_HELP, CATCH_UP_USAGE, runReviewCatchUp } from "./review-catch-up";
 import { runReviewState, STATE_USAGE } from "./review-state";
+import { runReviewSessionContext, SESSION_CONTEXT_USAGE } from "./review-session-context";
 import { DOCTOR_USAGE, runReviewDoctor } from "./review-doctor";
 import { reviewCompletionHostAnswer } from "./review-operator";
 import { spawn } from "node:child_process";
@@ -888,6 +889,10 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "catch-up") {
       await runReviewCatchUp(args.slice(1));
+      return;
+    }
+    if (command === "session-context") {
+      await runReviewSessionContext(args.slice(1));
       return;
     }
     if (command === "state") {
@@ -5745,6 +5750,7 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["advance", () => console.log(ADVANCE_USAGE)],
   ["catch-up", () => console.log(CATCH_UP_HELP)],
   ["state", () => console.log(STATE_USAGE)],
+  ["session-context", () => console.log(SESSION_CONTEXT_USAGE)],
   ["rules", () => console.log(RULES_USAGE)],
   ["watch", () => console.log(WATCH_USAGE)],
   ["pr-context", () => console.log(PR_CONTEXT_USAGE)],
@@ -6040,6 +6046,8 @@ Usage:
   keryx review decide-premise --package <dir> --finding <id> --answer uphold|dismiss --reason "<why>"
                                                                      (terminal; card review_decide_premise)
   keryx review verify-run --package <dir> --finding <id> -- <command…>
+  keryx review session-context [--limit <tokens>] [--target <pull request URL or ref>] [--json]
+                                 (how large the current Claude Code session's context is, before a round; writes nothing)
   keryx review checkouts [--remove] [--include-open] [--include-remnants] [--idle-days <n>] [--json] | --schedule daily [--idle-days <n>] | --unschedule
   keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>]
                       [--research <ledger.json>] [--review-id <id>] [--automatic]

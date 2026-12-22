@@ -11,7 +11,7 @@
   "title": "Orchestrator turn cost: measure every step and move mechanical turns into code",
   "status": "in-progress",
   "createdAt": "2026-12-22T12:34:48.845Z",
-  "updatedAt": "2026-12-22T19:38:18.812Z",
+  "updatedAt": "2026-12-22T20:34:28.019Z",
   "source": {
     "type": "description",
     "ref": null
@@ -162,7 +162,7 @@
       "id": "T8",
       "title": "Baseline for both orchestrators; owner picks the steps (AC7)",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -176,21 +176,29 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T9",
       "title": "review-orchestrator: approved steps, after flows 566 and 567 (AC8)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T20:28:07.613Z",
+            "outcome": "started",
+            "detail": "570-T9"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T10",
@@ -420,6 +428,21 @@
       "at": "2026-12-22T19:38:18.812Z",
       "event": "task-done",
       "detail": "T14: Fix round 2 findings of pull request 1740 (major and minor)"
+    },
+    {
+      "at": "2026-12-22T20:28:07.104Z",
+      "event": "task-done",
+      "detail": "T8: Baseline for both orchestrators; owner picks the steps (AC7)"
+    },
+    {
+      "at": "2026-12-22T20:28:07.613Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 570-T9"
+    },
+    {
+      "at": "2026-12-22T20:34:28.019Z",
+      "event": "task-done",
+      "detail": "T9: review-orchestrator: approved steps, after flows 566 and 567 (AC8)"
     }
   ],
   "acKinds": {

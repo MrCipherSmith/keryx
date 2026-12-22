@@ -238,6 +238,12 @@ Before step 0 it checks three things:
    launch setting (Desktop's "Round limit", 5 by default, 0 for none; on the CLI
    `--max-rounds <n>`), and Restart in Desktop can raise it by one round.
 
+Also before the round, in Claude Code, `keryx review session-context` measures how large the session
+already is. Over 250,000 tokens the agent asks once: a new session (recommended, because
+every turn in a large one costs more) or here. It starts no session without your yes; an
+unattended run goes on and says so in the report. A catch-up pass or a continued round is
+not checked.
+
 The default profile is read-only: one round, no edits. `--fix` is a separate
 profile: the orchestrator still changes no code itself, it hands the findings to
 `flow-orchestrator` or `task-implementer`, takes the new head and runs the next
