@@ -124,6 +124,7 @@ export function applyPatchTool(root: string, run: GitApplyRunner = makeGitApplyR
       },
       risk: "write",
     },
+    workingDirectory: root,
     invoke: async (input): Promise<InteractiveToolResult> => {
       const patch = typeof input.patch === "string" ? input.patch : "";
       if (patch.trim().length === 0) {

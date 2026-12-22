@@ -24,7 +24,7 @@ import {
   type Preference,
   type PreferenceDeps,
 } from "../assistant/preferences";
-import { canTighten, isTightenableClass, TIGHTENABLE_CLASSES, tightenRight } from "../assistant/rights-tighten";
+import { canTighten, classesTightenedWith, isTightenableClass, TIGHTENABLE_CLASSES, tightenRight } from "../assistant/rights-tighten";
 import type { RequestClass } from "../assistant/types";
 import { confirmationTokens, type Parsed } from "./assistant-tools";
 
@@ -36,8 +36,8 @@ const CLASS_WORDS: Readonly<Partial<Record<RequestClass, { readonly button: stri
   "read-only-tool": { button: "reads", line: "reads and searches in projects" },
   "project-write": { button: "edits", line: "edits of project files" },
   "project-shell": { button: "shell commands", line: "shell commands in projects" },
-  "question-clarify": { button: "questions", line: "clarifying questions of project sessions" },
-  "review-confirm": { button: "review decisions", line: "review confirmations of project sessions" },
+  "question-clarify": { button: "questions", line: "questions of project sessions, free-form ones and review confirmations included," },
+  "review-confirm": { button: "review decisions", line: "review confirmations of project sessions, nor their free-form questions, which keryx cannot tell apart," },
 };
 
 const NOT_CONFIRMED = "it needs the operator's confirmation on its card, and it was not confirmed";
@@ -128,7 +128,7 @@ export function preferenceSaveTool(deps: PreferenceDeps, now: () => number = Dat
           "Kept in your own memory; the assistant reads it from its next turn. It gives the assistant no right.",
           ...(tighten === undefined
             ? []
-            : [`"${choice?.label ?? ""}" also sets ${tighten.rightsClass} to never in your rights file, for every project: the assistant then answers no ${tighten.words.line} itself.`]),
+            : [`"${choice?.label ?? ""}" also sets ${classesTightenedWith(tighten.rightsClass).join(", ")} to never in your rights file, for every project: the assistant then answers no ${tighten.words.line} itself.`]),
           "Nothing is saved until you confirm.",
         ],
       };
@@ -151,7 +151,7 @@ export function preferenceSaveTool(deps: PreferenceDeps, now: () => number = Dat
       if (ctx?.confirmationChoice !== TIGHTEN_CHOICE_ID || rightsClass === undefined) return { output: JSON.stringify(result), isError: false };
       const tightened = tightenRight(rightsClass, deps.dir);
       return tightened.ok
-        ? { output: JSON.stringify({ ...result, rights: `${rightsClass} is now never: the owner is asked` }), isError: false }
+        ? { output: JSON.stringify({ ...result, rights: `${classesTightenedWith(rightsClass).join(", ")} now never: the owner is asked` }), isError: false }
         : failure(`preference_save: the preference was saved (${id}), but the right was NOT tightened: ${tightened.error}`);
     },
   };

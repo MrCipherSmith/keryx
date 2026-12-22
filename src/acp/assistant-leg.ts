@@ -310,9 +310,16 @@ export function editPathsField(input: string): { paths?: string[] } {
  * the operator answering in Telegram confirms the same text as on Desktop, not a bare `{"requestId":…,"option":"2"}`.
  * A row that no longer parses as the call's input fails closed in every check that reads it (`assistantMayAnswer`).
  */
+/**
+ * Tools whose card already shows every argument whole (ADR-0006): the call's JSON would only repeat them, and could push
+ * a card that fits a message over its limit, which takes Allow away.
+ */
+const CARD_SHOWS_CALL: ReadonlySet<string> = new Set(["preference_save", "preference_remove"]);
+
 function relayedArgs(context: ApprovalLegContext): string {
   const card = context.meta?.card;
   if (card === undefined || card.length === 0) return context.input;
+  if (CARD_SHOWS_CALL.has(context.tool)) return card.join("\n");
   return [...card, "", `Call: ${context.tool} ${context.input}`].join("\n");
 }
 
@@ -445,6 +452,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
+          ...(context.meta?.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
           ...sessionNameField(context.sessionName),
           ...sessionTaskField(context.sessionTask),
           ...askerField,

@@ -1,0 +1,106 @@
+// Which calls reach the files that hold the owner's own decisions (ADR-0006): their memory (`~/.keryx/memory`, where the
+// assistant's preferences are kept) and the assistant's config folder (`<config dir>/assistant`: rights.json,
+// preferences.json, config.json). Such a call asks in every permission mode, like one that names keryx's credentials.
+//
+// `touchesAgentCredentials` (command-risk.ts) sees these folders by name in the command's text. This check adds what the
+// text alone does not say: a relative path (`../memory/decisions/x.md` from the assistant's workspace, which sits right
+// beside the memory), a path after `cd`, a glob, and a link that is already on disk.
+//
+// It is friction for a cooperating agent, not a barrier: a shell alias or variable, a link made by an earlier command, a
+// script file, and a copied or renamed keryx binary are not seen. Reads ask as well; a false positive costs one card.
+
+import { realpathSync } from "node:fs";
+import path from "node:path";
+import { keryxConfigDir } from "./config-dir";
+import { resolveKeryxHomeDir, userStorePaths } from "./keryx-home";
+
+export interface OwnerFilesDeps {
+  readonly env?: NodeJS.ProcessEnv;
+  /** Test seam: the keryx config dir. */
+  readonly configDir?: string;
+}
+
+/** `target` with the links of its deepest existing folder resolved. */
+function withLinksResolved(target: string): string {
+  let head = target;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(realpathSync(head), ...tail);
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return target;
+      tail.unshift(path.basename(head));
+      head = parent;
+    }
+  }
+}
+
+function segments(target: string): string[] {
+  return target.toLowerCase().split(/[\\/]+/).filter((part) => part.length > 0);
+}
+
+/** Whether one path segment of a command, globs included, can name `name`. */
+function segmentMatches(pattern: string, name: string): boolean {
+  if (!/[*?[]/.test(pattern)) return pattern === name;
+  const source = pattern.replace(/\[[^\]]*\]|\*+|\?|[\\^$.|+()[\]{}]/g, (part) => (part.startsWith("*") ? ".*" : part === "?" || (part.length > 2 && part.startsWith("[")) ? "." : `\\${part}`));
+  return new RegExp(`^${source}$`).test(name);
+}
+
+/** `target` is inside `root`, is `root`, or is the folder `root` sits in (a copy into it can write `root` too). */
+function reaches(target: string, root: string): boolean {
+  const have = segments(target);
+  const want = segments(root);
+  if (have.length < want.length - 1) return false;
+  return want.slice(0, have.length).every((name, index) => segmentMatches(have[index] as string, name));
+}
+
+function ownerRoots(deps: OwnerFilesDeps): string[] {
+  const env = deps.env ?? process.env;
+  const roots = [path.resolve(userStorePaths(env).memory), path.resolve(keryxConfigDir(deps.configDir), "assistant")];
+  return [...new Set([...roots, ...roots.map(withLinksResolved)])];
+}
+
+function reachesOwnerFiles(target: string, roots: readonly string[]): boolean {
+  return [target, withLinksResolved(target)].some((candidate) => roots.some((root) => reaches(candidate, root)));
+}
+
+/** True when a file tool's `paths`, relative to `root`, reach the owner's files. */
+export function pathsTouchOwnerFiles(paths: readonly string[], root: string, deps: OwnerFilesDeps = {}): boolean {
+  const roots = ownerRoots(deps);
+  return paths.some((target) => reachesOwnerFiles(path.resolve(root, target), roots));
+}
+
+/** True when a word of `command`, run in `cwd`, names a path that reaches the owner's files. */
+export function commandTouchesOwnerFiles(command: string, cwd: string, deps: OwnerFilesDeps = {}): boolean {
+  if (command.trim().length === 0) return false;
+  const env = deps.env ?? process.env;
+  const home = env.HOME !== undefined && env.HOME.length > 0 ? env.HOME : resolveKeryxHomeDir({});
+  const keryxHome = resolveKeryxHomeDir(env);
+  const roots = ownerRoots(deps);
+  const expanded = command
+    .replace(/\\\r?\n/g, "")
+    .replace(/\$(?:\{HOME\}|HOME\b)/g, () => home)
+    .replace(/\$(?:\{KERYX_HOME\}|KERYX_HOME\b)/g, () => keryxHome)
+    .replace(/\$(?:\{PWD\}|PWD\b)/g, () => cwd)
+    // Quotes and escapes inside a word (`mem''ory`, `mem\ory`) change nothing the shell runs.
+    .replace(/['"\\]/g, "");
+  // Every folder the command may be in: where it starts, and each `cd` target from any of those.
+  const bases = new Set([path.resolve(cwd)]);
+  let entering = false;
+  for (const word of expanded.split(/[\s;&|<>(){}=,`]+/)) {
+    if (word.length === 0) continue;
+    if (word === "cd" || word === "pushd") {
+      entering = true;
+      continue;
+    }
+    if (entering && word.startsWith("-")) continue;
+    const local = word === "~" || word.startsWith("~/") ? path.join(home, word.slice(1)) : word;
+    const targets = [...bases].map((base) => path.resolve(base, local));
+    if (targets.some((target) => reachesOwnerFiles(target, roots))) return true;
+    // Bounded: a command with many `cd`s keeps the first folders it names.
+    if (entering && bases.size < 64) for (const target of targets) bases.add(target);
+    entering = false;
+  }
+  return false;
+}

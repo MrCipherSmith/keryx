@@ -139,6 +139,11 @@ export interface AssistantRequest {
    * is offered only where Allow is. Absent on a card with one yes.
    */
   cardChoice?: CardChoice;
+  /**
+   * The call was made after content from outside entered the turn (`ApprovalMeta.untrustedOrigin`): the message warns
+   * the operator, as the app's card does.
+   */
+  untrustedOrigin?: true;
 }
 
 

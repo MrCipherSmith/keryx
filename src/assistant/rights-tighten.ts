@@ -21,32 +21,49 @@ export function isTightenableClass(value: unknown): value is RequestClass {
   return typeof value === "string" && (TIGHTENABLE_CLASSES as readonly string[]).includes(value);
 }
 
-/** `rights` with `cls` at `never` everywhere. Every other value is kept as it is. Pure. */
-function tightened(rights: Rights, cls: RequestClass): Rights {
-  const projects = Object.entries(rights.projects).map(([project, classes]) => [project, classes[cls] === undefined ? classes : { ...classes, [cls]: "never" as const }]);
-  return { ...rights, classes: { ...rights.classes, [cls]: "never" }, projects: Object.fromEntries(projects) };
+/**
+ * The classes that hold every request of the kind `cls` names. A question is classed by its shape, not only by what it
+ * is about: a free-form one, or one with too few or too many options, is `unknown`, and the assistant may answer it. So
+ * "always ask me: questions" sets every class a question can have, and a review confirmation is a question too.
+ * (`destructive` questions always reach the owner. An `unknown` request that is no question already does.)
+ */
+export function classesTightenedWith(cls: RequestClass): readonly RequestClass[] {
+  if (cls === "question-clarify") return ["question-clarify", "review-confirm", "unknown"];
+  if (cls === "review-confirm") return ["review-confirm", "unknown"];
+  return [cls];
 }
 
-function alreadyNever(rights: Rights, cls: RequestClass): boolean {
-  return (rights.classes[cls] ?? rights.default) === "never" && Object.values(rights.projects).every((classes) => (classes[cls] ?? "never") === "never");
+/** `rights` with `classes` at `never` everywhere. Every other value is kept as it is. Pure. */
+function tightened(rights: Rights, classes: readonly RequestClass[]): Rights {
+  const never = (names: readonly RequestClass[]) => Object.fromEntries(names.map((name) => [name, "never" as const]));
+  const projects = Object.entries(rights.projects).map(([project, own]) => [project, { ...own, ...never(classes.filter((name) => own[name] !== undefined)) }]);
+  return { ...rights, classes: { ...rights.classes, ...never(classes) }, projects: Object.fromEntries(projects) };
+}
+
+function alreadyNever(rights: Rights, classes: readonly RequestClass[]): boolean {
+  return classes.every((name) => (rights.classes[name] ?? rights.default) === "never" && Object.values(rights.projects).every((own) => (own[name] ?? "never") === "never"));
 }
 
 /** Whether the button has anything to do: false when the class is `never` already, or the rights file cannot be used. */
 export function canTighten(cls: RequestClass, dir?: string): boolean {
   const loaded = loadRights(dir);
-  return isTightenableClass(cls) && loaded.ok && !alreadyNever(loaded.rights, cls);
+  return isTightenableClass(cls) && loaded.ok && !alreadyNever(loaded.rights, classesTightenedWith(cls));
 }
 
 export type TightenResult = { readonly ok: true; readonly changed: boolean } | { readonly ok: false; readonly error: string };
 
-/** Set `cls` to `never` for every project. Another writer's change in between is read again once, never overwritten. */
-export function tightenRight(cls: RequestClass, dir?: string): TightenResult {
+/**
+ * Set `cls`, and the classes its kind of request also falls in, to `never` for every project. Another writer's change in
+ * between is read again once, never overwritten. `load` is a test seam for that race.
+ */
+export function tightenRight(cls: RequestClass, dir?: string, load: typeof loadRights = loadRights): TightenResult {
   if (!isTightenableClass(cls)) return { ok: false, error: `${String(cls)} is not a class a preference can tighten` };
+  const classes = classesTightenedWith(cls);
   for (let attempt = 0; ; attempt += 1) {
-    const loaded = loadRights(dir);
+    const loaded = load(dir);
     if (!loaded.ok) return { ok: false, error: `the rights file cannot be used (${loaded.reason}): ${loaded.detail}` };
-    if (alreadyNever(loaded.rights, cls)) return { ok: true, changed: false };
-    const written = replaceRightsFile(JSON.stringify(tightened(loaded.rights, cls)), dir, { expectedRevision: loaded.rights.revision ?? 0 });
+    if (alreadyNever(loaded.rights, classes)) return { ok: true, changed: false };
+    const written = replaceRightsFile(JSON.stringify(tightened(loaded.rights, classes)), dir, { expectedRevision: loaded.rights.revision ?? 0 });
     if (written.ok) return { ok: true, changed: true };
     if (written.reason !== "stale" || attempt > 0) return { ok: false, error: written.detail };
   }

@@ -622,6 +622,12 @@ const CREDENTIAL_MARKERS: readonly string[] = [
   "trigger/schedules.json",
   "systemd/user",
   "library/launchagents",
+  // ADR-0006: the owner's memory holds their preferences, the assistant's config folder their rights and what they
+  // confirmed. owner-files.ts sees the relative spellings.
+  ".keryx/memory",
+  "keryx/assistant/rights.json",
+  "keryx/assistant/preferences.json",
+  "keryx/assistant/config.json",
 ];
 
 /**
@@ -1649,7 +1655,7 @@ function isOperatorReviewForm(args: readonly string[]): boolean {
 }
 
 /**
- * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1), `keryx assistant config set switches.*` and `keryx assistant preferences remove` are decisions only the operator takes
+ * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1), `keryx assistant config set switches.*`, `keryx assistant rights set` and `keryx assistant preferences remove` are decisions only the operator takes
  * (their CLI needs a terminal; inside keryx shell the operator answers a card instead). A `shell_exec` of one of them always
  * asks, in every permission mode, and no answer is remembered. Parsed words like {@link touchesReviewPublish}, so a split or
  * escaped spelling and a verb the shell assembles (`learn $V`, `keryx $H machine pair`) are seen too. Pure.
@@ -1682,6 +1688,8 @@ export function touchesOperatorDecision(raw: string): boolean {
       // The switches decide what the assistant may do itself: an agent never flips one unasked. A preference is the owner's
       // to remove (ADR-0006); `preferences list` stays an ordinary read.
       if (lower.includes("preferences") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "remove" || wordIsOpaque(w))) return true;
+      // The rights say what the assistant may answer: `rights show` reads them, `rights set` replaces them.
+      if (lower.includes("rights") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "set" || wordIsOpaque(w))) return true;
       if (lower.slice(assistant + 1).includes("answer") || (lower.includes("config") && lower.slice(assistant + 1).some((w) => w.startsWith("switches."))) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
     }
     const external = lower.indexOf("external");

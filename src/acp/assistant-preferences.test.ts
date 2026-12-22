@@ -8,7 +8,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync }
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SessionFeedDeps } from "../assistant/session-feed";
-import { PREFERENCES_BLOCK_TITLE, readPreferences, type PreferenceDeps } from "../assistant/preferences";
+import { listPending } from "../assistant/broker";
+import { renderEscalation } from "../assistant/escalation";
+import { PREFERENCE_TEXT_MAX, PREFERENCE_WHY_MAX, PREFERENCES_BLOCK_TITLE, readPreferences, type PreferenceDeps } from "../assistant/preferences";
+import type { AssistantRequest } from "../assistant/types";
+import type { CardChoice } from "../lib/operator-card";
+import { createAssistantSeam } from "./assistant-leg";
 import { assistantRightsPath } from "../assistant/paths";
 import { loadRights } from "../assistant/rights";
 import type { InteractiveTool, InteractiveToolContext } from "../harness/tool/builtin/interactive-tools";
@@ -84,6 +89,23 @@ describe("the tools", () => {
     expect(saved()).toEqual(["Use bun."]);
   });
 
+  test("the longest text and reason, on a card with a second button, still fit a Telegram message with every button", async () => {
+    const { save } = tools();
+    const long = (max: number) => "<&> word ".repeat(max).slice(0, max - 1) + "x";
+    const input = { text: long(PREFERENCE_TEXT_MAX), why: long(PREFERENCE_WHY_MAX), rightsClass: "review-confirm" };
+    const card = await cardOf(save, input);
+    const seam = createAssistantSeam({ env: { KERYX_ASSISTANT: "1" }, dir: deps.dir, deadlineMs: 5_000, pollMs: 5 });
+    const turn = new AbortController();
+    seam?.approvalLeg({ sessionId: "s1", project: base, tool: "preference_save", input: JSON.stringify(input), reason: "r", stateRef: "s1:t", meta: { fingerprint: "f", destructive: false, card: card.card, cardTitle: card.title ?? "", cardChoice: card.choice as CardChoice, untrustedOrigin: true } })(turn.signal, () => true);
+    while (listPending(deps.dir).length === 0) await Bun.sleep(5);
+    const rendered = renderEscalation(listPending(deps.dir)[0] as AssistantRequest, { reason: "self-request" });
+    turn.abort();
+    expect(rendered.verbs).toContain("allow");
+    expect(rendered.verbs).toContain("alt");
+    expect(rendered.text).not.toContain("Call:");
+    expect(rendered.text.length).toBeLessThan(4_096);
+  });
+
   test("a declined card and an expired one are worth nothing", async () => {
     let now = 0;
     const { save } = tools(() => now);
@@ -107,7 +129,7 @@ describe("the tools", () => {
     const other = { ...SAVE, text: "Never run shell commands on your own." };
     const second = await cardOf(save, other);
     const out = await save.invoke(other, press(second.token, { confirmationChoice: TIGHTEN_CHOICE_ID }));
-    expect(JSON.parse(out.output)).toMatchObject({ saved: true, rights: "project-shell is now never: the owner is asked" });
+    expect(JSON.parse(out.output)).toMatchObject({ saved: true, rights: "project-shell now never: the owner is asked" });
     expect(rightOf("project-shell")).toBe("never");
     // Already never: a later card about the same class has nothing left to offer.
     expect((await cardOf(save, { ...SAVE, text: "One more." })).choice).toBeUndefined();

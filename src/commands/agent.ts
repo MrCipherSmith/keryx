@@ -160,6 +160,7 @@ import {
 } from "../session/slate-lifecycle";
 import { spillToolOutput, writeToolOutputFile } from "../harness/tool/output-spill";
 import type { CardChoice, ConfirmedCard } from "../lib/operator-card";
+import { commandTouchesOwnerFiles } from "../lib/owner-files";
 import { WORKING_MEMORY_TOOL_NAMES } from "../harness/tool/builtin/slate-memory-tools";
 import { renderTerminalStateBlock, writeTerminalState, type TerminalState, type TerminalStateReason } from "../session/slate-terminal-state";
 
@@ -6724,7 +6725,7 @@ async function executeCallUnbounded(
       if (operatorDenied(key)) return { output: REFUSED_EARLIER, isError: true };
     }
     const destructive = risk === "destructive" || isDestructiveCommand(command);
-    const credentials = touchesAgentCredentials(command);
+    const credentials = touchesAgentCredentials(command) || commandTouchesOwnerFiles(command, tool.workingDirectory ?? process.cwd());
     // Flow 299: SAC's `confirm-review` and `flow confirm` share this floor.
     const sacReviewConfirmation = touchesHumanConfirmation(command);
     // specification §4.4 / D-05: a `git-publish` pause lease targeting this
@@ -6955,7 +6956,7 @@ async function executeCallUnbounded(
     // its own.
     const { destructive, credentials } =
       call.name === "apply_patch"
-        ? classifyPatchRisk(typeof input.patch === "string" ? input.patch : "")
+        ? classifyPatchRisk(typeof input.patch === "string" ? input.patch : "", tool.workingDirectory ?? process.cwd())
         : { destructive: false, credentials: false };
     // Flow 295 (AC7): an operator-confirmed tool. The card is computed first; a
     // draft that cannot be built refuses without asking. Then it is a hard floor like

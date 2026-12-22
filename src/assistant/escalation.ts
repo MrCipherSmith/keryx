@@ -161,8 +161,11 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
 // Everything shown makes them visible as `⟦U+XXXX⟧`, and a request that holds one is never allowed with
 // one press: what the operator reads may differ in order or structure from what Allow approves.
 
-const HIDDEN_CHAR = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/u;
-const HIDDEN_CHARS = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+// Also what draws as nothing or as a blank: the Hangul fillers and the variation selectors, the app's own set
+// (`apps/desktop/src/session/toolInput.ts`). U+FE0E and U+FE0F right after an emoji only pick how it is drawn.
+const HIDDEN = String.raw`(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\uFE00-\uFE0D\u{E0100}-\u{E01EF}]|(?<!\p{Extended_Pictographic})[\uFE0E\uFE0F]`;
+const HIDDEN_CHAR = new RegExp(HIDDEN, "u");
+const HIDDEN_CHARS = new RegExp(HIDDEN, "gu");
 
 /** True when `text` holds a character `markHidden` would make visible. */
 export function hasHiddenChars(text: string): boolean {
@@ -675,6 +678,8 @@ const COPY_MAX = 256;
 const TASK_MAX = 300;
 /** Longest text of a card's second yes on its button, in characters. */
 const CHOICE_BUTTON_LABEL_MAX = CARD_CHOICE_LABEL_MAX;
+/** The app's card says the same (`Approvals.tsx`). */
+const UNTRUSTED_ORIGIN_WARNING = "this call follows content from an untrusted source (a web page or tool output). Check what it does with care.";
 /** Longest option label on a button, in characters. */
 const OPTION_BUTTON_LABEL_MAX = 40;
 /** Longest option description in a question card's option list; a longer one is cut (the label and id never are). */
@@ -789,6 +794,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   } else if (cutBySession) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).")}`);
   }
+  if (request.untrustedOrigin === true) lines.push(`⚠️ <b>After outside text</b>: ${escapeHtml(UNTRUSTED_ORIGIN_WARNING)}`);
   if (hiddenChars) {
     lines.push(`<b>Hidden characters</b>: ${escapeHtml(`the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so ${ask ? "no option button is" : "Allow is not"} offered here.`)}`);
   }

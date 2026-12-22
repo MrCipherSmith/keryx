@@ -76,6 +76,7 @@ export function requestProblems(value: unknown): string[] {
     problems.push("askerPid is not a process id");
   }
   if (value.cardChoice !== undefined && !isCardChoice(value.cardChoice)) problems.push("cardChoice is not a card choice");
+  if (value.untrustedOrigin !== undefined && value.untrustedOrigin !== true) problems.push("untrustedOrigin is not true");
   return problems;
 }
 

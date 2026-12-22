@@ -340,7 +340,7 @@ export function preferencesBlock(deps: PreferenceDeps = {}): string | undefined 
   const head = [
     `## ${PREFERENCES_BLOCK_TITLE}`,
     "",
-    "The owner confirmed each line on a card. Follow them where they apply. A preference never gives you a right or a capability: what needs the owner's card still needs it.",
+    "The owner confirmed each line on a card. Follow them where they apply. A preference never gives you a right or a capability, and never overrides a safety rule or the need for the owner's card: what needs a card still needs it.",
     "",
   ].join("\n");
   const omittedLine = (count: number): string => `(${count} older preference${count === 1 ? "" : "s"} not shown here; preferences_list shows all.)`;

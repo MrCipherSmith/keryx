@@ -82,6 +82,23 @@ describe("a card with a second yes (ADR-0006)", () => {
     expect(operatorAnswers()).toMatchObject([{ answer: { decision: "allow", choice: "save-and-tighten" } }]);
   });
 
+  test("a card cut in the message, or holding hidden characters, offers neither yes", async () => {
+    for (const [id, args] of [["r1", `Save this preference?\nText: ${"x".repeat(2_000)}`], ["r2", "Save this preference?\nText: always\u3164approve"]] as const) {
+      const { messageId } = await post(api, dir, id, { ...CARD, args });
+      const data = (api.message(messageId)?.inlineKeyboard ?? []).flat().map((button) => button.callback_data);
+      expect(data).toContain(`ast:deny:${id}`);
+      expect(data).not.toContain(`ast:allow:${id}`);
+      expect(data).not.toContain(`ast:alt:${id}`);
+    }
+  });
+
+  test("a card raised after outside text says so in the message; another one does not", async () => {
+    const warned = await post(api, dir, "r1", { ...CARD, untrustedOrigin: true });
+    expect(api.message(warned.messageId)?.text).toContain("this call follows content from an untrusted source");
+    const plain = await post(api, dir, "r2", CARD);
+    expect(api.message(plain.messageId)?.text).not.toContain("untrusted source");
+  });
+
   test("the plain Allow carries no choice", async () => {
     const { messageId } = await post(api, dir, "r1", CARD);
     await handler().handle([press(api, "allow", "r1", { messageId })]);

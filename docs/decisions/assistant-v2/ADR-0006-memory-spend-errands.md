@@ -177,9 +177,14 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   the memory entry. The block reads an entry only while both match the record, so an entry written into the memory
   folder another way, or edited after the press, never enters the context.
 - A text is one plain line of at most 300 characters (the reason: 200), with no hidden characters and nothing that looks
-  like a secret, so a Telegram card always shows it whole.
+  like a secret, so a Telegram card always shows it whole. The call's JSON is left off these cards for that reason.
 - A removed preference stays on disk as `deprecated`, but `keryx memory search` reads a project's memory only, so it does
   not find it.
+- "Questions" sets `question-clarify`, `review-confirm` and `unknown`: keryx classes a free-form question as `unknown`,
+  and the assistant may answer it. "Review decisions" sets `review-confirm` and `unknown` for the same reason.
+- The chat's workspace sits beside the memory folder, so a shell command or patch that reaches the memory or the
+  assistant's config folder, by a relative path too, asks in every mode, and so does `keryx assistant rights set`.
+  Not seen: aliases, variables, links made by an earlier command, script files, a copied or renamed `keryx`.
 - Both files are the owner's: a process running as the owner that writes both by hand is outside what this protects against.
 
 ## Consequences
