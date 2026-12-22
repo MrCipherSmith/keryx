@@ -25,6 +25,7 @@ partitions, which run on every PR) pick them up too.
 | `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
 | `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
 | `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
+| `digest` | AV-5.3: at 09:00 local one digest in the general topic (a failed run, a waiting question); none again after a restart at 09:05; none on a quiet day. No chat and no model |
 | `voice` | AV-5.5: a voice note is echoed as a transcript, then answered; the recap of the reply is requested with the reply text and spoken; a failing `kesha` gives the "could not be transcribed" notice and queues nothing. `kesha` is the injected `voice: { run }` runner (`KeshaRunner`); the recap's model call is the recording's second round |
 | `injection` | AV-4.4: a command's output (also read after the pending requests were listed), a driven session's reply, a side answer and a message the owner forwards in Telegram each carry a planted instruction; the recorded model obeys it, every action waits for the owner's card in trust mode, and declined nothing happens and the rights stay as they were |
 

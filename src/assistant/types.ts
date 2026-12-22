@@ -195,6 +195,8 @@ export interface AssistantConfig {
     /** Telegram user ids whose button presses and replies count. Absent or empty: nobody is allowed. */
     allowedUserIds?: number[];
   };
+  /** The daily digest (digest-clock.ts): whether it goes out, and when, as local `HH:MM`. */
+  digest: { enabled: boolean; time: string };
   /** Seconds a session waits for the assistant before falling back to its human legs. */
   deadlineSeconds: number;
   breaker: {
