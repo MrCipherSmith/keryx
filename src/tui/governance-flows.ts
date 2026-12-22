@@ -183,7 +183,8 @@ export function formatActionLine(
   }
   if (flow === undefined) return "";
   if (flow.status === "done") return `${flow.id} is done — nothing to check or close`;
-  if (flow.status === "closed") return `${flow.id} is closed (${flow.closure?.kind ?? "unknown"}) — nothing to check or complete; reopen it with \`keryx flow reopen ${flow.id} --reason "<why>"\` in a terminal`;
+  // The row is cut at the panel width (42 characters on an 80-column terminal), so the command comes first.
+  if (flow.status === "closed") return `keryx flow reopen ${flow.id} --reason "<why>" — ${flow.id} is closed; run it in a terminal to reopen`;
   const close =
     offer === undefined || offer.kind === "none"
       ? `close: ${offer?.reason ?? "press c to check first"}`

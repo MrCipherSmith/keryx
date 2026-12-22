@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { canonicalPath } from "../../lib/clone-scope";
 import { assertGitRevision } from "../../lib/git-revision";
+import { sessionTurnOpen } from "../../lib/session-turn-mark";
 import { findIssueFlows, issueSourceUrl, isTerminalFlowStatus, readFlow } from "../../flow/service";
 import { sessionDir } from "../index";
 import { setSessionFlags } from "../organize";
 import { prepareAvailable, artifactsPrepared, projectIsAuthorized, issueCheckoutCatalog, issueCheckouts, selectIssueCheckout } from "../../integrations/issues/service";
 import { issueBindingFile, privateJson, saveBinding, withIssueBinding, type BoundIssue } from "./issue-session";
-import { issuePreparationPrompt, issueQuestion, issueTurnReceipt, issueTurnWorking, retireIssueTurn } from "./issue-turn";
+import { issuePreparationPrompt, issueQuestion, issueTurnReceipt, issueTurnWorking } from "./issue-turn";
 import { issueKey, type IssueWorkspace, type IssueRef, type IssueViewer, type IssueDetail, type IssueFlowRef,
   type IssueProjectRef, type IssueLocalStage } from "../../integrations/issue-context/service";
 
@@ -45,8 +46,8 @@ async function hydrate(result: IssueWorkspace, bound: BoundIssue, dataDir?: stri
   }
   launch.flow = { ...launch.flow, status: packageState.status };
   result.session.flow = launch.flow;
-  const question = issueQuestion(dir);
-  const receipt = issueTurnReceipt(dir);
+  const question = issueQuestion(dir, bound);
+  const receipt = issueTurnReceipt(dir, bound);
   if ((receipt && receipt.launchId !== launch.launchId) || (!receipt && launch.initialTurn.state !== "unsent")) {
     launch.stage = "launch_outcome_unknown";
     result.problem = { code: "launch_outcome_unknown", message: "Inspect the linked session before resuming preparation." };
@@ -87,7 +88,8 @@ export async function issueWorkspace(action: IssueWorkAction, cwd: string, login
   const urls = new Set([source]);
   const previous = record && issueSourceUrl(record.flowSourceUrl ?? record.launch.issue.url);
   if (previous) urls.add(previous);
-  result.flows = (await findIssueFlows(project.cwd, urls)).map(f => flowRef(project, f));
+  const located = await findIssueFlows(project.cwd, urls);
+  result.flows = located.map(f => flowRef(project, f));
   // Flow 565: a closed Flow stays listed but takes no more work, so preparation never binds one.
   const isClosed = (flowDir: string | undefined): boolean => result.flows.some(f => f.flowDir === flowDir && f.status === "closed");
   const live = result.flows.filter(f => f.status !== "closed");
@@ -114,22 +116,31 @@ export async function issueWorkspace(action: IssueWorkAction, cwd: string, login
       const boundFlow = isClosed(bound.launch.flow?.flowDir) ? undefined : bound.launch.flow;
       if (requested && boundFlow && boundFlow.flowDir !== requested)
         return { ...result, problem: { code: "flow_choice_required", message: "This discussion already belongs to a different Flow." } };
+      // Flow 565: the bound Flow is closed, so the discussion goes on with another one, as a new launch.
+      const relaunch = bound.launch.flow !== undefined && !boundFlow;
+      const dir = sessionDir(bound.launch.project.cwd, bound.launch.sessionId!, ports.dataDir);
+      const turnRunning: IssueWorkspace = { ...result, problem: { code: "session_leased",
+        message: "A turn is still running in this issue's discussion. Wait for it to finish or stop it, then create the Flow again." } };
+      if (relaunch && sessionTurnOpen(dir)) return turnRunning;
       const ref = linked ?? boundFlow ?? live[0] ?? await ports.init({ ...project, baseBranch }, issue);
       if (!result.flows.some(flow => flow.flowDir === ref.flowDir)) result.flows.push(ref);
       if (ref.cwd !== project.cwd) {
         return { ...result, problem: { code: "project_required", message: "Open the checkout containing the existing Flow." } };
       }
-      if (bound.launch.flow && !boundFlow) {
-        // The discussion goes on with another Flow: a new launch, so the closed one's turn is neither replayed nor resumed.
+      // Again: a turn may have started while the Flow was made. That Flow is then found and bound by the next attempt.
+      if (relaunch && sessionTurnOpen(dir)) return turnRunning;
+      if (relaunch) {
+        // The session's records name their launch, so saving this binding is what leaves the closed Flow's turn and questions behind.
         const launchId = randomUUID();
         bound.launch.launchId = launchId;
         bound.launch.initialTurn = { key: launchId, state: "unsent" };
         delete bound.flowSourceUrl;
         delete bound.preparationPrompt;
-        retireIssueTurn(sessionDir(bound.launch.project.cwd, bound.launch.sessionId!, ports.dataDir));
+        bound.relaunched = true;
       }
       bound.launch.flow = ref;
-      bound.flowSourceUrl ??= issue.ref.url;
+      // A Flow found by the issue's URL from before a repository rename still names that URL.
+      bound.flowSourceUrl ??= located.find(f => f.dir === ref.flowDir)?.flow.source.ref ?? issue.ref.url;
       bound.preparationPrompt ??= issuePreparationPrompt(bound);
       if (bound.launch.stage === "session_bound") bound.launch.stage = "flow_bound";
       setSessionFlags(bound.launch.project.cwd, bound.launch.sessionId!, { flow: ref.flowDir }, ports.dataDir);

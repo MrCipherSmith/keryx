@@ -1094,7 +1094,14 @@ test("completion exceptions: failed attempt never becomes passed due to accepted
 
 test("flow 565: a closed flow and a local package are named in the aggregate and the markdown, and nowhere on a done one", async () => {
   const closure = { kind: "abandoned", reason: "vendor left", closedAt: "2026-12-22T10:00:00.000Z" };
-  await writeFlowFixture("001-2026-01-01-closed", { status: "closed", closure: closure as unknown as NonNullable<FlowState["closure"]> });
+  // A record as `flow close` writes it: the report keeps three of its fields, never the operator's words or the gates.
+  const recorded: NonNullable<FlowState["closure"]> = {
+    kind: "abandoned", reason: closure.reason, closedAt: closure.closedAt,
+    closedBy: { value: "fixture@example.invalid", basis: "derived", source: "git config user.email" }, confirmedVia: "terminal", operatorWords: "yes",
+    fromStatus: "blocked", fromPreviousStatus: "in-progress", head: null,
+    gates: [{ name: "tasks", status: "fail", detail: "T1 is not done" }], transition: { allowed: false, detail: "blocked" },
+  };
+  await writeFlowFixture("001-2026-01-01-closed", { status: "closed", closure: recorded });
   await writeFlowFixture("002-2026-01-01-local", { gates: { folderCommitted: false } });
   await writeFlowFixture("003-2026-01-01-done", { gates: { folderCommitted: true } });
   const report = await buildGovernanceReport({ cwd: ROOT, filters: {}, allProjects: false, now: () => new Date() });

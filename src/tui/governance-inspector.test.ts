@@ -10,7 +10,7 @@ import type { GovernanceFlowActions } from "./governance-flow-actions";
 import { createGovernanceRunner } from "./governance-panel";
 import { formatModalFooter } from "./modal-host";
 import { applyThemeId, getThemeId, roleColor } from "./theme";
-import { chunkColors, clickNode, findById, keypressSource, loadOpenTui, makeProject, mountChrome, settle, writeReport } from "./ops-sidebar.test-helpers";
+import { chunkColors, clickNode, findById, keypressSource, loadOpenTui, makeProject, mountChrome, settle, textOf, writeReport } from "./ops-sidebar.test-helpers";
 import { flowsRoot } from "../flow/store";
 import { mkdir, writeFile } from "node:fs/promises";
 
@@ -181,19 +181,21 @@ otuiTest("AC3/AC1: a malformed stored report gives its reason in the modal", asy
 
 // --- Flow 364: the Flows tab, check and close ---------------------------------
 
-async function projectWithOpenFlow(openId = "364"): Promise<string> {
+async function projectWithOpenFlow(openId = "364", closedId?: string): Promise<string> {
   const root = await makeProject("keryx-govflows-");
   roots.push(root);
   const flows: Array<[string, string]> = [
     ["003", "done"],
     [openId, "implemented"],
+    ...(closedId === undefined ? [] : [[closedId, "closed"] as [string, string]]),
   ];
   for (const [id, status] of flows) {
     const dir = path.join(flowsRoot(root), `${id}-2026-10-01-fixture-${id}`);
     await mkdir(dir, { recursive: true });
     await writeFile(
       path.join(dir, "flow.json"),
-      JSON.stringify({ schemaVersion: 2, id, slug: `fixture-${id}`, title: `Fixture ${id}`, status, createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T09:00:00.000Z", tasks: [{ id: "T1", title: "Build", kind: "implement", status: "done" }] }),
+      JSON.stringify({ schemaVersion: 2, id, slug: `fixture-${id}`, title: `Fixture ${id}`, status, createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T09:00:00.000Z", tasks: [{ id: "T1", title: "Build", kind: "implement", status: "done" }],
+        ...(status === "closed" ? { closure: { kind: "superseded", reason: "replaced", closedAt: "2026-10-01T09:00:00.000Z" } } : {}) }),
       "utf8",
     );
     await writeFile(
@@ -260,6 +262,34 @@ otuiTest("flow 364 AC3: the modal opens on Flows — open flows first, each with
     h.destroy();
   }
 });
+
+for (const width of [80, 100]) {
+  otuiTest(`flow 565: a selected closed flow shows the whole reopen command at ${width} columns, and c does nothing on it`, async () => {
+    const otui = OTUI!;
+    const h = await mountChrome(otui, { width, height: 30 });
+    const cwd = await projectWithOpenFlow("364", "565");
+    const { actions, calls } = fakeActions();
+    const modal = openGovernanceReport(otui.core, h.chrome, { cwd, runner: createGovernanceRunner({ cwd }), onKeypress: keypressSource(h.renderer), flowActions: actions });
+    try {
+      await modal!.ready;
+      h.mockInput.pressArrow("down");
+      await settle(h);
+      expect(modal!.selectedFlowId()).toBe("565");
+      const command = 'keryx flow reopen 565 --reason "<why>"';
+      // The painted row, not the string the row is cut from.
+      expect(textOf(findById(h.renderer.root, "gov-actions"))).toContain(command);
+      expect(h.captureCharFrame().split("\n").some((row) => row.includes(command))).toBe(true);
+      h.mockInput.pressKey("c");
+      await settle(h);
+      await modal!.settled();
+      expect(calls).toEqual([]);
+      expect(modal!.actionLine()).toContain("565 is closed");
+    } finally {
+      modal?.close();
+      h.destroy();
+    }
+  });
+}
 
 otuiTest("flow 384 AC7: a flow whose number a remote branch also uses, or whose folder is not committed, carries a tag, and the selected entry the check's own line", async () => {
   const otui = OTUI!;
