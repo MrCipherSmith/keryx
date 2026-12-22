@@ -191,6 +191,10 @@ The cost of the choice, stated: running `review ingest` twice with no
 what the record says happened, and it is the safe direction — reusing the
 directory would delete exactly the signal a genuinely stuck round produces.
 
+One case is refused instead: `review ingest --target pr` with no `--review-id` while a round
+that `review start` opened for the same pull request is still open. The message names the
+round; pass its id to record the findings there, or a new id for a separate package.
+
 ## Who runs the round
 
 The agent that loads the `review-orchestrator` skill is the orchestrator: it runs
@@ -275,9 +279,19 @@ One failing reviewer does not stop the others. The answer lists each reviewer as
 `failed`, then the reviewers not run and the next `review next` result. Nothing is spawned while the plan is
 unconfirmed.
 
+If the pull request was merged and reviewers are still to be dispatched, the answer carries a `notice`. It stops
+nothing: the orchestrator asks you whether to finish the waves or close the round with what was reviewed.
+
 What the skill does not do: it does not run as a subagent of another orchestrator
 by default, it does not fix code, and it does not shrink the reviewer set to fit a
 budget.
+
+## Rounds and passes
+
+A round is one answer to the author. Until it is published or skipped, a new PR head is a new pass of the same round
+(`keryx review catch-up`): the round number and finding ids stay. A new round opens only after publication or a skip and
+an author response, a new head or a new review request (`keryx review advance`). A move of the base alone is neither.
+See the [CLI reference](../cli-reference.md) for the flags and refusal codes.
 
 ## Stopping, continuing and restarting a review
 

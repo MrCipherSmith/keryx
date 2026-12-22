@@ -7,7 +7,7 @@ import { deskOptionsKey, readDeskOptionsJson } from "./desk-run-options";
 import type { DeskRun, DeskRunState } from "./desk-run-types";
 import type { ReviewRunUsage } from "./run-usage";
 import type { ReviewAttemptSummary, ReviewRow } from "./review-entity";
-import type { ReviewRecord, ReviewRound, RoundState } from "./review-state";
+import { lastPassOf, passesOf, roundClosure, type ReviewRecord, type ReviewRound, type RoundState } from "./review-state";
 
 /**
  * A round still planning, dispatching or reconciling is a running attempt; `paused` stopped; `ready` finished;
@@ -45,9 +45,21 @@ const sameRange = (a: { baseSha: string; headSha: string }, b: { baseSha: string
  * is the floor for the number a new package records.
  */
 export function savedRoundNumber(records: readonly ReviewRecord[], repo: string, number: number, head: string): number | undefined {
-  const rounds = records.filter(record => record.pr.number === number && record.pr.repo.toLowerCase() === repo.toLowerCase())
-    .flatMap(record => record.rounds).filter(round => round.headSha.toLowerCase() === head.toLowerCase());
-  return rounds.length ? Math.max(...rounds.map(round => round.number)) : undefined;
+  return savedRoundPass(records, repo, number, head)?.round;
+}
+
+/**
+ * {@link savedRoundNumber} with the pass (flow 566): the highest round that reviews `head` in one of its passes, and the
+ * latest such pass. A round recorded before passes is one pass on its own head.
+ */
+export function savedRoundPass(records: readonly ReviewRecord[], repo: string, number: number, head: string): { round: number; pass: number } | undefined {
+  const wanted = head.toLowerCase();
+  let found: { round: number; pass: number } | undefined;
+  for (const round of records.filter(record => record.pr.number === number && record.pr.repo.toLowerCase() === repo.toLowerCase()).flatMap(record => record.rounds)) {
+    const pass = passesOf(round).filter(item => item.headSha.toLowerCase() === wanted).at(-1);
+    if (pass && (found === undefined || round.number > found.round)) found = { round: round.number, pass: pass.number };
+  }
+  return found;
 }
 
 /** Session attempt IDs always identify the round in review.json, regardless of its position in the merged history. */
@@ -62,7 +74,11 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound, current: boolean
   const elapsed = ROUND_ATTEMPT_STATE[round.state] === "running" && deadline !== undefined && deadline <= Date.now();
   const state = elapsed ? "budget" : !current && ROUND_ATTEMPT_STATE[round.state] === "running" ? "cancelled" : ROUND_ATTEMPT_STATE[round.state];
   const finished = state === "completed";
-  const published = record.publications.some(publication => publication.round === round.number);
+  // A round is closed by its publication or by a skipped publication (flow 566, D-C1): both end the round's offer.
+  const closure = roundClosure(record, round.number);
+  // The attempt is the round's current pass (flow 566, R1): its number and its package's round.json mode, as review.json
+  // records them; a round written before passes reads as pass 1 with no mode.
+  const pass = lastPassOf(round);
   const settings = savedReviewSettings(round.settingsKey);
   const assignments = round.plan?.assignments;
   const partial = settings?.orchestrator === false || (assignments && assignments.done < assignments.total);
@@ -73,6 +89,8 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound, current: boolean
     ...(round.deadline && { sessionDeadline: round.deadline }),
     ...(round.sessionId ? { sessionId: round.sessionId } : {}),
     savedRound: round.number,
+    pass: pass.number,
+    ...(pass.mode && { passMode: pass.mode }),
     ...(round.prRound !== undefined && { prRound: round.prRound }),
     ...(settings && { settings }),
     ...(round.usage.costUsd !== null && { costUsd: round.usage.costUsd }),
@@ -90,7 +108,7 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound, current: boolean
       ? { blocker: round.findings.blocker, major: round.findings.major, minor: round.findings.minor, info: round.findings.info }
       : null,
     verdict: round.verdict,
-    publication: published ? "published" : finished ? "pending" : null,
+    publication: closure ? closure.kind : finished ? "pending" : null,
     decision: null,
     flowId: null,
     tokens: round.usage.tokens > 0 || round.usage.costUsd !== null ? round.usage.tokens : null,

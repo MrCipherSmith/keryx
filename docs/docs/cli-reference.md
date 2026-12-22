@@ -5879,15 +5879,54 @@ count and a warning. Without a local review store the list is empty and no store
 created. An existing store is opened for writing, so a store that predates Reviews is
 migrated (attempts placed into Reviews and rounds) by the first list read.
 
-`keryx review advance --json --repo owner/name --number N [--id UUID]` opens the update
-round of the pull request's Review on its current head: the next round of the same Review,
-with the reviewed attempt's settings except automatic publication. `--id` names the attempt
-to update from (the Review's latest round by default); `--base`/`--head` refuse the request
-when the pull request has moved again since the caller read it, and `--repository-id` and
-`--viewer` when the account or repository changed. The review-orchestrator skill's "Head
-moved" procedure calls it. Desktop's "Update review" makes the same attempt checks
-(`src/review/review-advance.ts`) and sends the round to the pull request's session as a turn. It refuses an attempt a
-later round already follows, a closed pull request, and a round already on the current head.
+A round is one answer to the author: until it is published or skipped, a new head is a
+new **pass** of the same round (`catch-up`); after that, a new head or a new review request
+opens the next round (`advance`). A move of the base alone is not a new revision.
+
+`keryx review catch-up --repo owner/name --number N [--json] [--session] [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA]`
+catches the latest unpublished round up to the pull request's current head. The round
+number, Review and finding ids stay. The pass is a delta from the previous pass's head, or
+a full review with the round's findings in context when history was rewritten
+(`fallback-first`). It takes the round's launch settings (the attempt's, else
+`review.json`'s settings key), never automatic publication. `--id` names the pass or round
+you read; `--base`/`--head` (given together) refuse the request when the pull request has
+moved again; `--repository-id` and `--viewer` refuse it when the account or repository
+changed. Without `--session` the pass runs through the Desktop dispatch path. With
+`--session` nothing starts: the pass is a turn in the round's own session, and the output
+names that session and the commands the turn runs.
+
+With `--json`, success is `{ version: 1, ok: true, action, round, pass, prRound?, from, to, ... }`,
+where `from` and `to` are `{ baseSha, headSha }`. `action: "started"` adds `options?` and
+`snapshot`; `action: "session-turn"` adds `sessionId`, `commands: { state, plan }` and
+`prompt`. A refusal prints `{ version: 1, ok: false, code, message, hint? }` and exits 1:
+
+| Code | Meaning |
+|---|---|
+| `round-published` | The round was published or skipped: a new round is `keryx review advance`. |
+| `head-current` | The last pass already reviews the head (a base-only move is not a new revision). |
+| `pass-exists` | `--id` names a pass or round that is no longer the last one. |
+| `pr-closed` | The pull request is closed or merged. |
+| `no-review` | The pull request has no review. |
+| `no-session` | `--session` on a round no agent session owns. |
+
+`keryx review advance --json --repo owner/name --number N [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA] [--requested-at ISO]`
+opens the next round of the pull request's Review, only when the latest round is published
+or skipped **and** the author has answered since with a new head or a new review request for
+this account. A discussion comment is not an answer, and the published verdict does not
+change the condition. The new round is a delta from the published head, with the round's
+recorded settings except automatic publication. `--requested-at` is the time of a review
+request made after the publication or skip, as a full UTC ISO timestamp such as
+`2026-01-01T12:00:00.000Z`; a new head needs none. `--id` names the attempt to update from
+(the Review's latest round by default); `--base`/`--head` and `--repository-id`/`--viewer`
+work as in `catch-up`. A refusal prints the same `ok: false` JSON and exits 1:
+`round-unpublished` (use `catch-up`, or publish first), `awaiting-author`, `pr-closed`,
+`pass-exists` (a later round already exists) or `no-review`. The review-orchestrator
+skill's "Head moved" procedure calls both commands. Desktop's **New round** applies the
+same checks (`src/review/review-advance.ts`) and sends the round to the pull request's
+session as a turn.
+
+`keryx review desk-publish` treats a base-only move as current. When the head moved, the
+preview offers the catch-up pass first and publishing as is (a Comment) second.
 
 A pull request review package a session finishes with `keryx review complete` or publishes
 with `keryx review publish` is registered as an attempt with source `session` of that
@@ -5951,8 +5990,12 @@ recent activity. A card override can also be set with
 `--request '{"kind":"mode","number":42,"choice":{"mode":"manual"}}'`.
 `--request '{"kind":"follow","number":42,"follow":true}'` follows that PR's review
 (`"follow":false` stops): the watcher then keeps your existing Keryx review of the PR
-current with update rounds that do not publish
+current with passes and new rounds that do not publish
 ([Keep your review of a PR current](./desktop-app.md#keep-your-review-of-a-pr-current)).
+A follow (from the card, or a Review whose stored `on_head_move` is `follow`) queues a
+pass for an unpublished round whose head moved, after any running pass finishes, and a new
+round for a published or skipped one once the author pushes or requests a review again.
+`ask` and `ignore` queue nothing, and a base-only move queues nothing.
 Rule settings are local to the project, repository and verified GitHub account.
 
 Create and manage durable review packages. Managed reviews preserve target
@@ -6072,7 +6115,7 @@ keryx review complete ... [--waive-coverage "<operator quote>"] [--head <sha>] [
 keryx review readiness <review-id-or-path> [--json]
 keryx review publish <review-id-or-path> [--event COMMENT|REQUEST_CHANGES|APPROVE] [--partial] [--yes]
 keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]
-keryx review state open|round|publish|mark|note|show|list ... [--json] [--cwd <dir>]
+keryx review state open|round|publish|skip|mark|note|show|list ... [--json] [--cwd <dir>]
 keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--exit-zero] [--cwd <dir>]
 ```
 
@@ -6155,7 +6198,7 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `severity-audit` | Check the severity of findings against what the mutation pass proved (`keryx review severity-audit --package <review-dir> [--dry-run] [--json]`). A finding that cites `mutant:<id>` in its `evidence` is raised to `major` when that mutant survived a recorded run on a file the review changed, no mutant in that file was `killed` or `timeout` in any recorded pass, and the finding was rated `minor`, `nit`, `info` or `low`; the change is recorded as `severity_audit`. A survivor in a file where another mutant was killed is a gap in covered code, and a survivor of kind `presentation` changes no behaviour: in both cases the severity is held, the finding gets `severity_audit.held` (`mutant`, `kind` `covered` or `presentation`, `evidence`, `reason`; a covered note names the kill count), and the command prints `[held]` and counts it apart (`<n> held (survivor does not show wrong behaviour)`); a mutant with no `kind`, and a record written before the field existed, reads as `behavior`. A cited mutant no run executed leaves the finding as it is, labelled `unproven`. It never deletes a finding, and it is separate from the verifier. |
 | `context-collect` | Collect what a reviewer cannot get from the diff (`keryx review context-collect --repo <owner/repo> --pr <n> --package <review-dir>`): every review comment in full, the round-1 intent, the CI status and the backend pins the pull request names, written to `pr-context.json` and `pr-context.md`. Comments by `--self` are left out. A pull-request review dispatches with `pr_context` set to the `.md`, and `dispatch-check --pr-context` refuses a payload without it. |
 | `estimate` | Estimate reviewer dispatches and elapsed minutes for the actual slices and roles. The default confirmation thresholds are 160 dispatches and 400 minutes. Desktop Auto can approve an expansion on the pinned revision, up to 800 dispatches and 1,200 estimated minutes. Set `reviewPlan.autoApprove` to `false` to disable automatic approval on Desktop. Other hosts opt in with `true` in the project's `routing.config.json`. Explicit `maxDispatches` and `maxMinutes` constrain automatic approval. `autoMaxDispatches` and `autoMaxMinutes` can lower its upper bounds. Manual confirmation uses the `review_confirm_plan` card or `confirm-plan`. |
-| `plan` | The round plan in one command, without dispatching (`keryx review plan --target <pr-url\|branch> [--ref <base>] [--head <sha>] [--host <host>] [--json]`): `review start` (which finds the previous round of the target in the local packages, git history, the PR's round block and comments, and the flow, and writes `round.json`), `scope`, `blast-radius --package`, `slice --package` (a delta round slices only prevHead..head; the lines in a fix hunk are cut apart from every other changed line, even in the same file; a slice of fix lines is `kind: fix` with its `findingIds`, read deep by review-logic, review-regression, the reviewers that authored those findings, review-security-code when one is a security finding, and the roles its own changed lines route by content (review-security-code for a fix that spawns a process); every other slice is `kind: new`, routed as in round 1), `required --depth auto --scope --package` and `estimate`. Writes `<review-dir>/plan.json` (round, slices by kind, roster, dispatches, minutes, `overThreshold`, `next`: `dispatch`, or confirm the plan with the `review_confirm_plan` card / `keryx review confirm-plan`) and prints a short summary. A fix slice is covered once every reviewer on its roster read it and every finding attached to it has a disposition (`closed`, `open`, `partial`, `regressed` or `withdrawn`, in the `prior_dispositions` of a finished result of that roster); findings carried over from the previous round keep their recorded disposition but cover no fix slice. A previous round is cut from only when it is ours and finished — a round block from our own login, or a package with completion evidence (published.json, a scopeReviewed ledger, a closed status) that no commit of merge-base..head added or changed; anything else is a full round with its findings as context. `--memory-query` and `--unattended` are passed to `review start`. |
+| `plan` | The round plan in one command, without dispatching (`keryx review plan --target <pr-url\|branch> [--ref <base>] [--head <sha>] [--host <host>] [--pass] [--json]`; `--pass`, also on `review start`, plans a later pass of the previous package's round, so `round.json` keeps its number): `review start` (which finds the previous round of the target in the local packages, git history, the PR's round block and comments, and the flow, and writes `round.json`), `scope`, `blast-radius --package`, `slice --package` (a delta round slices only prevHead..head; the lines in a fix hunk are cut apart from every other changed line, even in the same file; a slice of fix lines is `kind: fix` with its `findingIds`, read deep by review-logic, review-regression, the reviewers that authored those findings, review-security-code when one is a security finding, and the roles its own changed lines route by content (review-security-code for a fix that spawns a process); every other slice is `kind: new`, routed as in round 1), `required --depth auto --scope --package` and `estimate`. Writes `<review-dir>/plan.json` (round, slices by kind, roster, dispatches, minutes, `overThreshold`, `next`: `dispatch`, or confirm the plan with the `review_confirm_plan` card / `keryx review confirm-plan`) and prints a short summary. A fix slice is covered once every reviewer on its roster read it and every finding attached to it has a disposition (`closed`, `open`, `partial`, `regressed` or `withdrawn`, in the `prior_dispositions` of a finished result of that roster); findings carried over from the previous round keep their recorded disposition but cover no fix slice. A previous round is cut from only when it is ours and finished — a round block from our own login, or a package with completion evidence (published.json, a scopeReviewed ledger, a closed status) that no commit of merge-base..head added or changed; anything else is a full round with its findings as context. `--memory-query` and `--unattended` are passed to `review start`. |
 | `plan-eval` | Compare the old and the new slicing plan offline for a diff (`--diff <file\|base..head>`): dispatches, chunks, and, with `--findings`, whether every ground-truth blocker/major lands in a slice its reviewer or a deep pass reads. Writes nothing. |
 | `verdict` | Print the round's verdict as it stands: finding counts by severity, verified vs unverified (refuted excluded), open blockers and majors, and reviewers that have not reported. Reads the ingested `findings.json`, else the raw replies in `--raw <dir>` (default `<package>/raw`); writes `verdict-interim.md` into the package. |
 | `confirm-plan`, `waive-mutation`, `override-reviewers` | Record the operator's own decision (plan confirmation, mutation-pass waiver, smaller reviewer set) in the package. Asks at the terminal and is refused without a TTY, unless `--answered-by <source>:<ref> --answer-text "<words>" --question-text "<question>"` records the operator's answer to a host question (`confirmedVia: "host-question"`, weaker than a card); inside keryx shell the agent calls the `review_confirm_plan`, `review_waive_mutation` or `review_override_reviewers` card instead, the stronger path, and never sends the operator to a terminal. |
@@ -6178,8 +6221,9 @@ when the two differ, `state show` prints both: `round 1 (PR round 6)`.
 
 | Verb | Description |
 |---|---|
-| `open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>] [--source desktop\|session\|scheduled] [--on-head-move ask\|follow\|ignore] [--reopen] [--fresh]` | Opens a round. The first call opens round 1. The same base, head and settings key keeps the round and records the new session; anything else opens round N+1. `--fresh` abandons the last round when it has the same base and head and is not published (round state `abandoned`), then opens the next round on them, so a paused or stuck round restarts clean. On another range `--fresh` changes nothing. `--session` defaults to `KERYX_REVIEW_SESSION_ID`. |
-| `round --review <id> [--round <n>] [--state planning\|dispatching\|reconciling\|ready\|paused] [--package <dir>] [--session <id>] ...` | Updates a round. `--package` also records the package's `round.json` number as the round's `prRound`. A `ready` round takes only `--verdict`, `--findings` and `--usage`. |
+| `open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>] [--source desktop\|session\|scheduled] [--on-head-move ask\|follow\|ignore] [--reopen] [--fresh] [--requested-at <UTC timestamp>]` | Opens a round. The first call opens round 1. The same base, head and settings key (an unknown key matches any) keeps the round and records the new session. Another range on an unpublished round opens the round's next pass (action `passed`; the number stays). A closed (published or skipped) round opens round N+1 on a new head; its own head opens one only with `--requested-at`, the time of a review request made after the closure. An expired time budget on the same range restarts the same round and pass. `--fresh` abandons the last round when it has the same base and head and is not published or skipped (round state `abandoned`), then opens the next round on them, so a paused or stuck round restarts clean. On another range `--fresh` changes nothing. `--session` defaults to `KERYX_REVIEW_SESSION_ID`. |
+| `round --review <id> [--round <n>] [--pass --base <sha> --head <sha>] [--state planning\|dispatching\|reconciling\|ready\|paused] [--package <dir>] [--session <id>] ...` | Updates a round. `--pass --base --head` first opens the current round's next pass on that range (refused once the round is published; the same range as the last pass opens nothing), then applies the other fields to it; the round number does not grow. `--package` also records the package's `round.json` number as the round's `prRound`. A `ready` round takes only `--verdict`, `--findings` and `--usage`. |
+| `skip --review <id> [--round <n>] [--head <sha>]` | Records that the operator skipped publishing a round (the current one by default). A skipped round is closed like a published one: no further pass, and the next round opens on a new head or with `--requested-at` later than the skip. A repeated skip records nothing. |
 | `publish`, `mark`, `note` | Record a published verdict, mark the review `stale`, `closed` or `ready`, or add a journal note. |
 | `show --review <id> \| --pr <url> [--viewer <login>]`, `list [--pr <url>]` | Print one review or list them. `--json` prints `{ version: 1, review, round?, action? }`. |
 
@@ -6819,7 +6863,8 @@ once, so the orchestrator runs it after each batch instead of polling `retry-pla
 reviewer (a Claude Code review of a 151-file PR made 132 such polls, mostly with no
 change). It reads the manifest and its routing, `raw/` (every valid reply of each
 reviewer), the late results the drivers name and the retry state, and decides every
-reviewer with `retry-plan`'s own logic. A reviewer's replies are counted in wave order
+reviewer with `retry-plan`'s own logic. While dispatches are left and the pull request is
+merged, it adds a `notice` line (a field in `--json`). A reviewer's replies are counted in wave order
 (the number in `-w<n>`, or the driver's `wave`; the file mtime only orders replies with no
 number), so a slice covered in `-w1` stays covered when `-w2` is the newer file, and a
 major finding in an older reply still escalates its slice. Files matching `*.prev*.txt`

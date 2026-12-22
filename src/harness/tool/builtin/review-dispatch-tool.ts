@@ -18,6 +18,8 @@ import {
   type ReviewerSpawn,
   type SpawnReply,
 } from "../../../review/dispatch-wave";
+import type { PrLookup } from "../../../review/complete-head-gate";
+import { mergedNotice } from "../../../review/merged-notice";
 import { runBounded } from "../../parallel/bounded-run";
 import type { JobRegistry } from "./background-job-registry";
 import type { InteractiveTool, InteractiveToolContext } from "./interactive-tools";
@@ -39,6 +41,8 @@ export type ReviewDispatchToolDeps = {
    * session's own commands see (the ACP host binds the session's model there); otherwise it runs with this process's.
    */
   jobRegistry?: JobRegistry | undefined;
+  /** Reads the pull request's state, for the notice that it is merged. */
+  prLookup?: PrLookup | undefined;
   /** Test seams; the defaults are the real ones. */
   resolveModel?: DispatchWaveDeps["resolveModel"];
   wait?: DispatchWaveDeps["wait"];
@@ -182,7 +186,9 @@ function buildReviewDispatchTool(deps: ReviewDispatchToolDeps): InteractiveTool 
             ...(deps.next === undefined ? {} : { next: deps.next }),
           },
         );
-        return { output: JSON.stringify({ ...result, package: path.relative(root, result.package) || "." }, null, 2), isError: false };
+        const notice = deps.prLookup === undefined || result.next.dispatches.length === 0 ? undefined : await mergedNotice(packageDir, deps.prLookup);
+        const next = notice === undefined ? result.next : { ...result.next, continue: false, notice };
+        return { output: JSON.stringify({ ...result, next, package: path.relative(root, result.package) || "." }, null, 2), isError: false };
       } catch (error) {
         if (error instanceof DispatchWaveRefused) return { output: `review_dispatch refused: ${error.message}`, isError: true };
         return { output: `review_dispatch failed: ${error instanceof Error ? error.message : String(error)}`, isError: true };

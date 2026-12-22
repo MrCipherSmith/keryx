@@ -16,6 +16,7 @@ import { recordFinishedRound } from "./round-registry";
 import { computeVerdict, premiseRecords, type VerdictFinding } from "./verdict";
 import { withSpendSection } from "./dispatch-usage";
 import type { PremiseQuestionDecision } from "./operator-decisions";
+import { laterPassOfAttempt, type LaterPass } from "./session-attempt";
 import { computeReadiness, failingItems, readinessRefusal, type ReadinessOptions, type ReadinessReport } from "./readiness";
 import { cardPressFields, type CardPress, type ConfirmedVia, type ManagedReviewManifest } from "./types";
 
@@ -46,6 +47,11 @@ export type PublishOptions = {
    * later round superseded (that round may already cover the new head), and so does the session path.
    */
   laterRound?: (() => Promise<number | undefined>) | undefined;
+  /**
+   * A later pass of this Attempt's round, if any: a round publishes its last pass (flow 566, R3), at whatever head.
+   * Without the seam it is read from the store that holds `publication`'s Attempt.
+   */
+  laterPass?: (() => Promise<LaterPass | undefined>) | undefined;
   /**
    * Whether the reviewed commit is still in the pull request's history (GitHub reports the current head ahead of it).
    * A review of a moved head is published as is only then, as Desktop does; without the seam GitHub's own refusal of an
@@ -254,6 +260,20 @@ export function buildRoundBlock(input: { body: string; round: number; reviewId: 
   return { ...base, findings: kept, ...(kept.length < listed.length ? { truncated: listed.length - kept.length } : {}) };
 }
 
+/** The later pass read from the store that holds the publishing Attempt (`<store>/attempts/<id>`); none without one. */
+function storedLaterPass(publication: PublishOptions["publication"]): LaterPass | undefined {
+  if (publication === undefined) return undefined;
+  const attempts = path.dirname(publication.directory);
+  return path.basename(attempts) === "attempts" ? laterPassOfAttempt(publication.id, path.dirname(attempts)) : undefined;
+}
+
+/** Why an earlier pass of a round is not published, in Desktop's words (desk-publication.ts). */
+function laterPassRefusal({ pass, status }: LaterPass): string {
+  if (status === "running") return `Pass ${pass} of this round is still running. Publish from it when it finishes. You can still save this draft locally.`;
+  if (status === "no-result") return `Pass ${pass} of this round is newer but has no result. Catch the round up again or save this draft locally.`;
+  return `Pass ${pass} of this round is newer. Publish from that pass. You can still save this draft locally.`;
+}
+
 export async function publishReview(packageDir: string, options: PublishOptions): Promise<PublishResult> {
   const manifest = await readJsonFileOr<ManagedReviewManifest | undefined>(path.join(packageDir, "manifest.json"), undefined);
   if (manifest === undefined) throw new Error(`Managed review package has no readable manifest.json: ${packageDir}`);
@@ -267,18 +287,22 @@ export async function publishReview(packageDir: string, options: PublishOptions)
   // Owner decision D1: a review of a commit the pull request has moved past is published only as a Comment.
   const moved = movedHead(reviewedHead, pr);
   if (moved !== undefined && event !== "COMMENT") {
-    throw new Error(`The pull request has moved from the reviewed commit ${reviewedHead!.slice(0, 7)} to ${moved.slice(0, 7)}. Run the update round on the new head, or publish this review as is with --event COMMENT.`);
+    throw new Error(`The pull request has moved from the reviewed commit ${reviewedHead!.slice(0, 7)} to ${moved.slice(0, 7)}. Catch the round up to the new head with keryx review catch-up, or publish this review as is with --event COMMENT.`);
   }
   // The same acceptance as Desktop's publish (desk-publication.ts) for the as-is variant: an Attempt a later round of its
   // Review superseded, or a commit the PR no longer contains, is never published as is for a moved head.
   if (moved !== undefined) {
     const later = await options.laterRound?.();
     if (later !== undefined) {
-      throw new Error(`Round ${later} of this Review already follows this one, so it is not published as is. Publish that round, or open its update round with keryx review advance.`);
+      throw new Error(`Round ${later} of this Review already follows this one, so it is not published as is. Publish that round, or, while it is unpublished, catch it up to the new head with keryx review catch-up.`);
     }
+  }
+  const laterPass = options.laterPass !== undefined ? await options.laterPass() : storedLaterPass(options.publication);
+  if (laterPass !== undefined) throw new Error(laterPassRefusal(laterPass));
+  if (moved !== undefined) {
     const inPull = await options.reviewedHeadInPull?.(manifest.target.ref, reviewedHead!, moved);
     if (inPull === "no") {
-      throw new Error(`The reviewed commit ${reviewedHead!.slice(0, 7)} is no longer in the pull request's history (force-push or rebase). Run the update round on the new head; this review can only be saved locally.`);
+      throw new Error(`The reviewed commit ${reviewedHead!.slice(0, 7)} is no longer in the pull request's history (force-push or rebase). Catch the round up to the new head with keryx review catch-up; this review can only be saved locally.`);
     }
     if (inPull === "unknown") {
       throw new Error(`GitHub could not say whether the reviewed commit ${reviewedHead!.slice(0, 7)} is still in the pull request, so nothing was posted. Publish again when GitHub answers.`);

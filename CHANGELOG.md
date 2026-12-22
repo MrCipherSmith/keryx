@@ -13,6 +13,8 @@ All notable changes to `keryx` are documented here. The format follows
 ### Changed
 
 - Auto mode no longer accepts holes in a review for you. It never waives a failing readiness item or leaves out a required reviewer, accepts at most 20 unreviewed files (and 20% of the scope) and 10 unrun mutants, and dismisses only minor findings the premise judge held. Past that keryx shows you the card, with the reason. What Auto mode did accept is counted in the readiness line and listed at the top of the published review, and is no longer recorded as the operator's decision. A review in Auto mode can therefore wait for your answer. Run `keryx skills install` in a project to update its review instructions.
+- A new PR head before publication is now a pass of the same review round, not a new round: `keryx review catch-up` reviews the delta from the previous pass (the whole range if history was rewritten), with the round's launch settings, and Desktop offers **Catch up to** the new commit in the round's session in place of **Update review**. A move of the base alone no longer blocks publication. (#1741)
+- A new round opens only after the round is published or skipped (**Skip publication** closes it) and the author answers with a new head or a new review request. `keryx review advance` refuses otherwise, with `round-unpublished`, `awaiting-author` or `pr-closed`. (#1741)
 
 ### Fixed
 
@@ -25,6 +27,12 @@ All notable changes to `keryx` are documented here. The format follows
 - Desktop: a session no longer stops on a passing provider failure (an overloaded 403, a 5xx, a cut-off stream). The turn retries it with backoff for about five minutes and keeps working; cancel stops the wait, and a provider that stays down ends the turn with its error. Before, a long review stopped at each one and waited for you to type "continue".
 - A review of a merged pull request can be published as a Comment again when an imported review package for the same pull request sits in a later round. That package no longer supersedes the round you reviewed, so the publish dialog stops saying the pull request is closed or its revision moved.
 - A review with many findings can be published again. When the body is over GitHub's 60,000-character limit, Desktop shortens it step by step instead of refusing it: first minor, pre-existing and scope findings keep only their claim, then blocker and major findings drop their evidence, and last, minor findings are counted. The body says what was shortened. A body you edited yourself is never shortened.
+
+- A reviewer that answers `COMPLETE`, `COMPLETED` or `FINISHED` instead of `DONE` is counted as finished, no longer as not run. `keryx review chunks record` refuses a status it does not know instead of ending the pass and losing its findings.
+- A review published from Desktop names the blocker and major findings of the dependent-files pass that the round did not record. Before, they appeared only in the local report.
+- `keryx review next` and `review_dispatch` say when the pull request was merged while reviewers are still to be dispatched, so the review asks you whether to go on.
+- `keryx review ingest` without `--review-id` no longer creates a second package while a round of the same pull request is open. It refuses and names the round to record into.
+- When a review is refused because it is not in English, the message quotes the first line that is not.
 
 ## [0.7.1] - 2026-12-22
 

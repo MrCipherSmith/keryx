@@ -257,6 +257,15 @@ describe("running the chunks one at a time through the retry plan (AC8b, AC8c)",
     expect(JSON.parse(await readFile(path.join(packageDir, CHUNK_PASS_FILE), "utf8"))).toEqual(pass as object);
   });
 
+  test("COMPLETE keeps the findings of the pass, and an unknown status is refused with nothing recorded", async () => {
+    await planOf(4, 600, { maxFiles: 2 });
+    await expect(recordChunk(packageDir, "chunk-001", { status: "SHRUG" })).rejects.toThrow('Unknown status "SHRUG"');
+    await recordChunk(packageDir, "chunk-001", { status: "COMPLETE", findings: [{ file: "src/x.ts", line: 3, severity: "major", title: "a" }] });
+    const pass = await mergeChunkPass(packageDir);
+    expect(pass?.totals).toMatchObject({ done: 1 });
+    expect(pass?.findings).toHaveLength(1);
+  });
+
   test("two findings on one file and line collapse into the more severe one", () => {
     const merged = mergeFindings([
       { chunk: "chunk-001", findings: [{ file: "src/x.ts", line: 3, severity: "low", title: "weak" }] },

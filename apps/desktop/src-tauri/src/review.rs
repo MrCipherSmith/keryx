@@ -115,6 +115,17 @@ impl Drop for ReadPermit<'_> {
     }
 }
 
+/// The message of a `--json` round command's refusal (`{ "ok": false, "code", "message" }`, exit 1), which starts with
+/// its machine code (`round-unpublished`, `awaiting-author`, `head-current`, ...); None for any other output.
+fn round_refusal(stdout: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(stdout.trim()).ok()?;
+    if value.get("ok") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let message = value.get("message")?.as_str()?.trim();
+    (!message.is_empty()).then(|| message.to_owned())
+}
+
 fn run_reader(cmd: Command) -> Result<Value, String> {
     run_reader_with_input(cmd, Stdio::null(), false)
 }
@@ -123,6 +134,10 @@ fn run_reader_with_input(cmd: Command, input: Stdio, prompted: bool) -> Result<V
     let out = child::run_bounded_with_stdin(cmd, input, Duration::from_secs(150), 32 * 1024 * 1024)
         .map_err(|e| format!("unavailable: Could not run the Review reader: {e:?}"))?;
     if !out.status.success() {
+        // A `--json` round command refuses with its machine code on stdout and nothing on stderr.
+        if let Some(refusal) = round_refusal(&out.stdout) {
+            return Err(refusal);
+        }
         // The CLI may have printed a confirmation prompt before failing.
         let reason = out.stderr.trim();
         let reason = if prompted { reason.lines().next_back().unwrap_or_default() } else { reason };
@@ -238,7 +253,7 @@ fn desktop_review_action(args: &[String]) -> bool {
     args.first().map(String::as_str) == Some("review")
         && (args.get(1).map(String::as_str) == Some("desk-run")
             && matches!(args.get(2).map(String::as_str), Some("start" | "continue" | "decide"))
-            || args.get(1).map(String::as_str) == Some("advance"))
+            || matches!(args.get(1).map(String::as_str), Some("advance" | "catch-up")))
 }
 
 async fn invoke_remote_review(remote: RemoteProject, args: Vec<String>, read_only: bool) -> Result<Value, String> {
@@ -544,13 +559,24 @@ pub enum RunAction {
     Answer { id: String, #[serde(rename = "questionId")] question_id: String, answer: String },
     Readiness { id: String },
     Decide { id: String, decision: String, reason: String, waive: Option<Vec<String>> },
-    /// The update round of the attempt's Review on the range the dialog saw: `keryx review advance` (flow 521).
+    /// The next round of the attempt's Review on the range the dialog saw, after publication and an author response:
+    /// `keryx review advance` (flows 521, 566).
     Advance {
         id: String,
         #[serde(rename = "baseSha")]
         base_sha: String,
         #[serde(rename = "headSha")]
         head_sha: String,
+    },
+    /// A new pass of the attempt's unpublished round on the pull request's current head: `keryx review catch-up`
+    /// (flow 566). Without a range the CLI takes the pull request's current one.
+    #[serde(rename = "catch-up")]
+    CatchUp {
+        id: Option<String>,
+        #[serde(rename = "baseSha")]
+        base_sha: Option<String>,
+        #[serde(rename = "headSha")]
+        head_sha: Option<String>,
     },
 }
 
@@ -601,6 +627,18 @@ fn run_args(target: RunTarget, action: RunAction) -> Result<Vec<String>, String>
             ("continue", vec![("--id", id)])
         },
         RunAction::Advance { id, base_sha, head_sha } => ("advance", vec![("--id", id), ("--base", base_sha), ("--head", head_sha)]),
+        RunAction::CatchUp { id, base_sha, head_sha } => {
+            let mut fields = Vec::new();
+            if let Some(id) = id {
+                fields.push(("--id", id));
+            }
+            match (base_sha, head_sha) {
+                (Some(base), Some(head)) => fields.extend([("--base", base), ("--head", head)]),
+                (None, None) => {},
+                _ => return Err("configuration: Invalid review range.".into()),
+            }
+            ("catch-up", fields)
+        },
         RunAction::Cancel { id } => ("cancel", vec![("--id", id)]),
         RunAction::Readiness { id } => ("readiness", vec![("--id", id)]),
         RunAction::Decide { id, decision, reason, waive } => {
@@ -626,9 +664,9 @@ fn run_args(target: RunTarget, action: RunAction) -> Result<Vec<String>, String>
             ("answer", vec![("--id", id), ("--question-id", question_id)])
         }
     };
-    // `advance` is its own review command, shared with agent sessions; the others are `desk-run` operations.
-    let mut args: Vec<String> = if operation == "advance" {
-        vec!["review".into(), "advance".into(), "--json".into()]
+    // `advance` and `catch-up` are their own review commands, shared with agent sessions; the others are `desk-run` operations.
+    let mut args: Vec<String> = if operation == "advance" || operation == "catch-up" {
+        vec!["review".into(), operation.into(), "--json".into()]
     } else {
         vec!["review".into(), "desk-run".into(), operation.into(), "--json".into()]
     };
@@ -1044,8 +1082,21 @@ fi
         let action = |args: &[&str]| desktop_review_action(&args.iter().copied().map(String::from).collect::<Vec<_>>());
         assert!(action(&["review", "desk-run", "start"]));
         assert!(action(&["review", "advance"]));
+        assert!(action(&["review", "catch-up"]));
         assert!(!action(&["review", "desk-publish"]));
         assert!(!action(&["review", "desk-run", "status"]));
+    }
+
+    #[test]
+    fn a_round_refusal_reads_its_coded_message() {
+        use super::round_refusal;
+        let refused = r#"{"version":1,"ok":false,"code":"head-current","message":"head-current: Pass 1 of round 1 already reviews the head."}"#;
+        assert_eq!(round_refusal(refused).as_deref(), Some("head-current: Pass 1 of round 1 already reviews the head."));
+        assert_eq!(round_refusal(&format!("{refused}\n")).as_deref(), Some("head-current: Pass 1 of round 1 already reviews the head."));
+        assert!(round_refusal(r#"{"version":1,"ok":true,"action":"started"}"#).is_none());
+        assert!(round_refusal(r#"{"version":1,"ok":false,"message":"  "}"#).is_none());
+        assert!(round_refusal("not json").is_none());
+        assert!(round_refusal("").is_none());
     }
 
     #[test]
@@ -1209,6 +1260,17 @@ fi
         assert_eq!(&args[..4], ["review", "advance", "--json", "--repo"]);
         assert_eq!(&args[11..], ["--id", "run", "--base", &"a".repeat(40), "--head", &"d".repeat(40)]);
         assert!(run_args(target(), RunAction::Advance { id: "--x".into(), base_sha: "a".repeat(40), head_sha: "d".repeat(40) }).is_err());
+        let catch_up = RunAction::CatchUp { id: Some("run".into()), base_sha: Some("a".repeat(40)), head_sha: Some("d".repeat(40)) };
+        let args = run_args(target(), catch_up).unwrap();
+        assert_eq!(&args[..4], ["review", "catch-up", "--json", "--repo"]);
+        assert_eq!(&args[11..], ["--id", "run", "--base", &"a".repeat(40), "--head", &"d".repeat(40)]);
+        let bare = serde_json::from_str::<RunAction>(r#"{"kind":"catch-up"}"#).unwrap();
+        let args = run_args(target(), bare).unwrap();
+        assert_eq!(args.len(), 11);
+        assert_eq!(&args[..3], ["review", "catch-up", "--json"]);
+        assert!(run_args(target(), RunAction::CatchUp { id: None, base_sha: Some("a".repeat(40)), head_sha: None }).is_err());
+        assert!(run_args(target(), RunAction::CatchUp { id: Some("--x".into()), base_sha: None, head_sha: None }).is_err());
+        assert!(serde_json::from_str::<RunAction>(r#"{"kind":"catchup"}"#).is_err());
         assert!(run_args(target(), RunAction::Cancel { id: "--worker".into() }).is_err());
         let answer = RunAction::Answer { id: "run".into(), question_id: "q".into(), answer: "--continue with this".into() };
         assert_eq!(&run_args(target(), answer).unwrap()[12..], ["--id", "run", "--question-id", "q", "--answer=--continue with this"]);

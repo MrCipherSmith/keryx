@@ -168,6 +168,20 @@ export function upsertMissingSection(report: string, missing: readonly ChunkFind
   return `${without.trimEnd()}\n\n${renderMissingSection(missing)}`;
 }
 
+/**
+ * The publication's note for pass findings of `major` and above the round does not hold. Closing never refuses them, and the
+ * published body is built from findings.json, so without this line the author would never hear of them.
+ */
+export function unrecordedPassNote(missing: readonly ChunkFinding[]): string {
+  const serious = missing.filter((finding) => ["blocker", "major"].includes(SEVERITY_ALIASES[String(finding.severity ?? "").toLowerCase()] ?? ""));
+  if (serious.length === 0) return "";
+  const shown = serious.slice(0, 10).map((finding) => {
+    const where = finding.file === undefined ? "no file" : `${finding.file}${typeof finding.line === "number" ? `:${finding.line}` : ""}`;
+    return `\`${where.replace(/[`\r\n]/g, "")}\` (${SEVERITY_ALIASES[String(finding.severity).toLowerCase()]})`;
+  });
+  return `**Not verified:** the pass over dependent files raised ${serious.length} serious finding(s) that this round did not check: ${shown.join(", ")}${serious.length > shown.length ? `, and ${serious.length - shown.length} more` : ""}.`;
+}
+
 /** The warning `review complete` prints for pass findings the round does not hold. */
 export function missingWarning(missing: readonly ChunkFinding[]): string {
   return `${missing.length} chunk-pass finding(s) are not in findings.json: ${missing.map(describePassFinding).join("; ")}. Run \`keryx review ingest --review-id <id>\` to bring them in, or name them in the report; this close does not refuse.`;
