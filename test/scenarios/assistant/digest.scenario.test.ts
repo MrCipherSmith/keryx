@@ -7,10 +7,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { saveAssistantTelegramConfig } from "../../../src/assistant/config-write";
+import { submitRequest } from "../../../src/assistant/broker";
 import { readDigestState } from "../../../src/assistant/digest-clock";
-import { runAssistant, type AssistantTick } from "../../../src/assistant/process";
+import { runAssistant, type AssistantTick, type RunAssistantOptions } from "../../../src/assistant/process";
 import { fileRequestStore, RequestRegistry } from "../../../src/assistant/request-registry";
-import { cardsSent, stubProvider } from "../../../src/assistant/telegram.test-helpers";
+import { cardsSent, request, stubProvider } from "../../../src/assistant/telegram.test-helpers";
 import { registerProject } from "../../../src/lib/project-registry";
 import { FakeBotApi } from "../../../src/remote/fake-bot-api";
 import { OWNER_ID, until } from "../../../src/remote/remote.test-helpers";
@@ -35,7 +36,7 @@ afterEach(async () => {
 });
 
 /** The assistant as a process: `ticks` polls after the clock moves to `at`. */
-async function startAssistantAt(at: string): Promise<{ moveTo(at: string): Promise<void> }> {
+async function startAssistantAt(at: string, digest: RunAssistantOptions["digest"] = {}): Promise<{ moveTo(at: string): Promise<void> }> {
   now = new Date(at);
   const seen: AssistantTick[] = [];
   const controller = new AbortController();
@@ -49,7 +50,7 @@ async function startAssistantAt(at: string): Promise<{ moveTo(at: string): Promi
     telegramTimeoutSec: 1,
     signal: controller.signal,
     onTick: (tick) => seen.push(tick),
-    digest: { now: () => now, timeZone: "Europe/Berlin" },
+    digest: { now: () => now, timeZone: "Europe/Berlin", ...digest },
   });
   stop = async () => {
     controller.abort();
@@ -72,6 +73,19 @@ async function startAssistantAt(at: string): Promise<{ moveTo(at: string): Promi
 
 const digests = (): string[] => cardsSent(api).map((message) => message.text).filter((text) => text.startsWith("Daily digest"));
 
+test("project folders that hang hold neither the polls nor a stop", async () => {
+  expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "scenario assistant" }, dir).ok).toBe(true);
+  let reads = 0;
+  const assistant = await startAssistantAt("2026-12-21T20:00:00Z", { read: () => { reads += 1; return new Promise(() => undefined); } });
+  await assistant.moveTo("2026-12-22T08:00:00Z");
+  await until(() => reads === 1, "the read to start");
+  await assistant.moveTo("2026-12-22T08:01:00Z");
+  expect(reads).toBe(1);
+  const before = Date.now();
+  await stop?.();
+  expect(Date.now() - before).toBeLessThan(4_000);
+});
+
 test("one digest at 09:00 in the general topic, none again after a restart at 09:05, none on a quiet day", async () => {
   expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "scenario assistant" }, dir).ok).toBe(true);
   const alpha = path.join(base, "alpha");
@@ -82,6 +96,9 @@ test("one digest at 09:00 in the general topic, none again after a restart at 09
   await appendTriggerRunRecord(alpha, failed as unknown as Omit<TriggerRunRecord, "v">);
   const session = RequestRegistry.load(fileRequestStore(dir), { owner: "77/session", now: () => new Date("2026-12-22T03:00:00Z") }).registry;
   const question = session.open({ source: { kind: "project-session", sessionId: "s1", project: alpha }, kind: "question", question: { text: "Which branch?", options: [] } });
+
+  // The row the relay writes when it hands the question to the operator.
+  expect(submitRequest(request("r1", { project: alpha, registryId: question.id }), dir)).toEqual({ ok: true });
 
   // Berlin is UTC+1: 09:00 is 08:00Z.
   const overnight = await startAssistantAt("2026-12-21T20:00:00Z");

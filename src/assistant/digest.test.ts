@@ -3,8 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TriggerRunRecord } from "../trigger/record";
 import { redactSensitiveText } from "../security/service";
-import { buildDigest, DIGEST_TEXT_MAX, type DigestInput, type DigestRun } from "./digest";
-import type { RequestRecord } from "./request-registry";
+import { buildDigest, DIGEST_TEXT_MAX, type DigestExpired, type DigestInput, type DigestRun } from "./digest";
 
 const SINCE = new Date("2026-12-21T09:00:00Z");
 const UNTIL = new Date("2026-12-22T09:00:00Z");
@@ -27,18 +26,7 @@ function section(text: string, title: string): string[] {
   return block === undefined ? [] : block.split("\n").slice(1);
 }
 
-const expired: RequestRecord = {
-  id: "q9",
-  source: { kind: "project-session", sessionId: "s1", project: "/work/shop" },
-  kind: "permission",
-  permission: { title: "Run the migration" },
-  owner: "1/x",
-  state: "expired",
-  history: [
-    { to: "open", by: "x", where: "y", at: "2026-12-21T10:00:00.000Z" },
-    { to: "expired", by: "keryx", where: "restart", at: "2026-12-21T12:00:00.000Z" },
-  ],
-};
+const expired: DigestExpired = { project: "shop", what: "Run the migration", at: "2026-12-21T12:00:00.000Z" };
 
 describe("what it lists", () => {
   test("ran, waiting oldest first, failed and spend, each in its place", () => {
@@ -83,15 +71,31 @@ describe("what it lists", () => {
   });
 
   test("a journal that could not be read is named, and makes the day worth a digest", () => {
-    const { text, quiet } = build({ problems: [{ where: "shop", reason: "its record is damaged" }] });
+    const { text, quiet } = build({ problems: [{ where: "shop", reason: "its record is damaged", key: "k" }] });
     expect(section(text, "Could not be read")).toEqual(["- shop: its record is damaged"]);
+    expect(quiet).toBe(false);
+  });
+
+  test("one an earlier digest named is still said, and is no reason to send another", () => {
+    const { text, quiet, problems } = build({ problems: [{ where: "shop", reason: "it did not answer", key: "k", known: true }] });
+    expect(section(text, "Could not be read")).toEqual(["- shop: it did not answer"]);
+    expect(quiet).toBe(true);
+    expect(problems).toEqual(["k"]);
+  });
+
+  test("what may not be named is a count in its section, and still makes the day worth a digest", () => {
+    const at = "2026-12-22T08:00:00.000Z";
+    const { text, quiet } = build({ withheld: { waiting: { count: 2, at }, expired: { count: 1, at }, sessions: { count: 3, at } } });
+    expect(text).toContain("Waiting on you (2)\n- 2 requests from app or terminal sessions, since 08:00; the text stays on the computer");
+    expect(text).toContain("Failed (1)\n- 1 request from app or terminal sessions expired unanswered, last 08:00; the text stays on the computer");
+    expect(section(text, "Ran")).toEqual(["- 3 sessions the assistant drives, last active 08:00"]);
     expect(quiet).toBe(false);
   });
 });
 
 describe("a day with nothing to report", () => {
   test("is quiet, and its text says so", () => {
-    expect(build()).toEqual({ quiet: true, text: "Daily digest 2026-12-22, since 2026-12-21 09:00\n\nNothing to report: nothing ran, nothing failed and nothing waits on you.\n\nspend: not tracked yet" });
+    expect(build()).toEqual({ quiet: true, problems: [], text: "Daily digest 2026-12-22, since 2026-12-21 09:00\n\nNothing to report: nothing ran, nothing failed and nothing waits on you.\n\nspend: not tracked yet" });
   });
 
   test("stays quiet for checks that found no work and bookkeeping lines", () => {
@@ -143,9 +147,9 @@ describe("text a project or a session wrote", () => {
         run("b", report({ blocked: true, summary: EVIL, blockReason: EVIL })),
       ],
       waiting: [{ project: EVIL, what: EVIL, since: "2026-12-22T08:00:00.000Z" }],
-      expired: [{ ...expired, source: { ...expired.source, project: EVIL }, permission: { title: EVIL } }],
+      expired: [{ ...expired, project: EVIL, what: EVIL }],
       sessions: [{ project: EVIL, title: EVIL, updatedAt: "2026-12-22T08:00:00.000Z" }],
-      problems: [{ where: EVIL, reason: EVIL }],
+      problems: [{ where: EVIL, reason: EVIL, key: "k" }],
     });
     expect(text).toContain("evil[.]example");
     expect(text).not.toContain("://");
@@ -154,6 +158,18 @@ describe("text a project or a session wrote", () => {
     for (const hidden of ["\u202e", "\u0007"]) expect(text).not.toContain(hidden);
     expect(text.split("\n")).not.toContain("- fake line");
     expect(text.split("\n")).not.toContain("Failed (99)");
+  });
+
+  test("absolute paths are shortened before they are cut, so the account name stays here", () => {
+    const folders = { projects: ["/Users/jane/work/app", "/Users/jane/work"], home: "/Users/jane" };
+    const { text } = build({
+      folders,
+      runs: [run("a", { detail: 'opened flow 7 at /Users/jane/work/app/.metaproject/flows/7.' }), run("b", { outcome: "failed", detail: "in /users/Jane/work/app: no such file /Users/jane/.ssh/x or /Users/janet/y" })],
+      waiting: [{ project: "app", what: `${"x".repeat(125)} /Users/jane/secret-place`, since: "2026-12-22T08:00:00.000Z" }],
+    });
+    expect(text).toContain("opened flow 7 at .metaproject/flows/7.");
+    expect(text).toContain("in the project folder: no such file ~/.ssh/x or /Users/janet/y");
+    expect(text).not.toMatch(/\/users\/jane(?!t)/i);
   });
 
   test("a planted record with fields of the wrong type or a prototype name breaks nothing", () => {
@@ -170,7 +186,7 @@ describe("text a project or a session wrote", () => {
     const { text } = build({
       runs: many.flatMap((index) => [run(`ok-${index}`, { detail: long }), run(`bad-${index}`, { outcome: "failed", detail: long })]),
       waiting: many.map(() => ({ project: "app", what: long, since: "2026-12-22T08:00:00.000Z" })),
-      problems: many.map((index) => ({ where: `p${index}`, reason: long })),
+      problems: many.map((index) => ({ where: `p${index}`, reason: long, key: `k${index}` })),
     });
     expect(text.length).toBeLessThanOrEqual(DIGEST_TEXT_MAX);
     expect(text).toContain("Waiting on you (40)");

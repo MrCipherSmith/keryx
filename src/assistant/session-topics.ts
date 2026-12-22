@@ -15,7 +15,7 @@
 // 2026-12-18); `sessionTopicRetired` is where that rule goes.
 
 import path from "node:path";
-import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 
 /** Telegram caps a forum topic name at 128 characters. */
@@ -55,16 +55,23 @@ function parse(value: unknown): SessionTopicRecord | undefined {
   return { sessionId, project, name, chatId: chatId as number, threadId: threadId as number, ...(closed === true ? { closed: true as const } : {}) };
 }
 
+/** The stored records, and `damage` (what identifies it) when the file or part of it cannot be used. */
+export function readSessionTopics(dir: string | undefined): { readonly records: SessionTopicRecord[]; readonly damage?: string } {
+  const read = readConfigFile(storePath(dir));
+  if (!read.ok) return isDefiniteAbsence(read.reason) ? { records: [] } : { records: [], damage: read.reason };
+  try {
+    const stored = (JSON.parse(read.text) as { records?: unknown } | null)?.records;
+    if (!Array.isArray(stored)) return { records: [], damage: read.text };
+    const records = stored.map(parse).filter((record) => record !== undefined);
+    return { records, ...(records.length === stored.length ? {} : { damage: read.text }) };
+  } catch {
+    return { records: [], damage: read.text };
+  }
+}
+
 /** A missing or unreadable file is an empty set: the topics are simply created again. */
 export function listSessionTopics(dir: string | undefined): SessionTopicRecord[] {
-  const read = readConfigFile(storePath(dir));
-  if (!read.ok) return [];
-  try {
-    const records = (JSON.parse(read.text) as { records?: unknown } | null)?.records;
-    return Array.isArray(records) ? records.map(parse).filter((record) => record !== undefined) : [];
-  } catch {
-    return [];
-  }
+  return readSessionTopics(dir).records;
 }
 
 function writeRecords(dir: string | undefined, records: SessionTopicRecord[]): void {

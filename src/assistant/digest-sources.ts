@@ -6,19 +6,32 @@
 //   shell commands     the assistant chat's shell audit journal
 //   project digests    each digest schedule's delivery state
 //
-// A source that cannot be read, or a project that does not answer in time, is a named problem in the digest.
+// A source that cannot be read, or a project that does not answer in time, is a named problem in the digest. Damage in
+// an append-only journal never goes away, so each problem has a key and the caller says which ones were told before:
+// known damage is left out (what still parses is listed all the same), and a source that is missing as a whole stays
+// named but is no reason to send a digest.
+//
+// Requests of project sessions: the registry holds every one of them, whether or not it may leave this machine
+// (`relayDesktopSessions`, `KERYX_ASSISTANT=0` in the app). The inbox row the relay writes for each request it hands to
+// the operator is the proof that it may: with that row and the setting on, the digest shows the text; without either,
+// only a count.
 
+import { createHash } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
-import { readDeliveryState, type DeliveryStatus } from "../scheduler/digest-delivery";
+import { deliveryStateDamage, readDeliveryState, type DeliveryStatus } from "../scheduler/digest-delivery";
 import { listSessions } from "../session/store";
 import { readTriggerRuns, type TriggerRunRecord } from "../trigger/record";
 import { addressBookEnabled, discoverAddressBook, readAddressBook, type AddressBookEntry } from "./address-book";
-import { listPending } from "./broker";
-import { buildDigest, isProjectDigest, type Digest, type DigestInput, type DigestProblem, type DigestRun, type DigestSession, type DigestSpend, type DigestWaiting } from "./digest";
+import { recoverPending } from "./broker";
+import { loadAssistantConfig } from "./config";
+import { buildDigest, isProjectDigest, type Digest, type DigestExpired, type DigestInput, type DigestProblem, type DigestRun, type DigestSession, type DigestSpend, type DigestWaiting, type DigestWithheld } from "./digest";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
-import { listSessionTopics } from "./session-topics";
+import { readSessionTopics } from "./session-topics";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
+import { listRequestIds, readRequest } from "./store";
 import { processIsAlive } from "./telegram-runtime";
+import { isAssistantChatRequest } from "./types";
 
 /** How long one project's run record may take to answer. */
 const PROJECT_TIMEOUT_MS = 3_000;
@@ -44,16 +57,43 @@ export interface DigestSourceOptions extends DigestWindow {
   readonly isAlive?: (pid: number) => boolean;
   /** Absent: the digest says spend is not tracked yet. */
   readonly spend?: DigestSpendReader;
+  /** The keys of the problems earlier digests named (`Digest.problems`). Absent: every problem is news. */
+  readonly reported?: ReadonlySet<string>;
+  /** The home folder, written "~" in the text. Default: this account's. */
+  readonly home?: string;
   readonly readRuns?: typeof readTriggerRuns;
   readonly projectTimeoutMs?: number;
 }
 
 type InWindow = (iso: string) => boolean;
 
-async function projectsOf(options: DigestSourceOptions, problems: DigestProblem[]): Promise<readonly AddressBookEntry[]> {
+/** Collects what could not be read. `what` identifies it, and only its hash is kept. */
+class Problems {
+  readonly list: DigestProblem[] = [];
+  constructor(private readonly reported: ReadonlySet<string>) {}
+
+  /** Part of a source is damaged: news once, then left out, since the rest of it is in the digest. */
+  damage(source: string, what: string, where: string, reason: string): void {
+    this.add("damage", source, what, where, reason);
+  }
+
+  /** A whole source is missing from this digest: named each time, news once. */
+  missing(source: string, what: string, where: string, reason: string): void {
+    this.add("missing", source, what, where, reason);
+  }
+
+  private add(kind: "damage" | "missing", source: string, what: string, where: string, reason: string): void {
+    const key = `${kind}:${createHash("sha256").update(`${source}\0${what}`).digest("hex").slice(0, 32)}`;
+    const known = this.reported.has(key);
+    if (known && kind === "damage") return;
+    this.list.push({ where, reason, key, ...(known ? { known: true as const } : {}) });
+  }
+}
+
+async function projectsOf(options: DigestSourceOptions, problems: Problems): Promise<readonly AddressBookEntry[]> {
   const { dir } = options;
   const stored = readAddressBook(dir);
-  if (!stored.ok && stored.reason !== "absent") problems.push({ where: "address book", reason: stored.detail });
+  if (!stored.ok && stored.reason !== "absent") problems.missing("address-book", stored.reason, "address book", "it cannot be read, so projects may be missing here");
   if (stored.ok && addressBookEnabled(options.env ?? process.env, dir)) return stored.book.projects;
   // With the address book off nobody keeps the stored one fresh, so it is looked up here, without writing it.
   return (await discoverAddressBook(dir === undefined ? {} : { dir })).projects;
@@ -74,34 +114,43 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
 }
 
 /** What became of the message of digest run `record`, when the schedule's queue still names it. */
-async function deliveryOf(project: string, record: TriggerRunRecord): Promise<DeliveryStatus | undefined> {
+async function deliveryOf(project: string, record: TriggerRunRecord): Promise<{ readonly status?: DeliveryStatus | "unreadable"; readonly damage?: string }> {
+  const damage = await deliveryStateDamage(project, record.trigger);
   const runId = record.agentTask?.runId;
-  if (runId === undefined) return undefined;
   const state = await readDeliveryState(project, record.trigger);
-  const last = state.last?.runId === runId ? state.last.status : undefined;
-  return last ?? (state.pending.some((item) => item.runId === runId) ? "pending" : undefined);
+  const last = runId !== undefined && state.last?.runId === runId ? state.last.status : undefined;
+  const status = last ?? (state.pending.some((item) => item.runId === runId) ? "pending" : damage === undefined ? undefined : "unreadable");
+  return { ...(status === undefined ? {} : { status }), ...(damage === undefined ? {} : { damage }) };
 }
 
-/** One project's runs in the window, or why they are missing. */
-async function runsOf(project: AddressBookEntry, options: DigestSourceOptions, inWindow: InWindow): Promise<DigestRun[] | string> {
+interface ProjectRuns {
+  readonly runs: DigestRun[];
+  /** Lines of the run record that do not parse; the runs are the ones that do. */
+  readonly damagedLines?: readonly string[];
+  readonly deliveries: readonly { readonly trigger: string; readonly damage: string }[];
+}
+
+/** One project's runs in the window; undefined when its record cannot be read at all. */
+async function runsOf(project: AddressBookEntry, options: DigestSourceOptions, inWindow: InWindow): Promise<ProjectRuns | undefined> {
   const read = await (options.readRuns ?? readTriggerRuns)(project.path);
-  if (read.state === "absent") return [];
-  // The reader's own reason is long and names files of this machine; the message needs only what is wrong.
-  if (read.state === "unreadable") return "its record of scheduled runs is damaged or cannot be read, so its runs are missing here";
+  if (read.state === "absent") return { runs: [], deliveries: [] };
+  const { records, damagedLines } = read.state === "present" ? { records: read.records, damagedLines: undefined } : (read.remainder ?? {});
+  if (records === undefined) return undefined;
   const runs: DigestRun[] = [];
+  const deliveries: { trigger: string; damage: string }[] = [];
   const looked = new Set<string>();
-  for (const record of read.records.filter((item) => inWindow(item.at)).reverse()) {
+  for (const record of records.filter((item) => inWindow(item.at)).reverse()) {
     // Only the newest run of a digest schedule is shown, so only its delivery is looked up.
     const look = isProjectDigest(record) && !looked.has(record.trigger);
     if (look) looked.add(record.trigger);
-    const delivery = look ? await deliveryOf(project.path, record) : undefined;
-    runs.push({ project: project.handle, record, ...(delivery === undefined ? {} : { delivery }) });
+    const { status, damage } = look ? await deliveryOf(project.path, record) : {};
+    if (damage !== undefined) deliveries.push({ trigger: record.trigger, damage });
+    runs.push({ project: project.handle, record, ...(status === undefined ? {} : { delivery: status }) });
   }
-  return runs;
+  return { runs, deliveries, ...(damagedLines === undefined ? {} : { damagedLines }) };
 }
 
-async function collectRuns(options: DigestSourceOptions, problems: DigestProblem[], inWindow: InWindow): Promise<DigestRun[]> {
-  const projects = await projectsOf(options, problems);
+async function collectRuns(options: DigestSourceOptions, projects: readonly AddressBookEntry[], problems: Problems, inWindow: InWindow): Promise<DigestRun[]> {
   const deadline = Date.now() + PROJECTS_TIMEOUT_MS;
   const results = projects.map((): DigestRun[] => []);
   let next = 0;
@@ -110,9 +159,16 @@ async function collectRuns(options: DigestSourceOptions, problems: DigestProblem
       const project = projects[index] as AddressBookEntry;
       const left = Math.min(options.projectTimeoutMs ?? PROJECT_TIMEOUT_MS, deadline - Date.now());
       // A stale entry's folder did not answer the last refresh: it is named, not touched.
-      const read = project.stale === true || left <= 0 ? undefined : await within(runsOf(project, options, inWindow).catch(() => "its record of scheduled runs cannot be read"), left);
-      if (Array.isArray(read)) results[index] = read;
-      else problems.push({ where: project.handle, reason: read ?? "its folder did not answer in time, so its runs are missing here" });
+      const read = project.stale === true || left <= 0 ? undefined : await within(runsOf(project, options, inWindow).then((found) => found ?? "unreadable", () => "unreadable" as const), left);
+      const source = `runs:${project.path}`;
+      if (read === undefined) problems.missing(source, "no answer", project.handle, "its folder did not answer in time, so its runs are missing here");
+      else if (read === "unreadable") problems.missing(source, "unreadable", project.handle, "its record of scheduled runs cannot be read, so its runs are missing here");
+      else {
+        results[index] = read.runs;
+        const lines = read.damagedLines ?? [];
+        if (lines.length > 0) problems.damage(source, lines.join("\n"), project.handle, `its record of scheduled runs is damaged (${lines.length} unreadable line${lines.length === 1 ? "" : "s"}), so runs may be missing here`);
+        for (const { trigger, damage } of read.deliveries) problems.damage(`delivery:${project.path}:${trigger}`, damage, project.handle, `the delivery record of its digest ${trigger} is damaged`);
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(PROJECTS_AT_ONCE, projects.length) }, worker));
@@ -128,41 +184,88 @@ async function collectRuns(options: DigestSourceOptions, problems: DigestProblem
   );
 }
 
-function collectRequests(options: DigestSourceOptions, problems: DigestProblem[], inWindow: InWindow): { waiting: DigestWaiting[]; expired: RequestRecord[] } {
+/** `items` as a count and one time, or nothing when there are none. */
+function withhold(times: readonly string[], pick: "oldest" | "newest"): DigestWithheld | undefined {
+  const at = [...times].sort().at(pick === "oldest" ? 0 : -1);
+  return at === undefined ? undefined : { count: times.length, at };
+}
+
+interface Requests {
+  readonly waiting: DigestWaiting[];
+  readonly expired: DigestExpired[];
+  readonly withheldWaiting?: DigestWithheld;
+  readonly withheldExpired?: DigestWithheld;
+}
+
+function collectRequests(options: DigestSourceOptions, relayOn: boolean, problems: Problems, inWindow: InWindow): Requests {
   const { registry, problems: found } = RequestRegistry.load(fileRequestStore(options.dir));
-  if (found.length > 0) problems.push({ where: "request journal", reason: "it is damaged or cannot be read, so requests may be missing here" });
+  const lines = found.filter((problem) => problem.startsWith("line "));
+  const whole = found.filter((problem) => !problem.startsWith("line "));
+  if (whole.length > 0) problems.missing("request-journal", whole.join("\n"), "request journal", "it cannot be read, so requests may be missing here");
+  if (lines.length > 0) problems.damage("request-journal", lines.join("\n"), "request journal", "it is damaged, so requests may be missing here");
+
+  const { rows, malformed } = recoverPending(options.dir);
+  if (malformed.length > 0) problems.damage("request-inbox", [...malformed].sort().join("\n"), "request inbox", `${malformed.length} waiting request${malformed.length === 1 ? "" : "s"} cannot be read`);
+
   const isAlive = options.isAlive ?? processIsAlive;
-  const waiting = registry.list({ state: "open" }).map(
+  const open = registry.list({ state: "open" });
+  const lapsed = registry.list({ state: "expired" }).filter((record) => inWindow(record.history.at(-1)?.at ?? ""));
+  // The inbox keeps every row, answered ones too, so it is read only when there is something to look up in it.
+  const relayed = new Set<string>();
+  if (relayOn && [...open, ...lapsed].some((record) => record.source.kind !== "assistant-chat")) {
+    for (const id of listRequestIds(options.dir)) {
+      const row = readRequest(id, options.dir);
+      if (row.ok && row.request.registryId !== undefined) relayed.add(row.request.registryId);
+    }
+  }
+  const mayShow = (record: RequestRecord): boolean => record.source.kind === "assistant-chat" || relayed.has(record.id);
+
+  const projectOf = (record: RequestRecord): { project?: string } => (record.source.project === undefined ? {} : { project: path.basename(record.source.project) });
+  const waiting = open.filter(mayShow).map(
     (record): DigestWaiting => ({
+      ...projectOf(record),
       what: record.question?.text ?? record.permission?.title ?? "",
       since: record.history[0]?.at ?? "",
-      ...(record.source.project === undefined ? {} : { project: path.basename(record.source.project) }),
       ...(isAlive(Number(record.owner.split("/")[0])) ? {} : { askerEnded: true }),
     }),
   );
+  const hidden = open.filter((record) => !mayShow(record)).map((record) => record.history[0]?.at ?? "");
   // A terminal session relays its requests without a registry record; they wait on the owner just the same.
-  for (const row of listPending(options.dir)) {
-    if (row.registryId === undefined) waiting.push({ project: path.basename(row.project), what: `${row.tool}: ${row.reason}`, since: row.raisedAt });
+  for (const row of rows) {
+    if (row.registryId !== undefined) continue;
+    if (relayOn || isAssistantChatRequest(row)) waiting.push({ project: path.basename(row.project), what: `${row.tool}: ${row.reason}`, since: row.raisedAt });
+    else hidden.push(row.raisedAt);
   }
-  return { waiting, expired: registry.list({ state: "expired" }).filter((record) => inWindow(record.history.at(-1)?.at ?? "")) };
+  const expired = lapsed.filter(mayShow).map((record): DigestExpired => {
+    const what = record.question?.text ?? record.permission?.title;
+    return { ...projectOf(record), ...(what === undefined ? {} : { what }), at: record.history.at(-1)?.at ?? "" };
+  });
+  const withheldWaiting = withhold(hidden, "oldest");
+  const withheldExpired = withhold(lapsed.filter((record) => !mayShow(record)).map((record) => record.history.at(-1)?.at ?? ""), "newest");
+  return { waiting, expired, ...(withheldWaiting === undefined ? {} : { withheldWaiting }), ...(withheldExpired === undefined ? {} : { withheldExpired }) };
 }
 
-function collectSessions(options: DigestSourceOptions, problems: DigestProblem[], inWindow: InWindow): DigestSession[] {
+function collectSessions(options: DigestSourceOptions, relayOn: boolean, problems: Problems, inWindow: InWindow): DigestSession[] {
+  const topics = readSessionTopics(options.dir);
+  if (topics.damage !== undefined) problems.damage("session-topics", topics.damage, "driven sessions", "their list is damaged, so sessions may be missing here");
   const byProject = new Map<string, Set<string>>();
-  for (const topic of listSessionTopics(options.dir)) {
+  for (const topic of topics.records) {
     if (topic.closed === true) continue;
     byProject.set(topic.project, (byProject.get(topic.project) ?? new Set<string>()).add(topic.sessionId));
   }
   const sessions: DigestSession[] = [];
   for (const [folder, ids] of byProject) {
     const project = path.basename(folder);
+    const where = relayOn ? project : "driven sessions";
+    const unreadable: string[] = [];
     try {
-      for (const summary of listSessions(folder, options.dataDir)) {
+      for (const summary of listSessions(folder, options.dataDir, (id) => { if (ids.has(id)) unreadable.push(id); })) {
         if (ids.has(summary.id) && inWindow(summary.updatedAt)) sessions.push({ project, title: summary.title, updatedAt: summary.updatedAt });
       }
     } catch {
-      problems.push({ where: project, reason: "its sessions cannot be read" });
+      problems.missing(`sessions:${folder}`, "unreadable", where, "its sessions cannot be read");
     }
+    if (unreadable.length > 0) problems.damage(`sessions:${folder}`, unreadable.sort().join("\n"), where, `${unreadable.length} session${unreadable.length === 1 ? "" : "s"} the assistant drives cannot be read`);
   }
   return sessions;
 }
@@ -174,12 +277,18 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
     const at = Date.parse(iso);
     return at > since.getTime() && at <= until.getTime();
   };
-  const problems: DigestProblem[] = [];
-  const runs = await collectRuns(options, problems, inWindow);
-  const { waiting, expired } = collectRequests(options, problems, inWindow);
-  const sessions = collectSessions(options, problems, inWindow);
+  const problems = new Problems(options.reported ?? new Set());
+  // A config that cannot be used lets nothing out, as for the relay itself.
+  const config = loadAssistantConfig(options.dir);
+  const relayOn = config.ok && config.config.relayDesktopSessions;
+  const projects = await projectsOf(options, problems);
+  const runs = await collectRuns(options, projects, problems, inWindow);
+  const { waiting, expired, withheldWaiting, withheldExpired } = collectRequests(options, relayOn, problems, inWindow);
+  const driven = collectSessions(options, relayOn, problems, inWindow);
+  const withheldSessions = relayOn ? undefined : withhold(driven.map((session) => session.updatedAt), "newest");
+  const home = options.home ?? os.homedir();
   const audit = readShellAudit(fileShellAuditStore(options.dir));
-  if (audit.problems.length > 0) problems.push({ where: "shell audit journal", reason: "it is damaged or cannot be read, so shell commands may be missing here" });
+  if (audit.problems.length > 0) problems.damage("shell-audit", audit.problems.join("\n"), "shell audit journal", "it is damaged or cannot be read, so shell commands may be missing here");
   const commands = audit.records.filter((record) => inWindow(record.startedAt));
   let spend: DigestInput["spend"];
   try {
@@ -194,9 +303,16 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
     runs,
     waiting,
     expired,
-    sessions,
+    sessions: relayOn ? driven : [],
+    withheld: {
+      ...(withheldWaiting === undefined ? {} : { waiting: withheldWaiting }),
+      ...(withheldExpired === undefined ? {} : { expired: withheldExpired }),
+      ...(withheldSessions === undefined ? {} : { sessions: withheldSessions }),
+    },
+    // As the address book spells them; asking the disk for a real path here could hang on a folder that does not answer.
+    folders: { projects: projects.map((project) => project.path), home },
     shell: { commands: commands.length, failed: commands.filter((record) => record.end?.isError === true).length },
-    problems,
+    problems: problems.list,
     ...(spend === undefined ? {} : { spend }),
   };
 }

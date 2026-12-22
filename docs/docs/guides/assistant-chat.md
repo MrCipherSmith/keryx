@@ -259,7 +259,7 @@ The chat works without this process. You need it only to relay approvals to Tele
 
 **Send requests from app sessions to Telegram** is on by default. While the assistant runs with Telegram set up, a permission request or question from a project session in Keryx Desktop is also posted to the assistant's topic. The card in the app stays and the first answer wins.
 
-With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request.
+With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request. With it off, the daily digest only counts these requests and the sessions the assistant drives, with no text or project name. It still names the projects of your scheduled runs.
 
 ### Start it when Keryx Desktop opens, or at login
 

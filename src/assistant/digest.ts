@@ -11,11 +11,9 @@
 // The per-project digest of a schedule (scheduler/digest-run.ts) already told the owner about its pull requests and CI:
 // it gets one line with its outcome here, never its content.
 
-import path from "node:path";
 import type { DeliveryStatus } from "../scheduler/digest-delivery";
 import type { TriggerRunRecord } from "../trigger/record";
 import { sanitiseNotifyText } from "../trigger/run-report";
-import type { RequestRecord } from "./request-registry";
 
 /** The longest digest, in UTF-16 units as Telegram counts them (its limit is 4 096). */
 export const DIGEST_TEXT_MAX = 3_800;
@@ -27,8 +25,8 @@ export interface DigestRun {
   /** How the owner knows the project (its address-book handle). */
   readonly project: string;
   readonly record: TriggerRunRecord;
-  /** A per-project digest's delivery, when its queue still knows this run. */
-  readonly delivery?: DeliveryStatus;
+  /** A per-project digest's delivery, when its queue still knows this run; `unreadable` when the queue is damaged. */
+  readonly delivery?: DeliveryStatus | "unreadable";
 }
 
 export interface DigestWaiting {
@@ -37,6 +35,19 @@ export interface DigestWaiting {
   readonly since: string;
   /** The process that asked has ended, so an answer may reach nobody. */
   readonly askerEnded?: boolean;
+}
+
+export interface DigestExpired {
+  readonly project?: string;
+  readonly what?: string;
+  /** When it expired. */
+  readonly at: string;
+}
+
+/** Things whose text stays on this machine: only how many there are, and the oldest (waiting) or newest one's time. */
+export interface DigestWithheld {
+  readonly count: number;
+  readonly at: string;
 }
 
 export interface DigestSession {
@@ -49,6 +60,10 @@ export interface DigestSession {
 export interface DigestProblem {
   readonly where: string;
   readonly reason: string;
+  /** What identifies this damage across digests, so it is news once (`digest-clock.ts` remembers it). No text in it. */
+  readonly key: string;
+  /** An earlier digest named it already: it is still said, and no reason to send another. */
+  readonly known?: true;
 }
 
 /**
@@ -72,9 +87,13 @@ export interface DigestInput {
   /** Everything that waits on the owner now, whenever it was asked. */
   readonly waiting: readonly DigestWaiting[];
   /** Requests that expired in the window. */
-  readonly expired: readonly RequestRecord[];
+  readonly expired: readonly DigestExpired[];
   /** Sessions the assistant drives that were active in the window. */
   readonly sessions: readonly DigestSession[];
+  /** What is counted and not named, because its text may not leave this machine (`digest-sources.ts`). */
+  readonly withheld?: { readonly waiting?: DigestWithheld; readonly expired?: DigestWithheld; readonly sessions?: DigestWithheld };
+  /** Absolute folders written shorter wherever a text names them: a project's folder as "", the home folder as "~". */
+  readonly folders?: { readonly projects: readonly string[]; readonly home?: string };
   /** The assistant chat's own shell commands in the window. */
   readonly shell: { readonly commands: number; readonly failed: number };
   readonly problems: readonly DigestProblem[];
@@ -86,6 +105,8 @@ export interface Digest {
   readonly text: string;
   /** Nothing to report: the timer sends nothing. */
   readonly quiet: boolean;
+  /** The keys of the problems it was built with. */
+  readonly problems: readonly string[];
 }
 
 /** A local wall-clock instant: `2026-12-22` and `09:05`. */
@@ -123,7 +144,26 @@ const DELIVERY_WORDS = new Map<string, string>([
   ["pending", "waiting to be sent"],
   ["failed", "not delivered yet, it is tried again"],
   ["gave-up", "could not be delivered"],
+  ["unreadable", "ran, delivery unknown"],
 ]);
+
+/**
+ * `text` with this machine's folders shortened: an absolute path names the owner's account. A folder matches only as a
+ * whole path segment, in any letter case (macOS paths ignore it), the longest first.
+ */
+function shortenFolders(text: string, folders: DigestInput["folders"]): string {
+  if (folders === undefined) return text;
+  const all = [...folders.projects.map((folder) => ({ folder, home: false })), ...(folders.home === undefined ? [] : [{ folder: folders.home, home: true }])]
+    .filter(({ folder }) => folder.length > 1)
+    .sort((a, b) => b.folder.length - a.folder.length);
+  let short = text;
+  for (const { folder, home } of all) {
+    const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (home) short = short.replace(new RegExp(`${escaped}(?![\\p{L}\\p{N}_-])`, "giu"), "~");
+    else short = short.replace(new RegExp(`${escaped}/`, "giu"), "").replace(new RegExp(`${escaped}(?![\\p{L}\\p{N}_-])`, "giu"), "the project folder");
+  }
+  return short;
+}
 
 const textOf = (value: unknown): string | undefined => (typeof value === "string" && value.trim().length > 0 ? value : undefined);
 
@@ -153,18 +193,22 @@ interface Section {
   readonly title: string;
   readonly items: readonly string[];
   /** Said after the items, never cut. */
-  readonly tail?: string;
+  readonly tails?: readonly string[];
+  /** What the title counts, when that is more than the items. */
+  readonly count?: number;
 }
 
 function renderSection(section: Section, limit: number): string[] {
-  if (section.items.length === 0 && section.tail === undefined) return [];
+  const tails = section.tails ?? [];
+  if (section.items.length === 0 && tails.length === 0) return [];
+  const count = section.count ?? section.items.length;
   const left = section.items.length - limit;
   return [
     "",
-    section.items.length > 0 ? `${section.title} (${section.items.length})` : section.title,
+    count > 0 ? `${section.title} (${count})` : section.title,
     ...section.items.slice(0, limit).map((item) => `- ${item}`),
     ...(left > 0 ? [`- and ${left} more`] : []),
-    ...(section.tail === undefined ? [] : [`- ${section.tail}`]),
+    ...tails.map((tail) => `- ${tail}`),
   ];
 }
 
@@ -196,7 +240,7 @@ function addTo(groups: Map<string, RunGroup>, run: DigestRun, word: string, deta
 
 /** The digest of `input`. `redact` is the scrubber every project-written string goes through whole, before it is cut. */
 export function buildDigest(input: DigestInput, redact: (text: string) => string): Digest {
-  const clean = (raw: string, max: number): string => sanitiseNotifyText(raw, max, redact);
+  const clean = (raw: string, max: number): string => sanitiseNotifyText(shortenFolders(raw, input.folders), max, redact);
   const name = (raw: string): string => clean(raw, NAME_MAX) || "unnamed";
   const suffix = (detail: string | undefined): string => {
     const cut = detail === undefined ? "" : clean(detail, DETAIL_MAX);
@@ -238,11 +282,11 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
       const recovered = later !== undefined && Date.parse(later.run.record.at) > Date.parse(group.run.record.at) ? " (a later run was fine)" : "";
       return `${label(group)} ${clean(group.word, NAME_MAX)}, ${times(group)}${recovered}${suffix(group.detail)}`;
     }),
-    ...input.expired.map((record) => {
-      const project = record.source.project === undefined ? "" : `${name(path.basename(record.source.project))}: `;
-      return `${project}request expired unanswered, ${when(record.history.at(-1)?.at ?? "")}${suffix(record.question?.text ?? record.permission?.title)}`;
-    }),
+    ...input.expired.map((item) => `${item.project === undefined ? "" : `${name(item.project)}: `}request expired unanswered, ${when(item.at)}${suffix(item.what)}`),
   ];
+  const { waiting: hiddenWaiting, expired: hiddenExpired, sessions: hiddenSessions } = input.withheld ?? {};
+  const waitingCount = waiting.length + (hiddenWaiting?.count ?? 0);
+  const failureCount = failures.length + (hiddenExpired?.count ?? 0);
 
   const { commands, failed: failedCommands } = input.shell;
   const work = [
@@ -257,16 +301,34 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
   const problems = input.problems.map((problem) => `${name(problem.where)}${suffix(problem.reason)}`);
 
   const sections: Section[] = [
-    { title: "Waiting on you", items: waiting },
-    { title: "Failed", items: failures },
+    {
+      title: "Waiting on you",
+      items: waiting,
+      count: waitingCount,
+      ...(hiddenWaiting === undefined ? {} : { tails: [`${plural(hiddenWaiting.count, "request")} from app or terminal sessions, since ${when(hiddenWaiting.at)}; the text stays on the computer`] }),
+    },
+    {
+      title: "Failed",
+      items: failures,
+      count: failureCount,
+      ...(hiddenExpired === undefined ? {} : { tails: [`${plural(hiddenExpired.count, "request")} from app or terminal sessions expired unanswered, last ${when(hiddenExpired.at)}; the text stays on the computer`] }),
+    },
     { title: "Could not be read", items: problems },
-    { title: "Ran", items: work, ...(idle > 0 ? { tail: `${plural(idle, "scheduled run")} found nothing to do` } : {}) },
+    {
+      title: "Ran",
+      items: work,
+      tails: [
+        ...(hiddenSessions === undefined ? [] : [`${plural(hiddenSessions.count, "session")} the assistant drives, last active ${when(hiddenSessions.at)}`]),
+        ...(idle > 0 ? [`${plural(idle, "scheduled run")} found nothing to do`] : []),
+      ],
+    },
     { title: "Project digests", items: digestLines },
   ];
   // A digest a project already sent, or a check that found nothing, is no news of its own.
   const undelivered = [...digests.values()].some(({ run }) => run.delivery === "failed" || run.delivery === "gave-up");
   const spent = input.spend === "unreadable" || (input.spend !== undefined && input.spend.calls > 0);
-  const quiet = waiting.length + failures.length + problems.length + work.length === 0 && !undelivered && !spent;
+  const news = input.problems.some((problem) => problem.known !== true);
+  const quiet = waitingCount + failureCount + work.length + (hiddenSessions?.count ?? 0) === 0 && !news && !undelivered && !spent;
 
   const since = localStamp(input.since, input.timeZone);
   const render = (limit: number): string =>
@@ -280,5 +342,5 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
   // Whole lines are left out, and counted, until it fits: a cut in the middle could end a line on half a fact.
   let limit = ITEMS_MAX;
   while (limit > 1 && render(limit).length > DIGEST_TEXT_MAX) limit -= 1;
-  return { text: render(limit), quiet };
+  return { text: render(limit), quiet, problems: input.problems.map((problem) => problem.key) };
 }

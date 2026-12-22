@@ -151,6 +151,24 @@ function parseState(text: string): DeliveryState {
   }
 }
 
+/** What identifies the damage of a stored delivery state that cannot be used in full; undefined when it is sound or absent. */
+export async function deliveryStateDamage(projectRoot: string, name: string): Promise<string | undefined> {
+  let text: string;
+  try {
+    text = await readFile(deliveryPath(projectRoot, name), "utf8");
+  } catch (error) {
+    return isNotFound(error) ? undefined : "unreadable";
+  }
+  try {
+    const raw = JSON.parse(text) as { pending?: unknown; last?: unknown } | null;
+    const kept = parseState(text);
+    const sound = raw !== null && Array.isArray(raw.pending) && raw.pending.length === kept.pending.length && (raw.last === undefined) === (kept.last === undefined);
+    return sound ? undefined : text;
+  } catch {
+    return text;
+  }
+}
+
 /** The stored delivery state: the last delivery and what is still waiting. Empty when nothing was ever delivered. */
 export async function readDeliveryState(projectRoot: string, name: string): Promise<DeliveryState> {
   try {

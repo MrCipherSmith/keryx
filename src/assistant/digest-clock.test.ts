@@ -1,7 +1,8 @@
 // When the daily digest goes out (AV-5.3): once a local day, across restarts, failures and daylight-saving changes.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { MAX_CONFIG_FILE_BYTES } from "../lib/config-dir";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { BotApiError } from "../remote/types";
 import { setAssistantConfigValue } from "./config-write";
@@ -18,6 +19,8 @@ let api: FakeBotApi;
 let now: Date;
 let windows: DigestWindow[];
 let quiet: boolean;
+let problems: string[];
+let reported: string[];
 let events: string[];
 
 beforeEach(() => {
@@ -26,6 +29,8 @@ beforeEach(() => {
   windows = [];
   events = [];
   quiet = false;
+  problems = [];
+  reported = [];
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -36,9 +41,10 @@ function start(timeZone = "UTC"): { at(iso: string): Promise<DigestTick> } {
     timeZone,
     now: () => now,
     onEvent: (kind) => events.push(kind),
-    read: async (window) => {
+    read: async (window, known) => {
       windows.push(window);
-      return { text: `digest ${window.until.toISOString()}`, quiet };
+      reported = [...known];
+      return { text: `digest ${window.until.toISOString()}`, quiet, problems };
     },
   });
   return {
@@ -164,7 +170,7 @@ describe("a send that fails", () => {
     await clock.at("2026-12-21T20:00:00Z");
     // The message reached Telegram and the process never heard back.
     let reached = false;
-    const hanging = createDigestClock({ dir, timeZone: "UTC", now: () => now, read: async () => ({ text: "x", quiet: false }) });
+    const hanging = createDigestClock({ dir, timeZone: "UTC", now: () => now, read: async () => ({ text: "x", quiet: false, problems: [] }) });
     now = new Date("2026-12-22T09:00:00Z");
     const bot = Object.assign(Object.create(api) as FakeBotApi, {
       sendChatAction: async () => undefined,
@@ -191,7 +197,7 @@ describe("a send that fails", () => {
         // The folder is gone between the read and the mark; a file in its place keeps it from being made again.
         rmSync(ensureAssistantDir(dir), { recursive: true });
         writeFileSync(`${dir}/assistant`, "");
-        return { text: "x", quiet: false };
+        return { text: "x", quiet: false, problems: [] };
       },
     });
     now = new Date("2026-12-22T09:00:00Z");
@@ -250,12 +256,91 @@ describe("the window and the state", () => {
     expect(digestDue({ from: "2026-12-01T00:00:00Z", day: "2026-12-23" }, "09:00", new Date("2026-12-23T04:00:00Z"), NEW_YORK)).toBe(false);
   });
 
+  test("what a digest named is remembered across restarts: damage for good, a missing source while it is missing", async () => {
+    await start().at("2026-12-21T20:00:00Z");
+    problems = ["damage:a", "missing:b"];
+    expect(await start().at("2026-12-22T09:00:00Z")).toBe("sent");
+    problems = [];
+    quiet = true;
+    expect(await start().at("2026-12-23T09:00:00Z")).toBe("quiet");
+    expect(reported).toEqual(["damage:a", "missing:b"]);
+    await start().at("2026-12-24T09:00:00Z");
+    expect(reported).toEqual(["damage:a"]);
+  });
+
+  test("a digest that did not go out has named nothing", async () => {
+    const clock = start();
+    await clock.at("2026-12-21T20:00:00Z");
+    problems = ["damage:a"];
+    api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 400 Bad Request: refused", { status: 400 }));
+    expect(await clock.at("2026-12-22T09:00:00Z")).toBe("refused");
+    expect(await clock.at("2026-12-23T09:00:00Z")).toBe("sent");
+    expect(reported).toEqual([]);
+  });
+
+  test("a clock that ran ahead does not silence the digest until that date", async () => {
+    await start().at("2026-12-21T20:00:00Z");
+    expect(await start().at("2030-01-01T09:00:00Z")).toBe("sent");
+    // Set right again: counting starts now, so today is not sent twice, and tomorrow's comes.
+    expect(await start().at("2026-12-22T10:00:00Z")).toBe("idle");
+    expect(events).toEqual(["digest-state-reset"]);
+    expect(await start().at("2026-12-22T10:00:01Z")).toBe("idle");
+    expect(await start().at("2026-12-23T09:00:00Z")).toBe("sent");
+  });
+
+  test("first started under a clock that ran ahead: counting starts when it is set right", async () => {
+    await start().at("2030-01-01T12:00:00Z");
+    expect(await start().at("2026-12-22T10:00:00Z")).toBe("idle");
+    expect(await start().at("2026-12-23T09:00:00Z")).toBe("sent");
+  });
+
+  test("a retry is not held until the time a wrong clock once showed", async () => {
+    const clock = start();
+    await clock.at("2026-12-21T20:00:00Z");
+    api.setDown(true);
+    expect(await clock.at("2026-12-23T09:00:00Z")).toBe("retry");
+    api.setDown(false);
+    expect(await clock.at("2026-12-22T09:00:00Z")).toBe("sent");
+  });
+
+  test("a state file that cannot be read now is kept and tried again, not taken for a first start", async () => {
+    await start().at("2026-12-21T20:00:00Z");
+    const file = digestStatePath(dir);
+    const text = readFileSync(file, "utf8");
+    // Past the read bound: there, not readable, and a write would replace it.
+    writeFileSync(file, " ".repeat(MAX_CONFIG_FILE_BYTES + 1), { mode: 0o600 });
+    const clock = start();
+    expect(await clock.at("2026-12-22T09:00:00Z")).toBe("retry");
+    expect(events).toEqual(["digest-failed"]);
+    expect(statSync(file).size).toBe(MAX_CONFIG_FILE_BYTES + 1);
+    writeFileSync(file, text, { mode: 0o600 });
+    expect(await clock.at("2026-12-22T09:01:00Z")).toBe("sent");
+  });
+
+  test("one step at a time, and a stop drops a read that hangs", async () => {
+    await start().at("2026-12-21T20:00:00Z");
+    now = new Date("2026-12-22T09:00:00Z");
+    const stop = new AbortController();
+    let reads = 0;
+    const clock = createDigestClock({ dir, timeZone: "UTC", now: () => now, signal: stop.signal, read: () => { reads += 1; return new Promise(() => undefined); } });
+    const first = clock.tick({ bot: api, telegram: TELEGRAM });
+    expect(await clock.tick({ bot: api, telegram: TELEGRAM })).toBe("idle");
+    expect(reads).toBe(1);
+    stop.abort();
+    await clock.settle(5_000);
+    expect(await first).toBe("idle");
+    // Nothing was marked, so the next run sends it.
+    expect(await start().at("2026-12-22T09:05:00Z")).toBe("sent");
+  });
+
   test("a damaged state file starts counting afresh instead of sending again", async () => {
     await start().at("2026-12-21T20:00:00Z");
     for (const text of ["{", "null", "[]", '{"day":"2026-12-22"}']) {
       writeFileSync(digestStatePath(dir), text, { mode: 0o600 });
       expect(readDigestState(dir)).toBeUndefined();
+      events = [];
       expect(await start().at("2026-12-22T09:05:00Z")).toBe("idle");
+      expect(events).toEqual(["digest-state-reset"]);
     }
     expect(existsSync(digestStatePath(dir))).toBe(true);
     expect(sent()).toEqual([]);

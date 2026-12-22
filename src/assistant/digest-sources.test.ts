@@ -1,7 +1,7 @@
 // What the daily digest reads (AV-5.3): the real journals in a temp folder, and what it says when one cannot be read.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { deliveryPath } from "../scheduler/digest-delivery";
 import { createSession } from "../session/store";
@@ -14,6 +14,7 @@ import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
 import { fileShellAuditStore, ShellAuditJournal } from "./shell-audit";
 import { makeDir, request } from "./telegram.test-helpers";
+import { setAssistantConfigValue } from "./config-write";
 
 const UNTIL = new Date("2026-12-22T09:00:00Z");
 const SINCE = new Date("2026-12-21T09:00:00Z");
@@ -67,7 +68,7 @@ describe("scheduled runs", () => {
     expect(problems).toEqual([]);
   });
 
-  test("a project whose record is damaged is named, and the others still count", async () => {
+  test("a project whose record is damaged is named, and the lines that parse still count", async () => {
     const [app, shop] = [project("app"), project("shop")];
     book({ path: app }, { path: shop });
     await ran(app, "nightly");
@@ -75,7 +76,8 @@ describe("scheduled runs", () => {
     appendFileSync(triggerRunsPath(shop), "{torn\n");
     const { text } = await readDigest(options());
     expect(text).toContain("app · nightly");
-    expect(text).toContain("Could not be read (1)\n- shop: its record of scheduled runs is damaged");
+    expect(text).toContain("shop · weekly");
+    expect(text).toContain("Could not be read (1)\n- shop: its record of scheduled runs is damaged (1 unreadable line)");
     expect(text).not.toContain(base);
   });
 
@@ -128,16 +130,141 @@ describe("scheduled runs", () => {
   });
 });
 
+describe("damage is news once", () => {
+  const next = (reported: readonly string[], over: Partial<DigestSourceOptions> = {}) => readDigest(options({ reported: new Set(reported), ...over }));
+
+  test("a torn line in a run record: named once, its other runs listed every day, a second torn line named again", async () => {
+    const app = project("app");
+    book({ path: app });
+    mkdirSync(path.dirname(triggerRunsPath(app)), { recursive: true });
+    writeFileSync(triggerRunsPath(app), "{torn\n");
+    const first = await readDigest(options());
+    expect(first.quiet).toBe(false);
+    expect(first.problems.map((key) => /^damage:[0-9a-f]{32}$/.test(key))).toEqual([true]);
+    expect(await next(first.problems)).toMatchObject({ quiet: true, problems: [] });
+    await ran(app, "nightly");
+    const later = await next(first.problems);
+    expect(later.text).toContain("app · nightly");
+    expect(later.text).not.toContain("Could not be read");
+    appendFileSync(triggerRunsPath(app), "{torn again\n");
+    expect((await next(first.problems)).problems).toHaveLength(1);
+  });
+
+  test("a folder that never answers: named every time, and a reason to send only the first", async () => {
+    const gone = project("gone");
+    book({ path: gone, stale: true });
+    const first = await readDigest(options());
+    expect(first.quiet).toBe(false);
+    const second = await next(first.problems);
+    expect(second.quiet).toBe(true);
+    expect(second.text).toContain("- gone: its folder did not answer");
+  });
+
+  test("the other journals: request journal, inbox row, shell audit, session topics, a session, a delivery record", async () => {
+    const app = project("app");
+    book({ path: app });
+    const dataDir = path.join(base, "data");
+    const driven = createSession({ cwd: app, title: "Cart", dataDir });
+    saveSessionTopic(dir, { sessionId: driven.summary.id, project: app, chatId: -1, threadId: 5, name: "app · cart" });
+    const topics = path.join(dir, "assistant", "session-topics.json");
+    const stored = JSON.parse(readFileSync(topics, "utf8")) as { records: unknown[] };
+    writeFileSync(topics, JSON.stringify({ ...stored, records: [...stored.records, { sessionId: 7 }] }), { mode: 0o600 });
+    writeFileSync(path.join(driven.dir, "summary.json"), "{torn");
+    ensureAssistantDir(dir, JOURNAL_DIRNAME);
+    writeFileSync(assistantRequestsJournalPath(dir), "{torn\n", { mode: 0o600 });
+    writeFileSync(assistantShellAuditJournalPath(dir), "{torn\n", { mode: 0o600 });
+    expect(submitRequest(request("r1"), dir)).toEqual({ ok: true });
+    const inbox = readdirSync(path.join(dir, "assistant"), { recursive: true }).map(String).find((file) => file.endsWith("r1.json")) as string;
+    writeFileSync(path.join(dir, "assistant", inbox), "{torn", { mode: 0o600 });
+    await ran(app, "morning", { action: { kind: "agent-task", digest: {} }, agentTask: { runId: "d1" } });
+    mkdirSync(path.dirname(deliveryPath(app, "morning")), { recursive: true });
+    writeFileSync(deliveryPath(app, "morning"), "{torn");
+
+    const first = await collectDigest(options());
+    expect(first.problems.map((problem) => `${problem.where}: ${problem.reason}`).sort()).toEqual([
+      "app: 1 session the assistant drives cannot be read",
+      "app: the delivery record of its digest morning is damaged",
+      "driven sessions: their list is damaged, so sessions may be missing here",
+      "request inbox: 1 waiting request cannot be read",
+      "request journal: it is damaged, so requests may be missing here",
+      "shell audit journal: it is damaged or cannot be read, so shell commands may be missing here",
+    ]);
+    const text = await readDigest(options());
+    expect(text.text).toContain("app · morning digest ran, delivery unknown");
+    expect((await next(text.problems)).problems).toEqual([]);
+    expect((await next(text.problems)).quiet).toBe(true);
+  });
+
+  test("a whole session-topics file that is no JSON is named too", async () => {
+    book();
+    ensureAssistantDir(dir);
+    writeFileSync(path.join(dir, "assistant", "session-topics.json"), "{torn", { mode: 0o600 });
+    expect((await collectDigest(options())).problems.map((problem) => problem.where)).toEqual(["driven sessions"]);
+  });
+});
+
 describe("requests", () => {
+  /** The inbox row the relay writes when it hands the record to the operator. */
+  const relayed = (registryId: string, row: string) => expect(submitRequest(request(row, { registryId }), dir)).toEqual({ ok: true });
+
+  test("with relayDesktopSessions off, a session's requests and driven sessions are only counted: no text, no project", async () => {
+    book();
+    const app = project("hush-app");
+    const dataDir = path.join(base, "data");
+    const driven = createSession({ cwd: app, title: "Hush title", dataDir });
+    saveSessionTopic(dir, { sessionId: driven.summary.id, project: app, chatId: -1, threadId: 5, name: "hush" });
+    const registry = RequestRegistry.load(fileRequestStore(dir), { owner: "77/x" }).registry;
+    const open = (kind: "project-session" | "assistant-chat", text: string) =>
+      registry.open({ source: { kind, sessionId: "s1", project: app }, kind: "question", question: { text, options: [] } }).id;
+    relayed(open("project-session", "Hush question"), "r1");
+    const gone = open("project-session", "Hush expired");
+    relayed(gone, "r2");
+    registry.settle(gone, "expired", { by: "keryx", where: "restart" });
+    submitRequest(request("r3", { project: app, reason: "Hush terminal" }), dir);
+    open("assistant-chat", "The chat's own question");
+    const window = { since: new Date(Date.now() - 60_000), until: new Date(Date.now() + 60_000) };
+
+    const on = (await readDigest(options(window))).text;
+    for (const shown of ["Hush question", "Hush expired", "Hush terminal", "Hush title", "hush-app"]) expect(on).toContain(shown);
+
+    expect(setAssistantConfigValue("relayDesktopSessions", "false", dir).ok).toBe(true);
+    const off = (await readDigest(options(window))).text;
+    expect(off.replaceAll("hush-app: The chat's own", "")).not.toMatch(/hush/i);
+    expect(off).toContain("The chat's own question");
+    expect(off).toContain("Waiting on you (3)");
+    expect(off).toContain("2 requests from app or terminal sessions, since");
+    expect(off).toContain("1 request from app or terminal sessions expired unanswered");
+    expect(off).toContain("1 session the assistant drives");
+  });
+
+  test("a config that cannot be used lets no text out either", async () => {
+    book();
+    const id = RequestRegistry.load(fileRequestStore(dir)).registry.open({ source: { kind: "project-session", sessionId: "s1" }, kind: "permission", permission: { title: "Hush" } }).id;
+    relayed(id, "r1");
+    writeFileSync(path.join(ensureAssistantDir(dir), "config.json"), "{torn", { mode: 0o600 });
+    expect((await readDigest(options())).text).not.toContain("Hush");
+  });
+
+  test("a request that was never relayed (KERYX_ASSISTANT=0 in the app) is only counted, with the setting on", async () => {
+    book();
+    RequestRegistry.load(fileRequestStore(dir)).registry.open({ source: { kind: "project-session", sessionId: "s1", project: "/work/hush-app" }, kind: "permission", permission: { title: "Hush" } });
+    const { text, quiet } = await readDigest(options());
+    expect(text).not.toMatch(/hush/i);
+    expect(text).toContain("Waiting on you (1)\n- 1 request from app or terminal sessions");
+    expect(quiet).toBe(false);
+  });
+
   test("every open record waits, however old; an expired one failed only in its window; an answered one is neither", async () => {
     book();
     const at = { value: "2026-12-10T08:00:00.000Z" };
     const registry = RequestRegistry.load(fileRequestStore(dir), { owner: "77/x", now: () => new Date(at.value) }).registry;
     const open = (title: string) => registry.open({ source: { kind: "project-session", sessionId: "s1", project: "/work/app" }, kind: "permission", permission: { title } }).id;
-    open("Old and open");
+    relayed(open("Old and open"), "r1");
     const answered = open("Answered");
     const longAgo = open("Expired long ago");
     const lately = open("Expired lately");
+    relayed(longAgo, "r2");
+    relayed(lately, "r3");
     const actor = { by: "keryx", where: "restart" };
     registry.settle(answered, "answered", { ...actor, decision: "allow" });
     registry.settle(longAgo, "expired", actor);
@@ -146,7 +273,7 @@ describe("requests", () => {
 
     const alive = await collectDigest(options());
     expect(alive.waiting).toEqual([{ project: "app", what: "Old and open", since: "2026-12-10T08:00:00.000Z" }]);
-    expect(alive.expired.map((record) => record.permission?.title)).toEqual(["Expired lately"]);
+    expect(alive.expired.map((item) => item.what)).toEqual(["Expired lately"]);
     expect((await collectDigest(options({ isAlive: (pid) => pid !== 77 }))).waiting[0]?.askerEnded).toBe(true);
   });
 
