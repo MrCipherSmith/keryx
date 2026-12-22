@@ -23,6 +23,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { isEditSummary } from "./diff-summary";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import { isCardChoice } from "../lib/operator-card";
 import { isAssistantAsker, isRequestClass, REGISTRY_ID_PATTERN, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
@@ -72,6 +73,7 @@ export function requestProblems(value: unknown): string[] {
   if (value.registryId !== undefined && (typeof value.registryId !== "string" || !REGISTRY_ID_PATTERN.test(value.registryId))) {
     problems.push("registryId is not a registry id");
   }
+  if (value.edit !== undefined && !isEditSummary(value.edit)) problems.push("edit is not an edit summary");
   if (value.askerPid !== undefined && (typeof value.askerPid !== "number" || !Number.isSafeInteger(value.askerPid) || value.askerPid <= 0)) {
     problems.push("askerPid is not a process id");
   }

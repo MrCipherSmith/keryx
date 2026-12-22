@@ -220,6 +220,16 @@ A request from a project session reaches Telegram later than Desktop, because th
 
 To set up the bot, see the next section.
 
+### What an edit changes, on the Telegram card
+
+With **Show what an edit changes in Telegram** on ([Features](#features), off by default), approval cards in Telegram change. Questions, and the cards in Keryx Desktop, stay as they are.
+
+- **What an edit does.** The card for a patch lists every file with the lines added and removed and what happens to it (create, modify, delete, rename, copy), the totals, and the diff. An edit that only names its file shows the path and says that no diff is available.
+- **A long diff.** When the diff does not fit, the card shows the start of the first change, says above the buttons what was cut, and names where the whole diff is: Keryx Desktop → project → session → Changes once it is applied, the session's own approval card before that. **Approve** stays only when every file the patch touches is listed. When one could not be listed (too many files, a very long path, a patch keryx cannot read for certain, such as one with timestamps after its file names), the card offers no **Approve**; answer in Keryx Desktop.
+- **Approve and Reject** are the buttons that read Allow and Deny otherwise. They do the same, and settle only the request the card showed.
+- **Ask** puts one fixed message into the assistant chat: what does this request do? The chat asks the project's session and tells you. The request stays open and the buttons keep working. Nothing of the diff or command goes into that message. The project must be open in Keryx Desktop for the session to answer, and Ask works once per card. The assistant chat's own requests have no Ask.
+- **The diff is the project's text.** Secrets in it are masked, hidden characters are made visible and take **Approve** away, and nothing written in a diff changes the buttons. The diff and the paths in it are shown as they are, and a command as it runs; the home and project folders are written short everywhere else.
+
 ### Pending requests in the Status panel
 
 The Assistant view's **Status** panel lists every pending request as a card: the project, what is asked (a command, a file, or the question) and buttons to answer it (**Allow** and **Deny**, or the options of a question). **Open** shows the full request in a dialog, with a field for your own answer where the question takes one. The panel refreshes on its own. An answer here is the same as a Telegram button press: it is recorded as yours, the Telegram card closes as answered "by you in Keryx Desktop", and the first answer wins. `keryx assistant answer <request-id> allow|deny|answer` does the same from a terminal (the answer text on standard input), and `keryx assistant answer <request-id> option <id|label|number>` picks a question's option. Because it answers as you, it runs only at a terminal or from Keryx Desktop's Status panel, and an agent's `shell_exec` of it asks you in every permission mode.
@@ -294,7 +304,7 @@ On a machine with neither launchd nor systemd the second switch stays disabled a
 
 ### Features
 
-Four parts of the assistant can be turned on and off. A change applies after the assistant and Keryx Desktop restart: stop and start the assistant under **Process** if it is running, then quit and open the app.
+Five parts of the assistant can be turned on and off. A change applies after the assistant and Keryx Desktop restart: stop and start the assistant under **Process** if it is running, then quit and open the app.
 
 | Switch | Default | What it does |
 | --- | --- | --- |
@@ -302,8 +312,9 @@ Four parts of the assistant can be turned on and off. A change applies after the
 | **Run the chat in the background** (`switches.service`) | on | The chat runs in the background assistant and keeps answering in Telegram when the app is closed. The assistant has to be running. |
 | **Ask me for every shell command and edit** (`switches.capabilities`) | off | Commands and edits in the project sessions the assistant drives always come to you. |
 | **One Telegram card when a session finishes** (`switches.doneCard`) | off | A project session that finishes what the chat asked is one card in Telegram, with **Continue** and **Dismiss** (see [One card when a session finishes](#one-card-when-a-session-finishes)). |
+| **Show what an edit changes in Telegram** (`switches.approvalCard`) | off | A Telegram card for an edit lists its files, counts and diff; approval cards read **Approve**, **Reject** and **Ask** (see [What an edit changes, on the Telegram card](#what-an-edit-changes-on-the-telegram-card)). |
 
-From the CLI: `keryx assistant config set switches.service off` turns the background chat off (it is on by default since assistant v2 P3). An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`, `KERYX_ASSISTANT_DONE_CARD`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
+From the CLI: `keryx assistant config set switches.service off` turns the background chat off (it is on by default since assistant v2 P3). An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`, `KERYX_ASSISTANT_DONE_CARD`, `KERYX_ASSISTANT_APPROVAL_CARD`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
 
 An older keryx refuses a `config.json` that holds `switches` or `digest`. Before you go back to one, remove those blocks.
 

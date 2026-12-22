@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TriggerRunRecord } from "../trigger/record";
 import { redactSensitiveText } from "../security/service";
-import { buildDigest, DIGEST_TEXT_MAX, type DigestExpired, type DigestInput, type DigestRun } from "./digest";
+import { buildDigest, DIGEST_TEXT_MAX, type DigestExpired, type DigestInput, type DigestRun, shortenFolders } from "./digest";
 
 const SINCE = new Date("2026-12-21T09:00:00Z");
 const UNTIL = new Date("2026-12-22T09:00:00Z");
@@ -172,6 +172,11 @@ describe("text a project or a session wrote", () => {
     expect(text).toContain("opened flow 7 at .metaproject/flows/7.");
     expect(text).toContain("in the project folder: no such file ~/.ssh/x or /Users/janet/y");
     expect(text).not.toMatch(/\/users\/jane(?!t)/i);
+  });
+
+  test("a folder's name inside a longer path is left alone", () => {
+    const folders = { projects: ["/app"], home: "/Users/jan" };
+    expect(shortenFolders("src/app/a.ts, ../app/b.ts, /app/c.ts and --dir=/app", folders)).toBe("src/app/a.ts, ../app/b.ts, c.ts and --dir=the project folder");
   });
 
   test("a planted record with fields of the wrong type or a prototype name breaks nothing", () => {

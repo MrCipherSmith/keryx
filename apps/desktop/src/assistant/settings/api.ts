@@ -28,7 +28,7 @@ import { settingsGet, settingsSetAssistantAutostart } from "../../platform/comma
 export const TIMING_CONFIG_KEYS = ["tiers.triage", "tiers.judgement", "deadlineSeconds"] as const;
 export type TimingConfigKey = (typeof TIMING_CONFIG_KEYS)[number];
 /** The assistant's switches (keryx src/assistant/switches.ts). */
-export type SwitchName = "addressBook" | "service" | "capabilities" | "doneCard";
+export type SwitchName = "addressBook" | "service" | "capabilities" | "doneCard" | "approvalCard";
 export type SwitchConfigKey = `switches.${SwitchName}`;
 /** The assistant chat's own provider and model (review r1 F-064). An empty value on the CLI means not chosen. */
 export type ChatConfigKey = "chat.provider" | "chat.model";

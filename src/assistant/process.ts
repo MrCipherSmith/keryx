@@ -45,6 +45,7 @@ import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelReso
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
 import { openAssistantLog } from "./log-file";
 import { dropOrphaned, isOrphaned } from "./stale";
+import { assistantSwitchOn } from "./switches";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
@@ -451,6 +452,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   deadlineMs: liveDeadlineMs(),
                   isStopped: aborted,
                   isAlive,
+                  approvalCard: assistantSwitchOn("approvalCard", process.env, options.dir),
                   ...(options.dir === undefined ? {} : { dir: options.dir }),
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });

@@ -91,6 +91,43 @@ export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", 
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export type ResolvedStatus = Exclude<RequestStatus, "pending">;
 
+// What an `apply_patch` call changes (diff-summary.ts). Kept here because Keryx Desktop compiles this file, and it may
+// not pull that module in.
+
+export type DiffAction = "create" | "modify" | "delete" | "rename" | "copy";
+
+export interface DiffFile {
+  readonly action: DiffAction;
+  readonly path: string;
+  /** The file a rename or copy started from. */
+  readonly from?: string;
+  readonly added: number;
+  readonly removed: number;
+  readonly binary?: true;
+  /** The file mode the patch sets, when it is not that of an ordinary file. */
+  readonly mode?: string;
+}
+
+export interface EditSummary {
+  /** At most `FILES_MAX` (diff-summary.ts) of `total`. Empty when the patch names no file for certain. */
+  readonly files: readonly DiffFile[];
+  readonly total: number;
+  readonly added: number;
+  readonly removed: number;
+  /** Lines of the whole patch. */
+  readonly lines: number;
+  /** The first hunk, cut to `HUNK_LINES_MAX` lines. Absent when the patch changes no text. */
+  readonly hunk?: { readonly path: string; readonly text: string };
+  /** The call's arguments besides the patch, one line each. */
+  readonly other: string;
+  /** Every file the patch touches is in `files` with its whole path, and `other` is whole. */
+  readonly complete: boolean;
+  /** The request holds hidden or direction-changing characters, also where it is not shown. */
+  readonly hidden: boolean;
+  /** A timestamp follows a file name in the patch, so git may create or delete that file: `complete` is false. */
+  readonly timestamp?: true;
+}
+
 /**
  * One request an opted-in session hands to the assistant (specification section 6).
  * `id` is at most 40 bytes so `ast:<verb>:<id>` fits a 64 byte Telegram callback.
@@ -134,6 +171,11 @@ export interface AssistantRequest {
    * settled, so the Telegram card and a late press read it (`registry-closure.ts`). Absent otherwise.
    */
   registryId?: string;
+  /**
+   * What an `apply_patch` call changes, read by its session from the whole patch and redacted, when `args` had to be
+   * cut (diff-summary.ts). For display and for whether the card may offer Approve. Absent otherwise.
+   */
+  edit?: EditSummary;
   /**
    * The card's second yes (`ApprovalMeta.cardChoice`): what is allowed plus one more thing the card names. Its button
    * is offered only where Allow is. Absent on a card with one yes.
@@ -188,7 +230,7 @@ export type AssistantTier = "light" | "standard";
 export const ASSISTANT_TIERS: readonly AssistantTier[] = ["light", "standard"];
 
 /** The parts of the assistant the operator turns on and off (switches.ts). */
-export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities", "doneCard"] as const;
+export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities", "doneCard", "approvalCard"] as const;
 export type AssistantSwitch = (typeof ASSISTANT_SWITCHES)[number];
 export type AssistantSwitches = Record<AssistantSwitch, boolean>;
 

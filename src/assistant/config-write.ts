@@ -40,7 +40,7 @@ export type ConfigPrecondition = (doc: Readonly<Record<string, unknown>>) => str
  * assistant chat's own model: `chat.provider` and `chat.model` (review r1 F-064) are one pair, written only together by
  * `config set-chat-model`, because a lone one leaves the chat on a pair nobody chose (review r2 F-014, F-032).
  */
-export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName", "relayDesktopSessions", "switches.addressBook", "switches.service", "switches.capabilities", "switches.doneCard", "digest.enabled", "digest.time"] as const;
+export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName", "relayDesktopSessions", "switches.addressBook", "switches.service", "switches.capabilities", "switches.doneCard", "switches.approvalCard", "digest.enabled", "digest.time"] as const;
 export type SettableConfigKey = (typeof SETTABLE_CONFIG_KEYS)[number];
 
 /** The two keys of the chat model pair, which `config set` refuses to write one at a time. */
@@ -151,6 +151,8 @@ export function settingText(config: AssistantConfig, setting: ExpectableSetting)
       return String(config.switches.capabilities);
     case "switches.doneCard":
       return String(config.switches.doneCard);
+    case "switches.approvalCard":
+      return String(config.switches.approvalCard);
     case "digest.enabled":
       return String(config.digest.enabled);
     case "digest.time":

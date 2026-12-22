@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { BotApiError } from "../remote/types";
-import { answerLimitCard, type LimitChoice } from "./limit-card";
+import { type CallbackVerb, callbackData, type CardVerb, parseCallbackData, readEscalation } from "./escalation";
+import { answerLimitCard, LIMIT_CHOICES, type LimitChoice, newLimitCard } from "./limit-card";
 import { createLimitGuard, type LimitGuard, type LimitPass } from "./limit-guard";
 import { limitVerdict, readLimitState } from "./limits";
 import { chatSpent, damageLedger, dec, limitOf, LIMITS_ON } from "./limits.test-helpers";
@@ -93,6 +94,9 @@ describe("at the limit", () => {
     expect(buttons(card)).toEqual(["once", "raise", "stop"]);
     expect(sent("daily limit of $1.00 is reached")).toHaveLength(1);
     expect(sent("is reached")[0]?.inlineKeyboard?.flat().map((button) => button.text)).toEqual(["Allow one turn", "Raise today's limit to $2.00", "Stop for today"]);
+    // It is no permission request: only its own answers, and no "Ask".
+    expect(sent("is reached")[0]?.inlineKeyboard?.flat().map((button) => ("callback_data" in button ? parseCallbackData(button.callback_data)?.verb : undefined))).toEqual(["once", "raise", "stop"]);
+    expect(readEscalation(card.id, dir)).toBeUndefined();
     // A restart finds its card and raises no second one.
     expect(how(start().guard.check(2))).toBe("hold");
     expect(cards()).toHaveLength(1);
@@ -320,6 +324,17 @@ describe("at the limit", () => {
     expect(woken).toBe(1);
     stop();
   });
+});
+
+test("every button in Telegram has a callback the poll reads back, and the longest card fits one message", () => {
+  const verbs: readonly (CallbackVerb | CardVerb)[] = ["allow", "deny", "ask", "other", "alt", "continue", "dismiss", ...LIMIT_CHOICES];
+  const known = { kind: "over", day: "2026-12-22", limitUsd: 1_000_000, dailyUsd: 1_000_000, spentUsd: 9_999_999.99, warnAt: 0.8, unpriced: 999_999, unpricedText: "999999 calls unpriced (999,999,999,999 in, 999,999,999,999 out tokens; tokens unknown for 999998)" } as const;
+  const unknown = { kind: "unknown", day: "2026-12-22", limitUsd: 1_000_000, why: "w".repeat(600) } as const;
+  const options = { waiting: 999_999, now: Date.now(), note: "n".repeat(600) };
+  for (const card of [newLimitCard("over", known, options), newLimitCard("stopped", known, options), newLimitCard("unknown", unknown, options)]) {
+    expect(card.text.length).toBeLessThan(4_096);
+    for (const verb of verbs) expect(parseCallbackData(callbackData(verb, card.id))).toEqual({ verb, requestId: card.id });
+  }
 });
 
 describe("a spend that is not known", () => {

@@ -26,7 +26,7 @@ export function defaultAssistantConfig(): AssistantConfig {
   return {
     telegram: { topicName: null },
     relayDesktopSessions: true,
-    switches: { addressBook: true, service: true, capabilities: false, doneCard: false },
+    switches: { addressBook: true, service: true, capabilities: false, doneCard: false, approvalCard: false },
     deadlineSeconds: DEFAULT_DEADLINE_SECONDS,
     breaker: { consecutive: 3, flood: 20 },
     tiers: { triage: "light", judgement: "standard" },

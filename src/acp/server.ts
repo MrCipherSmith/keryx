@@ -897,6 +897,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly telegramGeneration?: string;
     /** The user prompt this turn is working on: the assistant card's context, and the session a Continue is held to. */
     readonly task?: string;
+    /** A Continue's turn: its send was tried, and what became of it is on the card. */
+    continueReported?: true;
     readonly managedReview?: NonNullable<ReturnType<typeof managedReviewTarget>>;
     /** A model turn's id for a shared Hub session (its Stop names it). Absent on a command's slot. */
     readonly hubTurnId?: string;
@@ -1936,7 +1938,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     listSessions: liveSessionFeed,
     // A turn a done card's Continue started sends to that card's session only.
     continueTarget: () => continueTargetOf(activeTurns.get(sessionId)?.task),
-    continueSent: (target, refusal) => doneCards?.continueSent(sessionId, target.cardId, refusal),
+    continueSent: (target, refusal) => {
+      const turn = activeTurns.get(sessionId);
+      if (turn !== undefined) turn.continueReported = true;
+      doneCards?.continueSent(sessionId, target.cardId, refusal);
+    },
     // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
     ...(clientSendsToProject(state.clientCapabilities)
       ? {
@@ -4858,6 +4864,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         } } } : storedAnswer),
       };
     } finally {
+      // A Continue whose turn ends with no send (held back by a waiting card, declined, never tried) is not "Continued".
+      const unsent = turn.continueReported === true ? undefined : continueTargetOf(turn.task);
+      if (unsent !== undefined) doneCards?.continueSent(sessionId, unsent.cardId, { why: "not-taken" });
       chatTurn?.finish(turn.cancelled, !turnReturned);
       clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();
