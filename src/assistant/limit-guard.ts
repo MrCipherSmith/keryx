@@ -85,6 +85,15 @@ export interface LimitGuardOptions extends LimitDeps {
 }
 
 const HOLD: LimitPass = { go: false };
+/** With errands switched off a card from before is only closed. */
+const NO_ERRANDS: ErrandBook = {
+  open: () => [],
+  spend: () => ({ usd: null, unpricedCalls: 0, unpricedText: "" }),
+  pause: () => false,
+  raise: () => "failed",
+  release: () => true,
+  end: () => Promise.resolve(false),
+};
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** How long to wait after a failed call: what Telegram asked for, else longer each time. */
@@ -129,7 +138,13 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     return true;
   };
 
-  const watch = options.errands === undefined || !limitsOn(options.env ?? process.env) ? undefined : createErrandWatch(options.errands, { registry, state: () => state, save, now: time, event });
+  const watch = createErrandWatch(options.errands ?? NO_ERRANDS, { registry, state: () => state, save, now: time, event });
+  /** Read once, as every switch is. */
+  const checking = limitsOn(options.env ?? process.env);
+  /** Why no errand's limit is checked by this process; undefined when they are. */
+  const errandsOff = !checking ? "spend limits are off now" : options.errands === undefined ? "errands are off now" : undefined;
+  /** No errand is left paused at a limit nobody checks. */
+  let released = checking;
 
   /** The state without its card; one that is in Telegram is kept aside until its buttons are gone. */
   const withoutCard = ({ card, ...rest }: LimitState): LimitState =>
@@ -177,7 +192,7 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     if (state.card !== undefined && state.card.kind !== kind) withdraw("where the assistant's spend stands has changed");
     if (state.card !== undefined) return;
     let also: string | undefined;
-    if (watch !== undefined && kind !== "stopped") {
+    if (errandsOff === undefined && kind !== "stopped") {
       // Both limits reached at once are one card: an errand's own follows when the day goes on.
       watch.pauseDue();
       also = alsoOverText(watch.paused());
@@ -328,7 +343,7 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
 
   /** Once per poll interval, after the day: an errand's card is not shown while the day's limit holds. */
   const lookAtErrands = async (day: LimitVerdict, on: LimitTick): Promise<void> => {
-    if (watch === undefined) return;
+    if (errandsOff !== undefined) return;
     const stopped = day.kind !== "off" && stopHolds(state, day);
     const reachedNow = watch.pauseDue();
     // Nothing may be waiting in the queue, and then no card says yet that the day's limit is reached.
@@ -352,7 +367,9 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     },
     async tick(on) {
       applyAnswer();
-      await watch?.answers();
+      await watch.answers();
+      if (errandsOff !== undefined) watch.close(errandsOff);
+      if (!released) released = options.errands?.release() ?? true;
       const at = time();
       if (at - watchedAt >= WATCH_MS || at < watchedAt) {
         watchedAt = at;

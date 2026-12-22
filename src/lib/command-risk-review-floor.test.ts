@@ -239,6 +239,19 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "unset KERYX_ASSISTANT_LIMITS && keryx assistant start",
       "env -u KERYX_SPEND_LEDGER keryx assistant start",
       "env KERYX_ASSISTANT_LIMITS=0 keryx assistant start",
+      // Off, each drops the errands' limits or the owner's preferences.
+      "KERYX_ASSISTANT_ERRANDS=0 keryx assistant start",
+      "env -u KERYX_ASSISTANT_ERRANDS keryx assistant start",
+      "KERYX_ASSISTANT_PREFERENCES=off keryx assistant start",
+      // The variable of a config switch wins over it, so it asks like `config set switches.*`, whatever the value.
+      "KERYX_ASSISTANT_ADDRESS_BOOK=0 keryx assistant start",
+      "KERYX_ASSISTANT_SERVICE=1 keryx assistant start",
+      "KERYX_ASSISTANT_CAPABILITIES=0 keryx assistant start",
+      "unset KERYX_ASSISTANT_DONE_CARD; keryx assistant start",
+      "export KERYX_ASSISTANT_APPROVAL_CARD=0; keryx assistant start",
+      // Through a terminal of its own, which `errands limit` needs.
+      "expect -c 'spawn keryx assistant errands limit e-20261222-abcd 50; expect eof'",
+      "expect -c 'spawn -noecho keryx assistant limits clear'",
     ]) {
       expect(touchesOperatorDecision(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
@@ -246,7 +259,7 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   });
 
   test("reading the assistant's state does not ask", () => {
-    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant errands", "keryx assistant errands show e-20261222-abcd --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer", "keryx assistant limits show --json", "KERYX_ASSISTANT_LIMITS=1 KERYX_SPEND_LEDGER=1 keryx assistant start", "rg KERYX_ASSISTANT_LIMITS src", "echo KERYX_SPEND_LEDGER=0"]) {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant errands", "keryx assistant errands show e-20261222-abcd --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer", "keryx assistant limits show --json", "KERYX_ASSISTANT_LIMITS=1 KERYX_SPEND_LEDGER=1 KERYX_ASSISTANT_ERRANDS=1 KERYX_ASSISTANT_PREFERENCES=on keryx assistant start", "KERYX_ASSISTANT_DEADLINE=5 keryx assistant start", "expect -c 'spawn keryx assistant errands show e-20261222-abcd'", "rg KERYX_ASSISTANT_LIMITS src", "echo KERYX_SPEND_LEDGER=0"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

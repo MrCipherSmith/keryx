@@ -640,7 +640,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
     if (isLimitChoice(parsed.verb)) {
       const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
-      await notice(query.id, answerLimitCard({ registry, id: parsed.requestId, choice: parsed.verb, where: "telegram" }).message);
+      await notice(query.id, answerLimitCard({ registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages }).message);
       return;
     }
     const status = requestStatus(parsed.requestId, deps.dir);

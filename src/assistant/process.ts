@@ -32,7 +32,7 @@ import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { createDigestClock, type DigestClock, type DigestClockOptions } from "./digest-clock";
-import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
+import { chatListening, flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
 import { createDoneCardPublisher } from "./done-card";
 import { createErrandBook } from "./errand-book";
 import { createErrandPublisher } from "./errand-publisher";
@@ -313,7 +313,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
 
     const errands: ErrandDeps = { dir: options.dir, ...options.errands };
     /** The errands as their own limits need them (ADR-0006 S5). */
-    const errandBook = errandsEnabled(errands.env ?? process.env) ? createErrandBook(errands, options.onTelegramEvent) : undefined;
+    const errandBook = errandsEnabled(errands.env ?? process.env) ? createErrandBook(errands, options.onTelegramEvent, () => options.chatHost !== undefined || chatListening(options.dir)) : undefined;
     // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
     // press reads the record fresh from it. It writes only the records of the done cards, of the errands' idle cards and of
     // the limits' cards, which it opens itself (done-card.ts, errand-publisher.ts, limit-guard.ts); every other record

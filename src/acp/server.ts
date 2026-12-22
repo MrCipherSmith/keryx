@@ -78,7 +78,7 @@ import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } 
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
 import { errandStops } from "../assistant/errand-book";
 import type { WorkCall } from "../assistant/errand-limit";
-import { errandsEnabled } from "../assistant/errands";
+import { errandsEnabled, releaseLimitPauses } from "../assistant/errands";
 import { spendLedgerOn } from "../assistant/spend-ledger";
 import { type ChatErrands, createErrandLinks, type RestoredErrandSession } from "./assistant-errands";
 import { preferencesBlock, preferencesEnabled, type PreferenceDeps } from "../assistant/preferences";
@@ -254,7 +254,7 @@ import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
 import { createChildPermissionGate } from "./child-channel-gate";
 import { continueTargetOf } from "../assistant/done-card";
-import type { LimitDeps } from "../assistant/limits";
+import { type LimitDeps, limitsOn } from "../assistant/limits";
 import { forwardedReplayText, splitForwarded } from "../assistant/forwarded-message";
 import { markOutsideText } from "./assistant-outside-text";
 import { childChannelTools } from "./child-channel-tools";
@@ -862,6 +862,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const errandLinks = errandStore === undefined ? undefined : createErrandLinks(errandStore, (message) => options.logError(`acp: ${message}`));
   /** Why an errand's own limit stops work (ADR-0006 S5); undefined with errands or limits off. */
   const errandLimit = errandStore === undefined ? undefined : errandStops(errandStore);
+  // Limits are off: an errand paused at its limit takes work again, also where no assistant process runs.
+  if (errandStore !== undefined && !limitsOn(errandStore.env)) releaseLimitPauses(errandStore);
   /** What the turn costs is the errand's too: the ledger knows the turn by its id. A turn counts for one errand, the first. */
   const countTurnFor = (turn: AcpActiveTurn, errandId: string): void => {
     if (turn.hubTurnId === undefined || turn.countedFor !== undefined || !spendLedgerOn(options.assistant?.env ?? process.env)) return;

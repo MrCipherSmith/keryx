@@ -1,10 +1,10 @@
 // The errands' files (errands.ts) as their limits need them (errand-limit.ts): `ErrandBook` for the assistant process and
 // the digest, and `errandStops` for the chat process, which refuses sends and ends turns.
 
-import { queueIncoming } from "./chat-mailbox";
+import { chatListening, queueIncoming } from "./chat-mailbox";
 import { type ErrandBook, errandStop, type ErrandSpendNow, stoppedByErrand, type WorkCall } from "./errand-limit";
 import { endByOwner } from "./errand-publisher";
-import { type Errand, type ErrandDeps, errandSpend, isEnded, limitErrand, pauseErrand, readErrand, readErrands } from "./errands";
+import { type Errand, type ErrandDeps, errandSpend, isEnded, limitErrand, pauseErrand, readErrand, readErrands, releaseLimitPauses } from "./errands";
 import { limitsOn, usd } from "./limits";
 
 /** The errands that have not ended. One seen ended stays so, and its file is not read again. */
@@ -25,7 +25,8 @@ export function raisedErrandText({ id, name, limitUsd }: Pick<Errand, "id" | "na
   );
 }
 
-export function createErrandBook(deps: ErrandDeps, onEvent: (kind: string, detail: string) => void = () => undefined): ErrandBook {
+/** `chatTakesMessages`: whether the assistant chat is there to hear of a Raise. */
+export function createErrandBook(deps: ErrandDeps, onEvent: (kind: string, detail: string) => void = () => undefined, chatTakesMessages: () => boolean = () => chatListening(deps.dir)): ErrandBook {
   const open = openErrands(deps);
   return {
     open: () => open().filter((errand) => errand.limitUsd !== undefined),
@@ -33,22 +34,25 @@ export function createErrandBook(deps: ErrandDeps, onEvent: (kind: string, detai
       const read = readErrand(id, deps.dir);
       return read.ok ? errandSpend(read.value, deps) : { usd: null, unpricedCalls: 0, unpricedText: "", problem: read.error };
     },
-    pause: (id, reason) => pauseErrand(id, reason, deps).ok,
+    pause: (id, reason) => pauseErrand(id, reason, deps, "limit").ok,
     raise(id, limitUsd) {
       const raised = limitErrand(id, limitUsd, deps, { atLeast: true });
       if (!raised.ok) {
         onEvent("errand-raise-failed", raised.error);
-        return false;
+        return "failed";
       }
+      if (!chatTakesMessages()) return "chat-not-told";
       // After a crash between the two writes the answer is taken again, and the chat is told then. Told twice, it reads the
       // errand and goes on from there; never told, the errand would stand still.
       try {
         queueIncoming(deps.dir, raisedErrandText(raised.value), (deps.now?.() ?? new Date()).getTime());
       } catch {
         onEvent("errand-raise-not-told", id);
+        return "chat-not-told";
       }
-      return true;
+      return "chat-told";
     },
+    release: () => releaseLimitPauses(deps),
     async end(id, how) {
       const read = readErrand(id, deps.dir);
       return read.ok && (await endByOwner(read.value, how, "on the card of its limit", deps)).ok;

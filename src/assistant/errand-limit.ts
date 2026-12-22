@@ -14,7 +14,7 @@
 // crash in between costs the owner nothing.
 
 import { randomBytes } from "node:crypto";
-import { type LimitChoice, limitChoiceOf, nextLimit, openErrandLimitRecord } from "./limit-card";
+import { type LimitChoice, limitChoiceOf, nextLimit, openErrandLimitRecord, RAISED_ALONE } from "./limit-card";
 import { DEFAULT_WARN_AT, type ErrandCard, type ErrandLimitState, type LimitState, reached, type ToldOnce, usd } from "./limits";
 import type { RequestRecord, RequestRegistry } from "./request-registry";
 
@@ -90,18 +90,14 @@ export interface WorkCall {
 }
 
 /**
- * Why the limit of an errand stops this call. A call that names an errand is for that one alone. Any other is stopped in a
- * turn about a stopped errand, and when it goes to a session a stopped errand was the last to send to: its calls would be
- * that errand's spend. A project named without its session may show that session, so such a send is stopped too, and told
- * how to go elsewhere.
+ * Why the limit of an errand stops this call. The errand it is for comes first: the one it names, else the one the turn is
+ * about. Then where it goes, for whichever errand: a session a stopped errand was the last to send to is refused, or that
+ * errand's session would work on under another name. A project named without its session may show that session, so such a
+ * send is refused too. Both are told how to go elsewhere.
  */
 export function stoppedByErrand(call: WorkCall, errands: readonly ErrandAtWork[], stop: (errand: ErrandAtWork) => string | undefined): string | undefined {
   const byId = (id: string | undefined): ErrandAtWork | undefined => (id === undefined ? undefined : errands.find((errand) => errand.id === id));
-  if (call.named !== undefined) {
-    const errand = byId(call.named);
-    return errand === undefined ? undefined : stop(errand);
-  }
-  const about = byId(call.turnErrand);
+  const about = byId(call.named ?? call.turnErrand);
   const why = about === undefined ? undefined : stop(about);
   if (why !== undefined) return why;
   /** Session → the errand that sent to it last. */
@@ -114,11 +110,12 @@ export function stoppedByErrand(call: WorkCall, errands: readonly ErrandAtWork[]
   }
   if (call.sessionId !== undefined) {
     const owner = last.get(call.sessionId)?.errand;
-    return owner === undefined ? undefined : stop(owner);
+    const stopped = owner === undefined ? undefined : stop(owner);
+    return stopped === undefined ? undefined : `${stopped}. This session is that errand's: send other work to another session, or open a new one with \`newSession\``;
   }
   for (const { errand, project } of call.project === undefined ? [] : last.values()) {
     const stopped = project === call.project ? stop(errand) : undefined;
-    if (stopped !== undefined) return `${stopped}. The session this project shows may be that errand's: name another with \`sessionId\`, or open a new one`;
+    if (stopped !== undefined) return `${stopped}. The session this project shows may be that errand's: name another with \`sessionId\`, or open a new one with \`newSession\``;
   }
   return undefined;
 }
@@ -131,8 +128,10 @@ export interface ErrandBook {
   open(): readonly LimitedErrand[];
   spend(id: string): ErrandSpendNow;
   pause(id: string, reason: string): boolean;
-  /** One write: the limit is at least `limitUsd`, and the errand is active again; then the chat is told. Done before: true, and the limit does not change. */
-  raise(id: string, limitUsd: number): boolean;
+  /** One write: the limit is at least `limitUsd`, and the errand is active again; then the chat is told. Done before, the limit does not change. */
+  raise(id: string, limitUsd: number): "chat-told" | "chat-not-told" | "failed";
+  /** Limits are off: every errand paused at its limit is active again. False when one could not be written. */
+  release(): boolean;
   end(id: string, how: "finish" | "cancel"): Promise<boolean>;
 }
 
@@ -155,6 +154,8 @@ export interface ErrandLine {
 export interface ErrandWatch {
   /** Take the answers to the errands' cards. */
   answers(): Promise<void>;
+  /** Close every card: no errand's limit is checked any more. */
+  close(reason: string): void;
   /** Pause every errand over its limit. Returns whether one was. */
   pauseDue(): boolean;
   /** The errands their limit has paused. */
@@ -184,11 +185,17 @@ export const errandUnpricedText = (errand: LimitedErrand, unpricedText: string, 
 export const errandUnknownText = (errand: LimitedErrand, why: string, limitUsd: number): string =>
   `⚠️ The spend of the errand "${errand.name}" is unknown, so its limit of ${usd(limitUsd)} cannot be checked and nothing more is sent for it: ${why}. ${knowWay(errand)}.`;
 
+/** The most errands the day's card names: with every name at its longest it stays one Telegram message. */
+const NAMED_MAX = 10;
+
 /** The day's card says which errands reached their own limit too. */
-export const alsoOverText = (errands: readonly Pick<LimitedErrand, "name">[]): string | undefined =>
-  errands.length === 0
-    ? undefined
-    : `${errands.length === 1 ? "An errand" : `${errands.length} errands`} also reached ${errands.length === 1 ? "its" : "their"} own limit and ${errands.length === 1 ? "is" : "are"} paused: ${errands.map(({ name }) => `"${name}"`).join(", ")}. You are asked about ${errands.length === 1 ? "it" : "them"} once the day goes on.`;
+export function alsoOverText(errands: readonly Pick<LimitedErrand, "name">[]): string | undefined {
+  if (errands.length === 0) return undefined;
+  const one = errands.length === 1;
+  const more = errands.length - NAMED_MAX;
+  const names = `${errands.slice(0, NAMED_MAX).map(({ name }) => `"${name}"`).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return `${one ? "An errand" : `${errands.length} errands`} also reached ${one ? "its" : "their"} own limit and ${one ? "is" : "are"} paused: ${names}. You are asked about ${one ? "it" : "them"} once the day goes on.`;
+}
 
 function newErrandCard(errand: LimitedErrand, standing: Extract<ErrandStanding, { kind: "under" | "over" }>, now: number, note: string | undefined): ErrandCard {
   const lines = [
@@ -204,6 +211,11 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
   const { registry, state, save, event } = host;
   /** What an errand's next card adds: why the last answer had no effect. */
   const notes = new Map<string, string>();
+  /**
+   * Cards whose answer took effect while the state could not be written: they are still in it, and must not act again. The
+   * value is what `apply` returned.
+   */
+  const applied = new Map<string, boolean>();
 
   const entryOf = (id: string): ErrandLimitState => state().errands?.[id] ?? {};
   const put = (id: string, entry: ErrandLimitState | undefined, closing: LimitState["closing"] = state().closing): boolean => {
@@ -212,11 +224,13 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
     const errands = entry === undefined || Object.keys(entry).length === 0 ? others : { ...others, [id]: entry };
     return save({ ...rest, ...(Object.keys(errands).length === 0 ? {} : { errands }), ...(closing === undefined || closing.length === 0 ? {} : { closing }) });
   };
-  /** The card is done with; one that is in Telegram is kept aside until its buttons are gone. */
-  const dropCard = (id: string): boolean => {
+  /** The card is done with; one that is in Telegram is kept aside until its buttons are gone. `last`: a line it closes with. */
+  const dropCard = (id: string, last?: string): boolean => {
     const { card, ...entry } = entryOf(id);
     const closing = state().closing;
-    return put(id, entry, card?.message === undefined ? closing : [...(closing ?? []), { id: card.id, message: card.message }]);
+    if (card?.message === undefined) return put(id, entry, closing);
+    const { message } = card;
+    return put(id, entry, [...(closing ?? []), { id: card.id, message: last === undefined ? message : { ...message, text: `${message.text}\n${last}` } }]);
   };
   const recordOf = (id: string, card: ErrandCard): RequestRecord => registry.get(card.id) ?? openErrandLimitRecord(registry, id, card);
 
@@ -228,10 +242,13 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
     if (registry.settle(card.id, "withdrawn", { by: "keryx", where: "keryx", reason }).ok) dropCard(id);
   };
 
-  const apply = async (id: string, card: ErrandCard, choice: LimitChoice | undefined): Promise<void> => {
-    if (choice === "raise" && !book.raise(id, card.raiseTo)) notes.set(id, "The last Raise could not be written.");
+  /** Returns whether the card must say that nothing goes on by itself. */
+  const apply = async (id: string, card: ErrandCard, choice: LimitChoice | undefined): Promise<boolean> => {
+    const raised = choice === "raise" ? book.raise(id, card.raiseTo) : undefined;
+    if (raised === "failed") notes.set(id, "The last Raise could not be written.");
     else if ((choice === "finish" || choice === "cancel") && !(await book.end(id, choice))) notes.set(id, `The last ${choice === "finish" ? "Finish" : "Cancel"} could not be written.`);
     if (choice !== undefined) event("errand-limit-answer", `${choice} ${id}`);
+    return raised === "chat-not-told";
   };
 
   const pauseDue = (): boolean => {
@@ -261,9 +278,13 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
         if (card === undefined) continue;
         const record = recordOf(id, card);
         if (record.state === "open") continue;
-        await apply(id, card, limitChoiceOf(record));
-        dropCard(id);
+        const alone = applied.get(card.id) ?? (await apply(id, card, limitChoiceOf(record)));
+        applied.set(card.id, alone);
+        if (dropCard(id, alone ? RAISED_ALONE : undefined)) applied.delete(card.id);
       }
+    },
+    close(reason) {
+      for (const id of Object.keys(state().errands ?? {})) withdraw(id, reason);
     },
     pauseDue,
     paused: () => book.open().filter((errand) => errand.state === "paused"),

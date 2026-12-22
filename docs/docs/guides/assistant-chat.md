@@ -442,16 +442,17 @@ Needs the switches of errands and of the [daily limit](#a-daily-limit): `KERYX_A
 
 - **At 80 %** you are told, once per errand, in the general Telegram topic and in a Keryx Desktop attached to the background assistant.
 - **At the limit** the errand is paused and a card asks:
-  - **Raise its limit to …** sets the limit the button names and tells the chat to go on with the errand.
+  - **Raise its limit to …** sets the limit the button names and tells the chat to go on with the errand. With no assistant chat open to hear it, the limit goes up all the same, and the card says that the errand does not go on by itself: open the chat and ask it to.
   - **Finish** and **Cancel** end it, with its one report.
-- **While it is paused** nothing is sent for it. A message to its session is refused too when it does not name the errand, because that session's calls would be its spend; name another session or open a new one. The refusal says which errand, which limit, and how to raise it. When its session replies, the reply is kept in the chat, no model is called for it, and Telegram says so. Your own messages, your other work and other errands go on.
+- **While it is paused** nothing is sent for it. A message to its session is refused too, whether it names no errand or another one: that session works for the paused errand. Name another session or open a new one. The refusal says which errand, which limit, and how to raise it. When its session replies, the reply is kept in the chat, no model is called for it, and Telegram says so. Your own messages, your other work and other errands go on.
 - **It can end somewhat over its limit.** A session that is already working finishes its turn, and so does a chat turn you started yourself.
 - **What counts.** The calls of its sessions from the moment the errand sent to them, the external agents those sessions start, and the chat's turns that sent for the errand or that its sessions started. A chat turn that sends for two errands counts for the first. Your other chat turns about the errand do not count.
 - **When the spend is unknown** (the ledger is damaged or off) nothing is sent for the errand and you are told once why. It is not paused, and it goes on by itself once the ledger is repaired; the message says which lines to delete. Or finish the errand, or take its limit away. Calls with no known price are not in the dollars: you are told once per errand, the card says them next to the figure, and work goes on.
-- **With the daily limit reached too** you get the daily card only, and it names the errand. The errand's own card follows when the day goes on. The message that tells the chat to go on waits behind the daily limit like any other.
+- **With the daily limit reached too** you get the daily card only, and it names the errand (the first ten, and how many more). The errand's own card follows when the day goes on. The message that tells the chat to go on waits behind the daily limit like any other.
 - **The digest** lists the errands that are at their limit, whose spend is unknown, or that have unpriced calls.
 - **Keryx Desktop alone**, without the background assistant: nobody pauses the errand and no card asks. Its messages are refused at the limit all the same, and the refusal the chat gets says why and gives the command that raises the limit.
-- **What asks you.** An agent's `errands limit` and `limits set --per-errand` ask in every permission mode, like the daily limit, and `errands limit` runs only at a terminal.
+- **With limits switched off again** (start keryx without `KERYX_ASSISTANT_LIMITS=1`) an open card is closed, an errand paused at its limit is active again, and nothing checks its limit.
+- **What asks you.** An agent's `errands limit` and `limits set --per-errand` ask in every permission mode, like the daily limit, and `errands limit` runs only at a terminal. So does a command that starts keryx with errands, limits, the spend ledger or preferences switched off, or with the variable of an assistant switch set to either value (`KERYX_ASSISTANT_ERRANDS=0 keryx …`).
 
 ## Run it day to day
 

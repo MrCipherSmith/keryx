@@ -138,8 +138,8 @@ export interface Errand {
   readonly state: ErrandState;
   /** What it may cost in dollars; absent, it has no limit of its own. */
   readonly limitUsd?: number;
-  /** Why it is paused, in keryx's words. */
-  readonly paused?: { readonly at: string; readonly reason: string };
+  /** Why it is paused, in keryx's words. `by`: its spend limit paused it, so the pause holds only while limits are on. */
+  readonly paused?: { readonly at: string; readonly reason: string; readonly by?: "limit" };
   readonly links: {
     readonly sessions: readonly ErrandSessionLink[];
     readonly flows: readonly { readonly project: string; readonly flowId: string }[];
@@ -245,7 +245,7 @@ function isErrand(value: unknown, id: string): value is Errand {
     isListOf(links["flows"], (flow) => isRecord(flow) && isText(flow["project"]) && isText(flow["flowId"])) &&
     isListOf(value["notes"], isNote) && isOptional(value["idle"], isIdleCard) && isOptional(value["end"], isEnd) &&
     isOptional(value["limitUsd"], isLimitUsd) &&
-    isOptional(value["paused"], (paused) => isRecord(paused) && isTime(paused["at"]) && isText(paused["reason"])) &&
+    isOptional(value["paused"], (paused) => isRecord(paused) && isTime(paused["at"]) && isText(paused["reason"]) && isOptional(paused["by"], isText)) &&
     isOptional(report, (value) => isRecord(value) && (value["state"] === "pending" || value["state"] === "sent") && isOptional(value["tried"], isTries));
   // An ended errand without its end or its report could never be reported: it is damaged, not finished.
   return shape && isEnded(value as { state: ErrandState }) === (value["end"] !== undefined && report !== undefined);
@@ -409,12 +409,33 @@ export function errandTakesWork(id: string, dir?: string): ErrandResult<Errand> 
   return no(`errand ${id} ${STATE_WORDS[read.value.state]}${why}`);
 }
 
-/** Pause an active errand at its limit: no work is sent for it until `limitErrand`. */
-export function pauseErrand(id: string, reason: string, deps: ErrandDeps = {}): ErrandResult<Errand> {
+/** Pause an active errand: no work is sent for it until `limitErrand`. `by`: what paused it. */
+export function pauseErrand(id: string, reason: string, deps: ErrandDeps = {}, by?: "limit"): ErrandResult<Errand> {
   const why = sanitiseNotifyText(reason, REASON_MAX, redactSensitiveText);
-  const paused = change(id, deps, (errand, at) => (errand.state === "active" ? { ok: true, value: { ...errand, state: "paused", paused: { at, reason: why } } } : no(`errand ${id} ${STATE_WORDS[errand.state]}`)));
+  const paused = change(id, deps, (errand, at) => (errand.state === "active" ? { ok: true, value: { ...errand, state: "paused", paused: { at, reason: why, ...(by === undefined ? {} : { by }) } } } : no(`errand ${id} ${STATE_WORDS[errand.state]}`)));
   if (paused.ok) journal(deps, id, "paused", { reason: why });
   return paused;
+}
+
+/**
+ * Limits are off: every errand its limit had paused is active again. One paused for another reason stays paused. False when
+ * one could not be written, so that the caller tries again.
+ */
+export function releaseLimitPauses(deps: ErrandDeps = {}): boolean {
+  let all = true;
+  for (const { id, paused } of readErrands(deps.dir).errands) {
+    if (paused?.by !== "limit") continue;
+    let resumed = false;
+    const released = change(id, deps, (errand, at) => {
+      if (errand.paused?.by !== "limit") return { ok: true, value: errand };
+      const { paused: _paused, ...rest } = errand;
+      resumed = true;
+      return { ok: true, value: { ...rest, state: "active", activityAt: at } };
+    });
+    if (!released.ok) all = false;
+    else if (resumed) journal(deps, id, "resumed", { reason: "spend limits are off" });
+  }
+  return all;
 }
 
 /**

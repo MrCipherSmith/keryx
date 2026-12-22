@@ -3,11 +3,13 @@
 // errands are a small book in memory, which outlives it as their files do.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { type ErrandAtWork, type ErrandBook, type ErrandSpendNow, errandStop, type LimitedErrand, stoppedByErrand } from "./errand-limit";
 import { callbackData, type CardVerb, parseCallbackData } from "./escalation";
-import { answerLimitCard, type LimitChoice, nextLimit } from "./limit-card";
+import { ERRAND_NAME_MAX } from "./errands";
+import { answerLimitCard, type LimitChoice, nextLimit, RAISED_ALONE } from "./limit-card";
 import { createLimitGuard, type LimitGuard } from "./limit-guard";
 import { readLimitState } from "./limits";
 import { chatSpent, dec, limitOf, LIMITS_ON } from "./limits.test-helpers";
@@ -31,6 +33,7 @@ let api: FakeBotApi;
 let rows: Map<string, Row>;
 let changes: string[];
 let writable: boolean;
+let chatOpen: boolean;
 const guards: LimitGuard[] = [];
 
 beforeEach(() => {
@@ -40,6 +43,7 @@ beforeEach(() => {
   rows = new Map();
   changes = [];
   writable = true;
+  chatOpen = true;
 });
 afterEach(() => {
   for (const guard of guards.splice(0)) guard.dispose();
@@ -64,11 +68,14 @@ const book: ErrandBook = {
   },
   raise(id, limitUsd) {
     const row = rows.get(id);
-    if (row === undefined || !writable) return false;
-    if (row.state === "active" && (row.limitUsd ?? 0) >= limitUsd) return true;
+    if (row === undefined || !writable) return "failed";
     Object.assign(row, { state: "active", limitUsd: Math.max(row.limitUsd ?? 0, limitUsd), paused: undefined });
     changes.push(`raise ${id} ${limitUsd}`);
-    return true;
+    return chatOpen ? "chat-told" : "chat-not-told";
+  },
+  release() {
+    changes.push("release");
+    return writable;
   },
   async end(id, how) {
     const row = rows.get(id);
@@ -109,10 +116,50 @@ test("an errand without a limit, or limits switched off: nothing is paused, writ
   await start().tick(() => true);
   errand(B, "Docs", 1, spent(500));
   await start({ KERYX_SPEND_LEDGER: "1" }).tick(() => true);
-  expect(changes).toEqual([]);
+  expect(changes).toEqual(["release"]);
   expect(api.sent).toEqual([]);
   expect(openCards()).toEqual([]);
   expect(existsSync(assistantLimitsStatePath(dir))).toBe(false);
+});
+
+describe("switched off after a pause", () => {
+  test("limits off: a card is closed, one not sent yet is never sent, an answer from before counts, and the pauses are taken back once", async () => {
+    errand(A, "Notes", 2, spent(2.1));
+    errand(B, "Docs", 2, spent(2.1));
+    await start().tick();
+    const [notes, docs] = [A, B].map((id) => openCards().find((card) => card.source.sessionId === id)?.id ?? "");
+    answerLimitCard({ registry: registry(), id: docs ?? "", choice: "cancel", where: "telegram" });
+    errand("e-20261222-cccc", "Late", 2, spent(2.1));
+    // Asked with Telegram away: the card is in the state and the journal, and in no message.
+    const late = start();
+    clock = new Date(clock.getTime() + 20_000);
+    await late.guard.tick({});
+    expect(openCards()).toHaveLength(2);
+    changes = [];
+    writable = false;
+    const { tick } = start({ KERYX_SPEND_LEDGER: "1" });
+    await tick();
+    expect(openCards()).toEqual([]);
+    expect(answerLimitCard({ registry: registry(), id: notes ?? "", choice: "raise", where: "telegram" }).ok).toBe(false);
+    expect(sent('"Late"')).toEqual([]);
+    expect(api.message(sent('"Notes"')[0]?.messageId ?? 0)?.text).toContain("spend limits are off now");
+    writable = true;
+    await tick();
+    await tick();
+    // Tried again until it was written, and not after.
+    expect(changes).toEqual(["release", "release"]);
+    expect(readLimitState(dir).errands).toBeUndefined();
+  });
+
+  test("errands off: the card is closed too", async () => {
+    errand(A, "Notes", 2, spent(2.1));
+    await start().tick();
+    const guard = createLimitGuard({ dir, dataDir: dir, env: LIMITS_ON, now: () => clock, registry: registry() });
+    guards.push(guard);
+    await guard.tick({ telegram: { bot: api, telegram: TELEGRAM, dir } });
+    expect(openCards()).toEqual([]);
+    expect(api.message(sent("is paused")[0]?.messageId ?? 0)?.text).toContain("errands are off now");
+  });
 });
 
 describe("at its limit", () => {
@@ -161,6 +208,38 @@ describe("at its limit", () => {
     await start().tick();
     await start().tick();
     expect(changes).toEqual([`pause ${A}`, `raise ${A} 4`]);
+  });
+
+  test("with no chat to tell, the press and the card say that it does not go on by itself", async () => {
+    errand(A, "Notes", 2, spent(2.1));
+    const { tick } = start();
+    await tick();
+    chatOpen = false;
+    const pressed = answerLimitCard({ registry: registry(), id: theCard().id, choice: "raise", where: "telegram", chatTakesMessages: () => chatOpen });
+    expect(pressed).toEqual({ ok: true, message: `The errand's limit goes up. ${RAISED_ALONE}` });
+    await tick();
+    const text = api.message(sent("is paused")[0]?.messageId ?? 0)?.text;
+    expect(text).toContain(RAISED_ALONE);
+    expect(text).toContain("Raised in Telegram");
+  });
+
+  test("a state that cannot be written after an answer does not act on it again at each poll", async () => {
+    errand(A, "Notes", 2, spent(2.1));
+    const { tick } = start();
+    await tick();
+    answer("raise");
+    const state = assistantLimitsStatePath(dir);
+    const kept = readFileSync(state, "utf8");
+    rmSync(state);
+    mkdirSync(path.join(state, "in-the-way"), { recursive: true });
+    await tick();
+    await tick();
+    expect(changes).toEqual([`pause ${A}`, `raise ${A} 4`]);
+    rmSync(state, { recursive: true });
+    writeFileSync(state, kept, { mode: 0o600 });
+    await tick();
+    expect(readLimitState(dir).errands?.[A]?.card).toBeUndefined();
+    expect(changes).toHaveLength(2);
   });
 
   test("Finish and Cancel end it; two surfaces at once: the first stands", async () => {
@@ -257,6 +336,17 @@ describe("the day's limit reached too", () => {
       dir = makeDir("errand-limit");
       api = new FakeBotApi();
     }
+  });
+
+  test("many errands with long names: the day's card names ten, counts the rest, and stays one Telegram message", async () => {
+    for (let i = 0; i < 50; i += 1) errand(`e-20261222-${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26)).padStart(4, "a")}`, `${String(i).padStart(2, "0")}${"n".repeat(ERRAND_NAME_MAX - 2)}`, 2, spent(2.1));
+    dayOver();
+    await start().tick();
+    const text = theCard().question?.text ?? "";
+    expect(text).toContain("50 errands also reached their own limit");
+    expect(text.match(/"\d\dn+"/g)).toHaveLength(10);
+    expect(text).toContain('" and 40 more. You are asked about them');
+    expect(sent("50 errands")[0]?.text.length).toBeLessThan(4096);
   });
 
   test("once the day goes on, the errand's own card follows", async () => {
@@ -379,9 +469,11 @@ describe("which calls it stops", () => {
 
   test("its own sends and turns, and plain sends to its session; other errands and the owner's other work go on", () => {
     const why = `errand ${A} "${A}" is paused: its limit of $2.00 is reached ($2.10 spent). The operator raises its limit on its card, or with \`keryx assistant errands limit ${A} <usd>\``;
-    for (const call of [{ named: A }, { turnErrand: A }, { turnErrand: A, sessionId: "s2" }, { sessionId: "s1" }, { turnErrand: B, sessionId: "s1" }]) expect(stoppedByErrand(call, all, under)).toBe(why);
-    expect(stoppedByErrand({ project: "/alpha" }, all, under)).toStartWith(`${why}. The session this project shows may be`);
-    for (const call of [{}, { named: B }, { named: B, sessionId: "s1" }, { named: B, turnErrand: A }, { turnErrand: B }, { sessionId: "shared" }, { sessionId: "s3" }, { sessionId: "new" }, { project: "/beta" }]) {
+    for (const call of [{ named: A }, { turnErrand: A }, { turnErrand: A, sessionId: "s2" }]) expect(stoppedByErrand(call, all, under)).toBe(why);
+    // Another errand's name on the call does not open the session of the stopped one.
+    for (const call of [{ sessionId: "s1" }, { turnErrand: B, sessionId: "s1" }, { named: B, sessionId: "s1" }]) expect(stoppedByErrand(call, all, under)).toStartWith(`${why}. This session is that errand's: send other work to another session`);
+    for (const call of [{ project: "/alpha" }, { named: B, project: "/alpha" }]) expect(stoppedByErrand(call, all, under)).toStartWith(`${why}. The session this project shows may be`);
+    for (const call of [{}, { named: B }, { named: B, sessionId: "s2" }, { named: B, sessionId: "shared" }, { named: B, project: "/beta" }, { named: B, turnErrand: A }, { turnErrand: B }, { sessionId: "shared" }, { sessionId: "s3" }, { sessionId: "new" }, { project: "/beta" }]) {
       expect(stoppedByErrand(call, all, under)).toBeUndefined();
     }
   });
