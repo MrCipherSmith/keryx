@@ -300,27 +300,37 @@ describe("a spend that is not known", () => {
     expect(openCard().question?.text).toContain("the spend ledger is off");
   });
 
-  test("calls without a price raise one card a day, which holds nothing until the owner stops the day", async () => {
+  test("calls without a price are warned of once a day, across restarts, with no card and nothing held", async () => {
     limitOf(dir, 1);
     chatSpent(dir, undefined, clock);
+    const shown: string[] = [];
+    const notice = (text: string): boolean => shown.push(text) > 0;
     const first = start();
-    await first.tick();
+    await first.tick(notice);
     expect(how(first.guard.check(1))).toBe("under");
-    const card = openCard();
-    expect(card.question?.text).toContain("Part of today's assistant spend is unknown: 1 model call today has no known price.");
-    expect(buttons(card)).toEqual(["stop", "goon"]);
-    answer("goon");
     chatSpent(dir, undefined, clock);
-    await first.tick();
-    await start().tick();
-    expect(cards()).toHaveLength(1);
+    await first.tick(notice);
+    await start().tick(notice);
+    expect(api.sent.map((message) => message.text)).toEqual([expect.stringMatching(/1 call unpriced .*not counted in dollars.*\$1\.00.*Work goes on\./)]);
+    expect(api.sent[0]?.inlineKeyboard).toBeUndefined();
+    expect(shown).toHaveLength(1);
+    expect(cards()).toEqual([]);
 
     clock = dec(23);
     chatSpent(dir, undefined, clock);
-    await first.tick();
-    expect(cards()).toHaveLength(2);
-    answer("stop");
-    expect(how(first.guard.check(1))).toBe("hold");
+    await first.tick(notice);
+    expect(sent("no known price")).toHaveLength(2);
+  });
+
+  test("the price warning and the one at 80 % are told apart: each goes out once", async () => {
+    limitOf(dir, 1);
+    chatSpent(dir, undefined, clock);
+    const { tick } = start();
+    await tick();
+    chatSpent(dir, 0.9, clock);
+    await tick();
+    await tick();
+    expect(api.sent.map((message) => message.text.includes("(90 %)"))).toEqual([false, true]);
   });
 });
 

@@ -30,6 +30,7 @@ import { isDoneRecord } from "./done-card";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
 import { readSessionTopics } from "./session-topics";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
+import { limitVerdict, limitWords } from "./limits";
 import { assistantSpendWords, readSpend } from "./spend";
 import { spendLedgerOn } from "./spend-ledger";
 import { listRequestIds, readRequest } from "./store";
@@ -317,6 +318,7 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
   if (journal.problem !== undefined) problems.missing("shell-audit", journal.problem, "shell audit journal", "it cannot be read, so shell commands may be missing here");
   else if (audit.problems.length > 0) problems.damage("shell-audit", audit.problems.join("\n"), "shell audit journal", "it is damaged, so shell commands may be missing here");
   const commands = audit.records.filter((record) => inWindow(record.startedAt));
+  const limit = limitWords(limitVerdict({ dir: options.dir, dataDir: options.dataDir, env: options.env, now: () => until }));
   let spend: DigestInput["spend"];
   try {
     spend = await (options.spend ?? ledgerSpend(options, problems))({ since, until });
@@ -342,6 +344,7 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
     shell: { commands: commands.length, failed: commands.filter((record) => record.end?.isError === true).length },
     problems: problems.list,
     ...(spend === undefined ? {} : { spend }),
+    ...(limit === undefined ? {} : { limit }),
   };
 }
 

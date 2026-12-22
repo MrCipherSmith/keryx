@@ -396,7 +396,7 @@ What counts is the assistant total of `keryx assistant spend`: the chat, its sub
   - **Stop for today** runs nothing more until tomorrow or a higher limit, and does not ask again.
 - **A turn that is running** ends before its next model call and says so. A tool that has started always finishes.
 - **Project sessions.** `project_session_send`, `project_session_ask` and a stop that also sends are refused with the limit named, in an allowed turn too. A turn a project session is already in goes on to its end, so a day can end somewhat over the limit.
-- **When the spend is unknown** (the ledger is damaged or off, or the limit file cannot be used) work waits as at the limit, and the card says why. Calls with no known price are not in the dollars: you get one card a day about them, and work goes on unless you choose **Stop for today**.
+- **When the spend is unknown** (the ledger is damaged or off, or the limit file cannot be used) work waits as at the limit, and the card says why. Calls with no known price are not in the dollars: you get one warning a day about them and work goes on. `keryx assistant status`, `limits show` and the daily digest say them next to the limit.
 - **What asks you.** An agent's `limits set` or `limits clear`, any command or patch that reaches the limit file or the spend ledger, and a command that turns either variable off ask in every permission mode, with the same gaps as for [preferences](#preferences).
 
 The queue, its card and the kept messages need the background chat (`switches.service`, on by default). In a chat Keryx Desktop runs itself there is no card: a turn at the limit ends at once with the reason. A message typed in Desktop that waits over a restart keeps its text, not its pictures.

@@ -3,8 +3,8 @@
 //
 //   check()   the service's queue asks before it sends the next turn. At the limit, or with the spend unknown, the turn
 //             stays queued and one card asks the owner.
-//   tick()    once per poll: takes the owner's answer from the registry, warns once a day at 80 %, raises the once-a-day
-//             card about calls without a price, and keeps the card's Telegram message in step.
+//   tick()    once per poll: takes the owner's answer from the registry, warns once a day at 80 % and once a
+//             day of calls without a price, and keeps the card's Telegram message in step.
 //
 // The answer's effect is recorded before it is used. "Allow one turn" becomes `allow` in the state in the same write that
 // takes the card away, and `allow` is gone from the file before the turn is sent. A crash at any point can cost the owner
@@ -27,6 +27,7 @@ import {
   reachesWarning,
   readLimitState,
   stopHolds,
+  type ToldOnce,
   type UnknownSpend,
   usd,
 } from "./limits";
@@ -87,6 +88,11 @@ function waitMs(error: unknown, attempt: number): number {
 export function warningText(spend: KnownSpend): string {
   const share = Math.floor((spend.spentUsd / spend.limitUsd) * 100 + 1e-6);
   return `⚠️ The assistant has spent ${usd(spend.spentUsd)} of today's ${usd(spend.limitUsd)} (${share} %). ${LIMIT_COUNTS}`;
+}
+
+/** The first call of the day without a price: what the limit does not see. It asks for nothing and holds nothing. */
+export function unpricedText(spend: KnownSpend): string {
+  return `⚠️ Part of today's assistant spend has no known price: ${spend.unpricedText}. Such calls are not counted in dollars, so your daily limit of ${usd(spend.limitUsd)} does not see them. Work goes on.`;
 }
 
 export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
@@ -157,9 +163,8 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     if (state.card !== undefined && state.card.kind !== kind) withdraw("where the assistant's spend stands has changed");
     if (state.card !== undefined) return;
     const card = newLimitCard(kind, spend, { waiting, now: time(), ...(note === undefined ? {} : { note }) });
-    const told = spend.kind !== "unknown" && spend.unpriced > 0 ? { unpricedDay: spend.day } : {};
     // In the state first: a card nobody wrote down could be answered and then have no effect.
-    if (!save({ ...state, ...told, card })) return;
+    if (!save({ ...state, card })) return;
     note = undefined;
     openLimitRecord(registry, card);
     event("limit-card", `${kind} ${card.id}`);
@@ -177,15 +182,20 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
         const { allow: _allow, stopped: _stopped, ...rest } = state;
         save(rest);
       }
-    } else if (spend.kind === "under" && state.card !== undefined && state.card.kind !== "unpriced") withdraw("the assistant is under its limit again");
+    } else if (spend.kind === "under" && state.card !== undefined) withdraw("the assistant is under its limit again");
     return spend;
   };
+
+  const dueWarnings = (spend: KnownSpend): { readonly mark: "warned" | "unpriced"; readonly text: string }[] => [
+    ...(spend.unpriced > 0 ? [{ mark: "unpriced" as const, text: unpricedText(spend) }] : []),
+    ...(reachesWarning(spend) ? [{ mark: "warned" as const, text: warningText(spend) }] : []),
+  ];
 
   const check = (waiting: number): LimitPass => {
     const spend = look();
     if (spend.kind === "off") return { go: true, how: "unlimited" };
     // The next poll warns, not one up to WATCH_MS later: the owner hears of the warning before the limit.
-    if (spend.kind !== "unknown" && state.warned?.day !== spend.day && reachesWarning(spend)) watchedAt = -Infinity;
+    if (spend.kind !== "unknown" && dueWarnings(spend).some(({ mark }) => state[mark]?.day !== spend.day)) watchedAt = -Infinity;
     if (stopHolds(state, spend)) return HOLD;
     const { allow, ...rest } = state;
     if (spend.kind === "under") {
@@ -263,22 +273,22 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
   };
 
   /**
-   * The day's one warning. The day is marked before the line goes out, so neither a restart nor a crash sends a second
+   * A line told once a day. The day is marked before the line goes out, so neither a restart nor a crash sends a second
    * one; only a send Telegram did not take is tried again. It waits for a surface that can show it.
    */
-  const warn = async (spend: KnownSpend, on: LimitTick): Promise<void> => {
-    const before = state.warned?.day === spend.day ? state.warned : { day: spend.day };
+  const tellOnce = async (mark: "warned" | "unpriced", day: string, text: string, on: LimitTick): Promise<void> => {
+    const last = state[mark];
+    const before: ToldOnce = last?.day === day ? last : { day };
     if (before.telegram !== undefined) return;
-    const text = warningText(spend);
-    let warned = before;
-    if (before.app === undefined && on.notice !== undefined && save({ ...state, warned: { ...before, app: true } })) {
-      if (on.notice(text)) warned = { ...before, app: true };
-      else save({ ...state, warned: before });
+    let told = before;
+    if (before.app === undefined && on.notice !== undefined && save({ ...state, [mark]: { ...before, app: true } })) {
+      if (on.notice(text)) told = { ...before, app: true };
+      else save({ ...state, [mark]: before });
     }
     if (on.telegram === undefined || sendAfter > time()) return;
-    if (!save({ ...state, warned: { ...warned, telegram: "sending" } })) return;
+    if (!save({ ...state, [mark]: { ...told, telegram: "sending" } })) return;
     const sent = await post(on.telegram, { text: escapeHtml(text), parseMode: "HTML" });
-    save({ ...state, warned: sent === false ? warned : { ...warned, telegram: "done" } });
+    save({ ...state, [mark]: sent === false ? told : { ...told, telegram: "done" } });
   };
 
   const listeners = new Set<() => void>();
@@ -299,8 +309,9 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
       if (at - watchedAt >= WATCH_MS || at < watchedAt) {
         watchedAt = at;
         const spend = look();
-        if (spend.kind === "under" && spend.unpriced > 0 && state.unpricedDay !== spend.day && !stopHolds(state, spend)) raise("unpriced", spend, 0);
-        if ((spend.kind === "under" || spend.kind === "over") && reachesWarning(spend)) await warn(spend, on);
+        if (spend.kind === "under" || spend.kind === "over") {
+          for (const { mark, text } of dueWarnings(spend)) await tellOnce(mark, spend.day, text, on);
+        }
       }
       if (on.telegram === undefined) return;
       await postCard(on.telegram);

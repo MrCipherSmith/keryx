@@ -15,6 +15,7 @@ import { assistantDrivenPath, assistantRequestsJournalPath, assistantShellAuditJ
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
 import { fileShellAuditStore, ShellAuditJournal } from "./shell-audit";
+import { chatSpent, limitOf, LIMITS_ON } from "./limits.test-helpers";
 import { localDay, recordSpend, spendDirPath } from "./spend-ledger";
 import { makeDir, request } from "./telegram.test-helpers";
 import { setAssistantConfigValue } from "./config-write";
@@ -417,6 +418,17 @@ describe("spend and secrets", () => {
       expect(digest.text).toContain("- assistant/driven: could not be read");
       expect(digest.text).not.toContain("$0");
       expect(digest.quiet).toBe(false);
+    });
+
+    test("a daily limit is said under the spend, with the calls that are not counted", async () => {
+      book();
+      chatSpent(data(), 0.4, new Date(IN));
+      chatSpent(data(), undefined, new Date(IN));
+      const env = LIMITS_ON;
+      expect((await readDigest(options({ env }))).text).not.toContain("daily limit");
+      limitOf(dir, 1);
+      expect((await readDigest(options({ env }))).text).toMatch(/\nspend: .*\ndaily limit: \$0\.40 of \$1\.00 spent today, plus 1 call unpriced \(10 in, 10 out tokens\), not counted in dollars$/);
+      expect((await readDigest(options({ env: { KERYX_SPEND_LEDGER: "1" } }))).text).not.toContain("daily limit");
     });
 
     test("a cut line is news once, and the spend line keeps saying the total is incomplete", async () => {

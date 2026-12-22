@@ -427,7 +427,7 @@ describe("the card in Keryx Desktop", () => {
         throw new Error(message);
       },
     });
-    const card = newLimitCard("over", { kind: "over", day: "2026-12-22", limitUsd: 1, dailyUsd: 1, spentUsd: 1.5, warnAt: 0.8, unpriced: 0 }, { waiting: 1, now: Date.now() });
+    const card = newLimitCard("over", { kind: "over", day: "2026-12-22", limitUsd: 1, dailyUsd: 1, spentUsd: 1.5, warnAt: 0.8, unpriced: 0, unpricedText: "" }, { waiting: 1, now: Date.now() });
     return { registry, asked, sent, told, cards, card };
   }
 

@@ -10,12 +10,12 @@
 //
 // Spend that is not known never reads as under the limit: a damaged ledger, a ledger that is switched off and a limit file
 // that cannot be used are all `unknown`, which holds the assistant's work as a reached limit does. Calls without a price
-// are not in the dollars (owner decision Q6.4); they are counted apart, and the guard raises a card about them.
+// are not in the dollars (owner decision Q6.4): they are said next to every total, and the guard warns of them once a day.
 
 import { statSync } from "node:fs";
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { assistantLimitsPath, assistantLimitsStatePath } from "./paths";
-import { dayWindow, readAssistantSpend } from "./spend";
+import { dayWindow, readAssistantSpend, unpricedWords } from "./spend";
 import { localDay, SPEND_LEDGER_ENV, spendLedgerOn } from "./spend-ledger";
 
 export const LIMITS_ENV = "KERYX_ASSISTANT_LIMITS";
@@ -121,6 +121,8 @@ export interface KnownSpend {
   readonly warnAt: number;
   /** Calls of today with no known price: they are not in `spentUsd`. */
   readonly unpriced: number;
+  /** The same calls in words, with their tokens; empty with none. */
+  readonly unpricedText: string;
 }
 
 export interface UnknownSpend {
@@ -151,15 +153,16 @@ export function limitVerdict(deps: LimitDeps = {}): LimitVerdict {
   const [damage] = assistantDamage;
   if (damage !== undefined) return { kind: "unknown", day, limitUsd, why: `${damage.where}${damage.whole ? " " : ": "}${damage.reason}` };
   const spentUsd = assistantTotal.usd ?? 0;
-  return { kind: spentUsd >= limitUsd - EPSILON ? "over" : "under", day, limitUsd, dailyUsd, spentUsd, warnAt, unpriced: assistantTotal.unpricedCalls };
+  const unpriced = assistantTotal.unpricedCalls;
+  return { kind: spentUsd >= limitUsd - EPSILON ? "over" : "under", day, limitUsd, dailyUsd, spentUsd, warnAt, unpriced, unpricedText: unpriced === 0 ? "" : unpricedWords(assistantTotal) };
 }
 
 export const reachesWarning = ({ spentUsd, limitUsd, warnAt }: KnownSpend): boolean => spentUsd >= limitUsd * warnAt - EPSILON;
 
 // ---- what the assistant process did today ----
 
-/** `over`: the limit is reached. `unknown`: the spend cannot be known. `unpriced`: calls without a price; it holds nothing. */
-export type LimitCardKind = "over" | "unknown" | "unpriced";
+/** `over`: the limit is reached. `unknown`: the spend cannot be known. */
+export type LimitCardKind = "over" | "unknown";
 
 export interface LimitCardMessage {
   readonly chatId: number;
@@ -181,6 +184,13 @@ export interface LimitCard {
   readonly message?: LimitCardMessage;
 }
 
+/** A line the owner is told once a day. `telegram: "sending"` is written before it goes out: a crash never sends it twice. */
+export interface ToldOnce {
+  readonly day: string;
+  readonly app?: true;
+  readonly telegram?: "sending" | "done";
+}
+
 export interface LimitState {
   readonly version: 1;
   readonly card?: LimitCard;
@@ -189,10 +199,10 @@ export interface LimitState {
   /** One turn may run although the limit is reached. Gone from here before that turn is sent. */
   readonly allow?: { readonly id: string; readonly day: string };
   readonly stopped?: { readonly day: string; readonly limitUsd: number };
-  /** `telegram: "sending"` is written before the message goes out: a crash in between never sends it twice. */
-  readonly warned?: { readonly day: string; readonly app?: true; readonly telegram?: "sending" | "done" };
-  /** The day the owner was last told of calls without a price. */
-  readonly unpricedDay?: string;
+  /** The warning at 80 %. */
+  readonly warned?: ToldOnce;
+  /** The warning about calls without a price. */
+  readonly unpriced?: ToldOnce;
 }
 
 const EMPTY_STATE: LimitState = { version: 1 };
@@ -219,6 +229,13 @@ export function stopHolds({ stopped }: LimitState, { day, limitUsd = 0 }: KnownS
 export const usd = (amount: number): string => `$${amount > 0 && amount < 0.01 ? amount.toFixed(4) : amount.toFixed(2)}`;
 
 export const LIMIT_COUNTS = "Counted: the assistant chat and the project sessions it drives.";
+
+/** Today's spend against the limit in one line, for the status and the digest; undefined when no limit is checked. */
+export function limitWords(verdict: LimitVerdict): string | undefined {
+  if (verdict.kind === "off") return undefined;
+  if (verdict.kind === "unknown") return `${verdict.limitUsd === undefined ? "" : `${usd(verdict.limitUsd)}, `}today's spend is unknown: ${verdict.why}`;
+  return `${usd(verdict.spentUsd)} of ${usd(verdict.limitUsd)} spent today${verdict.unpriced === 0 ? "" : `, plus ${verdict.unpricedText}, not counted in dollars`}`;
+}
 
 /** Why no more of the assistant's work may start now, or undefined when it may. Ends without a period. */
 export function limitStop(deps: LimitDeps = {}): string | undefined {

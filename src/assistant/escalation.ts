@@ -107,7 +107,7 @@ export function callbackData(verb: CallbackVerb | CardVerb, requestId: string, i
 }
 
 const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other", "opt", "alt"];
-const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|alt|continue|dismiss|once|raise|stop|goon)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|alt|continue|dismiss|once|raise|stop)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
 
 
 // ---------------------------------------------------------------------------------------------

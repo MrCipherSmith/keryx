@@ -5,7 +5,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, wri
 import path from "node:path";
 import { assistantCommand } from "../commands/assistant";
 import { checkKeryxQuery } from "./keryx-allowlist";
-import { dailyLimitOn, limitStop, limitVerdict, loadLimits, parseLimits, reachesWarning } from "./limits";
+import { dailyLimitOn, limitStop, limitVerdict, limitWords, loadLimits, parseLimits, reachesWarning } from "./limits";
 import { clearDailyLimit, raiseToday, setDailyLimit } from "./limits-write";
 import { chatSpent, damageLedger, dec, limitOf, LIMITS_ON } from "./limits.test-helpers";
 import { assistantLimitsPath, assistantLimitsStatePath, ensureAssistantDir } from "./paths";
@@ -120,6 +120,7 @@ describe("where today's spend stands", () => {
     limitOf(dir, 1);
     chatSpent(dir, undefined, dec(22));
     expect(at(22)).toMatchObject({ kind: "under", spentUsd: 0, unpriced: 1 });
+    expect(limitWords(at(22))).toMatch(/^\$0\.00 of \$\d+\.\d\d spent today, plus 1 call unpriced \(.+\), not counted in dollars$/);
   });
 
   test("a stop holds under the limit too, until a higher limit or the next day", () => {

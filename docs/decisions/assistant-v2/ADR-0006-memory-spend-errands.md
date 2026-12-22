@@ -193,8 +193,8 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 
 ### As built: S3 (daily limits)
 
-- **Unpriced calls (Q6.4).** The first one of a day under a limit raises a card, not only a line: "Stop for today" or "Go
-  on". It holds nothing by itself, because these calls are not in the dollars. An unreadable ledger, a ledger that is
+- **Unpriced calls (Q6.4).** The first one of a day under a limit sends one plain warning, once a day like the one at 80 %,
+  and holds nothing. The status, `limits show` and the digest say these calls next to the limit. An unreadable ledger, a ledger that is
   switched off and a limit file that cannot be used hold the queue. The "spend unknown" card has no "Raise": a higher limit
   does not make the spend known.
 - **`limits.json` has one more field**, `today: { day, usd }`, so that "Raise today's limit" ends with the day.

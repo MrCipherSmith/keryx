@@ -427,7 +427,7 @@ function showLimits(json: boolean, dir: string | undefined, env: Readonly<Record
   else console.log(`Daily limit: ${usd(limits.dailyUsd)}, with a warning at ${Math.round(limits.warnAt * 100)} %. ${LIMIT_COUNTS}`);
   if (limits?.today?.day === localDay(new Date())) console.log(`Raised for today: ${usd(limits.today.usd)}`);
   if (today.kind === "unknown") console.log(`Today's spend is unknown: ${today.why}`);
-  if (today.kind === "under" || today.kind === "over") console.log(`Spent today: ${usd(today.spentUsd)}${today.unpriced === 0 ? "" : `, and ${today.unpriced} call(s) without a known price`}`);
+  if (today.kind === "under" || today.kind === "over") console.log(`Spent today: ${usd(today.spentUsd)}${today.unpriced === 0 ? "" : `, plus ${today.unpricedText}, not counted in dollars`}`);
   noteLimitsOff(env);
 }
 
@@ -1284,7 +1284,8 @@ and are listed apart. A keryx records only when it was started with ${SPEND_LEDG
 
 limits set puts a daily limit in dollars on what the assistant chat and the project sessions it drives
 spend (the assistant's part of keryx assistant spend); limits clear removes it, and with no limit nothing
-is checked. At 80 % the chat warns once a day. At the limit the next message waits in the queue and a card
+is checked. At 80 % the chat warns once a day, and once a day of calls with no known price, which are not
+counted in dollars. At the limit the next message waits in the queue and a card
 offers to allow one turn, to raise the limit for today or to stop for today; a turn that is running ends
 before its next model call, and the chat sends nothing to project sessions. When today's spend cannot be
 read, the card says so and work waits the same way. It works only in an assistant started with

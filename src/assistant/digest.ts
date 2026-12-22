@@ -96,6 +96,8 @@ export interface DigestInput {
   readonly problems: readonly DigestProblem[];
   /** Absent: spend is not tracked. `unreadable`: it is, and could not be read. */
   readonly spend?: DigestSpend | "unreadable";
+  /** Today's spend against the daily limit (`limitWords`). Absent: no limit is checked. */
+  readonly limit?: string;
 }
 
 export interface Digest {
@@ -332,6 +334,7 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
       ...sections.flatMap((section) => renderSection(section, limit)),
       "",
       spendLine(input.spend),
+      ...(input.limit === undefined ? [] : [`daily limit: ${input.limit}`]),
     ].join("\n");
   // Whole lines are left out, and counted, until it fits: a cut in the middle could end a line on half a fact.
   let limit = ITEMS_MAX;
