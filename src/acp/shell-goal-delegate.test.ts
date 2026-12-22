@@ -10,7 +10,7 @@ import type { CreateRunExternalOptions, RunExternalFn } from "../harness/run-ext
 import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS } from "./protocol";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
 import type { Frame } from "./server-harness.test-helpers";
-import { shellHarness, toolRound, type ShellHarness } from "./shell-profile.test-helpers";
+import { shellHarness, textRound, toolRound, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 30_000;
 const open: ShellHarness[] = [];
@@ -53,7 +53,8 @@ test("/goal without text, with --auto, or with a rejected --workspace is refused
 }, TIMEOUT_MS);
 
 test("/goal is refused while a turn runs, with the shell's own wording", async () => {
-  const h = shellHarness({ rounds: [toolRound("s1", "shell_exec", { command: "echo hi" })] });
+  // The second round answers after the refused call: a stream that ends empty is a provider failure, which is retried.
+  const h = shellHarness({ rounds: [toolRound("s1", "shell_exec", { command: "echo hi" }), textRound("ok")] });
   open.push(h);
   await h.initialize();
   const { sessionId } = await h.newSession();

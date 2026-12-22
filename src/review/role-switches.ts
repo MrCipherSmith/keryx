@@ -14,7 +14,11 @@ export const OPTIONAL_BY_DEFAULT: readonly string[] = ["review-clean-code", "rev
 export const STYLE_ROLES: readonly string[] = OPTIONAL_BY_DEFAULT;
 /** The package's recorded opt-in: written by `review start` and `review required --package`. */
 export const ROUND_ROLES_FILE = "round-roles.json";
-export const ROLE_LINE_PREFIX = "опциональные роли не запускались:";
+// English: the line lands in report.md, which is published to GitHub, and the publish gate refuses non-English prose.
+// The Russian line this replaced made every review that skipped an optional role unpublishable as rendered (2026-12-18).
+export const ROLE_LINE_PREFIX = "Optional roles not run:";
+/** The prefix earlier keryx wrote; a report that still carries it gets the line replaced, not a second one. */
+const LEGACY_ROLE_LINE_PREFIX = "опциональные роли не запускались:";
 
 export type RoleConfig = { disabled: string[]; enabled: string[]; warnings: string[] };
 
@@ -133,10 +137,10 @@ export async function rolesThatRan(packageDir: string, roles: readonly string[])
 /** The report line for the roles that did not run, or undefined when there are none. */
 export function optionalRolesLine(roles: readonly string[]): string | undefined {
   if (roles.length === 0) return undefined;
-  return `${ROLE_LINE_PREFIX} ${[...roles].sort().join(", ")} (включить: --style или --with-role <роль> у \`keryx review start|required\`, либо reviewRoles в routing.config.json)`;
+  return `${ROLE_LINE_PREFIX} ${[...roles].sort().join(", ")} (enable: --style or --with-role <role> on \`keryx review start|required\`, or reviewRoles in routing.config.json)`;
 }
 
-const LINE = new RegExp(`^${ROLE_LINE_PREFIX}.*$`, "m");
+const LINE = new RegExp(`^(?:${ROLE_LINE_PREFIX}|${LEGACY_ROLE_LINE_PREFIX}).*$`, "m");
 const EVIDENCE_LINE = /^Evidence level:.*$/m;
 
 /** Put the line into `report`, replacing the one already there, and drop it when there is nothing to say. */
