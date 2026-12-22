@@ -1,6 +1,6 @@
 # P5 plan: phone-first operator (AV-5.1 – AV-5.5)
 
-Status: plan, no code; owner decisions Q1–Q9 recorded in §4. Written 2026-12-22 against `feat/assistant-v2-rest` at `7c1299e26`. Requirements live on branch `docs/assistant-v2`
+Status: plan, no code; owner decisions Q1–Q9 recorded in §4 (Q7 changed to option b). Written 2026-12-22 against `feat/assistant-v2-rest` at `7c1299e26`. Requirements live on branch `docs/assistant-v2`
 (`docs/requirements/assistant-v2/`): `prd.md` §P5, `specification.md` §P5, `open-questions.md` Q5,
 `competitor-comparison.md` ("keep P5 before P6, move AV-6.2 into P5", the owner decides). They are not on this branch yet, so they are named, not linked.
 
@@ -44,7 +44,7 @@ Each slice is one small PR into `main` behind its own switch (assistant `switche
 
 - **Files:** new `assistant/digest.ts` (pure builder: inputs are plain records from the registry journal, `readTriggerRuns`, the shell audit journal and the driven-session list; output is text ≤ 3 800 chars like `DELIVERY_TEXT_MAX`) and `assistant/digest-clock.ts` (next-due computation from a local `HH:MM`, last-sent date in the assistant dir so a restart neither skips nor repeats); `assistant/process.ts` (one timer step beside `closeGoneTopics`); `assistant/config.ts` + `config-write.ts` (`digest.time`, default `09:00`, `digest.enabled`); `commands/assistant.ts` (`keryx assistant digest [--now]` to print or send one on demand, for the live checklist); reuse of `trigger/run-report.ts` sanitising for every project-written string (run summaries, block reasons).
 - **Acceptance:** (1) with a fake clock, one digest goes to the assistant's general topic at the configured time, once per day, also after a restart at 09:05; none if nothing happened and the owner chose "quiet days" (Q6); (2) it lists what ran (scheduled runs and driven sessions in the last 24 h), what waits on the owner (open registry records, oldest first), what failed (failed or blocked runs, expired requests) and spend; (3) it does not repeat what the per-project #1702 digest already sent (it reads those runs, it does not rebuild the GitHub digest); (4) a project with an unreadable journal is named in the digest, not skipped silently; (5) the text passes the same link-defang and secret rules as a run notification.
-- **Depends on:** Q6, Q7. Independent of A and B; can run in parallel (different files; `process.ts` is touched by the P3 lane only for the chat host, merge order is the only risk).
+- **Depends on:** Q6; **slice E for the spend line** (the digest builder takes spend as an optional input, so C can merge first and show "spend: not tracked yet" until E lands). Independent of A and B; can run in parallel (different files; `process.ts` is touched by the P3 lane only for the chat host, merge order is the only risk).
 
 ### Slice D — Voice scenario (AV-5.5)
 
@@ -52,13 +52,20 @@ Each slice is one small PR into `main` behind its own switch (assistant `switche
 - **Acceptance:** with an injected `KeshaRunner`, a voice note in the assistant's topic produces (in `FakeBotApi` order) the transcript echo, then the reply; the spoken recap is requested with the reply text; a failing runner produces the "could not be transcribed" notice and queues nothing. Run once in service mode if the harness can host the chat (otherwise the gap is recorded in the scenario README, not hidden).
 - **Depends on:** nothing. Smallest slice; do it first, it also gives A and C a harness option pattern.
 
+### Slice E — Spend ledger (AV-6.2, moved from P6 by Q7 = b)
+
+- **Design:** ADR-0006 S1 (PR #1723); this plan does not restate it. Per model call one JSON line in `<data>/spend/<day>.jsonl` (unknown price = `null`, never 0); driven sessions are joined at read time from `driven.jsonl`; `keryx assistant spend` shows per session, project and day. Limits (AV-6.3) stay in P6.
+- **Files (to be confirmed against the ADR):** a ledger writer called where the assistant chat's turns report usage (`acp/server.ts` token tally, `acp/assistant-chat-bridge.ts`), a reader `assistant/spend.ts`, `commands/assistant.ts` (`spend` verb), plus the digest's reader call in `assistant/digest.ts`.
+- **Acceptance:** per ADR-0006 S1; for P5 additionally: the digest's spend line equals `keryx assistant spend --since 24h` for the same window, and a null price renders as "price unknown", not 0.
+- **Depends on:** ADR-0006 S1 merged (PR #1723). Independent of A, B, D.
+
 ### Order
 
-D first (alone, tiny) → A and C in parallel → B after the parallel lane merges. A before B because Continue and Ask share the new `callbacks.ts` verb plumbing.
+D first (alone, tiny) → A, C and E in parallel (E needs only ADR-0006 S1; C shows spend once E lands) → B after the parallel lane merges. A before B because Continue and Ask share the new `callbacks.ts` verb plumbing.
 
 ## 4. Questions for the owner — decided 2026-12-22: all recommendations accepted
 
-The owner took the recommended option (marked **Recommended**) for Q1–Q9, including the sub-questions of Q5 and Q6. The slices in §3 are written to those choices and are ready to start. Q2 stays conditional on the record-ownership check named in §5.
+The owner took the recommended option (marked **Recommended**) for Q1–Q6, Q8 and Q9, including the sub-questions of Q5 and Q6. **Q7 is option b** (confirmed 2026-12-22), not the recommendation: AV-6.2 moves into P5 as slice E. Q2 stays conditional on the record-ownership check named in §5.
 
 Each has a recommendation; none changes a decided item (Q1–Q5 of `open-questions.md`).
 
@@ -93,9 +100,9 @@ Each has a recommendation; none changes a decided item (Q1–Q5 of `open-questio
 - Also decide: on a day with nothing to report, send "quiet day" or nothing? Recommendation: nothing, but `keryx assistant digest --now` still prints it.
 - Also decide: what to do about the per-project #1702 digests that already post to the hub's "Digest" topic at their own time. Recommendation: leave them; the assistant digest links their outcome in one line ("project X digest sent 08:30") instead of repeating it.
 
-**Q7. Spend in the digest (AV-6.2 into P5?).** (blocks C's spend line)
-- a. **Digest shows spend that exists today (flow review and scheduled-run spend from `governance/spend.ts`) and says "assistant chat spend: tracked from P6". (Recommended.)** Ships C without new storage.
-- b. Move AV-6.2 into P5 as slice E: persist per-turn token and cost for the assistant and driven sessions, per session, project and day. As the competitor comparison suggests. Adds a ledger and `keryx assistant spend`; P5 grows by about a third.
+**Q7. Spend in the digest (AV-6.2 into P5?) — DECIDED: option b.** (blocks C's spend line)
+- a. (Was the recommendation; not chosen.) Digest shows spend that exists today (flow review and scheduled-run spend from `governance/spend.ts`) and says "assistant chat spend: tracked from P6". (Recommended.)** Ships C without new storage.
+- b. **CHOSEN.** Move AV-6.2 into P5 as slice E: persist per-turn token and cost for the assistant and driven sessions, per session, project and day. As the competitor comparison suggests. Adds a ledger and `keryx assistant spend`; P5 grows by about a third. Design: ADR-0006 S1 (PR #1723): one JSON line per model call in `<data>/spend/<day>.jsonl`, unknown price recorded as `null`, driven sessions joined at read time from `driven.jsonl`. The digest's spend line reads that ledger.
 - c. Leave spend out of the digest until P6 and amend AV-5.3.
 
 **Q8. Which finished work gets a done card?** (blocks A)
