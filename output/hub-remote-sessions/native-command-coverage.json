@@ -1457,7 +1457,7 @@
         },
         {
           "path": "src/tui/governance-inspector.ts",
-          "sha256": "d9a6906d6ec418b9e567e2eb22514d961be81a6d6d0fade151afac51204dfa43",
+          "sha256": "aa186ba7402ee2ae3340d7cf57582eae55e1ef53270732b86557a5ac6dfdc8bd",
           "anchor": "line:1"
         },
         {
@@ -13487,7 +13487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "08aaec199c11e13771b63750351cad6f4aead46d4ef48af0b41048e6b32539ef"
+      "receiptDigest": "9f9b9b6ea7ce79207f3284429b9a71a31ed2ec6017c2a8316e12c72b60b9b49f"
     },
     {
       "variantId": "setup.init",
@@ -13495,7 +13495,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2d9601df52cf1d95b8675e7442b50d39f07af1f42e2f19b528cf6527d62db739"
+      "receiptDigest": "2c7823191bcdf5a47f8a63f976a51936b44f57aa436360497513464e022c0c7d"
     },
     {
       "variantId": "setup.refresh",
@@ -13503,7 +13503,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f627073097e565c857f6cb800571aa49c03b088e4bfb09bf75bc93c5c872aefa"
+      "receiptDigest": "ce9370a8239c3f81f2f5f4bd19962483d49a52c99072edae6f85499b45f80d53"
     },
     {
       "variantId": "setup.repair",
@@ -13511,7 +13511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1ae43b139576ac4e60bcd4a7918548749a4acd385f1c859dc4428b78970c057e"
+      "receiptDigest": "6787870118ff8e512f9cbcaa72f69d172abeb584c98a48ae6ce621ac9075057c"
     },
     {
       "variantId": "ac.cached",
@@ -13863,7 +13863,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bccb7a50a3db6f6cb686f72652ebe74ab156b9595c0765aff9be07534f93599d"
+      "receiptDigest": "e56439b5528f20733fa56e3ec92206cbdd1555e0908ee897a7b65587e8a80949"
     },
     {
       "variantId": "governance.check",
@@ -13871,7 +13871,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "1a7e280c6996aa00b8555f8bd39b495e64847af22b28bb9e51af21c6e2e45a0e"
+      "receiptDigest": "964091669a48be667aa73f0e914f0780ef67ec28e8e384d92d7e3d43c864643b"
     },
     {
       "variantId": "governance.complete",
@@ -13879,7 +13879,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "4dc39e016661d4866331934c3368a1b163ccaeca8b2abe7f5ef2f66c388e0f8a"
+      "receiptDigest": "ba4c763000cac72e46cbc892221ba5d7996ce92285d06a3be1cab3989f40b151"
     },
     {
       "variantId": "governance.rerun",
@@ -13887,7 +13887,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "a84f87c3b1215a722e568bb74e01da7a3d1cccd857cddbd2e781b541d8bdbaf2"
+      "receiptDigest": "c6296651d2339281f535412c77004c985e04250163b4338cd2ac64874d095798"
     },
     {
       "variantId": "triggers.list",
@@ -14847,7 +14847,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6a298755c075127aeda619b61ff9167dff703988e7c362c556a99d0e8de6b192"
+      "receiptDigest": "ea0b14cdf61872c5a2f422a7d599a932509932f66c2981c13c604ba8658658ac"
     },
     {
       "variantId": "bus.-name-text",
@@ -15151,7 +15151,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "5a65d82df468ee0abc47ecf6f2f9d4cb1d07b75aff258fe55d0af2913aa23b65"
+      "receiptDigest": "29bc4dc2e5808935861faf2e161f3f7fc01d6d1cb1010a420847afdab616c105"
     },
     {
       "variantId": "triggers.navigate",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4e24d94365c12979728d21df3c52b5d61604e6df110867edd940eca5ebbfbd02"
+      "receiptDigest": "9d0f32cc604095cae642c2bfa022294b29ad851eb28a925032b1eda86f457582"
     },
     {
       "variantId": "add-ref.folder",
