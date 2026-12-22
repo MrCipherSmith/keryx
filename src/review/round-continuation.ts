@@ -8,7 +8,7 @@
 // Desktop read the same answer.
 import { readDeskOptionsJson, type DeskReviewOptions } from "./desk-run-options";
 import type { DeskRun } from "./desk-run-types";
-import { lastPassOf, passesOf, type ReviewRecord, type ReviewRound } from "./review-state";
+import { closuresOf, lastPassOf, passesOf, roundClosure, type ReviewRecord, type ReviewRound, type RoundClosureEntry } from "./review-state";
 import { passOf } from "./update-round";
 
 /**
@@ -104,11 +104,16 @@ function recordRoundFor(records: readonly ReviewRecord[], head: string | undefin
   return rounds.filter((round) => round.state !== "abandoned").at(-1);
 }
 
+/** A review.json publication or skip (D-C1) as the closure of a round. */
+function closureFrom(entry: RoundClosureEntry | undefined): RoundClosure | null {
+  if (!entry) return null;
+  return { kind: entry.kind, at: entry.at, headSha: entry.headSha, ...(entry.verdict && { verdict: entry.verdict }) };
+}
+
 function recordClosure(records: readonly ReviewRecord[], round: ReviewRound, head: string): RoundClosure | null {
-  const publication = records.flatMap((record) => record.publications)
+  return closureFrom(records.flatMap((record) => closuresOf(record))
     .filter((entry) => entry.headSha === head && (entry.round === round.number || round.headSha === head))
-    .sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-  return publication ? { kind: "published", at: publication.at, headSha: publication.headSha, verdict: publication.verdict } : null;
+    .sort((a, b) => a.at.localeCompare(b.at)).at(-1));
 }
 
 /**
@@ -157,7 +162,6 @@ function reviewOnlyStatus(records: readonly ReviewRecord[]): RoundStatus | undef
   if (!round) return undefined;
   const record = records.find((item) => item.rounds.includes(round))!;
   const pass = lastPassOf(round);
-  const publication = record.publications.filter((entry) => entry.round === round.number).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   return {
     source: "review",
     reviewId: record.id,
@@ -165,7 +169,7 @@ function reviewOnlyStatus(records: readonly ReviewRecord[]): RoundStatus | undef
     ...(round.prRound !== undefined && { prRound: round.prRound }),
     passes: passesOf(round).length,
     lastPass: { pass: pass.number, baseSha: round.baseSha, headSha: round.headSha, inProgress: round.state === "planning" || round.state === "dispatching" || round.state === "reconciling" },
-    closed: publication ? { kind: "published", at: publication.at, headSha: publication.headSha, verdict: publication.verdict } : null,
+    closed: closureFrom(roundClosure(record, round.number)),
     sessionId: round.sessionId,
     settingsKey: round.settingsKey,
   };

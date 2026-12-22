@@ -7,6 +7,8 @@ import { DESK_TEMPLATE_SELECTION, projectReviewOverlay, reportTemplateFingerprin
 import { DeskRunStore } from "./desk-run-store";
 import { isolateGitDiscovery } from "./test-git-fixture";
 import { publishReview } from "./publish";
+import { openReviewRound, readReviewState } from "./review-state";
+import { reviewStateId } from "./review-state-id";
 import { readSessionAttempt, registerSessionPackage } from "./session-attempt";
 
 const key = { repo: "example/project", repositoryId: "fixture-repo-id", viewer: "fixture-reviewer", number: 7 };
@@ -770,6 +772,31 @@ test("skipping a completed review clears the publication decision without writin
   } finally {
     store.close();
   }
+});
+
+test("flow 566 D-C1: a Desktop skip is recorded in the pull request's review.json once, and a missing one never fails it", async () => {
+  const store = new DeskRunStore();
+  let range: { baseSha: string; headSha: string };
+  try {
+    const attempt = store.byId(id)!;
+    range = { baseSha: attempt.run.baseSha, headSha: attempt.run.headSha };
+    store.end(attempt, { state: "completed", phase: "Complete", reason: "", result: { ...attempt.run.result!, coverage: "complete" } });
+  } finally {
+    store.close();
+  }
+  // No review.json yet: the skip stands and nothing warns (there is nothing to record).
+  const first = await requestDeskPublication(project, key, { kind: "skip", id });
+  expect(first.skipped).toBe(true);
+  expect(first.reviewStateWarning).toBeUndefined();
+  await openReviewRound(project, { pr: { repo: key.repo, number: key.number, url: `https://github.com/${key.repo}/pull/${key.number}` },
+    viewer: key.viewer, ...range, source: "desktop" });
+  const recorded = await requestDeskPublication(project, key, { kind: "skip", id });
+  expect(recorded.skipped).toBe(true);
+  expect(recorded.reviewStateWarning).toBeUndefined();
+  await requestDeskPublication(project, key, { kind: "skip", id });
+  const review = await readReviewState(project, reviewStateId(key.repo, key.number, key.viewer));
+  expect(review?.skips).toEqual([{ round: 1, headSha: range.headSha, at: expect.any(String) }]);
+  expect(review?.publications).toEqual([]);
 });
 
 test("a changed effective account or declined confirmation never reaches the write", async () => {

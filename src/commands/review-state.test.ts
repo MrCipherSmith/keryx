@@ -85,6 +85,20 @@ describe("verbs and --json shape (AC4)", () => {
     expect(next).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
   });
 
+  test("skip closes the round (D-C1): recorded once, no pass after it, the next round on a new head or a later request", async () => {
+    await stateJson(...openArgs());
+    const skipped = await stateJson("skip", "--review", ID);
+    expect(skipped).toMatchObject({ action: "skipped", round: { number: 1 }, review: { skips: [{ round: 1, headSha: sha("b") }], publications: [] } });
+    expect((await stateJson("skip", "--review", ID, "--round", "1")).action).toBe("already-skipped");
+    const refusal = await state(...openArgs());
+    expect(refusal.code).toBe(1);
+    expect(refusal.stderr).toStartWith("error: round 1 is skipped; a new round opens after the author responds");
+    expect((await state("round", "--review", ID, "--pass", "--base", sha("a"), "--head", sha("c"))).code).toBe(1);
+    expect((await state("skip", "--review", ID, "--head", "nope")).code).toBe(1);
+    const next = await stateJson(...openArgs(sha("c")));
+    expect(next).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
+  });
+
   test("open takes --session from KERYX_REVIEW_SESSION_ID when not given", async () => {
     process.env.KERYX_REVIEW_SESSION_ID = "env-session";
     const result = await stateJson(...openArgs());

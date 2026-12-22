@@ -18,6 +18,7 @@ import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationRece
 import { buildRoundBlock, PUBLISHED_BODY_LIMIT, type ReviewEvent } from "./publish";
 import { computeReadiness, failingItems } from "./readiness";
 import { readRoundNumber } from "./round-record";
+import { recordSkipForAttempt } from "./review-state";
 import type { ManagedReviewManifest } from "./types";
 import { earlierRoundAttempts, laterPassOf, newerRoundOf, passOf, type NewerRound, type RoundPlacement } from "./update-round";
 import { computeVerdict, premiseRecords, type VerdictFinding } from "./verdict";
@@ -513,9 +514,12 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     if (request.kind === "skip") {
       if (state.publishedUrl) return state;
       await writeFileAtomic(path.join(directory, PUBLICATION_SKIPPED), "true", { mode: 0o600 });
-      // A skipped round is closed (D-C1): it is no longer caught up.
+      // A skipped round is closed (D-C1): it is no longer caught up. review.json records it too, so a session's `state
+      // open` treats the round as closed; a failure to record it never undoes the skip.
+      const recorded = await recordSkipForAttempt([attempt.cwd, cwd], key,
+        { baseSha: run.baseSha, headSha: run.headSha, sessionId: run.sessionId, prRound: run.prRound });
       const { catchUp: _closed, ...kept } = state;
-      return { ...kept, skipped: true };
+      return { ...kept, skipped: true, ...(recorded.kind === "failed" && { reviewStateWarning: recorded.note }) };
     }
     const savedAt = new Date().toISOString();
     if (request.kind === "edit") {

@@ -10,6 +10,8 @@ import {
   openReviewRound,
   readReviewState,
   recordPublication,
+  recordSkip,
+  recordSkipForAttempt,
   reviewJournalPath,
   resumeManagedReviewRound,
   reviewStatePath,
@@ -688,4 +690,96 @@ describe("flow 566: passes of a round (AC12)", () => {
     await recordPublication(root, ID, { verdict: "comment" }, opts);
     await refused(updateReviewRound(root, ID, { pass: { baseSha: sha("a"), headSha: sha("d") } }, opts), "refused", /published.*keryx review advance/);
   });
+});
+
+describe("flow 566 D-C1: a skipped round is closed like a published one", () => {
+  test("skip is recorded once per round and head in review.json, additively", async () => {
+    await open();
+    const first = await recordSkip(root, ID, {}, opts);
+    expect(first.recorded).toBe(true);
+    const again = await recordSkip(root, ID, {}, opts);
+    expect(again.recorded).toBe(false);
+    const record = JSON.parse(readFileSync(reviewStatePath(root, ID), "utf8"));
+    expect(record.version).toBe(1);
+    expect(record.publications).toEqual([]);
+    expect(record.skips).toEqual([{ round: 1, headSha: sha("b"), at: "2026-11-25T00:00:01.000Z" }]);
+    expect(journal().at(-1)).toMatch(/skip round 1 already skipped/);
+    await refused(recordSkip(root, ID, { headSha: sha("c") }, opts), "refused", /has no pass on cccccccccccc/);
+    await refused(recordSkip(root, ID, { round: 4 }, opts), "not-found", /no round 4/);
+  });
+
+  test("a published round is not skipped, and a closed review is refused", async () => {
+    await open();
+    await recordPublication(root, ID, { verdict: "comment" }, opts);
+    await refused(recordSkip(root, ID, {}, opts), "refused", /is published at/);
+    await markReview(root, ID, "closed", opts);
+    await refused(recordSkip(root, ID, {}, opts), "refused", /is closed/);
+  });
+
+  test("a new head after a skip is an author response: round N+1, never a pass of the skipped round", async () => {
+    await open();
+    await recordSkip(root, ID, {}, opts);
+    const next = await open({ headSha: sha("c") });
+    expect(next).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1, headSha: sha("c") } });
+    expect(next.review.rounds[0]!.passes ?? []).toHaveLength(1);
+  });
+
+  test("the skipped head opens no round without a review request later than the skip", async () => {
+    await open();
+    await recordSkip(root, ID, {}, opts);
+    const before = readFileSync(reviewStatePath(root, ID), "utf8");
+    await refused(open({ sessionId: "s2" }), "refused", /^round 1 is skipped; a new round opens after the author responds/);
+    await refused(open({ requestedAt: "2026-11-25T00:00:00.000Z" }), "refused", /round 1 is skipped/);
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+    const next = await open({ requestedAt: "2026-11-25T01:00:00.000Z" });
+    expect(next).toMatchObject({ action: "advanced", round: { number: 2, headSha: sha("b") } });
+  });
+
+  test("round --pass is refused on a skipped round", async () => {
+    await open();
+    await recordSkip(root, ID, {}, opts);
+    await refused(updateReviewRound(root, ID, { pass: { baseSha: sha("a"), headSha: sha("c") } }, opts), "refused", /is skipped, so it takes no further pass/);
+  });
+
+  test("a record without skips reads as before", async () => {
+    await open();
+    const record = JSON.parse(readFileSync(reviewStatePath(root, ID), "utf8"));
+    expect(record.skips).toBeUndefined();
+    expect((await open({ headSha: sha("c") })).action).toBe("passed");
+  });
+
+  test("a Desktop skip is recorded on the round that holds the attempt's head, and never throws", async () => {
+    await open();
+    await open({ headSha: sha("c") });
+    const key = { repo: "org/repo", number: 7, viewer: "Alice" };
+    const recorded = await recordSkipForAttempt([root], key, { baseSha: sha("d"), headSha: sha("c"), sessionId: "s1" }, opts);
+    expect(recorded.kind).toBe("recorded");
+    expect((await readReviewState(root, ID))!.skips).toEqual([expect.objectContaining({ round: 1, headSha: sha("c") })]);
+    expect((await recordSkipForAttempt([root], key, { baseSha: sha("a"), headSha: sha("c") }, opts)).kind).toBe("unchanged");
+    expect((await recordSkipForAttempt([root], key, { baseSha: sha("a"), headSha: sha("e") }, opts)).kind).toBe("unchanged");
+    expect((await recordSkipForAttempt([root], { ...key, number: 8 }, { baseSha: sha("a"), headSha: sha("c") }, opts)).kind).toBe("unchanged");
+    writeFileSync(reviewStatePath(root, ID), "{not json");
+    const failed = await recordSkipForAttempt([root], key, { baseSha: sha("a"), headSha: sha("c") }, opts);
+    expect(failed.kind).toBe("failed");
+    expect(failed.note).toStartWith("The publication was skipped, but review.json could not record it:");
+  });
+});
+
+test("flow 566: a new head on a round over its time budget opens the next pass on a renewed budget", async () => {
+  const settingsKey = JSON.stringify({ mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] }, maxMinutes: 1 });
+  const { round: first } = await open({ settingsKey, deadline: "2026-11-25T00:00:30.000Z" });
+  tick = 120;
+  const next = await open({ settingsKey, headSha: sha("c") });
+  expect(next).toMatchObject({ action: "passed", round: { number: 1, headSha: sha("c") } });
+  expect(next.round.openedAt > first.openedAt).toBe(true);
+  expect(next.round.deadline).toBeUndefined();
+  expect(next.round.passes?.map((pass) => pass.number)).toEqual([1, 2]);
+});
+
+test("flow 566: a new head inside the time budget keeps the round's budget", async () => {
+  const settingsKey = JSON.stringify({ mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] }, maxMinutes: 10 });
+  const { round: first } = await open({ settingsKey });
+  const next = await open({ settingsKey, headSha: sha("c") });
+  expect(next.action).toBe("passed");
+  expect(next.round.openedAt).toBe(first.openedAt);
 });

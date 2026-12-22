@@ -522,6 +522,15 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(SKILL).not.toContain("review advance");
   });
 
+  test("flow 566 D-C1, R4: Skip closes the round in review.json, and a review request on an unchanged head opens the next round with --requested-at", () => {
+    const skip = step(5);
+    expect(skip).toContain("**Skip**: closes the round as a publication does. In a session, record it with `keryx review state skip --review <id>`");
+    expect(skip).toContain("a skipped round takes no further pass, and the next round waits for an author response after the skip (step 6)");
+    const fresh = step(6);
+    expect(fresh).toContain("When the response is a review request on an unchanged head, a session opens the next round with `keryx review state open … --requested-at <ISO>`, the time of that request");
+    expect(fresh).toContain("`state open` refuses the closed round's head");
+  });
+
   test("D1: any publish on a moved head is COMMENT only, with the reviewed commit as the body's first line", () => {
     const publish = step(5);
     expect(publish).toContain("when the head at publish time differs from the round's head**, however it moved (during or after the round, any `on_head_move`)");

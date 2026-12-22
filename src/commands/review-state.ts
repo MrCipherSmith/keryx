@@ -12,6 +12,7 @@ import {
   ON_HEAD_MOVE,
   openReviewRound,
   recordPublication,
+  recordSkip,
   REVIEW_MARKS,
   REVIEW_SOURCES,
   REVIEWER_STATES,
@@ -46,6 +47,7 @@ export const STATE_USAGE = `keryx review state <verb> ... [--json] [--cwd <dir>]
                            [--reviewer <role>=running|done|failed[:<findings>]]... [--usage <tokens>[,<usd>]]
                            [--findings <b>,<M>,<m>,<i>[,<carried>,<rechecked>]] [--verdict approve|comment|request-changes]
   keryx review state publish --review <id> --verdict approve|comment|request-changes [--url <url>] [--round <n>]
+  keryx review state skip --review <id> [--round <n>] [--head <sha>]
   keryx review state mark --review <id> --state stale|closed|ready
   keryx review state note --review <id> --text <text>
   keryx review state show --review <id> | --pr <url> [--viewer <login>]
@@ -56,7 +58,9 @@ round 1; the same base, head and settings key (an unknown key matches any) keeps
 another range on an unpublished round opens the round's next pass (action "passed"; the round number stays); otherwise
 round N+1. An expired time budget on the same range restarts the same round and pass. The head a round was published on
 opens the next round only with --requested-at: the time of a review request for this account made after the publication
-(a new head needs none). round --pass --base --head opens the current round's next pass on that range (refused once the round is
+(a new head needs none). skip records that the operator skipped publishing a round (the current one by default, at its
+head or --head, one of its passes' heads): a skipped round is closed as a published one is, so it takes no further pass,
+and the next round opens on a new head or with --requested-at later than the skip. A repeated skip records nothing. round --pass --base --head opens the current round's next pass on that range (refused once the round is
 published: a new head after publication is a new round, keryx review advance), then applies the other fields to it; the
 same range as the last pass opens nothing. round --package also records the package's round.json number as the round's prRound (the
 pull request's round, which show prints beside review.json's own number when they differ). --fresh abandons the last round when it has the same base and head (and is not published) and opens
@@ -65,7 +69,7 @@ A ready round takes only --verdict, --findings and --usage. --json prints { vers
 (list: { version: 1, reviews, unreadable }). Errors print one "error: ..." line: exit 1 for a refusal, 2 when
 review.json is of another schema or version (left unchanged) or unreadable.`;
 
-const VERBS = ["open", "round", "publish", "mark", "note", "show", "list"] as const;
+const VERBS = ["open", "round", "publish", "skip", "mark", "note", "show", "list"] as const;
 type Verb = (typeof VERBS)[number];
 
 type Options = NonNullable<ParseArgsConfig["options"]>;
@@ -84,6 +88,7 @@ const FLAGS: Record<Verb, Options> = {
     pass: { type: "boolean" }, base: { type: "string" }, head: { type: "string" },
   },
   publish: { review: { type: "string" }, verdict: { type: "string" }, url: { type: "string" }, round: { type: "string" } },
+  skip: { review: { type: "string" }, round: { type: "string" }, head: { type: "string" } },
   mark: { review: { type: "string" }, state: { type: "string" } },
   note: { review: { type: "string" }, text: { type: "string" } },
   show: { review: { type: "string" }, pr: { type: "string" }, viewer: { type: "string" } },
@@ -289,6 +294,15 @@ async function runVerb(verb: Verb, args: string[], seams: ReviewStateSeams): Pro
       await emit(json, await recordPublication(projectRoot, required(str("review"), "--review", verb), {
         verdict, ...(url !== undefined && { url }), ...(round !== undefined && { round }),
       }, options));
+      return;
+    }
+    case "skip": {
+      const round = roundNumber(str("round"));
+      const head = str("head");
+      const result = await recordSkip(projectRoot, required(str("review"), "--review", verb), {
+        ...(round !== undefined && { round }), ...(head !== undefined && { headSha: head }),
+      }, options);
+      await emit(json, { review: result.review, round: result.round, action: result.recorded ? "skipped" : "already-skipped" });
       return;
     }
     case "mark": {

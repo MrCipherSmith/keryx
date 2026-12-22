@@ -40,6 +40,25 @@ describe("roundStatus", () => {
   });
 });
 
+describe("D-C1: a session round's skip recorded in review.json", () => {
+  test("closes the round, from the store's session attempt and from review.json alone", () => {
+    const records = [{ ...record([{ number: 1, headSha: B }], []), skips: [{ round: 1, headSha: B, at: PUBLISHED_AT }] }];
+    const closed: RoundClosure = { kind: "skipped", at: PUBLISHED_AT, headSha: B };
+    expect(roundStatus([run("s1", 1, 1, B, { source: "session" })], records)?.closed).toEqual(closed);
+    const only = roundStatus([], records)!;
+    expect(only).toMatchObject({ source: "review", round: 1, closed });
+    expect(nextStep(only, open(B))).toBe("awaiting-author");
+    expect(nextStep(only, open(C))).toBe("new-round");
+    expect(nextStep(only, open(B), [{ kind: "review_requested", at: "2026-12-22T11:00:00.000Z" }])).toBe("new-round");
+  });
+
+  test("the later of a publication and a skip of the round is its closure", () => {
+    const records = [{ ...record([{ number: 1, headSha: B }], [{ round: 1, headSha: B, verdict: "comment", at: "2026-12-22T09:00:00.000Z" }]),
+      skips: [{ round: 1, headSha: B, at: PUBLISHED_AT }] }];
+    expect(roundStatus([], records)?.closed).toEqual({ kind: "skipped", at: PUBLISHED_AT, headSha: B });
+  });
+});
+
 describe("nextStep (AC5, AC6)", () => {
   test("unpublished: a new head is a catch-up; the same head is current, even after a base-only move (R2)", () => {
     const status = roundStatus([run("p1", 1, 1, B)])!;

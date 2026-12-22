@@ -91,6 +91,12 @@ export interface ReviewRound {
 }
 
 export interface ReviewPublication { round: number; headSha: string; verdict: Verdict; url?: string; at: string }
+/**
+ * A round whose publication the operator skipped (flow 566, D-C1), at the head it was skipped on. A skip closes the round
+ * as a publication does: no further pass opens in it, and the next round waits for an author response after `at`. Kept
+ * apart from `publications`, which list only what was posted on GitHub.
+ */
+export interface ReviewSkip { round: number; headSha: string; at: string }
 
 export interface ReviewRecord {
   schema: typeof REVIEW_SCHEMA;
@@ -105,6 +111,8 @@ export interface ReviewRecord {
   updatedAt: string;
   rounds: ReviewRound[];
   publications: ReviewPublication[];
+  /** Skipped publications (flow 566, D-C1). Additive: a record written before skips has none; `version` stays 1. */
+  skips?: ReviewSkip[];
   migratedFrom?: { store: "runs.sqlite"; reviewId: string; runIds: string[] };
 }
 
@@ -240,9 +248,34 @@ export function lastPassOf(round: ReviewRound): RoundPass {
   return passesOf(round).at(-1)!;
 }
 
-/** Whether round `round` of the review was published (any head): a published round is closed (R3). */
+/** How a round was closed (R3, D-C1): published or its publication skipped, at a head and a time. */
+export interface RoundClosureEntry { kind: "published" | "skipped"; round: number; headSha: string; at: string; verdict?: Verdict }
+
+/** Every publication and skip of the record, oldest first. A record written before skips lists publications only. */
+export function closuresOf(review: Pick<ReviewRecord, "publications" | "skips">): RoundClosureEntry[] {
+  return [
+    ...review.publications.map((entry): RoundClosureEntry => ({ kind: "published", round: entry.round, headSha: entry.headSha, at: entry.at, verdict: entry.verdict })),
+    ...(Array.isArray(review.skips) ? review.skips : []).map((entry): RoundClosureEntry => ({ kind: "skipped", round: entry.round, headSha: entry.headSha, at: entry.at })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** The latest publication or skip of round number `round`, if it was closed. */
+export function roundClosure(review: Pick<ReviewRecord, "publications" | "skips">, round: number): RoundClosureEntry | undefined {
+  return closuresOf(review).filter((entry) => entry.round === round).at(-1);
+}
+
+/** Whether round `round` of the review was published or its publication skipped (any head): it is closed (R3, D-C1). */
 function roundPublished(review: ReviewRecord, round: ReviewRound): boolean {
-  return review.publications.some((publication) => publication.round === round.number);
+  return roundClosure(review, round.number) !== undefined;
+}
+
+function isSkipped(review: ReviewRecord, round: ReviewRound): boolean {
+  return (review.skips ?? []).some((skip) => skip.round === round.number && skip.headSha === round.headSha);
+}
+
+/** Whether the round is closed at its own head: published or skipped there. */
+function closedAtHead(review: ReviewRecord, round: ReviewRound): boolean {
+  return isPublished(review, round) || isSkipped(review, round);
 }
 
 /** The mode a package's round.json records, read leniently: a package without a usable round.json records none. */
@@ -348,11 +381,13 @@ export interface OpenRoundResult { review: ReviewRecord; round: ReviewRound; act
  *   state is untouched, and a session other than the current one is appended (`restart`) and becomes current;
  * - same base and head, another settings key, on a last round that is not published or abandoned: a new attempt of the
  *   same round and pass (flow 566, R4), `reused`; the new settings are kept and the pass starts over;
- * - another range on a last round that is not published or abandoned, whatever the settings: the round's next pass (flow
- *   566, R1), `passed`; the round number stays and the review goes back to `reviewing`;
+ * - another range on a last round that is not published, skipped or abandoned, whatever the settings: the round's next
+ *   pass (flow 566, R1), `passed`; the round number stays and the review goes back to `reviewing`; a pass opened after
+ *   the round's time budget is over (and no replay of its deadline) starts the budget again;
  * - the same range on an unpublished working round whose time budget is over (and no replay of its deadline): a new
  *   attempt of the same round and pass, `reused`, on a renewed budget;
- * - the published head on a published round: refused unless `requestedAt` is after the publication (flow 566, R4);
+ * - the published (or skipped, D-C1) head on a closed round: refused unless `requestedAt` is after the publication or
+ *   skip (flow 566, R4); a new head after either is an author response;
  * - otherwise round N+1 with previousRound N, `advanced`, and the review goes back to `reviewing` (also out of stale).
  * `fresh` on a last round with the same base and head (not published) marks that round `abandoned` and opens N+1
  * (`advanced`), whatever the settings; on another range it changes nothing. A closed review is refused unless `reopen`. A reused round keeps the review's state, except that a reopened closed
@@ -410,18 +445,20 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
     const previousDeadline = last && sessionRoundDeadline(last.openedAt, sessionBudget(last.settingsKey), last.deadline);
     // A fresh launch after expiry is a new attempt of the same unpublished round (R4), never a new round number.
     // Replaying the original deadline remains idempotent.
-    const restartExpired = last && last.state !== "ready" && last.state !== "paused" && previousDeadline !== undefined
-      && previousDeadline <= Date.parse(at) && (!input.deadline || input.deadline !== last.deadline);
-    // R4: a published round is answered by a new head or a later review request, not by opening its head again.
-    const publication = last && review.publications.filter((entry) => entry.round === last.number).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-    if (last && publication && last.state !== "abandoned" && publication.headSha === headSha
-      && !(input.requestedAt !== undefined && Date.parse(input.requestedAt) > Date.parse(publication.at))) {
+    const budgetOver = last !== undefined && previousDeadline !== undefined && previousDeadline <= Date.parse(at)
+      && (!input.deadline || input.deadline !== last.deadline);
+    const restartExpired = last && last.state !== "ready" && last.state !== "paused" && budgetOver;
+    // R4, D-C1: a published or skipped round is answered by a new head or a later review request, not by opening its
+    // head again.
+    const closure = last && roundClosure(review, last.number);
+    if (last && closure && last.state !== "abandoned" && closure.headSha === headSha
+      && !(input.requestedAt !== undefined && Date.parse(input.requestedAt) > Date.parse(closure.at))) {
       throw new ReviewStateError(
         "refused",
-        `round ${last.number} is published; a new round opens after the author responds — keryx review advance, or state open --requested-at <ISO> for a review request made after ${publication.at}`,
+        `round ${last.number} is ${closure.kind}; a new round opens after the author responds — keryx review advance, or state open --requested-at <ISO> for a review request made after ${closure.at}`,
       );
     }
-    const sameRange = last !== undefined && last.baseSha === baseSha && last.headSha === headSha && !isPublished(review, last);
+    const sameRange = last !== undefined && last.baseSha === baseSha && last.headSha === headSha && !closedAtHead(review, last);
     const abandoned = input.fresh === true && sameRange ? last : undefined;
     if (abandoned) {
       abandoned.state = "abandoned";
@@ -470,10 +507,17 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       };
     }
 
-    // R1: what is not published is still the same round. A new head (or a return to an earlier one) is its next pass.
+    // R1: what is not published (or skipped) is still the same round. A new head (or a return to an earlier one) is its
+    // next pass.
     if (last && !abandoned && !sameRange && last.state !== "abandoned" && !roundPublished(review, last)) {
       const pass = addPass(last, baseSha, headSha, at);
       if (settingsKey !== null) last.settingsKey = settingsKey;
+      // A pass opened after the round's time budget ran out starts the budget again, as the same-range relaunch does;
+      // a budget still running carries over to the new pass. Replaying the recorded deadline renews nothing.
+      if (budgetOver) {
+        last.openedAt = at;
+        if (!input.deadline) delete last.deadline;
+      }
       if (input.deadline) last.deadline = input.deadline;
       if (sessionId !== null && sessionId !== last.sessionId) addSession(last, sessionId, at);
       review.state = "reviewing";
@@ -621,6 +665,7 @@ export async function abandonReviewRound(projectRoot: string, input: AbandonRoun
     }
     if (round.state === "ready" || round.state === "abandoned") return `round ${round.number} of ${review.id} is already ${round.state}`;
     if (isPublished(review, round)) return `round ${round.number} of ${review.id} is published`;
+    if (isSkipped(review, round)) return `round ${round.number} of ${review.id} is skipped`;
     return undefined;
   };
   let first: string | undefined;
@@ -738,7 +783,7 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
       if (round !== currentRound(current)) throw new ReviewStateError("refused", `round ${round.number} of ${id} is not its current round; a pass goes on the current round`);
       if (round.state === "abandoned") throw new ReviewStateError("refused", `round ${round.number} of ${id} was abandoned; it takes no further passes`);
       if (roundPublished(current, round)) {
-        throw new ReviewStateError("refused", `round ${round.number} of ${id} is published, so it takes no further pass; a new head after publication is a new round (keryx review advance)`);
+        throw new ReviewStateError("refused", `round ${round.number} of ${id} is ${roundClosure(current, round.number)!.kind}, so it takes no further pass; a new head after publication or a skip is a new round (keryx review advance)`);
       }
       if (round.baseSha !== passRange.baseSha || round.headSha !== passRange.headSha) addPass(round, passRange.baseSha, passRange.headSha, at);
     }
@@ -807,6 +852,104 @@ export async function recordPublication(
     if (round === currentRound(current)) current.state = "published";
     return { next: current, summary: `round ${round.number} ${input.verdict}${input.url ? ` ${input.url}` : ""}`, result: { review: current, round } };
   });
+}
+
+/**
+ * `keryx review state skip`: record that the operator skipped the publication of a round (the current one by default) at
+ * `headSha` (the round's head by default; it must be the head of one of its passes). A skip closes the round as a
+ * publication does (flow 566, D-C1): no further pass opens in it, and `open` starts the next round only on an author
+ * response after the skip. Recorded once per round and head: a repeated skip writes nothing (`recorded: false`). A closed
+ * review, an abandoned round and a round published at that head are refused. The review's state is left as it is.
+ */
+export async function recordSkip(
+  projectRoot: string,
+  id: string,
+  input: { round?: number; headSha?: string } = {},
+  options?: ReviewStateOptions,
+): Promise<{ review: ReviewRecord; round: ReviewRound; recorded: boolean }> {
+  const head = input.headSha === undefined ? undefined : fullSha(input.headSha, "head");
+  return writeReview<{ review: ReviewRecord; round: ReviewRound; recorded: boolean }>(projectRoot, id, "skip", options, (current, at) => {
+    if (!current) throw new ReviewStateError("not-found", `no review ${id}`);
+    if (current.state === "closed") throw new ReviewStateError("refused", `review ${id} is closed`);
+    const round = input.round === undefined ? currentRound(current) : current.rounds.find((r) => r.number === input.round);
+    if (!round) throw new ReviewStateError("not-found", input.round === undefined ? `review ${id} has no round` : `review ${id} has no round ${input.round}`);
+    if (round.state === "abandoned") throw new ReviewStateError("refused", `round ${round.number} of ${id} was abandoned; there is nothing to skip`);
+    const headSha = head ?? round.headSha;
+    if (!passesOf(round).some((pass) => pass.headSha === headSha)) {
+      throw new ReviewStateError("refused", `round ${round.number} of ${id} has no pass on ${headSha.slice(0, 12)}`);
+    }
+    if (current.publications.some((entry) => entry.round === round.number && entry.headSha === headSha)) {
+      throw new ReviewStateError("refused", `round ${round.number} of ${id} is published at ${headSha.slice(0, 12)}; there is nothing to skip`);
+    }
+    if ((current.skips ?? []).some((entry) => entry.round === round.number && entry.headSha === headSha)) {
+      return { next: null, summary: `round ${round.number} already skipped at ${headSha.slice(0, 12)}`, result: { review: current, round, recorded: false } };
+    }
+    current.skips = [...(current.skips ?? []), { round: round.number, headSha, at }];
+    return { next: current, summary: `round ${round.number} skipped at ${headSha.slice(0, 12)}`, result: { review: current, round, recorded: true } };
+  });
+}
+
+/** What recording a Desktop skip did: `unchanged` when nothing matches or it is already recorded, `failed` when it could not tell. */
+export type SkipRecordResult =
+  | { kind: "recorded"; note: string }
+  | { kind: "unchanged"; note: string }
+  | { kind: "failed"; note: string };
+
+/** The Desktop attempt whose publication was skipped: its reviewed range, and what ties it to one round of it. */
+export interface SkippedAttempt { baseSha: string; headSha: string; sessionId?: string | undefined; prRound?: number | undefined }
+
+/**
+ * The round of `review` a skipped attempt belongs to: not abandoned and holding the attempt's head as one of its passes
+ * (a base-only move does not change the revision, R2), narrowed to the rounds its session ran, then to its PR round, when
+ * the attempt names them. The newest of what remains.
+ */
+export function skippedRound(review: ReviewRecord, attempt: SkippedAttempt): ReviewRound | undefined {
+  const head = attempt.headSha.toLowerCase();
+  const holding = review.rounds.filter((round) => round.state !== "abandoned" && passesOf(round).some((pass) => pass.headSha === head));
+  const narrow = (rounds: ReviewRound[], keep: (round: ReviewRound) => boolean) => {
+    const kept = rounds.filter(keep);
+    return kept.length > 0 ? kept : rounds;
+  };
+  const { sessionId, prRound } = attempt;
+  const bySession = sessionId === undefined ? holding
+    : narrow(holding, (round) => round.sessionId === sessionId || round.sessions.some((session) => session.id === sessionId));
+  const byRound = prRound === undefined ? bySession : narrow(bySession, (round) => round.prRound === prRound);
+  return byRound.at(-1);
+}
+
+/**
+ * Record a Desktop "Skip" in the review.json of the attempt's pull request (flow 566, D-C1), once per round and head.
+ * Tried in each project root in turn (the attempt's own first), with the account's review before one recorded without an
+ * account. Never throws: the skip itself stands (publication-skipped.json in the attempt), so a failure to record it is
+ * returned for the caller to report, never to undo it.
+ */
+export async function recordSkipForAttempt(roots: readonly string[], key: { repo: string; number: number; viewer: string },
+  attempt: SkippedAttempt, options?: ReviewStateOptions): Promise<SkipRecordResult> {
+  let unchanged = "no review.json round matches this attempt";
+  try {
+    const ids = [...new Set([reviewStateId(key.repo, key.number, key.viewer || null), reviewStateId(key.repo, key.number, null)])];
+    for (const root of [...new Set(roots.filter(Boolean))]) {
+      for (const id of ids) {
+        const review = await readReviewState(root, id);
+        if (!review) continue;
+        const viewer = typeof review.viewer === "string" ? review.viewer.toLowerCase() : null;
+        if (String(review.pr.repo).toLowerCase() !== key.repo.toLowerCase() || review.pr.number !== key.number ||
+            (viewer !== null && viewer !== key.viewer.toLowerCase())) continue;
+        const round = skippedRound(review, attempt);
+        if (!round) {
+          unchanged = `no round of ${id} holds this attempt's head`;
+          continue;
+        }
+        const result = await recordSkip(root, id, { round: round.number, headSha: attempt.headSha }, options);
+        return result.recorded
+          ? { kind: "recorded", note: `recorded the skip of round ${round.number} of ${id}` }
+          : { kind: "unchanged", note: `round ${round.number} of ${id} is already skipped at this head` };
+      }
+    }
+    return { kind: "unchanged", note: unchanged };
+  } catch (error) {
+    return { kind: "failed", note: `The publication was skipped, but review.json could not record it: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` };
+  }
 }
 
 export type ReviewMark = "stale" | "closed" | "ready";
