@@ -259,8 +259,10 @@ export class BotApiError extends Error {
   readonly kind: BotApiErrorKind;
   readonly status?: number;
   readonly retryAfterSec?: number;
+  /** `network` only: no connection was made, so Telegram cannot have the request. Absent, it may have it. */
+  readonly notSent?: true;
 
-  constructor(kind: BotApiErrorKind, message: string, extra: { status?: number; retryAfterSec?: number } = {}) {
+  constructor(kind: BotApiErrorKind, message: string, extra: { status?: number; retryAfterSec?: number; notSent?: boolean } = {}) {
     super(message);
     this.name = "BotApiError";
     this.kind = kind;
@@ -270,11 +272,21 @@ export class BotApiError extends Error {
     if (extra.retryAfterSec !== undefined) {
       this.retryAfterSec = extra.retryAfterSec;
     }
+    if (extra.notSent === true) {
+      this.notSent = true;
+    }
   }
 }
 
 export function isBotApiError(value: unknown): value is BotApiError {
   return value instanceof BotApiError;
+}
+
+/** Whether Telegram may have taken the message although the send failed: its answer was lost or unreadable, or it was a 5xx. */
+export function mayHaveArrived(error: unknown): boolean {
+  if (!isBotApiError(error)) return true;
+  // `rejected` with a 2xx: the request was answered, but not with anything that says no.
+  return (error.kind === "network" && error.notSent !== true) || error.kind === "server" || (error.kind === "rejected" && error.status !== undefined && error.status < 300);
 }
 
 /** Telegram's hard limit for the text of one message. */

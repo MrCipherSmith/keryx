@@ -14,6 +14,7 @@ import { keryxConfigDir, readConfigFile } from "../lib/config-dir";
 import { isNotFound, writeFileAtomic } from "../lib/fs";
 import { launchAgentsDir, lingerStatus, runner, systemdUserUnitDir, xml, type ScheduleHost } from "../trigger/install";
 import { invocationArgv, resolveKeryxInvocation, systemdValue } from "../trigger/schedule";
+import { ERRANDS_ENV } from "./errands";
 import { LIMITS_ENV } from "./limits";
 import { assistantLogPath, openAssistantLog } from "./log-file";
 import { PREFERENCES_ENV } from "./preferences";
@@ -24,7 +25,7 @@ export const LAUNCHD_LABEL = "com.keryx.assistant";
 export const SYSTEMD_UNIT = "keryx-assistant.service";
 
 /** The assistant's own switches: kept in the unit as they are set when autostart is turned on. */
-const SWITCHES: ReadonlySet<string> = new Set(["KERYX_ASSISTANT", ...Object.values(SWITCH_ENV), PREFERENCES_ENV, LIMITS_ENV, SPEND_LEDGER_ENV]);
+const SWITCHES: ReadonlySet<string> = new Set(["KERYX_ASSISTANT", ...Object.values(SWITCH_ENV), PREFERENCES_ENV, ERRANDS_ENV, LIMITS_ENV, SPEND_LEDGER_ENV]);
 const FOLDERS = ["KERYX_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"] as const;
 const SECRET_NAME = /(?:_API_KEY|_TOKEN|_SECRET)$/;
 

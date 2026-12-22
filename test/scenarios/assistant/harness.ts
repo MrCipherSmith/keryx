@@ -19,6 +19,7 @@ import { ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAP
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import type { Frame } from "../../../src/acp/server-harness.test-helpers";
 import { removeFixtureFiles, shellHarness, updates, type ShellHarness } from "../../../src/acp/shell-profile.test-helpers";
+import { readErrands } from "../../../src/assistant/errands";
 import { saveAssistantTelegramConfig, setAssistantConfigValue } from "../../../src/assistant/config-write";
 import { type AssistantTick, runAssistant } from "../../../src/assistant/process";
 import type { SessionFeedDeps } from "../../../src/assistant/session-feed";
@@ -56,10 +57,12 @@ export interface WorldOptions {
   readonly permissionWaitMs?: number;
   /** The owner's preferences are on (ADR-0006, `KERYX_ASSISTANT_PREFERENCES=1`). */
   readonly preferences?: boolean;
-  /** The chat records its model calls in the spend ledger (ADR-0006 S1), in the broker directory: `keryx assistant spend --dir` reads it there. */
-  readonly spendLedger?: boolean;
   /** The switch `doneCard` is on: a driven turn that ends is one card in Telegram (done-card.ts). */
   readonly doneCard?: boolean;
+  /** Errands are on in the chat and the daemon (ADR-0006 S4). `{{errand}}` in a recorded tool input is the id of the errand started in this run. */
+  readonly errands?: boolean;
+  /** The chat records its model calls in the spend ledger (ADR-0006 S1), in the broker directory: `keryx assistant spend --dir` reads it there. */
+  readonly spendLedger?: boolean;
   /** The switch `approvalCard` is on: Approve / Reject / Ask, and what an edit changes (diff-summary.ts). */
   readonly approvalCard?: boolean;
   /** The speech process (`kesha`) the daemon runs for a voice note and a spoken recap; the scenario injects a fake. */
@@ -102,7 +105,7 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
-export async function startDaemon(options: { readonly voice?: VoiceDeps; readonly approvalCard?: boolean } = {}): Promise<Daemon> {
+export async function startDaemon(options: { readonly voice?: VoiceDeps; readonly errands?: boolean; readonly approvalCard?: boolean } = {}): Promise<Daemon> {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-scenario-")));
   const dir = path.join(base, "broker");
   mkdirSync(dir);
@@ -127,6 +130,7 @@ export async function startDaemon(options: { readonly voice?: VoiceDeps; readonl
     telegramTimeoutSec: 1,
     signal: stopDaemon.signal,
     ...(options.voice === undefined ? {} : { voice: options.voice }),
+    errands: { env: { KERYX_ASSISTANT_ERRANDS: options.errands === true ? "1" : "0" }, dataDir: dir },
     onTick: (tick) => ticks.push(tick),
   });
   await until(() => ticks.length >= 1 && api.topics().length >= 1, "the daemon to open the assistant's topic");
@@ -150,7 +154,7 @@ export async function startDaemon(options: { readonly voice?: VoiceDeps; readonl
 }
 
 export async function startWorld(options: WorldOptions): Promise<World> {
-  const daemon = await startDaemon({ ...(options.voice === undefined ? {} : { voice: options.voice }), ...(options.approvalCard === undefined ? {} : { approvalCard: options.approvalCard }) });
+  const daemon = await startDaemon({ ...(options.voice === undefined ? {} : { voice: options.voice }), ...(options.errands === true ? { errands: true } : {}), ...(options.approvalCard === undefined ? {} : { approvalCard: options.approvalCard }) });
   const { api, dir, base, configDir, threadId } = daemon;
 
   // The chat: a real ACP server in the assistant profile, its model a replay of the recording (or, with
@@ -165,6 +169,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     rounds,
     expected: recording ? undefined : readFingerprint(options.scenario, options.recordingsDir),
     scrub,
+    ...(options.errands === true ? { fill: (input: string) => input.replaceAll("{{errand}}", readErrands(dir).errands[0]?.id ?? "no-errand") } : {}),
     onFirstRequest: (fingerprint) => {
       firstRequest = fingerprint;
     },
@@ -197,6 +202,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
           KERYX_HOME: path.join(base, "home"),
           KERYX_SPEND_LEDGER: options.spendLedger === true ? "1" : "0",
           ...(options.preferences === true ? { KERYX_ASSISTANT_PREFERENCES: "1" } : {}),
+          ...(options.errands === true ? { KERYX_ASSISTANT_ERRANDS: "1" } : {}),
           ...(options.doneCard === true ? { KERYX_ASSISTANT_DONE_CARD: "1" } : {}),
         },
         dir,

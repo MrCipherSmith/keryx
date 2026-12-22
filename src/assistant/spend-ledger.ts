@@ -183,13 +183,15 @@ export interface DrivenSessionLine {
   readonly at: string;
   readonly sessionId: string;
   readonly project: string;
+  /** The errand the send was made for (errands.ts). */
+  readonly errandId?: string;
 }
 
 /** Note that the assistant's send at `at` reached `sessionId`. `dir` is the assistant's config seam. Never throws. */
-export function recordDrivenSession(send: { readonly at: Date; readonly sessionId: string; readonly project: string }, options: SpendLedgerOptions & { readonly dir?: string | undefined } = {}): void {
+export function recordDrivenSession(send: { readonly at: Date; readonly sessionId: string; readonly project: string; readonly errandId?: string | undefined }, options: SpendLedgerOptions & { readonly dir?: string | undefined } = {}): void {
   bestEffort(options, "a driven session", () => {
     ensureAssistantDir(options.dir);
-    const line: DrivenSessionLine = { v: SPEND_VERSION, at: send.at.toISOString(), sessionId: send.sessionId, project: send.project };
+    const line: DrivenSessionLine = { v: SPEND_VERSION, at: send.at.toISOString(), sessionId: send.sessionId, project: send.project, ...(send.errandId === undefined ? {} : { errandId: send.errandId }) };
     appendPrivateRecord(assistantDrivenPath(options.dir), JSON.stringify(line));
   });
 }

@@ -135,6 +135,11 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   preferences_list: "read",
   preference_save: "edit",
   preference_remove: "edit",
+  // The assistant's errands (ADR-0006): its own records.
+  errand_status: "read",
+  errand_start: "edit",
+  errand_note: "edit",
+  errand_finish: "edit",
 };
 
 /**

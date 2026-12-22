@@ -12,6 +12,7 @@ import { buildPendingView, buildStatusView, type AssistantStatusView, type Pendi
 import { journalOperatorAnswer, listDecisions } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
 import { newPreferenceId, savePreference } from "../assistant/preferences";
+import { readErrands } from "../assistant/errands";
 import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "../assistant/paths";
 import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
 import type { AssistantRequest } from "../assistant/types";
@@ -1422,5 +1423,41 @@ describe("assistant preferences (ADR-0006)", () => {
   test("there is no verb that saves one", async () => {
     await run("save", "Use bun.");
     expect(err.join("\n")).toContain("Usage: keryx assistant preferences list");
+  });
+});
+
+describe("assistant errands (ADR-0006)", () => {
+  const run = (args: string[], options: { on?: boolean; terminal?: boolean } = {}) =>
+    assistantCommand(["errands", ...args, "--dir", dir], { env: options.on === false ? {} : { KERYX_ASSISTANT_ERRANDS: "1" }, isTerminal: options.terminal ?? true });
+
+  test("the owner starts one, reads it and cancels it once", async () => {
+    await run(["start", "Release notes", "Write the notes for 1.2"]);
+    const id = /e-\d{8}-[a-p]{4}/.exec(out.join("\n"))?.[0] ?? "";
+    expect(readErrands(dir).errands).toMatchObject([{ id, name: "Release notes", goal: "Write the notes for 1.2", state: "active", createdFrom: { surface: "cli" } }]);
+    out.length = 0;
+    await run([]);
+    expect(out.join("\n")).toContain(`${id}  active  Release notes`);
+    out.length = 0;
+    await run(["cancel", id, "--reason", "not needed"]);
+    await run(["show", id, "--json"]);
+    expect(JSON.parse(out.at(-1) ?? "")).toMatchObject({ id, state: "cancelled", end: { by: "owner", summary: "Cancelled by you on the command line. not needed" }, report: "pending", spend: "not tracked" });
+    await run(["cancel", id]);
+    expect(err.join("\n")).toContain("was already cancelled");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("without a terminal or the flag nothing starts, and no file is written", async () => {
+    await run(["start", "Release notes", "Write them"], { terminal: false });
+    await run(["start", "Release notes", "Write them"], { on: false });
+    expect(err.join("\n")).toContain("runs only at a terminal");
+    expect(err.join("\n")).toContain("KERYX_ASSISTANT_ERRANDS=1 is not set");
+    expect(existsSync(path.join(dir, "assistant", "errands"))).toBe(false);
+  });
+
+  test("a damaged errand file is named in the list", async () => {
+    mkdirSync(path.join(dir, "assistant", "errands"), { recursive: true });
+    writeFileSync(path.join(dir, "assistant", "errands", "e-20261222-abcd.json"), "{");
+    await run(["list"]);
+    expect(err.join("\n")).toContain("errands/e-20261222-abcd.json is damaged");
   });
 });

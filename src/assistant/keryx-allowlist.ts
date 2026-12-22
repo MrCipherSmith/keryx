@@ -168,6 +168,8 @@ export const KERYX_QUERY_LEFT_OUT: readonly {
   { words: ["version", "check"], capability: "never", why: "calls the npm registry" },
   { words: ["doctor"], capability: "never", why: "calls the npm registry" },
   { words: ["assistant", "preferences", "remove"], capability: "never", why: "removes the owner's preference" },
+  { words: ["assistant", "errands", "start"], capability: "never", why: "starts an errand as the owner; the chat uses errand_start and its card" },
+  { words: ["assistant", "errands", "cancel"], capability: "never", why: "cancels an errand as the owner; the chat uses errand_finish" },
   { words: ["assistant", "limits", "set"], capability: "never", why: "changes the owner's daily spend limit" },
   { words: ["assistant", "limits", "clear"], capability: "never", why: "removes the owner's daily spend limit" },
   { words: ["ctx"], capability: "never", why: "every ctx verb writes raw logs into the project" },

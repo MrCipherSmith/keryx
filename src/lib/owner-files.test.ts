@@ -41,6 +41,7 @@ describe("a shell command", () => {
       "cp /tmp/p.json ../../../data/keryx/assistant/preferences.json",
       "cd ../../../data && cp /tmp/p.json keryx/assistant/preferences.json",
       "cp /tmp/rights.json ../../../data/keryx/assistant",
+      "cp /tmp/e.json ../../../data/keryx/assistant/errands/e-20261222-abcd.json",
       "sh -c 'rm ../memory/decisions/x.md'",
       // The daily limit, and the ledger it is checked against (ADR-0006 §3).
       "chmod +w ../../../data/keryx/assistant/limits.json",
@@ -73,7 +74,7 @@ describe("a shell command", () => {
 });
 
 test("the names ask from any folder, whatever the config dir is", () => {
-  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json", "cp a keryx/assistant/limits.json", "rm keryx/assistant/limits-state.json", "rm -r keryx/spend"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
+  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json", "cp a keryx/assistant/limits.json", "rm keryx/assistant/limits-state.json", "rm -r keryx/spend", "rm keryx/assistant/errands/e-20261222-abcd.json"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
 });
 
 describe("as the gate asks it: plain reads and mentions are taken out first", () => {

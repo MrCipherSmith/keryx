@@ -100,6 +100,9 @@ async function readRetryAfter(response: Response): Promise<number | undefined> {
   }
 }
 
+/** The codes of a fetch that made no connection (Bun's own names, and the system's). Any other failure may come after the send. */
+const NO_CONNECTION: ReadonlySet<string> = new Set(["ConnectionRefused", "FailedToOpenSocket", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETDOWN", "ENETUNREACH", "EHOSTUNREACH"]);
+
 export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
   const { token } = options;
   if (token.length === 0) {
@@ -130,7 +133,8 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
         throw aborted;
       }
       const reason = error instanceof Error ? error.name : "error";
-      throw new BotApiError("network", scrub(`${method}: request failed (${reason})`));
+      const code = (error as { code?: unknown } | undefined)?.code;
+      throw new BotApiError("network", scrub(`${method}: request failed (${reason})`), { notSent: typeof code === "string" && NO_CONNECTION.has(code) });
     }
     let text: string;
     try {

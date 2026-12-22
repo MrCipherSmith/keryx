@@ -14,6 +14,7 @@
 //   config.json     telegram topic, deadlines, breaker limits, tier choices (no model id)
 //   rights.json     the rights file; written only by the operator's command or their press on a card (rights-tighten.ts)
 //   preferences.json  which assistant preferences the owner confirmed, and where
+//   errands/        the errands the owner started, one file each (errands.ts)
 //   assistant.pid   pid of the running process
 //   assistant.lock  exclusive lock, one process per directory
 //   telegram-state.json  the running process's Telegram loop state, read by the relay probe
@@ -114,6 +115,17 @@ export function assistantShellAuditJournalPath(dir?: string): string {
 /** The project sessions the assistant sent work to (src/assistant/spend-ledger.ts, ADR-0006), joined to the spend ledger when it is read. */
 export function assistantDrivenPath(dir?: string): string {
   return path.join(assistantDirPath(dir), "driven.jsonl");
+}
+
+/** The assistant's errands, one file each, and their event journal (src/assistant/errands.ts, ADR-0006). */
+export const ERRANDS_DIRNAME = "errands";
+
+export function assistantErrandsDir(dir?: string): string {
+  return path.join(assistantDirPath(dir), ERRANDS_DIRNAME);
+}
+
+export function assistantErrandsJournalPath(dir?: string): string {
+  return path.join(assistantJournalDir(dir), "errands.jsonl");
 }
 
 /** The assistant's own service topics: its one general topic on this machine (telegram-topic.ts). */

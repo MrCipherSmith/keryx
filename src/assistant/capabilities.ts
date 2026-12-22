@@ -75,6 +75,10 @@ export const CHAT_TOOL_CAPABILITIES: Readonly<Record<string, DeclaredCapability>
   preferences_list: { capability: "read", why: "lists the preferences the owner confirmed (only with KERYX_ASSISTANT_PREFERENCES=1)" },
   preference_save: { capability: "change-with-card", why: "saves one preference to the owner's memory; the operator always sees its card with the exact text (only with KERYX_ASSISTANT_PREFERENCES=1)" },
   preference_remove: { capability: "change-with-card", why: "takes a preference out of use; the operator always sees its card (only with KERYX_ASSISTANT_PREFERENCES=1)" },
+  errand_status: { capability: "read", why: "shows the assistant's errands (only with KERYX_ASSISTANT_ERRANDS=1)" },
+  errand_start: { capability: "change-with-card", why: "starts an errand; the operator always sees its card with the exact goal (only with KERYX_ASSISTANT_ERRANDS=1)" },
+  errand_note: { capability: "read", why: "changes only the assistant's own record of an errand (only with KERYX_ASSISTANT_ERRANDS=1)" },
+  errand_finish: { capability: "read", why: "ends the assistant's own errand; the operator gets its report (only with KERYX_ASSISTANT_ERRANDS=1)" },
   schedule_list: { capability: "read", why: "lists a project's schedules" },
   schedule_create: { capability: "change-with-card", why: "adds a schedule to a project; the operator always sees its card" },
 };

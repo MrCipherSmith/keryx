@@ -60,7 +60,7 @@ function fakeSystem(platform: "darwin" | "linux", over: { refuse?: string; linge
   return { host, calls };
 }
 
-const ENV = { PATH: "/opt/bin:/usr/bin", KERYX_ASSISTANT_SERVICE: "1", KERYX_ASSISTANT_PREFERENCES: "1", KERYX_ASSISTANT_LIMITS: "1", KERYX_SPEND_LEDGER: "1", XAI_API_KEY: "xai-secret-value", KERYX_ASSISTANT_ANSWER_FROM: "desktop", HOME: "/home/me" };
+const ENV = { PATH: "/opt/bin:/usr/bin", KERYX_ASSISTANT_SERVICE: "1", KERYX_ASSISTANT_PREFERENCES: "1", KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_LIMITS: "1", KERYX_SPEND_LEDGER: "1", XAI_API_KEY: "xai-secret-value", KERYX_ASSISTANT_ANSWER_FROM: "desktop", HOME: "/home/me" };
 
 test("every assistant switch is kept in the unit: a new one is a switch here, or is named as something else", async () => {
   /** Not switches: values and marks a shell sets for one run, and a protocol word. */
@@ -86,7 +86,7 @@ describe.each([
     const unit = readFileSync(path.join(base, file), "utf8");
     expect(statSync(path.join(base, file)).mode & 0o777).toBe(0o600);
     expect(on.state).toMatchObject({ installed: true, loaded: true, programFound: true });
-    expect(on.switches).toEqual(["KERYX_ASSISTANT_SERVICE=1", "KERYX_ASSISTANT_PREFERENCES=1", "KERYX_ASSISTANT_LIMITS=1", "KERYX_SPEND_LEDGER=1"]);
+    expect(on.switches).toEqual(["KERYX_ASSISTANT_SERVICE=1", "KERYX_ASSISTANT_PREFERENCES=1", "KERYX_ASSISTANT_ERRANDS=1", "KERYX_ASSISTANT_LIMITS=1", "KERYX_SPEND_LEDGER=1"]);
     expect(unit).toContain("KERYX_ASSISTANT_PREFERENCES");
     expect(on.leftOutKeys).toEqual(["XAI_API_KEY"]);
     expect(unit).toContain("KERYX_ASSISTANT_SERVICE");

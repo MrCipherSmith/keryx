@@ -315,7 +315,7 @@ export function editPathsField(input: string): { paths?: string[] } {
  * Tools whose card already shows every argument whole (ADR-0006): the call's JSON would only repeat them, and could push
  * a card that fits a message over its limit, which takes Allow away.
  */
-const CARD_SHOWS_CALL: ReadonlySet<string> = new Set(["preference_save", "preference_remove"]);
+const CARD_SHOWS_CALL: ReadonlySet<string> = new Set(["preference_save", "preference_remove", "errand_start"]);
 
 function relayedArgs(context: ApprovalLegContext): string {
   const card = context.meta?.card;

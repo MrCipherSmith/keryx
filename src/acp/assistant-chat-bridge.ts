@@ -29,6 +29,8 @@ export interface MirroredTurn {
   error(text: string): void;
   /** Something keryx tells the topics about this turn right away (a permission wait that timed out), not deduplicated. */
   note(text: string): void;
+  /** Another message tells Telegram what this turn did (an errand's report): its reply stays in the chat unless it breaks. */
+  reported(): void;
   /** The turn ended: `cancelled` (stopped), else `failed` when it ended with an error, else done. */
   finish(cancelled: boolean, failed?: boolean): void;
   /** The driven session the turn is about: its reply is copied into that session's topic. Absent: the machine topic only. */
@@ -169,6 +171,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
   ): MirroredTurn => {
     let reply = "";
     let broken = false;
+    let told = false;
     let failure: string | undefined;
     let status: TurnStatusRecorder | undefined;
     let turnId: string | undefined;
@@ -219,11 +222,14 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       note(text) {
         if (mirroring()) quietly(() => queueMirror(dir, "note", text, undefined, session));
       },
+      reported() {
+        told = true;
+      },
       finish(cancelled, failed = false) {
         const broke = !cancelled && (failed || failure !== undefined);
         // The status ends first, so its message is final before the reply below it is posted.
         record((recorder) => recorder.finish(cancelled ? "stopped" : broke ? "failed" : "done"));
-        if (silent || !mirroring()) return;
+        if (silent || (told && !cancelled && !broke) || !mirroring()) return;
         const turn = { ...(target === undefined ? {} : { reply: target }), ...(turnId === undefined ? {} : { turnId }), ...(fromSessionTopic ? { fromSessionTopic: true } : {}) };
         quietly(() => {
           // The machine topic gets the reply, and the session's topic a copy, so both read the whole conversation.
