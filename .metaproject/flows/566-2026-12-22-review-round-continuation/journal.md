@@ -108,3 +108,10 @@
 - desk-publication-types.ts gains `reviewStateWarning?` identical to #1733's field.
 - Follow-ups → T17: review-state-rows.ts:77 treats only publications as published; Desktop does not show reviewStateWarning after a skip. Known: a Desktop skip before review.json exists is not backfilled.
 - 2026-12-22T13:08:09.793Z - task-done: T16: Record a Skip in review.json so it closes the round (D-C1); skill names --requested-at; expired round renews budget on a new pass
+- 2026-12-22T13:09:01.467Z - task-attempt: T10: started (attempt 1) — 566-T10
+- 2026-12-22T13:10:52.057Z - task-done: T10: Docs: CHANGELOG Unreleased line, desktop-app and cli-reference guides
+
+## 2026-12-22 T10, T17 accepted; draft PR #1741
+- T10 docs (da08c57b9): CHANGELOG [Unreleased] Changed (#1741), desktop-app, cli-reference, autonomous-review, review-with-a-record; docs:check passes. Skill keeps «Догнать раунд» (AC14 frozen wording).
+- T17 (d9a0f6e42): ReviewBoard failures were a test leak (module-level run backoff from an earlier test), fixed in tests; badge matches by head (R2); ReviewAttemptSummary pass/passMode (worker attempts: pass only, no mode — no stored field); review-state-rows reads skips; dialog shows reviewStateWarning.
+- 2026-12-22T13:14:39.420Z - task-done: T17: Fix Desktop follow-ups: ReviewBoard test failures, base-only PR card is current, pass and pass mode in the Reviews list summary
