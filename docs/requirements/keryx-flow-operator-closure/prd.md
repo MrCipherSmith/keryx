@@ -1,7 +1,7 @@
 # PRD — закрытие flow оператором и локальные пакеты
-Version: 1.1.0
+Version: 1.2.0
 
-Статус: spec ready, планируемая функциональность.
+Статус: implemented in flow 565 (PR pending). Раздел «Проблема» описывает поведение до flow 565.
 
 ## Проблема
 
@@ -53,7 +53,7 @@ Verification: judged
 
 ### Release criteria
 
-- AC1–AC6 из [спецификации](specification.md) подтверждены тестами из [плана](implementation-plan.md) на одной ревизии.
+- AC1–AC6 из [спецификации](specification.md) подтверждены тестами из [плана](implementation-plan.md) на одной ревизии. Нумерация AC1–AC6 в этом документе своя и не совпадает с замороженными критериями flow 565 (AC1–AC9). Соответствие: AC1→AC1, AC2→AC2, AC3→AC3, AC4→AC4, AC5→AC5 и AC6 (Rust-часть Desktop), AC6→AC7 и AC8 (прогон агента); AC9 (CHANGELOG и руководство) здесь отдельного номера не имеет.
 - В CI проходят `bun run typecheck`, `bun test src/flow` и Desktop-проверки (`bunx tsc --noEmit` и `bun test src` в `apps/desktop`, плюс Rust). Корневой `tsc` Desktop не покрывает, поэтому все потребители `FlowStatus` из таблицы спецификации проверяются явно.
 - Сценарий 042 на фикстуре проходит без ручных правок: blocked flow со смерженным PR и непройденными `tasks`/`acceptance-criteria` закрывается одной командой `flow close --kind landed` после подтверждения в терминале.
 - Сценарий 045 на фикстуре проходит без ручных правок: `.metaproject/` игнорируется, задан `package_storage: local`, AC подтверждены, и `flow complete` доходит до `done` без коммита пакета.

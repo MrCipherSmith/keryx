@@ -20,6 +20,7 @@ know CLI commands - recognize the intent and route it yourself.
 | "Создай PR и доведи до merge" | create and merge | [manage.md](manage.md): review/fix, merge into base, then `flow implemented --pr <url>` |
 | "Заверши фло / закрой стори / finish the flow" | complete | [complete.md](complete.md): confirm ACs, `flow complete` |
 | "Фло застрял / поставь на паузу" | block | `flow block <id> --reason` / `flow unblock` |
+| "Работа уже смержена или брошена / закрой без завершения" / "close this flow, the work landed elsewhere" | close | [complete.md](complete.md), "When the flow will not complete": offer `flow close`; only the operator's yes closes it |
 
 Ambiguous ("сделай эту фичу" without flow context): if the work is
 non-trivial and multi-step, propose starting a flow; for one-liners just do

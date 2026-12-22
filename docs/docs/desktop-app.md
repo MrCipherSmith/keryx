@@ -934,7 +934,7 @@ follows macOS appearance and applies the palette saved for the current mode.
   when nothing waits. The **Needs you** filter in the toolbar narrows the board
   to the blocked flows or to the flows waiting for your next step;
 - one lane per status (Initializing, Ready, In progress, Implemented,
-  Completing, Done; Done is collapsed); a blocked flow stays in its lane with a
+  Completing, Done, Closed; Done and Closed are collapsed); a blocked flow stays in its lane with a
   red badge. Click the badge to see why the flow is blocked (or that the reason could not be read) and to unblock it;
 - cards show tasks done/total, confirmed criteria, owner and PR;
 - ⌘F searches by title or id; there is a board and a list view;
@@ -949,6 +949,10 @@ stays off until the criteria are frozen). Adding a task, recording an attempt an
 are in the Tasks tab. Commands with their own gates (`complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`) are offered as "copy
 command" for a terminal.
+
+A `closed` flow sits in the Closed lane with its closure kind and is not counted
+as done. It is read-only: actions are disabled, there is no **Work on this flow**
+button, and the only copy command is `keryx flow reopen`.
 
 **Work on this flow** opens a new session linked to the flow and fills its
 composer with a prompt to continue it; nothing is sent until you press

@@ -92,7 +92,7 @@ The input contract's `mode: "resume"` runs this, but so does every other invocat
    5. Record the attempt before dispatching: `keryx flow task attempt <id> <Tn> --outcome started --detail "resumed after session restart"`.
    6. If the task's persisted `attempts.count` has already reached **five**, do not re-dispatch the same approach: go to the re-planning step (Phase 4 loop, step 5) and journal the decision.
    7. Whatever the count says, run `keryx review loop --flow <id> --task <Tn>` before spending an attempt; a non-zero exit (a recurring finding, or two identical rounds) sends you straight to re-planning.
-   8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`.
+   8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`. If the work landed another way, was dropped or was replaced, offer `flow close` instead of unblocking ([completion-exceptions.md](completion-exceptions.md)).
 4. A new flow: continue at 0.1.
 
 Record attempts as they happen, not only on resume: `keryx flow task attempt <id> <Tn> --outcome started|failed|blocked [--detail "<what happened>"]`. The count lives in `flow.json`; a counter in your context resets exactly when the bound matters.

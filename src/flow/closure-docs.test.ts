@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { renderFlowCompleteSkill, renderTasksManifest } from "./templates";
+import { renderFlowCompleteSkill, renderFlowSkillRouter, renderTasksManifest } from "./templates";
 
 const REPO = path.resolve(import.meta.dir, "..", "..");
 const read = (relative: string): Promise<string> => readFile(path.join(REPO, relative), "utf8");
@@ -33,8 +33,23 @@ const STATEMENTS: ReadonlyArray<[string, RegExp]> = [
   ["never ask to commit the package in local mode", /ask to commit the package once `flow\.package_storage` is `local`/],
 ];
 
+/** The workarounds that must be forbidden inside the "Never:" sentence itself. */
+const FORBIDDEN: ReadonlyArray<[string, RegExp]> = [
+  ["commit the package to a side branch", /commit the flow package to a side branch/],
+  ["edit flow.json", /edit `flow\.json`/],
+  ["git add -f", /`git add -f`/],
+  ["rewrite criteria to fit the result", /rewrite acceptance criteria to fit the result/],
+  ["change package_storage", /change `flow\.package_storage` yourself/],
+  ["ask to commit in local mode", /ask to commit the package once `flow\.package_storage` is `local`/],
+];
+
 function expectAll(label: string, text: string): void {
   const collapsed = flat(text);
+  // A sentence ends at a period before a space; `flow.json` does not end it.
+  const never = /Never: .*?\.(?= |$)/.exec(collapsed)?.[0] ?? "";
+  for (const [name, pattern] of FORBIDDEN) {
+    expect({ label, name, inNever: pattern.test(never) }).toEqual({ label, name, inNever: true });
+  }
   for (const [name, pattern] of STATEMENTS) {
     expect({ label, name, found: pattern.test(collapsed) }).toEqual({ label, name, found: true });
   }
@@ -48,9 +63,19 @@ test("AC7: the flow/complete template carries every statement", () => {
   expectAll("flow/complete template", renderFlowCompleteSkill());
 });
 
+test("AC7: flow/complete step 3 covers local storage beside its git add instruction", () => {
+  const skill = flat(renderFlowCompleteSkill());
+  const step = skill.slice(skill.indexOf("3. Verify that the PR"), skill.indexOf("4. Gates fail"));
+  expect(step).toContain("`git add .metaproject/flows/<dir>");
+  expect(step).toContain('With `flow.package_storage: "local"` there is nothing to commit');
+  expect(step).toMatch(/if the folder is not ignored, `git add/);
+  expect(step).toContain("never `git add -f`");
+});
+
 test("AC7: the installed copies match what ships", async () => {
   expect(await read(INSTALLED_EXCEPTIONS)).toBe(await read(BUNDLED_EXCEPTIONS));
   expect(await read(".metaproject/skills/flow/complete.md")).toBe(renderFlowCompleteSkill());
+  expect(await read(".metaproject/skills/flow/SKILL.md")).toBe(renderFlowSkillRouter());
   expect(await read(".metaproject/modules/tasks.md")).toBe(renderTasksManifest());
 });
 

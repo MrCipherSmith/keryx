@@ -1,6 +1,6 @@
 # Module apps/desktop/src/flows
 
-Version: 0.1.0
+Version: 0.1.1
 Type: component
 Status: draft
 
@@ -23,9 +23,9 @@ This module is the Flows board in the desktop app. It lists the keryx flows of t
 ## Key concepts
 
 - **Card**: one flow as shown on the board (`FlowCard` from `platform/commands.ts`). Its `commandRef` is the package reference that copyable commands may name; it is `null` when no safe reference exists.
-- **Lane**: the column a card sits in. A blocked flow is placed in the lane of its `previousStatus` (defaulting to `in-progress`), so blocking never creates a separate column. Lanes are the statuses in `LANES`, plus `other`.
-- **Available actions**: the buttons `stateActions` offers for a flow's state, with ids `freeze`, `start`, `block`, `unblock` and `next`. A disabled action carries a `hint` that says why.
-- **Terminal command**: a `keryx flow` command that `terminalCommands` builds for the user to copy and run outside the app, covering `implemented`, `ac confirm`, `confirm`, `complete`, `recover`, `ac update` and `ac reseal`. The board never runs these itself.
+- **Lane**: the column a card sits in. A blocked flow is placed in the lane of its `previousStatus` (defaulting to `in-progress`), so blocking never creates a separate column. Lanes are the statuses in `LANES` (including `closed`, collapsed like `done`), plus `other`.
+- **Available actions**: the buttons `stateActions` offers for a flow's state, with ids `freeze`, `start`, `block`, `unblock` and `next`. A disabled action carries a `hint` that says why. A `closed` card takes no action.
+- **Terminal command**: a `keryx flow` command that `terminalCommands` builds for the user to copy and run outside the app, covering `implemented`, `ac confirm`, `confirm`, `complete`, `recover`, `ac update` and `ac reseal`; for a `closed` card it offers only `reopen`. The board never runs these itself.
 
 ## Main flows
 

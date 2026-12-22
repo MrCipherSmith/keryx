@@ -1,7 +1,7 @@
 # Спецификация — Keryx Flow: закрытие оператором и локальные пакеты
-Version: 1.1.1
+Version: 1.3.0
 
-Статус: spec ready. Раздел «Исходные данные» описывает текущий код. Всё остальное — целевое поведение, оно пока не реализовано.
+Статус: implemented in flow 565 (PR pending). Раздел «Исходные данные» описывает код до flow 565, остальное — реализованное в нём поведение.
 
 ## Исходные данные
 
@@ -113,7 +113,7 @@ keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
    - причина занимает больше одной строки;
    - `--superseded-by` указан без `--kind superseded` или наоборот.
 2. Статус flow `done` или `closed`.
-3. Flow можно завершить штатно: `transition.allowed` истинно, и все гейты в состоянии `pass` или `skipped`. Ответ: `flow <id> passes its gates; run keryx flow complete <id>`. Если `transition.allowed` ложно, например flow в `blocked`, этот отказ не срабатывает, даже когда все гейты проходят.
+3. Flow можно завершить штатно: `transition.allowed` истинно, и все гейты в состоянии `pass` или `skipped`. Ответ: `flow <id> passes its gates; run keryx flow complete <id>`. Если `transition.allowed` ложно, например flow в `blocked`, этот отказ не срабатывает, даже когда все гейты проходят. Если не хватает только токена гейта `confirmation`, flow тоже завершается штатно: отказ указывает на `keryx flow confirm <id>` и `keryx flow complete <id> --confirm-token <token>`.
 4. Нет подтверждения оператора (см. ниже).
 
 Последовательность:
@@ -124,10 +124,10 @@ keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
 
 Git, трекер и issue не меняются.
 
-Вопрос один и тот же для терминала, хоста и карточки. Канал хоста требует дословного совпадения текста:
+Вопрос один и тот же для терминала, хоста и карточки. Канал хоста требует дословного совпадения текста. Предложение `Superseded by` есть только при `--kind superseded`:
 
 ```
-Close flow <id> as <kind> without completing it? Failing gates: <name: detail; …>. Transition: <detail>. Reason: <reason>. Context: {"head":…,"pr":…}
+Close flow <id> as <kind> without completing it? Failing gates: <name: detail; …>. Transition: <detail>. Reason: <reason>. Superseded by: <flow-id|url>. Context: {"head":…,"pr":…}
 ```
 
 ### Подтверждение
@@ -145,13 +145,18 @@ Close flow <id> as <kind> without completing it? Failing gates: <name: detail; �
 ### `keryx flow reopen`
 
 ```
-keryx flow reopen <id> --reason "<why>" [--answered-by … --question-text … --answer-text …]
+keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"] [--answered-by … --question-text … --answer-text …]
 ```
 
 - Работает только из `closed`, подтверждение такое же, как у `close`.
 - Текущий `closure` переносится в `closureHistory`.
 - Статус становится `closure.fromStatus`. Если это `blocked`, `previousStatus` восстанавливается из `fromPreviousStatus`.
-- В журнал пишется `reopened`.
+- В историю и журнал одной строкой пишется `reopened`: канал, причина, кто переоткрыл, слова оператора и вопрос хоста. Схема пакета не меняется.
+- Карточка `flow_reopen` привязана к показанному закрытию: если оно сменилось, ответ `Closure changed; ask again.`
+
+### Действия над закрытым flow
+
+`flow task add`, `done`, `attempt` и `depends` под блокировкой flow отказывают статусу `closed`, ничего не пишут и указывают на `keryx flow reopen`. Для `done` поведение прежнее. `flow init --issue`, Desktop «Create Flow» и триггеры `open-flow` не считают закрытый flow активным и создают новый.
 
 ### Вывод
 
@@ -175,6 +180,8 @@ keryx flow reopen <id> --reason "<why>" [--answered-by … --question-text … -
 | `CHANGELOG.md [Unreleased]`, руководство по flow | Новая команда, режим `local`, поведение старых бинарников: они не отказывают в чтении пакета с `closed`, но считают его активным и разрешают `block`; схема проверяется только в `flow check`. |
 
 ## Acceptance criteria
+
+Нумерация AC1–AC6 в этом документе своя и не совпадает с замороженными критериями flow 565 (AC1–AC9). Соответствие: AC1→AC1, AC2→AC2, AC3→AC3, AC4→AC4, AC5→AC5 и AC6 (Rust-часть Desktop), AC6→AC7 и AC8 (прогон агента); AC9 (CHANGELOG и руководство) здесь отдельного номера не имеет.
 
 Файлы `package-storage.test.ts`, `close.test.ts` и `close-confirm.test.ts` новые: их создаёт реализация.
 

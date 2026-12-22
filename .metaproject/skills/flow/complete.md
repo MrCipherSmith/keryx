@@ -19,9 +19,13 @@ whose status is `implemented`.
    flag), an owner recorded - fails naming
    `keryx flow owner set <id> --owner "<name>" --reason "<why>"` if not; and,
    for a flow created from 0.3.53 on, the flow folder committed (the
-   `folder-committed` gate fails until `git add .metaproject/flows/<dir> &&
-   git commit` has run; the gate checks only that `flow.json` is in `HEAD`). The
-   flow folder is committed in the same PR as the code; the commit at closing
+   `folder-committed` gate checks only that `flow.json` is in `HEAD`). With
+   `flow.package_storage: "local"` there is nothing to commit: a package created
+   local skips the gate, and an older one skips it only when git ignores its
+   folder. Otherwise, if the gate says the folder is ignored by git, follow its
+   hint (suggest `local` to the operator, or offer `flow close`), never
+   `git add -f`; if the folder is not ignored, `git add .metaproject/flows/<dir>
+   && git commit` in the PR that carries the code. That commit at closing
    is a rule to follow, not one the gate checks. A
    flow created with `--require-confirmation` needs one more gate: get
    a token first: in keryx shell call the `flow_confirm` tool (the operator
