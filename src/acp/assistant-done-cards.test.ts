@@ -2,21 +2,26 @@
 // the record the assistant process opened shown, answered and withdrawn as a question in Keryx Desktop.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { listIncoming, listMirror, writeChatListener } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
-import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, listDoneCards, queueDoneCard } from "../assistant/done-card";
+import { submitRequest } from "../assistant/broker";
+import { answerDoneCard, continueText, CONTINUE_NOT_OPEN, createDoneCardPublisher, listDoneCards, queueDoneCard } from "../assistant/done-card";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
-import { makeDir, TELEGRAM } from "../assistant/telegram.test-helpers";
+import { makeDir, request as brokerRequest, TELEGRAM } from "../assistant/telegram.test-helpers";
 import { listTurnStatuses } from "../assistant/turn-status";
+import { registerProject } from "../lib/project-registry";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards, type DoneCards } from "./assistant-done-cards";
 import type { ProjectFollowUp, ProjectReply } from "./assistant-project-replies";
+import { ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-requests";
-import { type AcpSessionUpdate, KERYX_REQUESTS_METHOD } from "./protocol";
-import { removeFixtureFiles, shellHarness } from "./shell-profile.test-helpers";
+import { ACP_PERMISSION_OPTION_IDS } from "./permission";
+import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
+import { ACP_CLIENT_METHODS, type AcpSessionUpdate, KERYX_REQUESTS_METHOD } from "./protocol";
+import { removeFixtureFiles, type Round, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
 
 const CHAT = "chat-1";
 let dir: string;
@@ -249,3 +254,94 @@ test("a new connection that loads the stored chat is asked about its open card, 
     removeFixtureFiles();
   }
 }, 20_000);
+
+describe("a Continue whose turn ends without a send", () => {
+  const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
+  const go = toolRound("c1", "project_session_send", { project: "alpha", text: "Continue." });
+
+  /** Runs `prompts` in one chat with the project alpha; returns the sends Desktop got and what the chat was told. */
+  async function run(options: { targets?: boolean; mode?: string; rounds: readonly Round[]; before?: (alpha: string) => void; first?: string }) {
+    const alpha = path.join(dir, "alpha");
+    mkdirSync(path.join(alpha, ".metaproject"), { recursive: true });
+    const project = realpathSync(alpha);
+    const config = path.join(dir, "config");
+    mkdirSync(config);
+    expect(registerProject(project, { dir: config, displayName: "alpha" }).ok).toBe(true);
+    const h = shellHarness({
+      rounds: options.rounds,
+      clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, ...(options.targets === false ? {} : { [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true }) } } },
+      serverOptions: {
+        profile: "assistant",
+        assistantWorkspace: path.join(dir, "workspace"),
+        shellConfigDir: config,
+        dataDir: path.join(dir, "data"),
+        assistant: { dir, env: { KERYX_ASSISTANT_DONE_CARD: "1" }, relayAvailable: () => false, pollMs: 10 },
+      },
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const mode = h.request("session/set_mode", { sessionId, modeId: options.mode ?? "trust" });
+      await h.waitFor((f) => f.id === mode);
+      const card = queueDoneCard(dir, { status: "answered", project, sessionId: "alpha-s1", chatSession: sessionId, text: "ok" });
+      const handled = new Set<unknown>();
+      const say = async (text: string): Promise<void> => {
+        const id = h.prompt(sessionId, text);
+        for (;;) {
+          const next = await h.waitFor((f) => (f.id === id && f.method === undefined) || ((f.method === SEND || f.method === ACP_CLIENT_METHODS.sessionRequestPermission) && !handled.has(f.id)));
+          if (next.method === undefined) return;
+          handled.add(next.id);
+          h.respond(next.id, { result: next.method === SEND ? { opened: true, sessionId: "alpha-s1" } : { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce } } });
+        }
+      };
+      if (options.first !== undefined) await say(options.first);
+      options.before?.(project);
+      const from = h.frames.length;
+      await say(continueText(card.id, project, "alpha-s1"));
+      const after = h.frames.slice(from);
+      return { sends: after.filter((f) => f.method === SEND).map((f) => f.params), told: JSON.stringify(after), corrected: noteOf(card.id) };
+    } finally {
+      await h.end();
+      removeFixtureFiles();
+    }
+  }
+  const noteOf = (id: string): string | undefined => {
+    const file = path.join(dir, "assistant", "done-cards", `${id}.not-continued`);
+    return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  };
+  const NOT_HANDED = "Not continued: it was not handed to the session.";
+
+  test("held back by a card the session waits on: the card is corrected and the chat is told", async () => {
+    const held = await run({
+      rounds: [toolRound("c0", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("Sent."), go, textRound("It waits on you.")],
+      first: "have alpha run its tests",
+      before: (project) => expect(submitRequest(brokerRequest("astq1", { sessionId: "alpha-s1", project, raisedAt: new Date().toISOString() }), dir).ok).toBe(true),
+    });
+    expect(held.told).toContain("answer the card with project_request_answer");
+    expect(held.sends).toEqual([]);
+    expect(held.corrected).toBe(NOT_HANDED);
+    expect(held.told).toContain(NOT_HANDED);
+  }, 20_000);
+
+  test("the owner declines the send, or the model never tries it", async () => {
+    const declined = await run({ mode: "ask", rounds: [go, textRound("Not sent.")] });
+    expect(declined.sends).toEqual([]);
+    expect(declined.corrected).toBe(NOT_HANDED);
+    rmSync(dir, { recursive: true, force: true });
+    dir = makeDir("done-cards-acp");
+    const silent = await run({ rounds: [textRound("I will not.")] });
+    expect(silent.corrected).toBe(NOT_HANDED);
+  }, 20_000);
+
+  test("a taken send leaves the card as it is", async () => {
+    const taken = await run({ rounds: [go, textRound("Told alpha.")] });
+    expect(taken.sends).toMatchObject([{ projectSessionId: "alpha-s1" }]);
+    expect(taken.corrected).toBeUndefined();
+  }, 20_000);
+
+  test("a Desktop that cannot send to one named session is sent nothing, and the card says to update it", async () => {
+    const old = await run({ targets: false, rounds: [go, textRound("Desktop is too old.")] });
+    expect(old.sends).toEqual([]);
+    expect(old.corrected).toContain("this Keryx Desktop cannot send to one named session. Update it");
+  }, 20_000);
+});
