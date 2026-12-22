@@ -7,7 +7,7 @@
 //   - flag off: no registry update and no journal, the v1 close as before.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistantRequestsJournalPath } from "../assistant/paths";
@@ -249,6 +249,83 @@ describe("the bridge", () => {
     b.registry.settle(b.registry.list({ state: "open" })[0]!.id, "answered", { by: "owner", where: "desktop" });
     expect(sent).toEqual([]);
     expect(b).toBeInstanceOf(ClientRequestBridge);
+  });
+
+  test("a record another process settles (read from the shared journal) withdraws the client request it raised here and closes the card", () => {
+    const store = memoryRequestStore();
+    const sent: AcpSessionUpdate[] = [];
+    const refused: string[] = [];
+    const withdrawn: { id: string; reason: string; late: boolean }[] = [];
+    const b = startClientRequestBridge({
+      store,
+      sendUpdate: (_s, u) => sent.push(u),
+      refused: (_s, m) => refused.push(m),
+      withdraw: (id, reason, late) => {
+        withdrawn.push({ id, reason, late: late !== undefined });
+        late?.({ kind: "result", result: { outcome: "answered", answers: ["Yes"] } });
+        return true;
+      },
+      logError: () => undefined,
+    });
+    b.opened("s", "r1", request);
+    const recordId = b.recordIdOf("r1")!;
+    // Another process (the service, a daemon) loaded the same journal and settles the record there.
+    const elsewhere = RequestRegistry.load(store, { owner: "999999/elsewhere" }).registry;
+    expect(elsewhere.settle(recordId, "answered", { by: "owner", where: "telegram", reason: "pressed in Telegram" }).ok).toBe(true);
+    expect(withdrawn).toEqual([{ id: "r1", reason: "pressed in Telegram", late: true }]);
+    expect(b.tracks("r1")).toBe(false);
+    expect(sent).toEqual([{ sessionUpdate: KERYX_REQUEST_UPDATE, requestId: "r1", request: expect.objectContaining({ state: "answered", settled: expect.objectContaining({ where: "telegram" }) }) }]);
+    // A Desktop answer crossing the withdrawal is refused with the record's state and place; it changes nothing.
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain("it was answered in telegram by owner");
+    expect(b.close("r1", "withdrawn", { by: "keryx", where: "keryx" }, "late")).toBe(false);
+    b.dispose();
+  });
+
+  test("a Desktop allow the registry refuses (another process recorded a deny first) comes back closed, so the call is denied", () => {
+    const store = memoryRequestStore();
+    const refused: string[] = [];
+    const b = startClientRequestBridge({ store, sourceKind: "project-session", sendUpdate: () => undefined, refused: (_s, m) => refused.push(m), logError: () => undefined });
+    b.openedPermission("s", "p1", "git push", undefined, [{ optionId: "allow", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }]);
+    const recordId = b.recordIdOf("p1")!;
+    // Another process (a second writer, P5) denied it; its line is in the journal and this bridge has not read it yet.
+    store.lines.push(JSON.stringify({ v: 1, type: "settle", id: recordId, entry: { to: "answered", by: "owner", where: "telegram", at: "2026-12-22T10:00:00.000Z", decision: "deny" }, n: "other" }));
+    const allow = { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow" } } } as const;
+    const outcome = b.settleFromOutcome("p1", allow);
+    expect(outcome.kind).toBe("closed");
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain("it was answered in telegram by owner");
+    expect(b.registry.get(recordId)?.history.at(-1)?.decision).toBe("deny");
+    // Nothing tracked any more: an outcome for it passes through unchanged.
+    expect(b.settleFromOutcome("p1", allow)).toEqual(allow);
+    b.dispose();
+  });
+
+  test("a data folder where the journal cannot be created does not stop the connection (every ACP profile starts the bridge)", () => {
+    const dir = tempDir("keryx-request-registry-ro-");
+    writeFileSync(path.join(dir, "assistant"), "");
+    const errors: string[] = [];
+    let b: ClientRequestBridge | undefined;
+    expect(() => {
+      b = startClientRequestBridge({ dir, sendUpdate: () => undefined, refused: () => undefined, logError: (m) => errors.push(m) });
+    }).not.toThrow();
+    b?.dispose();
+    expect(errors.some((m) => m.includes("checked every"))).toBe(true);
+  });
+
+  test("close withdraws the client request first; a request no longer pending is left to its outcome", () => {
+    const withdrawable = new Set(["r1"]);
+    const sent: AcpSessionUpdate[] = [];
+    const b = startClientRequestBridge({ store: memoryRequestStore(), sendUpdate: (_s, u) => sent.push(u), refused: () => undefined, withdraw: (id) => withdrawable.delete(id), logError: () => undefined });
+    b.opened("s", "r1", request);
+    b.opened("s", "r2", request);
+    expect(b.close("r1", "expired", { by: "keryx", where: "deadline", reason: "the question wait timed out" }, "the question wait timed out")).toBe(true);
+    // r2's answer is already on its way: nothing is recorded here, the outcome records it.
+    expect(b.close("r2", "withdrawn", { by: "keryx", where: "keryx" }, "cancelled")).toBe(false);
+    expect(b.tracks("r2")).toBe(true);
+    b.settleFromOutcome("r2", { kind: "result", result: { outcome: "answered", answers: ["No"] } });
+    expect(sent.map((u) => (u.sessionUpdate === KERYX_REQUEST_UPDATE ? [u.requestId, u.request.state] : []))).toEqual([["r1", "expired"], ["r2", "answered"]]);
+    b.dispose();
   });
 
   test("permission requests: a selected option (allow or reject) is an answer, `cancelled` is not; a late allow is refused", () => {

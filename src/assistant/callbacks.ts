@@ -89,7 +89,7 @@ import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import { lateAnswerNotice, linkedClosure, linkedRecord, REGISTRY_SETTLE_GRACE_MS, registryClosure } from "./registry-closure";
-import type { RequestRecord } from "./request-registry";
+import type { RequestRecord, RequestRegistry } from "./request-registry";
 import { rowDeadlineMs, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
@@ -144,6 +144,12 @@ export interface CallbackDeps {
    * instead of being refused as "not open in Keryx Desktop". Absent: only an open app chat takes messages.
    */
   chatService?: boolean;
+  /**
+   * The request registry, following the shared journal (src/assistant/request-registry.ts `follow`): a row's linked
+   * record is read from it, refreshed from the journal first, on each press and each closing pass. Absent: the journal
+   * is loaded whole for each read, as before.
+   */
+  requests?: RequestRegistry;
 }
 
 export interface SweepReport {
@@ -196,6 +202,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const otherWaitMs = deps.otherWaitMs ?? DEFAULT_OTHER_WAIT_MS;
   const event: TelegramEventSink = deps.onEvent ?? (() => undefined);
   const dirOption = deps.dir === undefined ? {} : { dir: deps.dir };
+  const requestsOption = deps.requests === undefined ? {} : { registry: deps.requests };
   /** One outstanding `other` prompt per allowed user and topic, so a prompt in one project leaves another's waiting. */
   const awaiting = new Map<string, AwaitingOther>();
   const awaitingKey = (userId: number, threadId: number | undefined): string => `${userId}:${threadId ?? ""}`;
@@ -386,7 +393,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       // A row linked to a registry record closes in the record's words (registry-closure.ts); a record not written yet
       // is waited for on the next pass, within a short grace.
       const row = readRequest(id, deps.dir);
-      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, now: now() }) : undefined;
+      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, ...requestsOption, now: now() }) : undefined;
       if (linked?.kind === "wait") continue;
       const closure = linked?.closure ?? legacy;
       const outcome = await editClosed(record, closure.label, closure.closing);
@@ -434,7 +441,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       event("journal-failed", request.id);
     }
     // A linked record already settled elsewhere names how it really ended (registry-closure.ts).
-    const settled = linkedRecord(request, deps.dir);
+    const settled = linkedRecord(request, deps.dir, undefined, deps.requests);
     const closure = settled === undefined ? undefined : registryClosure(settled);
     await editClosed(record, closure?.label ?? "Expired", closure?.closing ?? "no answer before the session's deadline; it carries on without the assistant");
     return true;
@@ -453,7 +460,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
    * close of the row follows; the sweep then finds the card already in that state.
    */
   const refusedAsSettled = async (request: AssistantRequest, record: EscalationRecord): Promise<RequestRecord | undefined> => {
-    const settled = linkedRecord(request, deps.dir);
+    const settled = linkedRecord(request, deps.dir, undefined, deps.requests);
     const closure = settled === undefined ? undefined : registryClosure(settled);
     if (settled === undefined || closure === undefined) return undefined;
     event("press-refused-settled", request.id);
@@ -486,7 +493,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     decision: AssistantAnswer["decision"],
   ): Promise<{ kind: "superseded"; record: RequestRecord } | { kind: "open" } | { kind: "fine" }> => {
     if (request.registryId === undefined) return { kind: "fine" };
-    const settled = linkedRecord(request, deps.dir);
+    const settled = linkedRecord(request, deps.dir, undefined, deps.requests);
     if (settled === undefined) return { kind: "fine" };
     if (settled.state === "open") return { kind: "open" };
     if (recordTookPress(settled, decision)) return { kind: "fine" };
@@ -577,7 +584,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (status.status !== "pending") {
       const legacy = sessionClosure(status.status, status.resolution);
       const row = readRequest(parsed.requestId, deps.dir);
-      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, now: now() }) : undefined;
+      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, ...requestsOption, now: now() }) : undefined;
       const closure = linked?.kind === "settled" ? linked.closure : legacy;
       // A record settled elsewhere refuses the press naming the state and the place (AV-2.4).
       await notice(query.id, linked?.kind === "settled" ? lateAnswerNotice(linked.record) : closure.notice);

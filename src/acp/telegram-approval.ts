@@ -23,6 +23,11 @@ export async function raceProjectedApproval(options: {
    * the decision settled (elsewhere, past its deadline, the turn gone) is not used.
    */
   desktopSettled?: (outcome: AcpClientRequestOutcome, used: boolean) => void;
+  /**
+   * Records an answer before it becomes the decision (ADR-0001, review r2): false refuses it, so an answer the request
+   * registry did not take (another process settled the record first, the journal could not be read) never runs the tool.
+   */
+  admit?: (source: DecisionSource, response: AcpRequestPermissionResponse) => boolean;
   /** Telegram projection. Its signal aborts when the decision settles any other way. */
   project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
@@ -57,6 +62,7 @@ export async function raceProjectedApproval(options: {
     now,
     current: options.current,
     validate: isResponse,
+    ...(options.admit === undefined ? {} : { admit: options.admit }),
     onSettled: (outcome) => {
       hubProjection.abort();
       // The assistant leg is told when the desktop's card selected an option (flow 541: "answered in the chat").

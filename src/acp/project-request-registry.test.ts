@@ -9,7 +9,7 @@
 //   - flag off: no registry update, no journal, as before.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistantRequestsJournalPath } from "../assistant/paths";
@@ -33,14 +33,15 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function harnessFor(rounds: readonly Round[], options: { registry: boolean; dir?: string }) {
+function harnessFor(rounds: readonly Round[], options: { registry: boolean; dir?: string; noAssistantLeg?: boolean }) {
   const dir = options.dir ?? path.join(tempDir("keryx-project-registry-"), "home");
   mkdirSync(dir, { recursive: true });
   const h = shellHarness({
     rounds,
     clientCapabilities: { _meta: { keryx: { askUser: true } } },
     serverOptions: {
-      assistant: { env: { KERYX_REQUEST_REGISTRY: options.registry ? "1" : "0" }, dir, relayAvailable: () => false },
+      // `KERYX_ASSISTANT=0`: no assistant leg, so a permission ask takes the plain (unraced) path.
+      assistant: { env: { KERYX_REQUEST_REGISTRY: options.registry ? "1" : "0", ...(options.noAssistantLeg === true ? { KERYX_ASSISTANT: "0" } : {}) }, dir, relayAvailable: () => false },
     },
   });
   return { h, dir };
@@ -216,6 +217,26 @@ describe("flag on: a project session's permission request settles through the re
       expect(record?.state).toBe("withdrawn");
       expect(registryUpdates(h)).toHaveLength(1);
     } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("the plain (unraced) ask: an allow the record refuses (its journal cannot be read) is denied, the call never runs (review r2)", async () => {
+    const counted = toolRound("x1", "shell_exec", { command: "echo ran >> runs.log" });
+    const { h, dir } = harnessFor([counted, textRound("done")], { registry: true, noAssistantLeg: true });
+    const file = assistantRequestsJournalPath(dir);
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const turn = h.prompt(sessionId, "run it");
+      const ask = await h.waitFor((f) => f.method === PERMISSION);
+      chmodSync(file, 0o000);
+      h.respond(ask.id as string, selected("allow_once"));
+      await h.waitFor((f) => f.id === turn);
+      expect(existsSync(path.join(h.projectDir, "runs.log"))).toBe(false);
+      expect(notesOf(h)).toContain(file);
+    } finally {
+      chmodSync(file, 0o600);
       await h.end();
     }
   }, TIMEOUT_MS);

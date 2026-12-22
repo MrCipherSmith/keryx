@@ -788,6 +788,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META });
           options.logError(`acp: session ${sessionId}: ${message}`);
         },
+        // A record settled by another process withdraws the client request it raised here (ACP's `$/cancel_request`).
+        withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
         logError: (message) => options.logError(`acp: ${message}`),
       })
     : undefined;
@@ -1259,11 +1261,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    */
   function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string; optionId?: string }): boolean {
     // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
-    if (requestBridge?.tracks(requestId) === true) {
-      if (!clientRequests.withdraw(requestId, reason, requestBridge.lateAnswer(requestId))) return false;
-      requestBridge.settle(requestId, settledAs?.to ?? "withdrawn", settledAs ?? { by: "keryx", where: "keryx", reason });
-      return true;
-    }
+    if (requestBridge?.tracks(requestId) === true) return requestBridge.close(requestId, settledAs?.to ?? "withdrawn", settledAs ?? { by: "keryx", where: "keryx", reason }, reason);
     if (!clientRequests.withdraw(requestId, reason)) return false;
     sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
     return true;
@@ -1305,8 +1303,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       openPermissionRecord(sessionId, id, request);
       onSent?.(id);
     });
-    if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
-    return outcome;
+    // An answer the registry refuses (settled elsewhere first) comes back `closed`: the child's call is denied.
+    return requestId !== undefined && requestBridge !== undefined ? requestBridge.settleFromOutcome(requestId, outcome) : outcome;
   }
 
   /** Closes a child's permission request: through the registry when it tracks it, else as `fallback` did before. */
@@ -1348,6 +1346,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       deadline: Date.now() + 300_000,
       current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) && (source === "desktop" || telegramBindings.isCurrent(sessionId, generation)),
       validate: (answer): answer is string => typeof answer === "string" && request.options.some((option) => option.id === answer),
+      // The record takes the answer before the decision does: an answer it refuses is not the tool's answer (review r2).
+      admit: (source) =>
+        requestId === undefined || requestBridge === undefined ||
+        requestBridge.answer(requestId, { by: "owner", where: source }, source === "desktop" ? undefined : "the question was settled elsewhere"),
       onSettled: (outcome) => {
         if (outcome.kind !== "answered" || outcome.source !== "telegram") projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
         if (requestId !== undefined && (outcome.kind !== "answered" || outcome.source !== "desktop")) {
@@ -1377,8 +1379,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     void desktop.then((outcome) => {
       const used = outcome.kind === "result" && decision.claim("desktop", askUserAnswerFromResult(outcome.result, request));
       if (!used) decision.cancel();
-      // Recorded after the claim: a Desktop answer the decision could not use (it settled or went stale first) is
-      // not the tool's answer, so the record does not say answered (ADR-0001, slice 3).
+      // A used answer was recorded by the claim (`admit`); one the decision could not use (it settled or went stale
+      // first, or the record refused it) is not the tool's answer, so the record does not say answered (slice 3).
       if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : VETTED_ANSWER_UNUSED);
     }, () => decision.cancel());
     if (turn.controller.signal.aborted) decision.cancel();
@@ -1461,9 +1463,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant", { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) });
       },
     });
-    const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
+    const desktopOutcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
-    if (requestId !== undefined && outcome !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+    // An answer the registry refuses (settled elsewhere first) comes back `closed`: the question counts as declined.
+    const outcome = requestId !== undefined && desktopOutcome !== undefined && requestBridge !== undefined ? requestBridge.settleFromOutcome(requestId, desktopOutcome) : desktopOutcome;
     if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(
@@ -2428,6 +2431,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             cancelDesktop: (settledBy, kind, optionId) => {
               if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
             },
+            // Before the claim (review r2): an answer the record refuses (another process settled it first, its journal
+            // could not be read) does not become the decision, so the tool never runs on it. A remote answer
+            // withdraws the Desktop request first, as `cancelDesktop` would have.
+            admit: (source, response) => {
+              if (requestId === undefined || requestBridge === undefined) return true;
+              const picked = response.outcome.outcome === "selected" ? response.outcome.optionId : undefined;
+              if (source === "desktop") return picked === undefined || requestBridge.answer(requestId, { by: "owner", where: "desktop", optionId: picked });
+              const settled = registrySettledAs(source, "answered", turn.controller.signal.aborted, viaBroker, picked);
+              if (settled === undefined) return true;
+              return requestBridge.answer(requestId, { by: settled.by, where: settled.where, ...(picked === undefined ? {} : { optionId: picked }) }, "the decision was settled elsewhere");
+            },
             // After the claim (slice 5): a Desktop answer the decision could not use is not recorded as the answer.
             desktopSettled: (outcome, used) => {
               if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
@@ -2448,7 +2462,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
         } finally { if (requestId !== undefined) turn.permissionRequestIds.delete(requestId); }
       }
-      const outcome = await clientRequests.request(
+      const answered = await clientRequests.request(
         ACP_CLIENT_METHODS.sessionRequestPermission,
         params,
         (id) => {
@@ -2458,7 +2472,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           openPermissionRecord(sessionId, id, params);
         },
       );
-      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+      // An allow the registry refuses (another process recorded the request first, or its journal could not be read)
+      // comes back `closed`: the call is denied, never run on an answer the record does not hold.
+      const outcome = requestId !== undefined && requestBridge !== undefined ? requestBridge.settleFromOutcome(requestId, answered) : answered;
       if (requestId !== undefined) {
         // Settled one way or another (answered, errored, closed, or — F-14 —
         // cancelled out from under it by `handleSessionCancel`): it is no
@@ -5691,6 +5707,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     sideQuestions.close();
     providers?.close();
     chatBridge?.close();
+    // Stops tailing the request journal; the records stay in the journal for the next process.
+    requestBridge?.dispose();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only
     // boundary every session this process created actually has. The same

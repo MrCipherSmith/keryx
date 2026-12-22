@@ -21,10 +21,18 @@ import type { AssistantRequest, AssistantResolution } from "./types";
  */
 export const REGISTRY_SETTLE_GRACE_MS = 10_000;
 
-/** The record `request` is linked to, read from the journal now; undefined for an unlinked row or one not found. */
-export function linkedRecord(request: Pick<AssistantRequest, "registryId">, dir?: string, store?: RequestStore): RequestRecord | undefined {
+/**
+ * The record `request` is linked to, read from the journal now; undefined for an unlinked row or one not found. With
+ * `registry` (one following the journal), its memory is refreshed from the journal's new lines and read; without, the
+ * journal is loaded whole.
+ */
+export function linkedRecord(request: Pick<AssistantRequest, "registryId">, dir?: string, store?: RequestStore, registry?: RequestRegistry): RequestRecord | undefined {
   if (request.registryId === undefined) return undefined;
   try {
+    if (registry !== undefined) {
+      registry.refresh();
+      return registry.get(request.registryId);
+    }
     return RequestRegistry.load(store ?? fileRequestStore(dir)).registry.get(request.registryId);
   } catch {
     return undefined;
@@ -139,9 +147,9 @@ export function linkedClosure(
   request: Pick<AssistantRequest, "registryId">,
   resolution: AssistantResolution | undefined,
   legacy: SessionClosure,
-  input: { readonly dir?: string; readonly now: number; readonly store?: RequestStore },
+  input: { readonly dir?: string; readonly now: number; readonly store?: RequestStore; readonly registry?: RequestRegistry },
 ): LinkedClosure | undefined {
-  const record = linkedRecord(request, input.dir, input.store);
+  const record = linkedRecord(request, input.dir, input.store, input.registry);
   if (record === undefined) return undefined;
   const closure = registryClosure(record, legacy);
   if (closure !== undefined) return { kind: "settled", record, closure };

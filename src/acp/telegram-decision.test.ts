@@ -29,3 +29,24 @@ test("deadline and cancellation deny all later answers", async () => {
   expect(cancelled.claim("telegram", "b")).toBe(false);
   expect(await cancelled.result).toEqual({ kind: "cancelled" });
 });
+
+test("a claim the record does not admit does not settle the decision; the next admitted one does (review r2)", async () => {
+  const admitted: string[] = [];
+  const decision = new ProjectedDecision({
+    deadline: 200,
+    now: () => 100,
+    current: () => true,
+    validate: isChoice,
+    onSettled: () => {},
+    admit: (source, value) => {
+      admitted.push(`${source}:${value}`);
+      return source !== "desktop";
+    },
+  });
+  expect(decision.claim("desktop", "a")).toBe(false);
+  expect(decision.claim("hub", "x")).toBe(false);
+  expect(decision.claim("hub", "b")).toBe(true);
+  expect(await decision.result).toEqual({ kind: "answered", source: "hub", value: "b" });
+  // Only a valid, current claim reaches the record.
+  expect(admitted).toEqual(["desktop:a", "hub:b"]);
+});
