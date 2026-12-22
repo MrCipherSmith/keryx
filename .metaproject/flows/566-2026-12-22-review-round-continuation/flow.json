@@ -11,7 +11,7 @@
   "title": "Review round continuation: a new head before publication is a new pass of the same round",
   "status": "in-progress",
   "createdAt": "2026-12-22T09:50:17.653Z",
-  "updatedAt": "2026-12-22T13:14:39.420Z",
+  "updatedAt": "2026-12-22T14:42:11.761Z",
   "source": {
     "type": "description",
     "ref": null
@@ -246,8 +246,14 @@
         "T10"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T14:42:11.761Z",
+            "outcome": "started",
+            "detail": "CI fix round 1 on f882fdc61"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -610,6 +616,11 @@
       "at": "2026-12-22T13:14:39.420Z",
       "event": "task-done",
       "detail": "T17: Fix Desktop follow-ups: ReviewBoard test failures, base-only PR card is current, pass and pass mode in the Reviews list summary"
+    },
+    {
+      "at": "2026-12-22T14:42:11.761Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — CI fix round 1 on f882fdc61"
     }
   ],
   "acKinds": {

@@ -115,3 +115,11 @@
 - T10 docs (da08c57b9): CHANGELOG [Unreleased] Changed (#1741), desktop-app, cli-reference, autonomous-review, review-with-a-record; docs:check passes. Skill keeps «Догнать раунд» (AC14 frozen wording).
 - T17 (d9a0f6e42): ReviewBoard failures were a test leak (module-level run backoff from an earlier test), fixed in tests; badge matches by head (R2); ReviewAttemptSummary pass/passMode (worker attempts: pass only, no mode — no stored field); review-state-rows reads skips; dialog shows reviewStateWarning.
 - 2026-12-22T13:14:39.420Z - task-done: T17: Fix Desktop follow-ups: ReviewBoard test failures, base-only PR card is current, pass and pass mode in the Reviews list summary
+- 2026-12-22T14:42:11.761Z - task-attempt: T11: started (attempt 1) — CI fix round 1 on f882fdc61
+
+## 2026-12-22 T11 CI fix round 1 (CI on f882fdc61 red)
+- Merged origin/main 6a4d75ed7 (370c72c1d): CHANGELOG conflict, both entries kept; autoDecisionsNote stays in every pass body; skill copies identical.
+- Desktop acceptance: vite build pulled node:fs via updateRound → round-continuation → review-state → lib/fs. Fixed by review-state-rounds.ts (pure) + pullRequestRecords moved (6ea7091f1).
+- Shards 3–5: unattended prompt literal --head; completion gate missing --pass switch; session-reviews + completion-gate-session encoded the old rule; product bug: session binding across passes (b0839bfb1).
+- AC8 full suite / typecheck-and-tests are aggregates of the shards. desktop check was cancelled (no Rust result yet).
+- Waiting operator card: a pass waiting on a question is DeskRun `running` → counted in progress; no change. Unverified gap: followTarget ignores review.json-only in-flight rounds.
