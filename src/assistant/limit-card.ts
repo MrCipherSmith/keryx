@@ -40,6 +40,11 @@ const ERRAND_WORDS: CardWords = {
   cancel: { done: "cancelled", told: "The errand is cancelled. Its report follows.", described: "The errand ends as cancelled, and you get its report." },
 };
 
+/** A Raise with no assistant chat to tell: the limit is higher, and nothing starts the work again. */
+export const RAISED_ALONE = "It does not go on by itself: the assistant chat could not be told. Open it and ask it to go on with this errand.";
+/** An errand that ended while errands are switched off: nothing sends reports then, and it is kept. */
+export const REPORT_WAITS = "Its report comes once errands are switched on again (KERYX_ASSISTANT_ERRANDS=1).";
+
 const ERRAND_CARD = "errand-limit-";
 const wordsOf = (cardId: string): CardWords => (cardId.startsWith(ERRAND_CARD) ? ERRAND_WORDS : DAY_WORDS);
 
@@ -123,8 +128,19 @@ export const errandChoicesOf = (card: Pick<ErrandCard, "raiseTo">): { readonly i
   { id: "cancel", label: "Cancel" },
 ];
 
+export interface LimitAnswerInput {
+  readonly registry: RequestRegistry;
+  readonly id: string;
+  readonly choice: LimitChoice;
+  readonly where: "telegram" | "desktop";
+  /** Whether the assistant chat can hear of a Raise now. Left out where the answer comes from that chat's own view. */
+  readonly chatTakesMessages?: () => boolean;
+  /** False with errands switched off: the report of an errand that ends is then not sent. */
+  readonly errandsOn?: boolean;
+}
+
 /** The owner answered the card on one surface. `message` is what they are told. */
-export function answerLimitCard(input: { readonly registry: RequestRegistry; readonly id: string; readonly choice: LimitChoice; readonly where: "telegram" | "desktop" }): { readonly ok: boolean; readonly message: string } {
+export function answerLimitCard(input: LimitAnswerInput): { readonly ok: boolean; readonly message: string } {
   const { registry, id, choice, where } = input;
   registry.refresh();
   const record = registry.get(id);
@@ -133,5 +149,8 @@ export function answerLimitCard(input: { readonly registry: RequestRegistry; rea
   const words = wordsOf(id)[choice];
   if (words === undefined || record.question?.options.some((option) => option.id === choice) !== true) return { ok: false, message: "That answer is not offered for this request." };
   const settled = registry.settle(id, "answered", { by: "owner", where, reason: words.done });
-  return settled.ok ? { ok: true, message: words.told } : { ok: false, message: lateAnswerNotice(registry.get(id) ?? record) };
+  if (!settled.ok) return { ok: false, message: lateAnswerNotice(registry.get(id) ?? record) };
+  const alone = choice === "raise" && id.startsWith(ERRAND_CARD) && input.chatTakesMessages?.() === false;
+  if (input.errandsOn === false && (choice === "finish" || choice === "cancel")) return { ok: true, message: `${choice === "finish" ? "The errand ends as done." : "The errand is cancelled."} ${REPORT_WAITS}` };
+  return { ok: true, message: alone ? `The errand's limit goes up. ${RAISED_ALONE}` : words.told };
 }

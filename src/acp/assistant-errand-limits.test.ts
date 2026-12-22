@@ -5,15 +5,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createCallbackHandler } from "../assistant/callbacks";
-import { listIncoming, listMirror } from "../assistant/chat-mailbox";
+import { listIncoming, listMirror, removeChatListener, writeChatListener } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
 import { continueText, createDoneCardPublisher, doneCardHold, listDoneCards, queueDoneCard } from "../assistant/done-card";
 import { createErrandBook } from "../assistant/errand-book";
-import { type Errand, ERRANDS_ENV, finishErrand, linkErrandSend, readErrand, startErrand } from "../assistant/errands";
-import { answerLimitCard, type LimitChoice } from "../assistant/limit-card";
+import { type Errand, ERRANDS_ENV, finishErrand, limitErrand, linkErrandSend, pauseErrand, readErrand, startErrand } from "../assistant/errands";
+import { answerLimitCard, type LimitChoice, RAISED_ALONE, REPORT_WAITS } from "../assistant/limit-card";
 import { createLimitGuard, type LimitGuard } from "../assistant/limit-guard";
+import { runAssistant } from "../assistant/process";
 import { chatSpent, damageLedger, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
-import { assistantErrandsDir } from "../assistant/paths";
+import { assistantErrandsDir, assistantPidPath } from "../assistant/paths";
 import { fileRequestStore, type RequestRecord, RequestRegistry } from "../assistant/request-registry";
 import { localDay, recordSpend, spendDirPath } from "../assistant/spend-ledger";
 import { press, TELEGRAM } from "../assistant/telegram.test-helpers";
@@ -61,6 +62,8 @@ beforeEach(() => {
     expect(registerProject(folder, { dir: box.dir, displayName: name }).ok).toBe(true);
     return folder;
   }) as [string, string];
+  // The assistant chat is open, so a Raise can be told to it.
+  writeChatListener(box.dir, process.pid);
   expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, box.dir).ok).toBe(true);
 });
 afterEach(async () => {
@@ -94,8 +97,8 @@ function sessionSpent(sessionId: string, amount: number | undefined): void {
 
 const requests = (): RequestRegistry => RequestRegistry.load(fileRequestStore(box.dir)).registry;
 /** The assistant process's side, started now over what is on disk; its clock runs on by itself. */
-function assistant() {
-  const guard = createLimitGuard({ dir: box.dir, dataDir: box.dataDir, env: ON, now: () => new Date(clock), registry: requests(), errands: createErrandBook(errands()) });
+function assistant(env: Record<string, string> = ON) {
+  const guard = createLimitGuard({ dir: box.dir, dataDir: box.dataDir, env, now: () => new Date(clock), registry: requests(), errands: createErrandBook(errands()) });
   guards.push(guard);
   return {
     guard,
@@ -110,7 +113,7 @@ const answer = (choice: LimitChoice) => answerLimitCard({ registry: requests(), 
 const told = (): string[] => listIncoming(box.dir).map((entry) => entry.text);
 const sentTo = (part: string) => api.sent.filter((message) => message.text.includes(part));
 
-function connect(rounds: readonly Round[], env: Record<string, string> = ON): { h: ShellHarness; model: ReturnType<typeof recordingProvider> } {
+function connect(rounds: readonly Round[], env: Record<string, string> = ON, processIsAlive?: (pid: number) => boolean): { h: ShellHarness; model: ReturnType<typeof recordingProvider> } {
   const model = recordingProvider(rounds);
   open = shellHarness({
     clientCapabilities: { _meta: { keryx: { askUser: true, [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true, [ASSISTANT_SESSION_CONTROL_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } } },
@@ -121,7 +124,7 @@ function connect(rounds: readonly Round[], env: Record<string, string> = ON): { 
       shellConfigDir: box.dir,
       dataDir: box.dataDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { dir: box.dir, env: { ...env, KERYX_ASSISTANT_DONE_CARD: "1" }, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0 },
+      assistant: { dir: box.dir, env: { ...env, KERYX_ASSISTANT_DONE_CARD: "1" }, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0, ...(processIsAlive === undefined ? {} : { processIsAlive }) },
     },
   });
   return { h: open, model };
@@ -268,6 +271,185 @@ test("with limits switched off nothing checks an errand's limit", async () => {
   const { h } = connect([send("c1", { text: "more", errand: notes.id }), textRound("Sent.")], { ...ON, KERYX_ASSISTANT_LIMITS: "0" });
   await drive(h, await chatOf(h), "go on");
   expect(sends(h)).toEqual(["more"]);
+}, 30_000);
+
+describe("limits switched off while an errand is paused at its limit", () => {
+  const OFF = { ...ON, KERYX_ASSISTANT_LIMITS: "0" };
+
+  test("the assistant process closes the card and the errand is active again; one paused for another reason stays paused", async () => {
+    const [notes, held] = [errandAt("Notes", 2, "alpha-s1"), errandAt("Held", 2, "beta-s1", beta)];
+    pauseErrand(held.id, "waiting for a review", errands());
+    sessionSpent("alpha-s1", 2.1);
+    await assistant().tick();
+    const card = cards().find((record) => record.source.sessionId === notes.id);
+    await assistant(OFF).tick();
+    expect(requests().get(card?.id ?? "")?.state).toBe("withdrawn");
+    expect([get(notes.id).state, get(held.id).state]).toEqual(["active", "paused"]);
+  });
+
+  test("Keryx Desktop alone sends for it too, and not for the other", async () => {
+    const [notes, held] = [errandAt("Notes", 2, "alpha-s1"), errandAt("Held", 2, "beta-s1", beta)];
+    pauseErrand(held.id, "waiting for a review", errands());
+    sessionSpent("alpha-s1", 2.1);
+    await assistant().tick();
+    expect(get(notes.id).state).toBe("paused");
+    const { h } = connect([send("c1", { text: "more", errand: notes.id }), send("c2", { project: "beta", text: "held", errand: held.id }), textRound("Sent.")], OFF);
+    await drive(h, await chatOf(h), "go on");
+    expect(sends(h)).toEqual(["more"]);
+    expect(refusals(h)[0]).toContain("is paused: waiting for a review");
+  }, 30_000);
+});
+
+test("Keryx Desktop with limits off leaves the pauses to an assistant process that is running", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  writeFileSync(assistantPidPath(box.dir), "4242\n", { mode: 0o600 });
+  const { h } = connect([send("c1", { text: "more", errand: notes.id }), textRound("Paused.")], { ...ON, KERYX_ASSISTANT_LIMITS: "0" }, (pid) => pid === 4242);
+  expect(get(notes.id).state).toBe("paused");
+  await drive(h, await chatOf(h), "go on");
+  expect(sends(h)).toEqual([]);
+  await h.end();
+  // The same pid file after that process is gone.
+  connect([], { ...ON, KERYX_ASSISTANT_LIMITS: "0" }, () => false);
+  expect(get(notes.id).state).toBe("active");
+}, 30_000);
+
+/** The assistant process with errands off, until `done` holds. */
+async function runWithErrandsOff(limits: string, done: () => boolean, what: string): Promise<void> {
+  const controller = new AbortController();
+  const env = { ...ON, [ERRANDS_ENV]: "0", KERYX_ASSISTANT_LIMITS: limits };
+  const running = runAssistant({ dir: box.dir, pollMs: 10, signal: controller.signal, addressBook: () => ({ stop: () => Promise.resolve() }), limits: { env, dataDir: box.dataDir }, errands: { env, dataDir: box.dataDir } });
+  try {
+    await until(done, what);
+  } finally {
+    controller.abort();
+    await running;
+  }
+}
+
+for (const limits of ["0", "1"]) {
+  test(`the background assistant started with errands off and limits ${limits === "0" ? "off" : "on"} leaves no errand paused at its limit`, async () => {
+    const [notes, held] = [errandAt("Notes", 2, "alpha-s1"), errandAt("Held", 2, "beta-s1", beta)];
+    pauseErrand(held.id, "waiting for a review", errands());
+    sessionSpent("alpha-s1", 2.1);
+    await assistant().tick();
+    expect(get(notes.id).state).toBe("paused");
+    await runWithErrandsOff(limits, () => get(notes.id).state === "active", "the pause taken back");
+    expect(get(held.id).state).toBe("paused");
+    // Keryx Desktop checks by its own switches: with limits on it refuses by the spend, without a pause.
+    const { h } = connect([send("c1", { text: "more", errand: notes.id }), textRound("Done.")], { ...ON, KERYX_ASSISTANT_LIMITS: limits });
+    await drive(h, await chatOf(h), "go on");
+    expect(sends(h)).toEqual(limits === "0" ? ["more"] : []);
+  }, 30_000);
+}
+
+test("a Raise given before errands were switched off counts, and the chat, which has no errand tools now, is told nothing", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  answer("raise");
+  await runWithErrandsOff("1", () => get(notes.id).state === "active" && cards().length === 0, "the Raise taken");
+  expect(get(notes.id).limitUsd).toBe(4);
+  expect(told()).toEqual([]);
+}, 30_000);
+
+test("Cancel pressed with errands off does not promise the report now", async () => {
+  errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir: box.dir, deadlineMs: 60_000, errands: { ...errands(), env: { ...ON, [ERRANDS_ENV]: "0" } } });
+  await handler.handle([press(api, "cancel", cards()[0]?.id ?? "")]);
+  expect(api.answeredCallbacks.at(-1)?.text).toBe(`The errand is cancelled. ${REPORT_WAITS}`);
+});
+
+test("the background assistant started with errands off takes a Cancel given before", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  answer("cancel");
+  const docs = errandAt("Docs", 2, "alpha-s2");
+  sessionSpent("alpha-s2", 5);
+  await runWithErrandsOff("1", () => get(notes.id).state === "cancelled", "the Cancel taken");
+  expect(cards()).toEqual([]);
+  // Errands are off: no other errand is looked at.
+  expect(get(docs.id).state).toBe("active");
+}, 30_000);
+
+test("another errand's name does not open a stopped errand's session, also when that errand has no limit; a new session takes the work", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  const docs = errandAt("Docs", undefined);
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  const { h } = connect([
+    send("c1", { text: "by session", errand: docs.id, sessionId: "alpha-s1" }),
+    send("c2", { text: "by project", errand: docs.id }),
+    send("c3", { text: "in its own", errand: docs.id, newSession: true }),
+    textRound("Sent."),
+    send("c4", { text: "on with it", errand: docs.id, sessionId: "alpha-new" }),
+    textRound("Sent."),
+  ]);
+  const chat = await chatOf(h);
+  await drive(h, chat, "go on with the docs");
+  expect(sends(h)).toEqual(["in its own"]);
+  expect(refusals(h)).toHaveLength(2);
+  for (const text of refusals(h)) for (const part of [`errand ${notes.id} "Notes" is paused: ${REACHED}`, "`newSession`"]) expect(text).toContain(part);
+  await drive(h, chat, "and on");
+  expect(sends(h).at(-1)).toBe("on with it");
+}, 30_000);
+
+describe("Raise", () => {
+  test("a higher limit the owner set after the card stands", async () => {
+    const notes = errandAt("Notes", 2, "alpha-s1");
+    sessionSpent("alpha-s1", 2.1);
+    const { tick } = assistant();
+    await tick();
+    expect(cards()[0]?.question?.options[0]?.label).toBe("Raise its limit to $4.00");
+    limitErrand(notes.id, 10, errands());
+    expect(answer("raise").ok).toBe(true);
+    await tick();
+    expect(get(notes.id)).toMatchObject({ state: "active", limitUsd: 10 });
+    expect(told()[0]).toContain("Its limit is $10.00 now");
+  });
+
+  test("with the assistant chat closed the limit goes up, nothing is left for the chat, and the owner is told it stands still", async () => {
+    const notes = errandAt("Notes", 2, "alpha-s1");
+    sessionSpent("alpha-s1", 2.1);
+    const { tick } = assistant();
+    await tick();
+    removeChatListener(box.dir, process.pid);
+    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir: box.dir, deadlineMs: 60_000, errands: errands() });
+    await handler.handle([press(api, "raise", cards()[0]?.id ?? "")]);
+    expect(api.answeredCallbacks.at(-1)?.text).toContain(RAISED_ALONE);
+    await tick();
+    expect(get(notes.id)).toMatchObject({ state: "active", limitUsd: 4 });
+    expect(told()).toEqual([]);
+    expect(api.message(sentTo("is paused")[0]?.messageId ?? 0)?.text).toContain(RAISED_ALONE);
+  });
+});
+
+test("the background assistant tells its own chat of a Raise, also while that chat is not running and no Keryx Desktop listens", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  removeChatListener(box.dir, process.pid);
+  answer("raise");
+  const controller = new AbortController();
+  const running = runAssistant({
+    dir: box.dir,
+    pollMs: 10,
+    signal: controller.signal,
+    chatHost: () => ({ stop: () => Promise.resolve() }),
+    addressBook: () => ({ stop: () => Promise.resolve() }),
+    limits: { env: ON, dataDir: box.dataDir },
+    errands: { env: ON, dataDir: box.dataDir },
+  });
+  try {
+    await until(() => get(notes.id).state === "active" && told().length === 1, "the Raise told to the chat");
+  } finally {
+    controller.abort();
+    await running;
+  }
 }, 30_000);
 
 describe("a spend that is not known", () => {

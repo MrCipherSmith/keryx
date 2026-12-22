@@ -212,8 +212,8 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - **The warning** is marked before it is sent. A send that failed is tried again (not one Telegram rejected); a crash in between loses
   that warning. A network failure after Telegram took the message can still show it twice.
 - **What asks the operator** in every mode: `limits set|clear`, the limit and state files, the spend ledger (deleting it
-  would lower the count), and a command that sets `KERYX_ASSISTANT_LIMITS` or `KERYX_SPEND_LEDGER` to anything but `1`.
-  Not seen, besides S2's list: `env -i keryx assistant start`.
+  would lower the count), and a command that sets `KERYX_ASSISTANT_LIMITS` or `KERYX_SPEND_LEDGER` to anything but on
+  (`1`, `true` or `on`; the switches are read by the same function), or empties the environment (`env -i keryx …`).
 - **Not limited** (they count): a subagent already running finishes; the assistant process's own calls that judge a
   session's request go on; so do the single calls the owner asks for outside a turn: a side question in the assistant
   chat and a voice recap. §3 stops the queue, a turn's next call and the tools that start work, and these are none.
@@ -264,8 +264,16 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - **Who pauses.** The assistant process, on its poll. The chat looks at the spend itself before each send, so an errand over
   its limit sends nothing before that look either, nor in Keryx Desktop without the process. There nobody pauses it and no
   card asks: the refused tool result gives the reason and the command that raises the limit.
-- **What is refused.** A call that names the errand; any call in a turn about it; and a call to a session it was the last to
-  send to, also when only the project is named and that session may be the one shown. `newSession` and another session pass.
+- **What is refused.** A call that names the errand; any call in a turn about it that names no other; and a call to a session
+  it was the last to send to, also when only the project is named and that session may be the one shown, and also when the
+  call names another errand: else a stopped errand's session would work on under a name without a limit. `newSession` and
+  another session pass.
+- **Limits or errands switched off after a pause.** The assistant process takes the answers already given, then closes
+  the open cards and makes every errand active that its limit had paused, as it checks no errand's limit any more. A chat
+  with limits on still refuses such an errand's sends by its spend. The chat server takes the pauses back, at its start and
+  with limits off, only when no assistant process runs, as a running one may check the limits. A Finish or Cancel taken with
+  errands off says that the report comes once they are on again. The pause says that the limit made it, and
+  a pause for another reason stays.
 - **Which turns end.** A turn about a session's reply makes no model call while its errand is stopped; the text stays in the
   chat's history. A turn the owner began goes on, only its sends for the errand are refused: it may be about
   anything else, and stopping it would stop the owner's own work.
@@ -278,13 +286,21 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   pause: a Raise would not make the spend known, and the work goes on by itself after the repair. Unpriced calls warn once
   per errand and stand next to the figure on the card and in the digest (Q6.4).
 - **Raise** is one write of the limit and the state. It never lowers a limit the operator set meanwhile. The chat is then
-  told through the kept-message queue, so the daily limit holds that turn like any other. A crash between the write and the
-  mark can tell it twice. An errand that ended meanwhile is neither raised nor told. `errands limit` tells the chat nothing.
-- **Both limits at once.** The daily card comes first and names the errands that are paused; an errand's card opens when the
+  told through the kept-message queue, so the daily limit holds that turn like any other. With no chat there to hear it
+  nothing is queued, and the press and the closed card say that the errand does not go on by itself. A crash between the
+  write and the mark can tell it twice; a state file that cannot be written does not, as the process remembers the card. An errand that ended meanwhile is neither raised nor told. `errands limit` tells the chat nothing.
+- **Both limits at once.** The daily card comes first and names the errands that are paused, ten at most and the rest as a number; an errand's card opens when the
   day goes on, because its Raise would start nothing before.
 - **The warnings** at 80 %, for unpriced calls and for unknown spend are each said once in an errand's life, also after a
   Raise. They are marked before they are sent, as for the day.
 - **The digest** gives an errand a line when it is at its limit, when its spend is unknown, or when it has unpriced calls.
+- **The operator floor** also asks for a command that sets `KERYX_ASSISTANT_ERRANDS`, `_LIMITS`, `_PREFERENCES` or
+  `KERYX_SPEND_LEDGER` to anything but on, or unsets it, and for one that sets or unsets the variable of a config switch
+  (`switches.*`), whatever the value, as `config set switches.*` does. Those keep their released reading (`1` and `0`
+  override the setting, anything else leaves it), since Keryx Desktop reads `KERYX_ASSISTANT_SERVICE` that way by itself. The
+  floor looks behind wrappers (`sudo env …`, `nohup`, `time`), at every word of an `env` line whatever its options, and asks whatever command follows, as it may start keryx. `KERYX_ASSISTANT` is not in it: it only turns the relay
+  on or off. An `expect -c 'spawn keryx …'` is read as the keryx command it starts, and `set env(NAME)` there as the
+  variable. Not seen: a braced block of an expect script (`if 1 {spawn …}`), `array set env {…}`, and the rest of S2's list.
 - **Open.** `keryx assistant spend --by errand` does not exist; `errands show <id>` prints one errand's spend.
 
 ## Consequences

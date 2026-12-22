@@ -257,7 +257,7 @@ export function splitWords(text: string): string[] {
 /** Drop leading `VAR=value` assignments so they cannot hide the command word. */
 export function stripAssignments(words: readonly string[]): string[] {
   let i = 0;
-  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!)) i++;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[i]!)) i++;
   return words.slice(i);
 }
 
