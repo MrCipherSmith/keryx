@@ -70,7 +70,7 @@ to put in a script, a cron line or a CI job.
   `cat`, `sed`, `find` and `tail`: `keryx ctx diff`, `keryx ctx read`, `keryx ctx run --`, or a
   `# keryx:raw <why>` marker.
 - **A browser.** A check that needs one is skipped and the report says it was skipped.
-- **Rounds.** One review round per head (a new round only if the head moved while it worked), and up to 10 reviewers per wave.
+- **Rounds.** One review round per run; if the head moved while it worked, it catches up with one more pass of the same round, and up to 10 reviewers per wave.
 - **You stop it.** SIGTERM and SIGINT stop the child and write a summary with status
   `incomplete`; the package stays open and resumes later.
 

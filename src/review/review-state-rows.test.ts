@@ -253,3 +253,26 @@ describe("the PR round of a package reaches the Desktop projection", () => {
     expect(attempt).toMatchObject({ state: "cancelled", reason: "Closed by the operator: not needed." });
   });
 });
+
+describe("flow 566: a session round's pass and closure", () => {
+  test("the attempt carries the round's last pass and its package mode; a round before passes reads as pass 1", () => {
+    const passes = [
+      { number: 1, baseSha: sha("a"), headSha: sha("b"), mode: "first" as const, package: "p1", attempts: 1, openedAt: "2026-11-26T09:00:00.000Z", state: "ready" as const },
+      { number: 2, baseSha: sha("a"), headSha: sha("c"), mode: "delta" as const, package: "p2", attempts: 1, openedAt: "2026-11-26T10:00:00.000Z", state: "ready" as const },
+    ];
+    const [caughtUp] = roundAttempts(record([round({ state: "ready", headSha: sha("c"), package: "p2", passes })]));
+    expect(caughtUp).toMatchObject({ pass: 2, passMode: "delta", headSha: sha("c") });
+    const [legacy] = roundAttempts(record([round({ state: "ready" })]));
+    expect(legacy?.pass).toBe(1);
+    expect(legacy).not.toHaveProperty("passMode");
+  });
+
+  test("a skipped publication closes the round: the attempt reads skipped, not pending (D-C1)", () => {
+    const ready = round({ state: "ready" });
+    expect(roundAttempts(record([ready]))[0]?.publication).toBe("pending");
+    const skipped = record([ready], { skips: [{ round: 1, headSha: sha("b"), at: "2026-11-26T11:00:00.000Z" }] });
+    expect(roundAttempts(skipped)[0]?.publication).toBe("skipped");
+    const published = record([ready], { publications: [{ round: 1, headSha: sha("b"), verdict: "approve", at: "2026-11-26T11:00:00.000Z" }] });
+    expect(roundAttempts(published)[0]?.publication).toBe("published");
+  });
+});

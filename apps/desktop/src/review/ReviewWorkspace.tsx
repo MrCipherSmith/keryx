@@ -1,6 +1,6 @@
 import { Banner } from "../components/Status";
 import { Button } from "../components/Button";
-import type { DeskRevision, DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
+import type { DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
 import type { ReviewState } from "../../../../src/review/review-entity";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useToast } from "../components/Toasts";
@@ -175,40 +175,43 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
     if (focusLatest && (!focused || focused === document.body)) latestHeading.current?.focus();
   }, [focusLatest]);
   /**
-   * "Update review" in a head-moved publish dialog: the next round of the same Review on the PR's current range, with
-   * the reviewed attempt's settings except automatic publication. In the app the round goes to the PR's session as a
-   * turn and the view switches to that session; a board that has not seen the push is re-read once the start
-   * succeeded, or when the head already has an attempt, so the panel follows the new range.
+   * «Catch up round» in a head-moved publish dialog (flow 566, R1/R3): a new pass of the same, unpublished round on the
+   * PR's current head, with the round's settings except automatic publication. In the app the pass is a turn in the
+   * round's session when it has one, else a background `keryx review catch-up`. The range is the board's when the
+   * board has seen the head; otherwise none is sent and the CLI takes the PR's current one, never the reviewed
+   * attempt's base (C2). A board that has not seen the push is re-read once the pass started, or when the head already
+   * has an attempt, so the panel follows the new range.
    */
-  const updateReview = useCallback((reviewed: DeskRun, revision: DeskRevision) => {
+  const catchUpRound = useCallback((reviewed: DeskRun, currentHead: string) => {
     if (sessionActive) {
       toast({ level: "info", title: "A review is already running in its session." });
       return;
     }
-    const boardBehind = !sameRange(card, revision);
-    // Any attempt on the target range, in whatever state and whatever the board shows, is shown instead of a second one.
-    const covering = local.runs.filter(run => run.source !== "existing" && !reviewIsArchived(run) && sameRange(run, revision));
+    const boardBehind = card.headSha !== currentHead;
+    // Any attempt on the target head, in whatever state and whatever the board shows, is shown instead of a second one.
+    const covering = local.runs.filter(run => run.source !== "existing" && !reviewIsArchived(run) && run.headSha === currentHead &&
+      (boardBehind || run.baseSha === card.baseSha));
     const existing = covering.find(runActive) ?? covering[0];
     if (existing) {
       const latest = existing.id === latestAttempt(local.runs, card)?.id;
       setSessionId(latest ? null : existing.id);
       if (latest) setFocusLatest(n => n + 1);
-      toast({ level: "info", title: `Commit ${revision.headSha.slice(0, 7)} already has a review attempt`, body: "Showing it instead of starting another." });
+      toast({ level: "info", title: `Commit ${currentHead.slice(0, 7)} already has a review attempt`, body: "Showing it instead of starting another." });
       if (boardBehind) onRefreshBoard?.();
       return;
     }
     setSessionId(null);
-    // The runner (App: review/updateRound.ts) keeps the reviewed attempt's settings without automatic publication and
-    // refuses when a later round already exists, as `keryx review advance` does (src/review/review-advance.ts).
-    void local.request({ kind: "advance", id: reviewed.id, ...revision })
+    // The runner (App: review/updateRound.ts) keeps the round's settings without automatic publication and refuses as
+    // `keryx review catch-up` does (src/review/review-catch-up.ts): a published round, a later pass, a base-only move.
+    void local.request({ kind: "catch-up", id: reviewed.id, ...(!boardBehind && { baseSha: card.baseSha, headSha: currentHead }) })
       .then(outcome => {
         if (outcome === "done" && mounted.current) setFocusLatest(n => n + 1);
         if (outcome === "done" && boardBehind) onRefreshBoard?.();
         // The button is disabled while another action runs; this covers a click that raced it.
-        if (outcome === "skipped") toast({ level: "info", title: "Update review did not start", body: "Another action of this review is still running. Try again when it finishes." });
+        if (outcome === "skipped") toast({ level: "info", title: "Catch-up did not start", body: "Another action of this review is still running. Try again when it finishes." });
       });
   }, [card, sessionActive, local.runs, local.request, onRefreshBoard, toast]);
-  const publication = { cwd, target: subject, url: card.url, publishCommand, onUpdateReview: updateReview };
+  const publication = { cwd, target: subject, url: card.url, publishCommand, onCatchUp: catchUpRound };
   const stopSession = onStopSession ? (id: string) => {
     void onStopSession(id).then(() => local.request({ kind: "status" }), reason => {
       if (mounted.current) toast({ level: "error", title: "Could not stop the review", detail: errMessage(reason) });

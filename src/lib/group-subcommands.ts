@@ -163,6 +163,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "board",
       "reviews",
       "advance",
+      "catch-up",
       "state",
       "doctor",
       "rules",
@@ -270,6 +271,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "help",
     ],
   ],
+  // commands/worktree.ts worktreeCommand
+  ["worktree", ["create", "prepare", "promote", "env", "exec", "status", "remove"]],
   // commands/retention.ts:90-93
   ["retention", ["status", "sweep"]],
   // commands/forgetting.ts:41-45
@@ -319,6 +322,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "route",
       "resolve-context",
       "references",
+      "cost",
       "create",
       "generate",
       "import",

@@ -26,17 +26,20 @@ function belongsTo(review: ReviewRecord, key: Pick<DeskRunKey, "repo" | "number"
 }
 
 /**
- * The round of `review` the attempt published: on the attempt's base and head and not abandoned, narrowed to the rounds
- * its session ran, then to its PR round, when the attempt names them. The newest of what remains.
+ * The round of `review` the attempt published: not abandoned and with the attempt's head as its current head, i.e. the
+ * head of its last pass (flow 566: a round publishes its last pass, and a base-only move is not a revision change, R2),
+ * narrowed to the rounds on the attempt's base too, then to the rounds its session ran, then to its PR round, when the
+ * attempt names them. The newest of what remains.
  */
 export function publishedRound(review: ReviewRecord, attempt: PublishedAttempt): ReviewRound | undefined {
   const base = attempt.baseSha.toLowerCase();
   const head = attempt.headSha.toLowerCase();
-  const onRange = review.rounds.filter(round => round.baseSha === base && round.headSha === head && round.state !== "abandoned");
   const narrow = (rounds: ReviewRound[], keep: (round: ReviewRound) => boolean) => {
     const kept = rounds.filter(keep);
     return kept.length > 0 ? kept : rounds;
   };
+  const onHead = review.rounds.filter(round => round.headSha === head && round.state !== "abandoned");
+  const onRange = narrow(onHead, round => round.baseSha === base);
   const { sessionId, prRound } = attempt;
   const bySession = sessionId === undefined ? onRange
     : narrow(onRange, round => round.sessionId === sessionId || round.sessions.some(session => session.id === sessionId));
@@ -64,7 +67,7 @@ export async function recordDeskPublication(roots: readonly string[], key: Pick<
         if (earlier) return { kind: "unchanged", note: `round ${earlier.round} of ${id} already records ${publication.url}` };
         const round = publishedRound(review, attempt);
         if (!round) {
-          unchanged = `no round of ${id} is on this attempt's range`;
+          unchanged = `no round of ${id} is at this attempt's head`;
           continue;
         }
         const result = await recordPublication(root, id,

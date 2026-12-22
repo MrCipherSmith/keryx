@@ -75,6 +75,17 @@ describe("freshness", () => {
     expect(freshness(sha("b"), sha("c"), { status: "diverged", aheadBy: 2 })).toEqual({ kind: "behind", commits: 2, rewritten: true });
     expect(freshness(sha("b"), sha("c"), { status: "behind", aheadBy: 0 })).toEqual({ kind: "behind", commits: 0, rewritten: true });
   });
+  test("flow 566 AC4: a base-only move, retargeted or rewritten, is current: only heads are compared", () => {
+    const reviewed = row([attempt()]);
+    for (const base of [sha("e"), sha("f")]) {
+      const moved = card({ baseSha: base });
+      expect(headComparison(reviewed, moved)).toBeNull();
+      expect(summarizeReview(reviewed, moved).freshness).toEqual({ kind: "current" });
+    }
+    // A head move with a moved base is still behind.
+    expect(summarizeReview(reviewed, card({ baseSha: sha("e"), headSha: sha("c") }), { status: "ahead", aheadBy: 1 }).freshness)
+      .toEqual({ kind: "behind", commits: 1, rewritten: false });
+  });
   test("an unknown count without a comparison", () => {
     expect(freshness(sha("b"), sha("c"))).toEqual({ kind: "behind", commits: null, rewritten: false });
     expect(freshness(sha("b"), sha("c"), null)).toEqual({ kind: "behind", commits: null, rewritten: false });

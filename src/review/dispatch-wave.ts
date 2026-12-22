@@ -9,7 +9,7 @@ import { projectRootOfPackage } from "./coverage";
 import { checkDispatch } from "./dispatch-check";
 import { parseReviewResult } from "./ledger";
 import { reviewNext, type NextDispatch, type NextResult } from "./review-next";
-import { type PriorFinding, readPriorFindings, readRoundNumber } from "./round-record";
+import { type PriorFinding, priorFindingsRound, readPriorFindings, readRoundNumber } from "./round-record";
 import type { SliceManifest } from "./slice";
 import { DRIVERS_DIR } from "./wave-drivers";
 import { DEFAULT_REVIEW_PARALLEL } from "./wave-limits";
@@ -333,10 +333,13 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
   const fix = slices.length > 0 && slices.every((entry) => entry.kind === "fix");
   const files = [...new Set(slices.flatMap((entry) => entry.files))].sort();
   const findingIds = [...new Set(slices.flatMap((entry) => entry.findingIds ?? []))];
-  const prior = new Map<string, PriorFinding>(fix && round > 1 ? readPriorFindings(packageDir).map((entry) => [entry.id, entry] as const) : []);
+  // Any package with a previous one carries its findings (prior_findings.json), a later pass of round 1 included
+  // (flow 566, R1): the round number alone does not say whether there is an earlier review to answer.
+  const prior = new Map<string, PriorFinding>(fix ? readPriorFindings(packageDir).map((entry) => [entry.id, entry] as const) : []);
+  const priorRound = prior.size > 0 ? priorFindingsRound(packageDir, projectRoot, round) : round;
   const priorFindings = findingIds.flatMap((id) => {
     const entry = prior.get(id);
-    return entry?.finding === undefined ? [] : [{ round: round - 1, finding: entry.finding, claimed_disposition: "unreported" }];
+    return entry?.finding === undefined ? [] : [{ round: priorRound, finding: entry.finding, claimed_disposition: "unreported" }];
   });
   const prContext = path.join(packageDir, PR_CONTEXT_MD);
   const budget = { max_findings: MAX_FINDINGS };

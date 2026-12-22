@@ -54,9 +54,23 @@ export interface PublicationState {
   /** Present when the review was published but the pull request's review.json could not record it. The post stands. */
   reviewStateWarning?: string;
   skipped?: true;
-  /** Present when the pull request moved past the reviewed commit on the same base: this draft is
-   * the as-is variant, a Comment for the reviewed commit only. */
+  /** Present when the pull request moved past the reviewed commit, whatever its base did (flow 566, R3): this draft is
+   * the as-is variant, a Comment for the reviewed commit only. The dialog's second choice, after {@link catchUp}. */
   headMoved?: { reviewedHead: string; currentHead: string };
+  /**
+   * Present when the pull request's head is not the reviewed one and this attempt's round is unpublished, so the round
+   * can be caught up to `headSha` with a new pass of the same round (flow 566, R1/R3; `keryx review catch-up`). It is
+   * the dialog's primary action, offered before {@link headMoved}'s as-is Comment, and replaces "update review / new
+   * round". Absent for a base-only move (R2: the review stays current), on a closed pull request, when a later pass or
+   * round already exists, and once the round is published or skipped.
+   */
+  catchUp?: { headSha: string };
+  /**
+   * Present when a later pass of this attempt's round exists: the round publishes its last pass, so this draft is not
+   * published and the dialog offers that pass (`attemptId`) instead. `status` as for a newer round: `ready` (it has a
+   * result), `running`, or `no-result`.
+   */
+  laterPass?: { pass: number; status: "ready" | "running" | "no-result"; attemptId: string };
   /** Present when the pull request was merged at the reviewed commit: this draft is a Comment only,
    * since Approve and Request changes decide nothing on merged code. */
   merged?: true;
