@@ -14,7 +14,7 @@ import { closeDetails, reopenQuestion } from "./closure";
 import { flowStateSchema } from "./schema";
 import { closeQuestion, createFlowService, workingTreeHead } from "./service";
 import { writeCleanReviewPackage } from "./review-fixtures";
-import type { FlowService, FlowServiceDeps, FlowState, GateOutcome, TrackerAdapter } from "./types";
+import type { FlowService, FlowServiceDeps, FlowState, GateOutcome, OperatorConfirm, TrackerAdapter } from "./types";
 
 let ROOT = "";
 const HEAD = "1234abcd1234abcd1234abcd1234abcd1234abcd";
@@ -87,6 +87,11 @@ async function bytesOf(dir: string): Promise<Record<string, string>> {
 
 const YES = async () => ({ operatorWords: "yes", confirmedVia: "terminal" as const });
 const NO = async () => undefined;
+/** A yes given to a host question, as `source:ref` names it. */
+const HOST = (ref: string, source = "codex") => async (questionText: string) => ({
+  operatorWords: "yes", confirmedVia: "host-question" as const,
+  hostQuestion: { source, ref, questionText, answerText: "yes", time: "2026-12-22T10:00:00.000Z" },
+});
 
 async function inProgress(service: FlowService, opts: { requireConfirmation?: boolean } = {}): Promise<{ id: string; dir: string }> {
   const { flow, dir: created } = await service.init({ cwd: ROOT, title: "Operator closure", owner: "Aleks", ...opts });
@@ -266,6 +271,24 @@ describe("AC3: a confirmed close from blocked, implemented and in-progress", () 
     expect(seen).toEqual({ gates: closure!.gates, detail: closure!.transition.detail, head: closure!.head });
   });
 
+  test("confirm receives the PR state the closure records and the tasks as they are", async () => {
+    const service = await fresh({ tracker: fakeTracker({ prStatus: async () => ({ exists: true, isDraft: false, checksGreen: true, headSha: HEAD, state: "OPEN" }) }) });
+    const { id, dir } = await inProgress(service);
+    await service.taskAttempt({ cwd: ROOT, id, taskId: "T1", outcome: "started" });
+    let lines: string[] = [];
+    let question = "";
+    await service.close({
+      cwd: ROOT, id, kind: "landed", reason: "why", pr: PR,
+      confirm: async (q, snapshot) => { question = q; lines = closeDetails(snapshot.check, snapshot); return YES(); },
+    });
+    expect(lines).toContain(`PR: ${PR} (open)`);
+    expect(lines).toContain("- T1: started 2026-12-22T10:00:00.000Z, no end recorded");
+    expect((await onDisk(dir)).closure?.pr).toEqual({ url: PR, state: "open" });
+    // Beside the question, not in it.
+    expect(question).not.toContain("(open)");
+    expect(question).not.toContain("no end recorded");
+  });
+
   test("a tracker that cannot answer leaves the PR unverified and does not refuse the close", async () => {
     const service = await fresh({ tracker: fakeTracker({ prStatus: async () => { throw new Error("offline"); } }) });
     const { id, dir } = await inProgress(service);
@@ -344,6 +367,56 @@ describe("the close question is short; the details stand beside it", () => {
     expect(tasks).not.toMatch(/keryx flow|nothing closes|resolve it/);
   });
 
+  test("a task skipped without a reason is named without the command that would record one", async () => {
+    const service = await fresh();
+    const { id } = await inProgress(service);
+    await service.taskDone({ cwd: ROOT, id, taskId: "T1", disposition: "skipped" });
+    const check = await service.checkComplete({ cwd: ROOT, id });
+    // The gate does print the command: what is asserted below is that the details cut it.
+    expect(check.gates.find((g) => g.name === "tasks")?.detail).toContain("(use: keryx flow task done");
+    const tasks = closeDetails(check).find((line) => line.startsWith("- tasks: "));
+    expect(tasks).toContain("skipped without a recorded reason: T1");
+    expect(tasks).not.toContain("keryx flow");
+  });
+
+  test("the details show the PR with its state and name every open attempt, and neither when there is none", () => {
+    const passing = gates.filter((g) => g.status === "pass");
+    const check = { gates: passing, transition: base.transition };
+    const task = (id: string, log: object[], over: object = {}) =>
+      ({ id, title: id, kind: "implement", status: "todo", attempts: { count: log.length, log }, ...over }) as never;
+    const started = { at: "2026-12-22T09:00:00.000Z", outcome: "started", detail: "line one\nline two" };
+    const failed = { at: "2026-12-22T09:30:00.000Z", outcome: "failed" };
+    const tasks = [
+      task("T1", [started]),
+      task("T2", [started, failed]),
+      task("T3", []),
+      task("T4", [started], { status: "done" }),
+      task("T5", [], { attempts: { count: 2, log: [] } }),
+    ];
+    for (const state of ["merged", "open", "closed", "unverified"] as const) {
+      expect(closeDetails(check, { pr: { url: PR, state }, tasks })).toEqual([
+        "No gate is failing.",
+        "Transition: blocked",
+        `PR: ${PR} (${state})`,
+        "Open attempts (closing leaves them open):",
+        "- T1: started 2026-12-22T09:00:00.000Z, no end recorded",
+        "- T5: no end recorded",
+      ]);
+    }
+    expect(closeDetails(check, { tasks: [task("T2", [started, failed])] })).toEqual(["No gate is failing.", "Transition: blocked"]);
+  });
+
+  test("a stated signer is in both questions, and without one the texts are unchanged", () => {
+    expect(closeQuestion({ ...base, supersededBy: "566", signedBy: "Dana" })).toContain("Reason: vendor left. Superseded by: 566. Signed by: Dana. Context: {");
+    expect(closeQuestion(base)).not.toContain("Signed by");
+    const closure = { kind: "abandoned", reason: "paused", fromStatus: "blocked" } as never;
+    const reopen = { id: "565", closure, reason: "back", head: null };
+    expect(reopenQuestion({ ...reopen, signedBy: "Dana" })).toBe(
+      'Reopen flow 565 as blocked? Closed as abandoned: paused. Reason: back. Signed by: Dana. Context: {"head":null}',
+    );
+    expect(reopenQuestion(reopen)).toBe('Reopen flow 565 as blocked? Closed as abandoned: paused. Reason: back. Context: {"head":null}');
+  });
+
   test("the fix is cut from the owner, folder and confirmation gates as the service words them", async () => {
     const service = await fresh();
     const root = ROOT;
@@ -380,6 +453,9 @@ describe("AC3: refusals leave flow.json and the package byte-identical", () => {
       // `gh pr view <pr>` would read a leading dash as an option of its own.
       { kind: "landed", reason: "why", pr: "-Rother/repo" },
       { kind: "landed", reason: "why", pr: " --web" },
+      { kind: "abandoned", reason: "why", signedBy: "Dana\u202e" },
+      { kind: "abandoned", reason: "why", signedBy: "Dana\nQ" },
+      { kind: "abandoned", reason: "why", signedBy: "  " },
     ]) {
       await expectNothingWritten(dir, () => service.close({ ...base, confirm: counting, ...(bad as object) } as never));
     }
@@ -495,6 +571,47 @@ describe("task verbs on a closed flow", () => {
   });
 });
 
+describe("criteria and base verbs on a closed flow", () => {
+  const VERBS: Array<[string, (service: FlowService, id: string) => Promise<FlowState>, string[]]> = [
+    ["flow ac confirm", (service, id) => service.acConfirm({ cwd: ROOT, id, criterion: "AC1" }), ["ac", "confirm", "ID", "AC1"]],
+    ["flow ac update", (service, id) => service.acUpdate({ cwd: ROOT, id, reason: "reworded", criterion: "AC2", text: "Another text" }),
+      ["ac", "update", "ID", "--criterion", "AC2", "--text", "Another text", "--reason", "reworded"]],
+    ["flow base set", (service, id) => service.baseSet({ cwd: ROOT, id, base: "release", reason: "retargeted" }),
+      ["base", "set", "ID", "--base", "release", "--reason", "retargeted"]],
+  ];
+
+  for (const [verb, run, args] of VERBS) {
+    test(`\`${verb}\` is refused, writes nothing, says how to reopen, and works again after a reopen`, async () => {
+      const service = await fresh();
+      const { id, dir } = await inProgress(service);
+      await service.close({ cwd: ROOT, id, kind: "abandoned", reason: "why", confirm: YES });
+      // flow.json, acceptance-criteria.md and journal.md are among these.
+      const before = await bytesOf(dir);
+      const refusal = `${verb}: flow ${id} is closed; nothing was written. Reopen it first: keryx flow reopen ${id} --reason "<why>"`;
+      expect(await run(service, id).catch((error: Error) => error.message)).toBe(refusal);
+
+      const errors: string[] = [];
+      process.chdir(ROOT);
+      console.log = () => {};
+      console.error = (...a: unknown[]) => errors.push(a.map(String).join(" "));
+      await flowCommand(args.map((arg) => (arg === "ID" ? id : arg)));
+      expect(Bun.stripANSI(errors.join("\n"))).toContain(refusal);
+      expect(process.exitCode).toBe(1);
+      expect(await bytesOf(dir)).toEqual(before);
+
+      await service.reopen({ cwd: ROOT, id, reason: "back", confirm: YES });
+      expect((await run(service, id)).status).toBe("in-progress");
+    });
+  }
+
+  test("a done flow still accepts them", async () => {
+    const service = await fresh();
+    const { id, dir } = await inProgress(service);
+    await writeFile(flowDir(dir, "flow.json"), `${JSON.stringify({ ...(await onDisk(dir)), status: "done" }, null, 2)}\n`, "utf8");
+    for (const [, run] of VERBS) expect((await run(service, id)).status).toBe("done");
+  });
+});
+
 describe("AC5: reopen", () => {
   test("restores in-progress, moves the closure into closureHistory", async () => {
     const service = await fresh();
@@ -534,7 +651,7 @@ describe("AC5: reopen", () => {
   test("the record names who reopened, resolved like closedBy, and says so when nobody is known", async () => {
     const cases: Array<[Record<string, string>, string]> = [
       [{ signedBy: "Dana", signedByEnv: "Env", gitIdentity: "git@example.com" }, "Dana [stated]"],
-      [{ signedBy: "Dana\nQ" }, "Dana Q [stated]"],
+      [{ signedByEnv: "Env\nQ" }, "Env Q [stated]"],
       [{ signedByEnv: "Env", gitIdentity: "git@example.com" }, "Env [stated]"],
       [{ gitIdentity: "git@example.com" }, "git@example.com [derived]"],
       [{}, "unknown [unknown]"],
@@ -601,6 +718,85 @@ describe("AC5: reopen", () => {
     await expectNothingWritten(dir, () => service.reopen({ cwd: ROOT, id, reason: "why", confirm: NO }));
     expect((await onDisk(dir)).status).toBe("closed");
   });
+});
+
+describe("a host answer is used once per flow", () => {
+  const close = (service: FlowService, id: string, confirm: OperatorConfirm) =>
+    service.close({ cwd: ROOT, id, kind: "abandoned", reason: "paused", confirm });
+  const reopen = (service: FlowService, id: string, confirm: OperatorConfirm) =>
+    service.reopen({ cwd: ROOT, id, reason: "back", confirm });
+
+  test("the answer that closed the flow does not close it again after a reopen, nor reopen it", async () => {
+    const service = await fresh();
+    const { id, dir } = await inProgress(service);
+    await close(service, id, HOST("q1"));
+    let before = await bytesOf(dir);
+    await expect(reopen(service, id, HOST("q1"))).rejects.toThrow(/^flow reopen: host question codex:q1 was already used.*nothing was written.*fresh question/);
+    expect(await bytesOf(dir)).toEqual(before);
+    await reopen(service, id, YES);
+    before = await bytesOf(dir);
+    await expect(close(service, id, HOST("q1"))).rejects.toThrow(/^flow close: host question codex:q1 was already used.*nothing was written.*fresh question/);
+    expect(await bytesOf(dir)).toEqual(before);
+    // Another reference, or the same reference on another host, is another question.
+    await close(service, id, HOST("q1", "claude-code"));
+    expect((await onDisk(dir)).status).toBe("closed");
+  });
+
+  test("the answer that reopened the flow is recorded in the closure history and is refused for a later reopen and close", async () => {
+    const service = await fresh();
+    const { id, dir } = await inProgress(service);
+    await close(service, id, YES);
+    await reopen(service, id, HOST("q2"));
+    const record = (await onDisk(dir)).closureHistory?.[0];
+    expect(record?.reopenHostQuestion).toMatchObject({ source: "codex", ref: "q2" });
+    expect(record?.hostQuestion).toBeUndefined();
+    await expectSchemaValid(service, dir);
+    let before = await bytesOf(dir);
+    await expect(close(service, id, HOST("q2"))).rejects.toThrow(/already used/);
+    expect(await bytesOf(dir)).toEqual(before);
+    await close(service, id, YES);
+    before = await bytesOf(dir);
+    await expect(reopen(service, id, HOST("q2"))).rejects.toThrow(/already used/);
+    expect(await bytesOf(dir)).toEqual(before);
+    await reopen(service, id, HOST("q3"));
+    expect((await onDisk(dir)).closureHistory?.map((c) => c.reopenHostQuestion?.ref)).toEqual(["q2", "q3"]);
+  });
+
+  test("a flow whose earlier reopen kept no host question still loads, closes and reopens", async () => {
+    const service = await fresh();
+    const { id, dir } = await inProgress(service);
+    await close(service, id, HOST("q1"));
+    await reopen(service, id, HOST("q2"));
+    const raw = await onDisk(dir);
+    for (const closure of raw.closureHistory ?? []) delete closure.reopenHostQuestion;
+    await writeFile(flowDir(dir, "flow.json"), `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+    await expectSchemaValid(service, dir);
+    await close(service, id, HOST("q4"));
+    await reopen(service, id, HOST("q5"));
+    expect((await onDisk(dir)).status).toBe("in-progress");
+  });
+});
+
+describe("a closed flow is its own `next` answer", () => {
+  test("with open tasks it is `closed`, never `none`; a finished flow is still `none`", async () => {
+    const service = await fresh();
+    const { id } = await inProgress(service);
+    await service.close({ cwd: ROOT, id, kind: "abandoned", reason: "why", confirm: YES });
+    expect(await service.next({ cwd: ROOT, id })).toEqual({ kind: "closed", unresolved: [] });
+    await service.reopen({ cwd: ROOT, id, reason: "back", confirm: YES });
+    expect((await service.next({ cwd: ROOT, id })).kind).toBe("ready");
+    for (const taskId of ["T1", "T2", "T3", "T4"]) await service.taskDone({ cwd: ROOT, id, taskId });
+    expect((await service.next({ cwd: ROOT, id })).kind).toBe("none");
+  });
+});
+
+test("a closed flow without a closure record is refused by reopen in its own words, and nothing is written", async () => {
+  const service = await fresh();
+  const { id, dir } = await inProgress(service);
+  await writeFile(flowDir(dir, "flow.json"), `${JSON.stringify({ ...(await onDisk(dir)), status: "closed" }, null, 2)}\n`, "utf8");
+  const before = await bytesOf(dir);
+  await expect(service.reopen({ cwd: ROOT, id, reason: "why", confirm: YES })).rejects.toThrow(/^flow reopen: flow \d+ is closed but has no closure record/);
+  expect(await bytesOf(dir)).toEqual(before);
 });
 
 describe("AC5: what the CLI shows for a closed flow", () => {
@@ -674,6 +870,17 @@ describe("AC5: what the CLI shows for a closed flow", () => {
     expect(status.closure ?? status.flow?.closure).toMatchObject({ kind: "landed", reason: "shipped" });
   });
 
+  test("next says the flow is closed and names flow reopen, never that every task is done", async () => {
+    const service = await fresh();
+    const { id } = await inProgress(service);
+    await service.close({ cwd: ROOT, id, kind: "abandoned", reason: "why", confirm: YES });
+    const { out } = await capture(["next", id]);
+    expect(plain(out)).toContain(`Flow ${id} is closed; it hands out no task. Reopen it with: keryx flow reopen ${id} --reason "<why>"`);
+    expect(out).not.toContain("Every task is done");
+    expect(JSON.parse((await capture(["next", id, "--json"])).out)).toEqual({ kind: "closed", unresolved: [] });
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
   /** A `gh` that is never logged in, so no CLI test reaches the network. */
   async function offline<T>(work: () => Promise<T>): Promise<T> {
     const bin = path.join(ROOT, "bin");
@@ -694,9 +901,9 @@ describe("AC5: what the CLI shows for a closed flow", () => {
       expect(head).not.toBeNull();
       const check = await createFlowService(flowServiceDeps()).checkComplete({ cwd: ROOT, id });
       const question = closeQuestion({
-        id, kind: "superseded", reason: "folded", supersededBy: "566", gates: check.gates, transition: check.transition, head, pr: PR,
+        id, kind: "superseded", reason: "folded", supersededBy: "566", gates: check.gates, transition: check.transition, head, pr: PR, signedBy: "Dana",
       });
-      const host = (text: string) => ["--answered-by", "codex:q1", "--question-text", text, "--answer-text", "yes"];
+      const host = (text: string, ref = "q1") => ["--answered-by", `codex:${ref}`, "--question-text", text, "--answer-text", "yes"];
       const closed = await offline(() => capture(["close", id, "--kind", "superseded", "--reason", "folded", "--superseded-by", "566", "--pr", PR, "--signed-by", "Dana", ...host(question)]));
       expect(closed.err).toBe("");
       const flow = await onDisk(dir);
@@ -709,13 +916,13 @@ describe("AC5: what the CLI shows for a closed flow", () => {
       // The tracked package now differs from HEAD, as after a completion.
       expect(plain(closed.out)).toContain(`flow ${id} has uncommitted changes`);
 
-      const back = reopenQuestion({ id, closure: flow.closure!, reason: "needed", head });
-      const reopened = await capture(["reopen", id, "--reason", "needed", "--signed-by", "Robin", ...host(back)]);
+      const back = reopenQuestion({ id, closure: flow.closure!, reason: "needed", head, signedBy: "Robin" });
+      const reopened = await capture(["reopen", id, "--reason", "needed", "--signed-by", "Robin", ...host(back, "q2")]);
       expect(reopened.err).toBe("");
       expect((await onDisk(dir)).status).toBe("in-progress");
       expect(plain(reopened.out)).toContain("in-progress");
       expect((await onDisk(dir)).history.at(-1)?.detail).toBe(
-        `as in-progress via host-question: needed (by: Robin [stated]; operator: yes; host question codex:q1: ${back})`,
+        `as in-progress via host-question: needed (by: Robin [stated]; operator: yes; host question codex:q2: ${back})`,
       );
     } finally {
       for (const [name, value] of Object.entries(saved)) {
@@ -729,7 +936,7 @@ describe("AC5: what the CLI shows for a closed flow", () => {
     const names = ["KERYX_TOOL_CALL", "KERYX_UNATTENDED"];
     const saved = names.map((name) => [name, process.env[name]] as const);
     const asked = (err: string, start: string) => plain(err).split("\n").find((line) => line.startsWith(start)) ?? "";
-    const host = (question: string) => ["--answered-by", "codex:q1", "--question-text", question, "--answer-text", "да"];
+    const host = (question: string, ref = "q1") => ["--answered-by", `codex:${ref}`, "--question-text", question, "--answer-text", "да"];
     /** What the agent's own shell gets: no operator can be asked there. */
     const refused = async (args: string[]) => {
       process.env["KERYX_TOOL_CALL"] = "1";
@@ -769,8 +976,14 @@ describe("AC5: what the CLI shows for a closed flow", () => {
       const back = await refused(["reopen", id, "--reason", "needed"]);
       expect(await bytesOf(dir)).toEqual(before);
       for (const flag of ["--answered-by", "--question-text", "--answer-text"]) expect(back).toContain(flag);
-      expect((await capture(["reopen", id, "--reason", "needed", ...host(asked(back, "Reopen flow"))])).err).toBe("");
+      expect((await capture(["reopen", id, "--reason", "needed", ...host(asked(back, "Reopen flow"), "q2")])).err).toBe("");
       expect((await onDisk(dir)).status).toBe("in-progress");
+
+      // A name the operator was not shown does not reach the record.
+      const unsigned = asked(await refused(close), "Close flow");
+      before = await bytesOf(dir);
+      expect((await capture([...close, "--signed-by", "Dana", ...host(unsigned, "q3")])).err).toContain("verbatim");
+      expect(await bytesOf(dir)).toEqual(before);
     } finally {
       for (const [name, value] of saved) {
         if (value === undefined) delete process.env[name];

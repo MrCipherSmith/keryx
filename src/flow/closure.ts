@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
 import { isHostQuestion, type HostQuestion } from "../review/types";
 import { describeIdentity } from "./identity";
-import { isTerminalFlowStatus } from "./machine";
-import type { FlowClosure, FlowClosureKind, FlowCompletionCheck, FlowState, FlowStatus, GateOutcome, Identity, OperatorConfirmation, TrackerAdapter } from "./types";
+import { isTerminalFlowStatus, taskResumeState } from "./machine";
+import type { FlowClosure, FlowClosureKind, FlowCompletionCheck, FlowState, FlowStatus, FlowTask, GateOutcome, Identity, OperatorConfirmation, TrackerAdapter } from "./types";
 
 export const FLOW_CLOSURE_KINDS: readonly FlowClosureKind[] = ["landed", "abandoned", "superseded"];
 
@@ -16,6 +16,7 @@ export type CloseArguments = {
   reason: string;
   pr?: string | undefined;
   supersededBy?: string | undefined;
+  signedBy?: string | undefined;
 };
 
 function isClosureKind(value: string): value is FlowClosureKind {
@@ -46,6 +47,7 @@ export function parseCloseArguments(input: {
   reason?: string | undefined;
   pr?: string | undefined;
   supersededBy?: string | undefined;
+  signedBy?: string | undefined;
 }): CloseArguments {
   const verb = "flow close";
   if (input.kind === undefined || !input.kind.trim()) {
@@ -71,7 +73,19 @@ export function parseCloseArguments(input: {
   if (pr?.startsWith("-")) {
     throw new Error(`${verb}: --pr must be a pull request URL, not "${pr}".`);
   }
-  return { kind, reason, ...(pr !== undefined ? { pr } : {}), ...(supersededBy !== undefined ? { supersededBy } : {}) };
+  const signedBy = parseSignedBy(verb, input.signedBy);
+  return {
+    kind,
+    reason,
+    ...(pr !== undefined ? { pr } : {}),
+    ...(supersededBy !== undefined ? { supersededBy } : {}),
+    ...(signedBy !== undefined ? { signedBy } : {}),
+  };
+}
+
+/** The signer a caller stated, checked like the reason: the operator reads the name in the question before it is recorded. */
+export function parseSignedBy(verb: string, signedBy: string | undefined): string | undefined {
+  return signedBy === undefined ? undefined : singleLine(verb, "--signed-by", signedBy);
 }
 
 /** Refusal 1 of `flow reopen`. Returns the trimmed reason. */
@@ -111,27 +125,50 @@ export function closeRefusal(
 
 /** The refusal of `flow reopen` and the `flow_reopen` card, or undefined when the flow is closed and can reopen. */
 export function reopenRefusal(flow: Pick<FlowState, "id" | "status" | "closure">): string | undefined {
-  return flow.status === "closed" && flow.closure
+  if (flow.status !== "closed") {
+    return `flow reopen: flow ${flow.id} is "${flow.status}", not "closed"; only a closed flow reopens.`;
+  }
+  // `flow close` always writes both, so only a flow.json edited by hand gets here.
+  return flow.closure
     ? undefined
-    : `flow reopen: flow ${flow.id} is "${flow.status}", not "closed"; only a closed flow reopens.`;
+    : `flow reopen: flow ${flow.id} is closed but has no closure record, so the status to return to is unknown; nothing was written.`;
 }
 
-/** Why a task verb does not change a closed flow, or undefined. A `done` flow still accepts them. */
-export function closedTaskRefusal(verb: string, flow: Pick<FlowState, "id" | "status">): string | undefined {
+/**
+ * Why `command` (a task verb, `flow ac confirm`, `flow ac update`, `flow base set`) does not change a closed flow, or
+ * undefined. A `done` flow still accepts them.
+ */
+export function closedFlowRefusal(command: string, flow: Pick<FlowState, "id" | "status">): string | undefined {
   return flow.status === "closed"
-    ? `flow task ${verb}: flow ${flow.id} is closed; nothing was written. Reopen it first: keryx flow reopen ${flow.id} --reason "<why>"`
+    ? `${command}: flow ${flow.id} is closed; nothing was written. Reopen it first: keryx flow reopen ${flow.id} --reason "<why>"`
     : undefined;
 }
 
 /**
  * The host question a `host-question` yes must carry, narrowed for storage.
  * Refuses a host-question yes without a complete record: the record is what
- * makes that channel auditable. Other channels carry none.
+ * makes that channel auditable. Refuses one that already closed or reopened
+ * this flow: after a close and a reopen the question reads the same again, so
+ * only the reference tells an old yes from a new one. Other channels carry none.
  */
-export function confirmedHostQuestion(verb: string, answer: OperatorConfirmation): HostQuestion | undefined {
+export function confirmedHostQuestion(
+  verb: string,
+  flow: Pick<FlowState, "id" | "closure" | "closureHistory">,
+  answer: OperatorConfirmation,
+): HostQuestion | undefined {
   if (answer.confirmedVia !== "host-question") return undefined;
   if (!isHostQuestion(answer.hostQuestion)) {
     throw new Error(`${verb}: a host-question confirmation must carry the complete host question record; nothing was written.`);
+  }
+  const { source, ref } = answer.hostQuestion;
+  const used = [...(flow.closureHistory ?? []), ...(flow.closure ? [flow.closure] : [])]
+    .flatMap((closure) => [closure.hostQuestion, closure.reopenHostQuestion])
+    .some((question) => question?.source === source && question.ref === ref);
+  if (used) {
+    throw new Error(
+      `${verb}: host question ${source}:${ref} was already used to close or reopen flow ${flow.id}; nothing was written. ` +
+        "Ask the operator a fresh question.",
+    );
   }
   return answer.hostQuestion;
 }
@@ -154,10 +191,14 @@ const FIX_TEXT: Partial<Record<GateOutcome["name"], RegExp>> = {
 };
 
 /**
- * What the operator reads beside the close question: each failing gate on its own line, then whether completion could
- * start. The question names the gates only; its digest covers the full text of these.
+ * What the operator reads beside the close question: each failing gate on its own line, whether completion could start,
+ * the PR with its state, and every attempt still open. The question names the gates only; its digest covers the full
+ * text of the gates and the transition, not the PR's state or the attempts.
  */
-export function closeDetails(check: { gates: readonly GateOutcome[]; transition: { detail: string } }): string[] {
+export function closeDetails(
+  check: { gates: readonly GateOutcome[]; transition: { detail: string } },
+  beside: { pr?: FlowClosure["pr"]; tasks?: readonly FlowTask[] | undefined } = {},
+): string[] {
   const failing = check.gates.filter((gate) => gate.status === "fail");
   return [
     ...(failing.length === 0 ? [NO_FAILING_GATE] : ["Failing gates:"]),
@@ -166,7 +207,23 @@ export function closeDetails(check: { gates: readonly GateOutcome[]; transition:
       return `- ${gate.name}: ${fix === undefined ? gate.detail : gate.detail.replace(fix, "")}`;
     }),
     `Transition: ${check.transition.detail}`,
+    ...(beside.pr === undefined ? [] : [`PR: ${beside.pr.url} (${beside.pr.state})`]),
+    ...openAttemptLines(beside.tasks ?? []),
   ];
+}
+
+/**
+ * The attempts nobody ended. A close leaves tasks unchanged, so whoever holds one (an unattended run, say) can no
+ * longer end it. The attempt's own detail is left out: it is free text, and hidden characters in it would block the close.
+ */
+function openAttemptLines(tasks: readonly FlowTask[]): string[] {
+  const open = tasks.flatMap((task) => {
+    const resume = taskResumeState(task);
+    if (resume.kind !== "unresolved") return [];
+    const started = resume.reason === "attempt-not-closed" && resume.openedAt ? `started ${resume.openedAt}, ` : "";
+    return [`- ${task.id}: ${started}no end recorded`];
+  });
+  return open.length === 0 ? [] : ["Open attempts (closing leaves them open):", ...open];
 }
 
 const NO_FAILING_GATE = "No gate is failing.";
@@ -203,6 +260,7 @@ export function closeQuestion(input: {
   head: string | null;
   pr: string | null;
   supersededBy?: string | undefined;
+  signedBy?: string | undefined;
 }): string {
   const failing = input.gates.filter((gate) => gate.status === "fail").map((gate) => gate.name);
   return (
@@ -210,23 +268,36 @@ export function closeQuestion(input: {
     `${failing.length === 0 ? NO_FAILING_GATE : `Failing gates: ${failing.join(", ")}.`} ` +
     `Reason: ${input.reason}. ` +
     (input.supersededBy === undefined ? "" : `Superseded by: ${input.supersededBy}. `) +
+    signerText(input.signedBy) +
     closeContext(input)
   );
 }
 
+/** The stated signer as both questions show it, so a yes covers the name that is recorded. */
+function signerText(signedBy: string | undefined): string {
+  return signedBy === undefined ? "" : `Signed by: ${signedBy}. `;
+}
+
 /** The `flow reopen` question: what comes back, what is undone, and why. */
-export function reopenQuestion(input: { id: string; closure: FlowClosure; reason: string; head: string | null }): string {
+export function reopenQuestion(input: {
+  id: string;
+  closure: FlowClosure;
+  reason: string;
+  head: string | null;
+  signedBy?: string | undefined;
+}): string {
   return (
     `Reopen flow ${input.id} as ${reopenStatus(input.closure)}? ` +
     `Closed as ${input.closure.kind}: ${input.closure.reason}. ` +
     `Reason: ${input.reason}. ` +
+    signerText(input.signedBy) +
     `Context: ${JSON.stringify({ head: input.head })}`
   );
 }
 
 /**
  * What the history keeps of a reopen's confirmation: who reopened, the operator's words and, for a host question,
- * which one was answered. A closure stores its own; a reopen has no record but this line.
+ * which one was answered. The host question is also stored on the closure it undid (`reopenHostQuestion`).
  */
 export function reopenDetail(input: {
   restored: FlowStatus;

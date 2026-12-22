@@ -93,7 +93,7 @@ export async function issueWorkspace(action: IssueWorkAction, cwd: string, login
   // Flow 565: a closed Flow stays listed but takes no more work, so preparation never binds one.
   const isClosed = (flowDir: string | undefined): boolean => result.flows.some(f => f.flowDir === flowDir && f.status === "closed");
   const live = result.flows.filter(f => f.status !== "closed");
-  // Desktop names the session's own Flow; when every Flow of the issue is closed, that asks for a new one.
+  // A caller may name a closed Flow (Desktop does only for one the user chose); when every Flow of the issue is closed, that asks for a new one.
   const requested = live.length === 0 && isClosed(request.flowDir) ? undefined : request.flowDir;
   const linked = live.find(f => f.flowDir === (requested ?? record?.launch.flow?.flowDir));
   if (action === "workspace") return record ? hydrate(result, record, ports.dataDir) : result;

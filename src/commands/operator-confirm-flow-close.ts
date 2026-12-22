@@ -9,6 +9,7 @@
 // throw, and here a new card is exactly what works.
 // HEAD is read twice over: the completion check's own `exceptionContext.head` (the commit its gates were
 // evaluated at, which is what the card's gates speak for) and the working tree's HEAD (what the closure records).
+// The PR's state and the open attempts are shown, not compared: they inform the yes and the closure records its own reading.
 import {
   closeContext,
   closeDetails,
@@ -16,6 +17,7 @@ import {
   closeRefusal,
   parseCloseArguments,
   parseReopenReason,
+  readClosurePr,
   reopenRefusal,
   workingTreeHead,
   type CloseArguments,
@@ -54,6 +56,14 @@ async function defaultService(): Promise<FlowService> {
   return createFlowService(flowServiceDeps());
 }
 
+type ReadPr = (url: string) => Promise<NonNullable<FlowClosure["pr"]>>;
+
+/** The PR's state from the tracker the service itself asks. */
+async function defaultReadPr(url: string): ReturnType<ReadPr> {
+  const { flowServiceDeps } = await import("./flow");
+  return readClosurePr(flowServiceDeps().tracker, url);
+}
+
 /** The flow id a card input names, or undefined. */
 function flowIdOf(input: Record<string, unknown>): string | undefined {
   const id = input["flow_id"];
@@ -84,7 +94,10 @@ function cardAnswer(confirmation: OperatorConfirmation): FlowOperatorConfirmatio
   return { operatorWords: confirmation.answer, confirmedVia: confirmation.confirmedVia === "desktop-card" ? "desktop-card" : "shell-card" };
 }
 
-export function flowCloseSpec(service: () => Promise<FlowService> = defaultService): OperatorConfirmSpec<ClosePrepared> {
+export function flowCloseSpec(
+  service: () => Promise<FlowService> = defaultService,
+  readPr: ReadPr = defaultReadPr,
+): OperatorConfirmSpec<ClosePrepared> {
   return {
     name: "flow_close",
     description:
@@ -123,13 +136,15 @@ export function flowCloseSpec(service: () => Promise<FlowService> = defaultServi
       const check = await flows.checkComplete({ cwd: ctx.projectRoot, id });
       const completable = closeRefusal(flow, check);
       if (completable !== undefined) return { refusal: completable };
-      const treeHead = await workingTreeHead(ctx.projectRoot);
+      const [treeHead, pr] = await Promise.all([
+        workingTreeHead(ctx.projectRoot),
+        args.pr === undefined ? Promise.resolve(undefined) : readPr(args.pr),
+      ]);
       const bound = { gates: check.gates, transition: check.transition, head: treeHead, pr: args.pr ?? null };
       const question = closeQuestion({ id: flow.id, kind: args.kind, reason: args.reason, supersededBy: args.supersededBy, ...bound });
       const lines = [
-        ...closeDetails(check),
+        ...closeDetails(check, { pr, tasks: flow.tasks }),
         `Reason: ${args.reason}`,
-        ...(args.pr !== undefined ? [`PR: ${args.pr}`] : []),
         ...(args.supersededBy !== undefined ? [`Superseded by: ${args.supersededBy}`] : []),
         closeContext(bound),
       ];

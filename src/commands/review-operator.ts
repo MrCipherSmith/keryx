@@ -549,8 +549,8 @@ export type FlowHostRefusals = {
   readonly action: string;
   /** What must be asked verbatim, e.g. `completion question`. */
   readonly question: string;
-  /** Printed instead of the bare `expected` text when the question asked is not the current one: how to ask it. */
-  readonly guide?: string;
+  /** The whole refusal when the question asked is not the current one; without it, the bare `expected` text. */
+  readonly stale?: string;
 };
 
 /**
@@ -581,9 +581,7 @@ export function flowHostAnswer(
     throw new Error("Host question and answer must contain no hidden or control characters.");
   }
   if (questionText !== expected) {
-    throw new Error(refusals.guide === undefined
-      ? `Ask the current ${refusals.question} verbatim: ${expected}`
-      : `--question-text is not the current ${refusals.question} verbatim; nothing was written.\n${refusals.guide}`);
+    throw new Error(refusals.stale ?? `Ask the current ${refusals.question} verbatim: ${expected}`);
   }
   return {
     operatorWords: answerText,

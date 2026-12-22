@@ -52,11 +52,15 @@ function hasFlag(args: readonly string[], flag: string): boolean {
   return args.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
 }
 
+/** True in an unattended or autonomous run: no operator is there, and a host answer is refused as well. */
+function isUnattendedRun(cwd: string, env: Readonly<Record<string, string | undefined>>): boolean {
+  return env["KERYX_UNATTENDED"] === "1" || isAutonomousEnv(env) || readRunProfile(cwd)?.mode === "unattended";
+}
+
 /** True when nobody can be asked at this terminal: a nested agent shell, an unattended or autonomous run, no TTY. */
 function noOperatorTerminal(cwd: string, seams: OperatorAnswerSeams): boolean {
   const env = seams.env ?? process.env;
-  return env["KERYX_TOOL_CALL"] === "1" || env["KERYX_UNATTENDED"] === "1" || isAutonomousEnv(env) ||
-    readRunProfile(cwd)?.mode === "unattended" ||
+  return env["KERYX_TOOL_CALL"] === "1" || isUnattendedRun(cwd, env) ||
     !(seams.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true));
 }
 
@@ -105,7 +109,8 @@ function askGuide(question: string, details: readonly string[]): string {
     "Outside keryx shell, ask the operator exactly this, word for word:",
     question,
     "",
-    "Then run the same command again with their answer added:",
+    // Also printed for an outdated question, where the command already carries the three flags and the first of each wins.
+    "Then run the command again with these in place of any earlier --answered-by, --answer-text and --question-text:",
     `  --answered-by <host>:<ref> --answer-text "<the operator's words>" --question-text ${shellQuote(question)}`,
   ].join("\n").trimStart();
 }
@@ -117,7 +122,8 @@ const HOST_VERB_OF: Readonly<Record<string, FlowHostVerb>> = { "flow close": "fl
  * Flow 565: the operator's yes to one `keryx flow` action (`flow close`, `flow reopen`), through the terminal or a
  * host question: the shared path exception completion also uses. `question` is the exact text the operator
  * answers; a host answer must carry it verbatim. `details` is what the operator reads beside it, one line each: above
- * the question at the terminal, and with the question in every refusal an agent can act on. Returns `undefined` for any terminal answer but a plain yes, and
+ * the question at the terminal, and with the question in every refusal an agent can act on (an unattended run gets
+ * neither: its host answer would be refused too). Returns `undefined` for any terminal answer but a plain yes, and
  * throws, asking nobody, wherever no operator can be asked (`KERYX_TOOL_CALL`, `KERYX_UNATTENDED`, an autonomous
  * or unattended run, no TTY) or the question holds hidden characters. `label` is the verb as typed; its card is the
  * same name with an underscore.
@@ -129,18 +135,21 @@ export async function confirmOperatorAction(
   const { question, details = [], args, cwd, label } = options;
   const shown = [question, ...details];
   const hidden = `${label}: the question ${HIDDEN_IN_CARD}; nothing was written.`;
+  const isHidden = shown.some(hiddenInCard);
   // Text that would be refused is not offered as something to ask.
-  const guide = shown.some(hiddenInCard) ? undefined : askGuide(question, details);
+  const guide = isHidden ? undefined : askGuide(question, details);
   const env = seams.env ?? process.env;
   // Any one host flag selects the host channel: a half-given host answer is refused, never asked at the terminal instead.
   if (HOST_FLAGS.some((flag) => hasFlag(args, flag))) {
     const answer = flowHostAnswer(args, question, HOST_VERB_OF[label] ?? "flow-close",
-      { verb: label, action: label, question: `${label} question`, ...(guide === undefined ? {} : { guide }) }, cwd, env);
-    if (shown.some(hiddenInCard)) throw new OperatorActionRefusal(hidden);
+      { verb: label, action: label, question: `${label} question`, stale: guide === undefined ? hidden : `--question-text is not the current ${label} question verbatim; nothing was written.\n${guide}` }, cwd, env);
+    if (isHidden) throw new OperatorActionRefusal(hidden);
     return answer;
   }
   return terminalOperatorAnswer(details.length === 0 ? question : `${details.join("\n")}\n\n${question}`, shown, cwd, seams, {
-    noOperator: `${label} needs the operator's terminal, a host question or the ${label.replace(/\s+/g, "_")} card; nothing was written.${guide === undefined ? "" : `\n${guide}`}`,
+    noOperator: isUnattendedRun(cwd, env)
+      ? `${label} is refused in an unattended run: nobody can answer here, and an answer passed on the command line is refused too. An operator must run it at a terminal; nothing was written.`
+      : `${label} needs the operator's terminal, a host question or the ${label.replace(/\s+/g, "_")} card; nothing was written.${guide === undefined ? "" : `\n${guide}`}`,
     hidden,
   }, OperatorActionRefusal);
 }

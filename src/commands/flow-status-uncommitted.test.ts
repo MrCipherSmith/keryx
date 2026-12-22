@@ -34,9 +34,16 @@ async function seedFlow(status: "done" | "closed" | "in-progress", opts: { commi
   const { flow, dir: created } = await service.init({ cwd: root, title: "Closed flow" });
   const dir = path.join(root, ".metaproject", "flows", path.basename(created));
   const flowJson = path.join(dir, "flow.json");
-  const raw = JSON.parse(await readFile(flowJson, "utf8")) as Record<string, unknown>;
-  raw["status"] = status;
-  await writeFile(flowJson, JSON.stringify(raw, null, 2));
+  if (status === "closed") {
+    await service.close({
+      cwd: root, id: flow.id, kind: "abandoned", reason: "fixture",
+      confirm: async () => ({ operatorWords: "yes", confirmedVia: "terminal" as const }),
+    });
+  } else {
+    const raw = JSON.parse(await readFile(flowJson, "utf8")) as Record<string, unknown>;
+    raw["status"] = status;
+    await writeFile(flowJson, JSON.stringify(raw, null, 2));
+  }
   if (opts.commit) {
     await git("add", "-A");
     await git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "seed");

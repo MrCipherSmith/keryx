@@ -168,8 +168,9 @@ test("review F3: spend uses the governance report's own USD format — $0.004 is
   expect(formatTriggerSpend({ state: "absent" }).text).toBe("spent $0 · nothing fired yet");
 });
 
-test("outcomeRole: an unreachable or failed gate needs attention; a benign skip stays muted", () => {
+test("outcomeRole: an unreachable or failed gate and a flow closed mid-run need attention; a benign skip stays muted", () => {
   expect(outcomeRole("gate-unreachable")).toBe("attention");
   expect(outcomeRole("gate-failed")).toBe("attention");
+  expect(outcomeRole("flow-closed")).toBe("attention");
   expect(outcomeRole("skipped-no-work")).toBe("muted");
 });

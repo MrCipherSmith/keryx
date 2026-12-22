@@ -90,11 +90,12 @@ export {
   closeRefusal,
   parseCloseArguments,
   parseReopenReason,
+  readClosurePr,
   reopenRefusal,
   workingTreeHead,
   type CloseArguments,
 } from "./closure";
-export { isTerminalFlowStatus } from "./machine";
+export { closedFlowNextText, isTerminalFlowStatus } from "./machine";
 // The closed-flow "uncommitted state" note, reached through this facade by the CLI.
 export { uncommittedFlowStateNote, uncommittedFlowStateNotes } from "./uncommitted-state";
 // Acceptance layer W0: the verification-kind vocabulary, re-exported so the CLI,
@@ -205,11 +206,12 @@ import type { NextTaskDecision } from "./machine";
 import {
   closeQuestion,
   closeRefusal,
-  closedTaskRefusal,
+  closedFlowRefusal,
   confirmedHostQuestion,
   failingGatesText,
   parseCloseArguments,
   parseReopenReason,
+  parseSignedBy,
   readClosurePr,
   reopenDetail,
   reopenQuestion,
@@ -1044,7 +1046,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     async next({ cwd, id }): Promise<NextTaskDecision> {
       const { flow } = await load(cwd, id);
       // Flow 565: a closed flow hands out no work, whatever its tasks say.
-      if (flow.status === "closed") return { kind: "none", unresolved: [] };
+      if (flow.status === "closed") return { kind: "closed", unresolved: [] };
       return nextTask(flow.tasks);
     },
 
@@ -1184,7 +1186,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskAdd(input): Promise<FlowState> {
       return mutate(input.cwd, input.id, async ({ dir, flow }) => {
-      refuse(closedTaskRefusal("add", flow));
+      refuse(closedFlowRefusal("flow task add", flow));
       await assertAcIntact(input.cwd, dir, flow);
       const nextNumber =
         flow.tasks.reduce((acc, task) => Math.max(acc, Number(task.id.slice(1)) || 0), 0) + 1;
@@ -1226,7 +1228,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         throw new Error('flow task depends requires --reason "<why the dependencies changed>"');
       }
       return mutate(cwd, id, async ({ dir, flow }) => {
-        refuse(closedTaskRefusal("depends", flow));
+        refuse(closedFlowRefusal("flow task depends", flow));
         await assertAcIntact(cwd, dir, flow);
         const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
         if (!task) {
@@ -1272,7 +1274,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskDone({ cwd, id, taskId, disposition, reason, acRefs, evidenceRefs, runLink, projectContext }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
-      refuse(closedTaskRefusal("done", flow));
+      refuse(closedFlowRefusal("flow task done", flow));
       await assertAcIntact(cwd, dir, flow);
       const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
       if (!task) {
@@ -1352,7 +1354,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskAttempt({ cwd, id, taskId, outcome, detail }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
-        refuse(closedTaskRefusal("attempt", flow));
+        refuse(closedFlowRefusal("flow task attempt", flow));
         await assertAcIntact(cwd, dir, flow);
         const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
         if (!task) {
@@ -1371,6 +1373,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async acConfirm({ cwd, id, criterion, note, signedBy, signedByEnv, gitIdentity }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
+      refuse(closedFlowRefusal("flow ac confirm", flow));
       await assertAcIntact(cwd, dir, flow);
       const known = await readAcCriteria(cwd, dir);
       const target = criterion.toUpperCase();
@@ -1426,6 +1429,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       const normalizedCriterion = criterion !== undefined ? validateCriterionName(criterion) : undefined;
       const normalizedText = text !== undefined ? validateCriterionText(text) : undefined;
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow ac update", flow));
         let detail = reason.trim();
         if (normalizedCriterion !== undefined && normalizedText !== undefined) {
           const known = await readAcCriteria(cwd, dir);
@@ -1520,6 +1524,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         throw new Error("flow base set requires --base <branch> and a non-empty single-line --reason");
       }
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow base set", flow));
         await assertAcIntact(cwd, dir, flow);
         const previous = flow.baseBranch ?? "not set";
         flow.baseBranch = base.trim();
@@ -1595,19 +1600,19 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         // Refusal 4: no operator yes. A throwing callback (no operator to ask) propagates as is.
         const question = closeQuestion({
           id: flow.id, kind: args.kind, reason: args.reason, gates: check.gates, transition: check.transition,
-          head, pr: args.pr ?? null, supersededBy: args.supersededBy,
+          head, pr: args.pr ?? null, supersededBy: args.supersededBy, signedBy: args.signedBy,
         });
-        const answer = await input.confirm(question, { check, head });
+        const answer = await input.confirm(question, { check, head, pr, tasks: flow.tasks });
         if (!answer) {
           throw new Error(`flow close: the operator did not confirm closing flow ${flow.id}; nothing was written.`);
         }
-        const hostQuestion = confirmedHostQuestion("flow close", answer);
+        const hostQuestion = confirmedHostQuestion("flow close", flow, answer);
         const fromStatus = flow.status;
         const closure: FlowClosure = {
           kind: args.kind,
           reason: args.reason,
           closedAt: now(),
-          closedBy: resolveSignerIdentity({ stated: input.signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity }),
+          closedBy: resolveSignerIdentity({ stated: args.signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity }),
           confirmedVia: answer.confirmedVia,
           operatorWords: answer.operatorWords,
           ...(hostQuestion ? { hostQuestion } : {}),
@@ -1633,23 +1638,24 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async reopen(input: FlowReopenInput): Promise<FlowState> {
       const reason = parseReopenReason(input.reason);
+      const signedBy = parseSignedBy("flow reopen", input.signedBy);
       return mutate(input.cwd, input.id, async ({ dir, flow }) => {
         refuse(reopenRefusal(flow));
         const closure = flow.closure as FlowClosure; // present: `reopenRefusal` refuses a closed flow without one
         const head = await workingTreeHead(input.cwd);
-        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head }), closure);
+        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head, signedBy }), closure);
         if (!answer) {
           throw new Error(`flow reopen: the operator did not confirm reopening flow ${flow.id}; nothing was written.`);
         }
-        const hostQuestion = confirmedHostQuestion("flow reopen", answer);
+        const hostQuestion = confirmedHostQuestion("flow reopen", flow, answer);
         const restored = reopenStatus(closure);
-        flow.closureHistory = [...(flow.closureHistory ?? []), closure];
+        flow.closureHistory = [...(flow.closureHistory ?? []), { ...closure, ...(hostQuestion ? { reopenHostQuestion: hostQuestion } : {}) }];
         delete flow.closure;
         flow.status = restored;
         if (restored === "blocked" && closure.fromPreviousStatus) {
           flow.previousStatus = closure.fromPreviousStatus;
         }
-        const by = resolveSignerIdentity({ stated: input.signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity });
+        const by = resolveSignerIdentity({ stated: signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity });
         return save(input.cwd, dir, flow, "reopened", reopenDetail({ restored, reason, by, answer, hostQuestion }));
       });
     },

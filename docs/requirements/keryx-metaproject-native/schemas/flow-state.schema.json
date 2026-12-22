@@ -679,6 +679,11 @@
           "additionalProperties": true,
           "description": "Only with confirmedVia host-question."
         },
+        "reopenHostQuestion": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "The host question whose yes reopened the flow. Only in closureHistory, and only when the reopen came through a host question."
+        },
         "fromStatus": {
           "type": "string",
           "enum": [

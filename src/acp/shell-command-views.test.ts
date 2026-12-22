@@ -679,6 +679,8 @@ describe("/governance, /autoreview, /task", () => {
     expect(row("001")?.actions).toEqual([]);
     expect(row("003")?.actions.map((item) => item.label)).toEqual(["Check", "Complete"]);
     expect(row("003")?.detail).not.toContain("closed");
+    // The live summary's own wording: the stored report below it words the same count differently.
+    expect(view.body).toContain("closed (not done): abandoned 1");
   }, TIMEOUT_MS);
 
   test("flow 565: /ac lists a closed flow no more than a done one", async () => {

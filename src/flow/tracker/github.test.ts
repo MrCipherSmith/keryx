@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { withGithubEnv } from "../../lib/github-env-scope";
-import { githubAdapter } from "./github";
+import { githubAdapter, githubPostReview, githubPrFiles } from "./github";
 
 test("parseRef extracts repo and issue number from GitHub URLs", () => {
   expect(githubAdapter.parseRef("https://github.com/acme/my-app/issues/123")).toEqual({
@@ -30,6 +30,24 @@ test("prStatus passes the URL to gh as an operand, never as an option", async ()
     const argv = (await readFile(path.join(dir, "argv"), "utf8")).trim().split("\n");
     expect(argv).toHaveLength(2);
     for (const line of argv) expect(line).toEndWith(" -- -Rother/repo");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the PR file list and the posted review pass the reference to gh as an operand, never as an option", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-gh-argv-"));
+  try {
+    await writeFile(path.join(dir, "gh"), `#!/bin/sh\necho "$*" >> "${dir}/argv"\necho 'src/a.ts'\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env["PATH"] ?? ""}` };
+    await withGithubEnv(env, async () => {
+      expect(await githubPrFiles("-Rother/repo")).toEqual(["src/a.ts"]);
+      expect((await githubPostReview("-Rother/repo", "COMMENT", "body")).ok).toBe(true);
+    });
+    expect((await readFile(path.join(dir, "argv"), "utf8")).trim().split("\n")).toEqual([
+      "pr view --json files --jq .files[].path -- -Rother/repo",
+      "pr review --comment --body-file - -- -Rother/repo",
+    ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -36,7 +36,7 @@
 import { gdgraphCommand } from "./gdgraph";
 import { syncCommand } from "./sync";
 import { flowServiceDeps } from "./flow";
-import { createFlowService, isTerminalFlowStatus } from "../flow/service";
+import { closedFlowNextText, createFlowService, isTerminalFlowStatus } from "../flow/service";
 import { resolveTriggerForRun, withTriggerRunLock, evaluateTriggerBudget, type TriggerResolution } from "../trigger/run";
 import {
   loadTriggersConfig,
@@ -607,6 +607,7 @@ function describeNextTaskDecision(flowId: string, decision: NextTaskDecision): s
       .join("; ");
     return `flow ${flowId} has work remaining but nothing startable — blocked: ${waiting}.${unresolvedNote}`;
   }
+  if (decision.kind === "closed") return closedFlowNextText(flowId);
   return `flow ${flowId} has no undone task — nothing to report.${unresolvedNote}`;
 }
 

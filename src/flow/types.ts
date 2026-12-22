@@ -283,6 +283,12 @@ export type FlowClosure = {
   operatorWords: string;
   /** Only with `confirmedVia: "host-question"`. */
   hostQuestion?: import("../review/types").HostQuestion | undefined;
+  /**
+   * The host question whose yes reopened the flow. Only in `closureHistory`, and only when the reopen came through a
+   * host question; absent on closures reopened before this field existed. With `hostQuestion` it is what tells a used
+   * answer from a fresh one.
+   */
+  reopenHostQuestion?: import("../review/types").HostQuestion | undefined;
   /** The status before closing, `blocked` included. */
   fromStatus: FlowStatus;
   /** `flow.previousStatus`, moved here when `fromStatus` is `blocked`. */
@@ -599,8 +605,14 @@ export type FlowTaskAddInput = {
   dependsOn?: string[] | undefined;
 };
 
-/** Flow 565: what `flow close` read under the lock and will record. */
-export type FlowCloseSnapshot = { check: FlowCompletionCheck; head: string | null };
+/** Flow 565: what `flow close` read under the lock: what it will record, and the tasks it leaves as they are. */
+export type FlowCloseSnapshot = {
+  check: FlowCompletionCheck;
+  head: string | null;
+  /** Only when `--pr` was given. */
+  pr?: FlowClosure["pr"];
+  tasks: readonly FlowTask[];
+};
 
 /**
  * Flow 565: `flow close`. `kind`, `reason`, `pr` and `supersededBy` are the raw
@@ -618,7 +630,7 @@ export type FlowCloseInput = {
    * so a caller that showed the operator an earlier reading can compare without evaluating the gates again.
    */
   confirm: (question: string, snapshot: FlowCloseSnapshot) => ReturnType<OperatorConfirm>;
-  /** Identity inputs for `closure.closedBy`. See `resolveSignerIdentity`. */
+  /** Identity inputs for `closure.closedBy`. See `resolveSignerIdentity`. A stated `signedBy` is part of the question. */
   signedBy?: string | undefined;
   signedByEnv?: string | undefined;
   gitIdentity?: string | undefined;
@@ -631,7 +643,7 @@ export type FlowReopenInput = {
   reason?: string | undefined;
   /** Called under the flow lock with the closure that would be undone. */
   confirm: (question: string, closure: FlowClosure) => ReturnType<OperatorConfirm>;
-  /** Identity inputs for who reopened, named in the history line. See `resolveSignerIdentity`. */
+  /** Identity inputs for who reopened, named in the history line. See `resolveSignerIdentity`. A stated `signedBy` is part of the question. */
   signedBy?: string | undefined;
   signedByEnv?: string | undefined;
   gitIdentity?: string | undefined;

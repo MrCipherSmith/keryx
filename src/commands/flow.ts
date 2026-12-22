@@ -9,6 +9,7 @@ import {
   acCriterionKnown,
   appendJournal,
   closeDetails,
+  closedFlowNextText,
   completionFixHint,
   confirmPreconditionError,
   createFlowService,
@@ -895,6 +896,12 @@ async function runNext(args: string[]): Promise<void> {
     return;
   }
 
+  if (decision.kind === "closed") {
+    const text = closedFlowNextText(id);
+    console.log(`  ${style.yellow(WARN)} ${text.charAt(0).toUpperCase()}${text.slice(1)}`);
+    return;
+  }
+
   if (decision.kind === "none") {
     console.log(`  ${style.green(symbols.ok)} Every task is done.`);
     reportOtherUnresolved(decision.unresolved, null);
@@ -1714,7 +1721,7 @@ async function runClose(args: string[]): Promise<void> {
     pr: optionValue(args, "--pr"),
     supersededBy: optionValue(args, "--superseded-by"),
     ...(await signerIdentityArgs(cwd, optionValue(args, "--signed-by"))),
-    confirm: (question, { check }) => confirmOperatorAction({ question, details: closeDetails(check), args, cwd, label: "flow close" }),
+    confirm: (question, snapshot) => confirmOperatorAction({ question, details: closeDetails(snapshot.check, snapshot), args, cwd, label: "flow close" }),
   });
   const closure = flow.closure;
   console.log(
@@ -1941,7 +1948,7 @@ function printHelp(): void {
     "keryx flow freeze <id>",
     "keryx flow freeze <id> --yes   (or KERYX_NONINTERACTIVE=1: skip the no-verification-kind prompt; the warning is journaled)",
     "keryx flow start <id>",
-    "keryx flow next <id> [--json]   (first task not done whose dependsOn are all done)",
+    "keryx flow next <id> [--json]   (first task not done whose dependsOn are all done; a closed flow answers `closed`)",
   'keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2]',
     'keryx flow task done <id> <taskId> [--disposition completed|blocked|failed|skipped] [--reason "<why>"]',
     'keryx flow task done <id> <taskId> --result <result.json> --resolved <resolved.json> [--ac AC1,AC2] [--evidence <path|ref>,...]   (pin the task result against the resolved project context)',

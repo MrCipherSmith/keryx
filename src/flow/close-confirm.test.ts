@@ -6,11 +6,12 @@
 //   `apply` when what the operator saw is no longer true.
 // - Both verbs are on the unattended floor and the approval floor.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { touchesFlowConfirm, touchesHumanConfirmation } from "../lib/command-risk";
 import { ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
+import { RUN_PROFILE_FILE } from "../review/run-profile";
 import { OPERATOR_CONFIRM_TOOL_NAMES, isUnattendedExcludedTool, unattendedRefusal } from "../trigger/unattended";
 import { confirmOperatorAction } from "../commands/flow-completion-confirm";
 import { signerIdentityArgs } from "../commands/flow";
@@ -99,10 +100,43 @@ describe("confirmOperatorAction: the details beside the question", () => {
 
   test("a host answer to an older question is refused with the current one", async () => {
     const old = QUESTION.replace("0123456789ab", "ba9876543210");
+    // The command already carries the three flags: added a second time, the old ones would be read again.
     const refusal = String(await confirmOperatorAction({ ...OPTIONS, details: DETAILS, args: hostArgs(old) }, { env: {} }).catch((error: Error) => error.message));
     expect(refusal).toContain("verbatim");
     for (const line of [...DETAILS, QUESTION]) expect(refusal.split("\n")).toContain(line);
     expect(refusal).not.toContain("ba9876543210");
+    expect(refusal).toContain("in place of any earlier --answered-by, --answer-text and --question-text");
+    expect(refusal).not.toContain("added");
+  });
+
+  test("where a host answer is always refused, the refusal offers none and sends the operator to a terminal", async () => {
+    const unattended = mkdtempSync(path.join(tmpdir(), "keryx-close-unattended-"));
+    try {
+      writeFileSync(path.join(unattended, RUN_PROFILE_FILE), JSON.stringify({ schemaVersion: 1, operatorGate: 1, mode: "unattended", declaredVia: "--unattended" }));
+      const shapes: Array<{ env: Record<string, string>; cwd?: string }> = [
+        { env: { KERYX_UNATTENDED: "1" } },
+        { env: { KERYX_UNATTENDED: "1", KERYX_TOOL_CALL: "1" } },
+        { env: { [ENV_AUTONOMOUS_ANSWERS_FILE]: "/tmp/answers.json" } },
+        { env: {}, cwd: unattended },
+      ];
+      for (const { env, cwd } of shapes) {
+        const options = { ...OPTIONS, details: DETAILS, args: [], ...(cwd === undefined ? {} : { cwd }) };
+        const refusal = String(await confirmOperatorAction(options, { env, isTerminal: true }).catch((error: Error) => error.message));
+        expect(refusal).toMatch(/^flow close is refused in an unattended run/);
+        expect(refusal).toContain("An operator must run it at a terminal");
+        expect(refusal).toContain("nothing was written");
+        expect(refusal).not.toContain("--answered-by");
+        expect(refusal).not.toContain(QUESTION);
+      }
+    } finally {
+      rmSync(unattended, { recursive: true, force: true });
+    }
+  });
+
+  test("the printed command escapes an apostrophe in the question for the shell", async () => {
+    const question = "Close flow 469 as abandoned? Reason: it's over.";
+    const refusal = String(await confirmOperatorAction({ ...OPTIONS, question, args: [] }, { env: {}, isTerminal: false }).catch((error: Error) => error.message));
+    expect(refusal.endsWith("--question-text 'Close flow 469 as abandoned? Reason: it'\\''s over.'")).toBe(true);
   });
 
   test("a detail with hidden characters is refused on every channel, and never offered as a question", async () => {
@@ -116,6 +150,13 @@ describe("confirmOperatorAction: the details beside the question", () => {
     expect(refusal).toContain("needs the operator's terminal");
     expect(refusal).not.toContain("\u202e");
     expect(refusal).not.toContain(QUESTION);
+    // An outdated host question does not bring it out either: its answer would be refused.
+    const outdated = hostArgs(QUESTION.replace("0123456789ab", "ba9876543210"));
+    const stale = String(await confirmOperatorAction({ ...options, args: outdated }, terminal).catch((error: Error) => error.message));
+    expect(stale).toContain("zero-width characters");
+    expect(stale).not.toContain(QUESTION);
+    // The unattended refusal still comes first.
+    await expect(confirmOperatorAction({ ...options, args: outdated }, { env: { KERYX_UNATTENDED: "1" } })).rejects.toThrow(/unattended run/);
   });
 });
 
@@ -164,7 +205,10 @@ describe("confirmOperatorAction: host question", () => {
   test("refuses hidden characters in the question, the answer and the host reference", async () => {
     const hiddenQuestion = QUESTION.replace("vendor left", "vendor‮ left");
     await refusedByHost(hostArgs(hiddenQuestion), /hidden or control characters/, { ...OPTIONS, question: hiddenQuestion });
-    await refusedByHost(hostArgs(QUESTION, "да​"), /plain yes|hidden or control/);
+    // trim() removes these two, so only the hidden-character check stands between them and the record.
+    for (const answer of ["да\ufeff", "yes\n"]) await refusedByHost(hostArgs(QUESTION, answer), /hidden or control characters/);
+    // trim() keeps a zero-width space: that answer is not a plain yes.
+    await refusedByHost(hostArgs(QUESTION, "да\u200b"), /plain yes/);
     await refusedByHost(hostArgs(QUESTION, "да", "codex:q‮469"), /hidden or control characters|--answered-by/);
   });
 
@@ -194,21 +238,23 @@ const CLOSURE = { kind: "abandoned", reason: "paused", fromStatus: "in-progress"
 function cardService(
   shown: Record<string, unknown>,
   later: Record<string, unknown> = shown,
-  status = "in-progress",
-  under: { head?: string | null; closure?: Record<string, unknown> } = {},
+  status = "implemented",
+  under: { head?: string | null; closure?: Record<string, unknown>; tasks?: unknown[]; noClosure?: boolean; throws?: Error } = {},
 ) {
   const calls = { checks: 0, closed: 0, reopened: 0, confirmAnswers: [] as unknown[], closeInput: undefined as Record<string, unknown> | undefined, reopenInput: undefined as Record<string, unknown> | undefined };
   const service = {
-    get: async () => ({ id: "469", status, closure: status === "closed" ? CLOSURE : undefined }),
+    get: async () => ({ id: "469", status, tasks: under.tasks ?? [], closure: status === "closed" && !under.noClosure ? CLOSURE : undefined }),
     checkComplete: async () => { calls.checks++; return shown; },
     close: async (input: Record<string, unknown> & { confirm: (q: string, snapshot: unknown) => Promise<unknown> }) => {
       calls.closeInput = input;
+      if (under.throws) throw under.throws;
       calls.confirmAnswers.push(await input.confirm("Close flow 469 as abandoned without completing it?", { check: later, head: under.head ?? null }));
       calls.closed++;
       return { id: "469", status: "closed" };
     },
     reopen: async (input: Record<string, unknown> & { confirm: (q: string, closure: unknown) => Promise<unknown> }) => {
       calls.reopenInput = input;
+      if (under.throws) throw under.throws;
       calls.confirmAnswers.push(await input.confirm("Reopen flow 469?", under.closure ?? CLOSURE));
       calls.reopened++;
       return { id: "469", status: "in-progress" };
@@ -217,10 +263,13 @@ function cardService(
   return { service, calls };
 }
 
+/** What `completionCheck` says of a blocked flow. */
+const BLOCKED_TRANSITION = '"blocked" cannot move to completing; complete runs from "implemented" (or "in-progress" with a merged commit)';
+// The card checks without a merged commit, so only an `implemented` flow has an allowed transition (`completionCheck`).
 const CHECK = {
-  status: "in-progress",
+  status: "implemented",
   exceptionContext: { head: "a".repeat(40), acChecksum: "criteria", prUrl: null, baseBranch: "main", mergedCommit: null },
-  transition: { allowed: true, detail: "in-progress -> completing" },
+  transition: { allowed: true, detail: "implemented → completing" },
   gates: [
     { name: "tasks", status: "fail", detail: "2 open" },
     { name: "acceptance-criteria", status: "fail", detail: "0 of 2 confirmed" },
@@ -239,14 +288,14 @@ describe("the flow_close card", () => {
     const card = await spec.buildCard(CLOSE_INPUT, ctx);
     if ("refusal" in card) throw new Error(card.refusal);
     const text = [card.title, card.subject, ...card.lines].join("\n");
-    for (const part of ["469", "abandoned", "vendor left", "tasks", "2 open", "acceptance-criteria", "in-progress -> completing"]) {
+    for (const part of ["469", "abandoned", "vendor left", "tasks", "2 open", "acceptance-criteria", "implemented → completing"]) {
       expect(text).toContain(part);
     }
     expect(text).not.toContain("health: ok");
     // One gate per line, and the digest the question carries.
     expect(card.lines).toContain("- tasks: 2 open");
     expect(card.lines).toContain("- acceptance-criteria: 0 of 2 confirmed");
-    expect(card.lines).toContain("Transition: in-progress -> completing");
+    expect(card.lines).toContain("Transition: implemented → completing");
     expect(card.lines.at(-1)).toMatch(/^Context: \{"head":null,"pr":null,"gates":"[0-9a-f]{12}"\}$/);
   });
 
@@ -277,8 +326,8 @@ describe("the flow_close card", () => {
       expect(await refused(CLOSE_INPUT, cardService(CHECK, CHECK, status).service)).toMatch(new RegExp(`already "${status}"`));
     }
     // Passing gates do not refuse a flow that cannot start completing, e.g. a blocked one.
-    const blocked = { ...passing, transition: { allowed: false, detail: "blocked" } };
-    expect(await refused(CLOSE_INPUT, cardService(blocked).service)).toBeUndefined();
+    const blocked = { ...passing, status: "blocked", transition: { allowed: false, detail: BLOCKED_TRANSITION } };
+    expect(await refused(CLOSE_INPUT, cardService(blocked, blocked, "blocked").service)).toBeUndefined();
   });
 
   test("apply closes with the operator's answer and the card's channel, not the rendered question", async () => {
@@ -322,12 +371,12 @@ describe("the flow_close card", () => {
     ["the failing-gate set", { ...CHECK, gates: CHECK.gates.filter((g) => g.name !== "tasks") }],
     ["a failing gate's detail", { ...CHECK, gates: CHECK.gates.map((g) => (g.name === "tasks" ? { ...g, detail: "1 open" } : g)) }],
     ["whether completion may start", { ...CHECK, transition: { ...CHECK.transition, allowed: false } }],
-    ["the transition's detail", { ...CHECK, transition: { ...CHECK.transition, detail: "implemented -> completing" } }],
+    ["the transition's detail", { ...CHECK, transition: { ...CHECK.transition, detail: BLOCKED_TRANSITION } }],
     ["the working tree's HEAD", CHECK, "c".repeat(40)],
   ];
   for (const [what, later, head] of drift) {
     test(`apply refuses when ${what} changed after the card was shown, and closes nothing`, async () => {
-      const { service, calls } = cardService(CHECK, later, "in-progress", { head: head ?? null });
+      const { service, calls } = cardService(CHECK, later, "implemented", { head: head ?? null });
       const spec = flowCloseSpec(async () => service);
       const card = await spec.buildCard(CLOSE_INPUT, ctx);
       if ("refusal" in card) throw new Error(card.refusal);
@@ -338,6 +387,37 @@ describe("the flow_close card", () => {
       expect(calls.closed).toBe(0);
     });
   }
+
+  test("shows the PR with its state, what supersedes the flow and every open attempt, and apply hands the service what it showed", async () => {
+    const tasks = [
+      { id: "T1", title: "one", kind: "implement", status: "todo", attempts: { count: 1, log: [{ at: "2026-12-22T09:00:00.000Z", outcome: "started" }] } },
+      { id: "T2", title: "two", kind: "test", status: "todo" },
+    ];
+    const { service, calls } = cardService(CHECK, CHECK, "implemented", { tasks });
+    const asked: string[] = [];
+    const spec = flowCloseSpec(async () => service, async (url) => { asked.push(url); return { url, state: "open" }; });
+    const pr = "https://github.com/acme/app/pull/1";
+    const card = await spec.buildCard({ flow_id: "469", kind: "superseded", reason: "folded", pr, superseded_by: "566" }, ctx);
+    if ("refusal" in card) throw new Error(card.refusal);
+    expect(asked).toEqual([pr]);
+    expect(card.lines).toContain(`PR: ${pr} (open)`);
+    expect(card.lines.filter((line) => line.startsWith("PR: "))).toHaveLength(1);
+    expect(card.lines).toContain("Superseded by: 566");
+    expect(card.lines).toContain("- T1: started 2026-12-22T09:00:00.000Z, no end recorded");
+    expect(card.lines.join("\n")).not.toContain("- T2");
+    expect(card.lines.at(-1)).toContain(`"pr":"${pr}"`);
+    expect((await spec.apply({}, ctx, { answer: "yes" } as never, card.prepared)).isError).toBe(false);
+    expect(calls.closeInput).toMatchObject({ id: "469", kind: "superseded", reason: "folded", pr, supersededBy: "566" });
+  });
+
+  test("apply passes on an error that is not about a stale card, and does not offer a new card", async () => {
+    const { service, calls } = cardService(CHECK, CHECK, "implemented", { throws: new Error("flow close: flow 469 is already done") });
+    const spec = flowCloseSpec(async () => service);
+    const card = await spec.buildCard(CLOSE_INPUT, ctx);
+    if ("refusal" in card) throw new Error(card.refusal);
+    await expect(spec.apply({}, ctx, { answer: "yes" } as never, card.prepared)).rejects.toThrow(/^flow close: flow 469 is already done$/);
+    expect(calls.closed).toBe(0);
+  });
 
   test("apply without a prepared card closes nothing", async () => {
     const { service, calls } = cardService(CHECK);
@@ -369,6 +449,21 @@ describe("the flow_reopen card", () => {
     expect(await refused({ flow_id: "469", reason: "  " })).toBeTruthy();
     expect(await refused({ flow_id: "469", reason: "vendor‮ back" })).toBeTruthy();
     expect(await refused({ reason: "why" })).toBeTruthy();
+  });
+
+  test("refuses a closed flow that has no closure record", async () => {
+    const { service } = cardService(CHECK, CHECK, "closed", { noClosure: true });
+    const card = await flowReopenSpec(async () => service).buildCard({ flow_id: "469", reason: "why" }, ctx);
+    expect("refusal" in card ? card.refusal : undefined).toMatch(/^flow reopen: flow 469 is closed but has no closure record/);
+  });
+
+  test("apply passes on an error that is not about a stale card, and does not offer a new card", async () => {
+    const { service, calls } = cardService(CHECK, CHECK, "closed", { throws: new Error("flow reopen: the flow file is locked") });
+    const spec = flowReopenSpec(async () => service);
+    const card = await spec.buildCard({ flow_id: "469", reason: "back" }, ctx);
+    if ("refusal" in card) throw new Error(card.refusal);
+    await expect(spec.apply({}, ctx, { answer: "yes" } as never, card.prepared)).rejects.toThrow(/^flow reopen: the flow file is locked$/);
+    expect(calls.reopened).toBe(0);
   });
 
   test("apply refuses when the flow was closed again since the card was shown, and reopens nothing", async () => {
@@ -415,6 +510,7 @@ describe("the flow_reopen card", () => {
     const result = await spec.apply({}, ctx, { answer: "да" } as never, card.prepared);
     expect(result.isError).toBe(false);
     expect(calls.reopened).toBe(1);
+    expect(calls.reopenInput).toMatchObject({ id: "469", reason: "back" });
     expect(calls.confirmAnswers).toEqual([{ operatorWords: "да", confirmedVia: "shell-card" }]);
   });
 });

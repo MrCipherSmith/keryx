@@ -381,6 +381,11 @@ export function flowStateSchema(): Record<string, unknown> {
           confirmedVia: { type: "string", enum: ["terminal", "host-question", "shell-card", "desktop-card"] },
           operatorWords: { type: "string", description: "The operator's answer, verbatim." },
           hostQuestion: { type: "object", additionalProperties: true, description: "Only with confirmedVia host-question." },
+          reopenHostQuestion: {
+            type: "object",
+            additionalProperties: true,
+            description: "The host question whose yes reopened the flow. Only in closureHistory, and only when the reopen came through a host question.",
+          },
           fromStatus: { type: "string", enum: [...FLOW_STATUSES] },
           fromPreviousStatus: {
             type: "string",
