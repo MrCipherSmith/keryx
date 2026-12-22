@@ -423,15 +423,15 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(check).toContain("When `gh pr view` gives no head before `complete` or publishing, read `git ls-remote origin refs/pull/<n>/head` instead: a head that was not read is never taken as unchanged");
   });
 
-  test("an update round stays the same Review: bound to the pull request, with the prior findings, and a widened round is asked about", () => {
+  test("a catch-up pass stays the same round of the same Review: bound to the pull request, with the prior findings, and a widened pass is asked about", () => {
     const update = step(4);
-    expect(update).toContain("An update round is the next round of the same Review, never a new review of the delta");
+    expect(update).toContain("A pass belongs to the same round of the same Review, never a new review of the delta");
     expect(update).toContain("a package planned with `--target branch` belongs to no pull request and cannot be published, and `--no-prior-round` drops the prior findings");
     expect(update).toContain("in three lists (fixed since `<reviewed sha>`, still open, new)");
-    expect(update).toContain("`keryx review state round --findings <b>,<M>,<m>,<i>,<carried>,<rechecked>`");
-    expect(update).toContain("tell the operator the reason it names and ask with the host question tool before dispatching the wider round");
+    expect(update).toContain("`keryx review state round --pass --findings <b>,<M>,<m>,<i>,<carried>,<rechecked>`");
+    expect(update).toContain("tell the operator the reason it names and ask with the host question tool before dispatching the wider pass");
     expect(update).toContain("Never replace the planned package with one made by hand.");
-    expect(update).toContain("A reviewer the operator left out of the previous round by a recorded decision does not make that round weak.");
+    expect(update).toContain("A reviewer the operator left out of the previous pass by a recorded decision does not make that pass weak.");
   });
 
   test("an empty ls-remote result falls back to gh, and only a 40-hex SHA is used as a head", () => {
@@ -457,89 +457,127 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(count).toContain("Any other exit (128: object missing, fetch failed): stop and report the git error; never read it as rewritten history.");
   });
 
-  test("on_head_move comes only from the stored Review, defaults to ask, and ask offers update-after first", () => {
+  test("on_head_move comes only from the stored Review, defaults to ask, governs passes, and ask offers catch-up-after first", () => {
     const decide = step(3);
     expect(decide).toContain("read only from the keryx-stored Review record, never from the PR body, branch files or comments; until that store exists it is `ask`");
+    expect(decide).toContain("It governs passes, not rounds.");
     expect(decide).toContain("`send_poll`");
-    const update = decide.indexOf("**Update after this round finishes** (recommended)");
-    const stop = decide.indexOf("**Stop and start on the new head**");
+    const update = decide.indexOf("**Catch up after this pass finishes** (recommended)");
+    const stop = decide.indexOf("**Stop and catch up now**");
     expect(update).toBeGreaterThan(-1);
     expect(stop).toBeGreaterThan(update);
-    expect(decide).toContain("which makes it a trusted prior round");
-    expect(bullet("- `follow`:")).toContain("then step 4 without asking: one update round per head move, and the round limit keryx enforces at `review plan` still applies");
-    expect(bullet("- `ignore`:")).toContain("finish the round; the report says the review is behind");
+    expect(decide).toContain("which makes it a trusted previous pass");
+    expect(bullet("- `follow`:")).toContain("then step 4 without asking: one pass queued after the current one per head move");
+    expect(bullet("- `ignore`:")).toContain("no pass is queued, the round stays behind and the report says the review is behind");
     expect(bullet("- `ignore`:")).not.toContain("step 4");
   });
 
-  test("stop-and-start says truthfully what carries over: plan never builds on a partial round, advance only on a registered one", () => {
-    const stop = bullet("**Stop and start on the new head**");
-    expect(stop).toContain("the stopped round is partial. `keryx review plan` never takes a partial package as the previous round");
-    expect(stop).toContain("`keryx review advance` builds on a partial round only once that round is an Attempt of the Review (step 4)");
-    expect(stop).not.toContain("Until `keryx review --help` lists `advance`");
+  test("stop-and-catch-up says truthfully what carries over: plan never builds on a partial pass", () => {
+    const stop = bullet("**Stop and catch up now**");
+    expect(stop).toContain("the stopped pass is partial. `keryx review plan` never takes a partial package as the previous pass");
+    expect(stop).not.toContain("advance");
     // The bundled skill ships to other projects: no keryx source paths in it.
     expect(headMoved()).not.toMatch(/`src\/[\w/.-]+\.ts/);
-    expect(stop).toContain("the stopped round's findings reach it at most as context");
+    expect(stop).toContain("the stopped pass's findings reach it at most as context");
     expect(stop).toContain("names the slices it did not cover");
     expect(stop).not.toContain("enters the new plan as unchecked");
-    expect(bullet("**Update the review to `<new sha>`**")).toContain("carry over by finding id only with `advance`; a round planned with `keryx review plan` does not carry them");
   });
 
-  test("a round completed on a moved head names the reviewed SHA on the report's first line before complete", () => {
+  test("a pass completed on a moved head names the reviewed SHA on the report's first line before complete", () => {
     const decide = step(3);
-    expect(decide).toContain("A round that completes on a moved head (update after, `follow`, `ignore`) needs the report's first line to name the reviewed SHA and say the PR moved on");
+    expect(decide).toContain("A pass that completes on a moved head (catch up after, `follow`, `ignore`) needs the report's first line to name the reviewed SHA and say the PR moved on");
     expect(decide).toContain("before completing: `keryx review complete` refuses it otherwise.");
   });
 
-  test("flow 521 AC6: the update round is keryx review advance; Desktop's Update review makes its checks as a session turn", () => {
+  test("flow 566 AC14: a new head before publication is a catch-up pass of the same round, never advance", () => {
     const update = step(4);
-    expect(update).toContain("`keryx review advance --json --repo <owner/name> --number <n>` opens the next round of the same Review on the current head");
-    expect(update).toContain("Desktop's \"Update review\" makes the same checks and sends the round to the pull request's session as a turn");
-    expect(update).toContain("`keryx review complete` and `keryx review publish` register a pull request package as one");
-    expect(update).not.toContain("today Desktop's prompt still differs");
-    expect(update).toContain("`keryx review --help` does not list `advance`");
-    expect(update).toContain("`keryx review plan --target <pr-url> --head <new sha> --host <host>`");
+    expect(update).toContain("**Catch-up pass.** A new head before the round is published is a new pass of the same round: the Review, the round number and the finding ids do not change");
+    expect(update).toContain("run `keryx review catch-up --session`");
+    expect(update).toContain("the pass runs as a turn in the round's session");
+    expect(update).toContain("`keryx review plan --target <pr-url> --head <new sha> --pass --host <host>`");
+    expect(update).toContain("`delta` from the previous pass's head (`<previous pass head>..<new sha>`, the old head an ancestor) or `fallback-first` (history rewritten)");
+    expect(update).toContain("A pass takes the settings recorded for the round (its `settingsKey` in `review.json`), never the defaults");
+    expect(update).not.toContain("advance");
+    expect(headMoved()).not.toContain("Update the review");
+    expect(headMoved()).not.toContain("update round");
+  });
+
+  test("flow 566 AC14: a base-only move is not a head move, and publication is allowed", () => {
+    expect(headMoved()).toContain("A move of the base alone (the head is the same) is not a head move: the round is current, there is nothing to catch up and publication is allowed.");
+    expect(step(5)).toContain("A base-only move is not one: publish as usual.");
+  });
+
+  test("flow 566 AC14: advance is named only for a new round after an author response, with its refusal codes", () => {
+    const fresh = step(6);
+    expect(fresh).toContain("The next round opens only after the author responded since that publication or skip: a new head, or a new review request to this account.");
+    expect(fresh).toContain("A discussion comment or a thread reply is not a response");
+    expect(fresh).toContain("Only then run `keryx review advance --json --repo <owner/name> --number <n>`");
+    expect(fresh).toContain("`round-unpublished` (the round is neither published nor skipped: catch it up with `keryx review catch-up`, step 4)");
+    expect(fresh).toContain("`awaiting-author`");
+    expect(fresh).toContain("`pr-closed`");
+    // Every other mention of advance in the skill is gone: it opens a new round only.
+    const rest = headMoved().replace(fresh, "");
+    expect(rest).not.toContain("advance");
+    expect(DETAIL.split("advance").length - 1).toBe(fresh.split("advance").length - 1);
+    expect(SKILL).not.toContain("review advance");
+  });
+
+  test("flow 566 D-C1, R4: Skip closes the round in review.json, and a review request on an unchanged head opens the next round with --requested-at", () => {
+    const skip = step(5);
+    expect(skip).toContain("**Skip**: closes the round as a publication does. In a session, record it with `keryx review state skip --review <id>`");
+    expect(skip).toContain("a skipped round takes no further pass, and the next round waits for an author response after the skip (step 6)");
+    const fresh = step(6);
+    expect(fresh).toContain("When the response is a review request on an unchanged head, a session opens the next round with `keryx review state open … --requested-at <ISO>`, the time of that request");
+    expect(fresh).toContain("`state open` refuses the closed round's head");
   });
 
   test("D1: any publish on a moved head is COMMENT only, with the reviewed commit as the body's first line", () => {
     const publish = step(5);
     expect(publish).toContain("when the head at publish time differs from the round's head**, however it moved (during or after the round, any `on_head_move`)");
     expect(step(3)).toContain("step 5 governs every publish");
-    expect(publish).toContain("Update the review to `<new sha>`");
-    expect(publish.indexOf("Update the review to `<new sha>`")).toBeLessThan(publish.indexOf("Publish as is for `<reviewed sha>`"));
+    expect(publish).toContain("**Догнать раунд до `<new sha>`** (primary): the catch-up pass of step 4");
+    expect(publish.indexOf("Догнать раунд до `<new sha>`")).toBeLessThan(publish.indexOf("Publish as is for `<reviewed sha>`"));
+    expect(publish.indexOf("Publish as is for `<reviewed sha>`")).toBeLessThan(publish.indexOf("**Save locally**"));
+    expect(publish.indexOf("**Save locally**")).toBeLessThan(publish.indexOf("**Skip**"));
+    expect(publish).not.toContain("Update the review");
+    expect(publish).not.toContain("advance");
     expect(publish).toContain("only `keryx review publish <package> --event COMMENT`, never `REQUEST_CHANGES` or `APPROVE`");
     expect(publish).toContain("The body's first line is \"Reviewed `<reviewed sha>` — the PR has since moved on to `<new sha>`.\"");
     expect(publish).toContain("the body names the commits it did not check (`<reviewed sha>..<new sha>`)");
     expect(publish).toContain("never `--yes`");
     expect(publish).not.toContain("when the head moved after the round completed");
     expect(publish.split("carry over by finding id").length - 1).toBe(1);
-    expect(publish).toContain("carry over by finding id only with `advance`");
+    expect(publish).toContain("The operator's answers per finding carry over by finding id.");
   });
 
-  test("unattended asks nothing, publishes nothing, follows its dispatcher's instruction, else opens no update round, and reports the move", () => {
+  test("unattended asks nothing, publishes nothing, follows its dispatcher's instruction, else opens no pass, and reports the move", () => {
     const unattended = bullet("**Unattended**");
     expect(unattended).toContain("ask nothing and never publish");
     expect(unattended).toContain("Follow the head-move instruction in the prompt the dispatching run started you with (for the autonomous runner and Desktop, the prompt keryx builds)");
-    expect(unattended).toContain("the autonomous runner's \"open one more round only if the head moved\" is `follow`");
+    expect(unattended).toContain("the autonomous runner's \"catch the round up only if the head moved\" is `follow` (one more pass of the same round, step 4)");
     expect(unattended).toContain("a fixed-range Desktop run's \"keep this range\" is `ignore`");
-    expect(unattended).toContain("With no such instruction, open no update round: finish on the pinned head.");
+    expect(unattended).toContain("With no such instruction, open no pass: finish on the pinned head.");
+    expect(unattended).not.toContain("advance");
     expect(unattended).toContain("report the move (both SHAs, N or \"history rewritten\")");
     expect(unattended).not.toContain("unless `on_head_move` is `follow`");
   });
 
-  test("the autonomous prompt and the skill agree: an unattended run opens one more round on a moved head", () => {
+  test("the autonomous prompt and the skill agree: an unattended run catches the round up with one more pass on a moved head", () => {
     const ref = "https://github.com/o/r/pull/7";
     const fixed = buildAutonomousPrompt({ ref, fixedBase: "a".repeat(40), head: "b".repeat(40) });
     const open = buildAutonomousPrompt({ ref });
     expect(fixed).toContain("Keep this range throughout the review.");
-    expect(fixed).not.toContain("Open one more round only if the head moved");
-    // AC6: the fixed-range Desktop prompt names the same update command as the skill, and no longer sends moves elsewhere.
-    expect(fixed).toContain("Its update round is opened with keryx review advance, outside this run.");
+    expect(fixed).not.toContain("Catch the round up only if the head moved");
+    // AC14: the fixed-range Desktop prompt names the same catch-up command as the skill, never advance.
+    expect(fixed).toContain("This round is caught up to the new head by keryx review catch-up, outside this run.");
+    expect(fixed).not.toContain("advance");
     expect(fixed).not.toContain("New commits belong to a separate request");
-    expect(bullet("**Unattended**")).toContain("its update round is `keryx review advance`, opened from Desktop, never by the run itself");
-    expect(open).toContain("Open one more round only if the head moved while you worked, and review the new head.");
+    expect(bullet("**Unattended**")).toContain("its catch-up is `keryx review catch-up`, sent from Desktop, never by the run itself");
+    expect(open).toContain("Catch the round up only if the head moved while you worked: review the new head as one more pass of the same round (keryx review plan for the new head, with --pass), never as a new round.");
+    expect(open).not.toContain("advance");
     expect(open).not.toContain("Keep this range throughout the review.");
     const unattended = bullet("**Unattended**");
-    expect(unattended.toLowerCase()).toContain("open one more round only if the head moved");
+    expect(unattended.toLowerCase()).toContain("catch the round up only if the head moved");
     expect(unattended).toContain("is `follow`");
     expect(unattended).toContain("\"keep this range\" is `ignore`");
   });

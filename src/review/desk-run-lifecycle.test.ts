@@ -108,7 +108,8 @@ test("a ready round, another range and an attempt that is not a session's are le
   sessionAttempt(imported, "existing");
   await decide("archive", imported);
   expect(decision(imported)?.reviewState).toBeUndefined();
-  expect((await readReviewState(project, REVIEW_ID))?.rounds[1]?.state).toBe("planning");
+  // Flow 566 (R1): the new head before publication is pass 2 of round 1, still planning.
+  expect((await readReviewState(project, REVIEW_ID))?.rounds.map((round) => [round.number, round.state, round.passes?.length])).toEqual([[1, "planning", 2]]);
 });
 
 test("a review.json that cannot be read never fails the decision; the decision says it failed", async () => {

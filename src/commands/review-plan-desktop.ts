@@ -13,7 +13,7 @@ import { PR_CONTEXT_MD, readPrContext } from "../review/context-collect";
 import { buildLayersBlock } from "../review/layers-payload";
 import { parseProjectPr, PR_CONTEXT_FILE } from "../review/pr-context";
 import { structuralJsonPaths, type SliceManifest } from "../review/slice";
-import { readPriorFindings } from "../review/round-record";
+import { priorFindingsRound, readPriorFindings } from "../review/round-record";
 import { resolveReviewWave } from "../review/wave-key";
 import { desktopPassAllocator } from "../review/desktop-review-passes";
 import { finishedDesktopAssignment } from "../review/desktop-assignment-result";
@@ -82,6 +82,8 @@ export async function prepareDesktopDispatch(
   const allocatePass = desktopPassAllocator(manifest);
   const admitted = new Set<string>();
   const prior = new Map(readPriorFindings(dir).map(entry => [entry.id, entry]));
+  // A later pass of a round answers that round's findings (flow 566, R1): round 1's second pass included.
+  const priorRound = priorFindingsRound(dir, cwd, plan.round.number);
   const comparisonBase = plan.round.range.base ?? plan.target.base;
   const layersByFiles = new Map<string, Awaited<ReturnType<typeof buildLayersBlock>>>();
   const sliceInputs = new Map<string, { lines: number; hash: string }>();
@@ -144,7 +146,7 @@ export async function prepareDesktopDispatch(
     if (fix && slices.some(slice => slice.kind !== "fix")) throw new Error("A fix dispatch must contain only fix slices.");
     const findingIds = [...new Set(slices.flatMap(slice => slice.findingIds ?? []))];
     const priorFindings = findingIds.map(id => prior.get(id)).flatMap(entry => entry?.finding ? [{
-      round: plan.round.number - 1, finding: entry.finding, claimed_disposition: "unreported",
+      round: priorRound, finding: entry.finding, claimed_disposition: "unreported",
     }] : []);
     if (fix && (!findingIds.length || priorFindings.length !== findingIds.length)) {
       block("Original findings for the assigned fix slices are unavailable.");

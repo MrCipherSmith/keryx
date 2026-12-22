@@ -246,3 +246,65 @@ export function groupByColumn(reviews: readonly ReviewSummary[], showClosed: boo
   for (const review of reviews) groups[reviewColumn(review)].push(review);
   return (Object.keys(COLUMNS) as ReviewColumn[]).filter(column => column !== "closed" || showClosed).map(column => [column, groups[column]]);
 }
+
+/**
+ * The Review's primary action for the pull request's current head (flow 566, «Экраны»): «Catch up round» while the
+ * latest round is unpublished and the head moved past it (R1), «Publish» while it is current and waits on a publication
+ * decision, «Awaiting author» with no action once it was published (or skipped) and the head has not moved (R4), and
+ * «New round» once the author pushed after publication. A base-only move keeps the round current (R2: `freshness` reads
+ * heads only). Null when there is nothing to do here: a closed, archived or running Review, or an unreadable pull request.
+ * A review re-request after publication is an author answer too, but the Reviews list does not carry it: only a new
+ * head shows «New round» here.
+ */
+export type ReviewNextAction = "catch-up" | "publish" | "awaiting-author" | "new-round";
+export function reviewNextAction(review: Pick<ReviewSummary, "state" | "freshness" | "publication" | "card" | "archived">): ReviewNextAction | null {
+  if (review.archived || review.card?.state !== "open" || (review.state !== "ready" && review.state !== "published")) return null;
+  const closed = review.publication === "published" || review.publication === "skipped";
+  const moved = isBehind(review.freshness);
+  if (closed) return moved ? "new-round" : "awaiting-author";
+  if (moved) return "catch-up";
+  return review.publication === "pending" ? "publish" : null;
+}
+
+/** One pass of a round in the Rounds list: the attempts that reviewed one pass of the round. */
+export interface RoundPassView {
+  pass: number; baseSha: string; headSha: string; coverage: ReviewAttemptSummary["coverage"];
+  /** How the pass was reviewed (its package's round.json mode), when recorded: first, delta or fallback-first. */
+  passMode: NonNullable<ReviewAttemptSummary["passMode"]> | null;
+  /** The launch settings' review mode (auto or manual), when recorded; unrelated to {@link passMode}. */
+  launchMode: string | null;
+  attempts: number;
+}
+
+/**
+ * The passes of a round (flow 566), oldest first: its attempts grouped by the `pass` the Reviews list gives them (a
+ * retry on the same pass joins it; a return to an earlier head is a later pass). An attempt without a pass reads as
+ * pass 1, as the store reads a row placed before passes; when no attempt of the round carries one (a store that
+ * predates passes), the round's heads stand for its passes in order. Range, coverage and modes are the pass's newest
+ * attempt's.
+ */
+export function roundPasses(attempts: readonly ReviewAttemptSummary[]): RoundPassView[] {
+  const oldestFirst = [...attempts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const numbered = oldestFirst.some(attempt => attempt.pass !== undefined);
+  const groups = new Map<string, { pass: number; list: ReviewAttemptSummary[] }>();
+  for (const attempt of oldestFirst) {
+    const key = numbered ? `pass:${attempt.pass ?? 1}` : `head:${attempt.headSha}`;
+    const group = groups.get(key) ?? { pass: numbered ? attempt.pass ?? 1 : groups.size + 1, list: [] };
+    group.list.push(attempt);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => a.pass - b.pass).map(({ pass, list }) => {
+    const newest = list.at(-1)!;
+    const passMode = [...list].reverse().find(item => item.passMode)?.passMode ?? null;
+    return { pass, baseSha: newest.baseSha, headSha: newest.headSha, coverage: newest.coverage,
+      passMode, launchMode: newest.settings?.mode ?? null, attempts: list.length };
+  });
+}
+
+/** The pass mode as the Rounds list names it. */
+export function passModeLabel(mode: RoundPassView["passMode"]): string | null {
+  if (mode === "first") return "First review";
+  if (mode === "delta") return "Delta since the last pass";
+  if (mode === "fallback-first") return "Full review · history rewritten";
+  return null;
+}

@@ -172,6 +172,12 @@ export interface ReviewStartTurnInput {
   updateFrom?: string | undefined;
   /** A Restart: `state open --fresh` abandons the last round on the same range and opens the next one. */
   fresh?: boolean | undefined;
+  /**
+   * A new round opened because the author re-requested a review on an unchanged head (flow 566, R4): the request's
+   * ISO time. `state open` reopens a published round on the same head only with `--requested-at` later than the
+   * publication; a new head needs none.
+   */
+  requestedAt?: string | undefined;
   deadline?: number | undefined;
 }
 
@@ -181,7 +187,8 @@ export function reviewStateOpenCommand(input: ReviewStartTurnInput): string {
   const settings = input.settingsKey ?? deskOptionsKey(input.options);
   const args = ["--pr", reviewPullRequestUrl(key), "--base", revision.baseSha, "--head", revision.headSha,
     ...(key.viewer ? ["--viewer", key.viewer] : []), "--session", sessionId, ...(settings ? ["--settings", settings] : []),
-    "--source", "desktop", ...(input.deadline !== undefined ? ["--deadline", new Date(input.deadline).toISOString()] : []), ...(input.reopen ? ["--reopen"] : []), ...(input.fresh ? ["--fresh"] : [])];
+    "--source", "desktop", ...(input.deadline !== undefined ? ["--deadline", new Date(input.deadline).toISOString()] : []), ...(input.reopen ? ["--reopen"] : []), ...(input.fresh ? ["--fresh"] : []),
+    ...(input.requestedAt !== undefined ? ["--requested-at", input.requestedAt] : [])];
   return ["keryx review state open", ...args.map(shellWord)].join(" ");
 }
 

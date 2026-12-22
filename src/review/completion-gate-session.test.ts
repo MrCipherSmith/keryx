@@ -123,7 +123,8 @@ test("a review whose current round another session advanced is not this session'
   const pr = { repo: "acme/app", number: 9464, url: "https://github.com/acme/app/pull/9464" };
   await openReviewRound(root, { pr, viewer: "alice", baseSha: sha("a"), headSha: sha("c"), sessionId: "session-z" });
   expect(await sessionBinding([root], ["session-a"])).toBeUndefined();
-  expect((await sessionBinding([root], ["session-z"]))?.round).toBe(2);
+  // The new head is a pass of the same round (flow 566, R1); the number does not move, the binding does.
+  expect((await sessionBinding([root], ["session-z"]))?.round).toBe(1);
 });
 
 test("a review whose current round is abandoned binds no session; the fresh round binds its own", async () => {

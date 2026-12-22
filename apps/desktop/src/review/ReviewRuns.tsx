@@ -90,8 +90,11 @@ interface PublicationTarget {
   target: DeskRunKey;
   url: string;
   publishCommand?: typeof reviewPublish | undefined;
-  /** Starts the next round of the same Review on `revision`, the PR's current range, after `reviewed`. */
-  onUpdateReview?: ((reviewed: DeskRun, revision: DeskRevision) => void) | undefined;
+  /**
+   * «Catch up round»: a new pass of `reviewed`'s unpublished round on `currentHead`, the head the publish dialog read
+   * (flow 566). The range's base is the caller's to know: the reviewed attempt's base may be out of date (C2).
+   */
+  onCatchUp?: ((reviewed: DeskRun, currentHead: string) => void) | undefined;
 }
 
 export function RunAttempt({ run, card, onCancel, onStopSession, working, loadAttempt, onAccessLost, activity, publication, onPublicationDecision, onOpenSession, children, onAnswer, onLifecycle, answerError = "", showOutcome = true }: ReportProps & {
@@ -120,7 +123,7 @@ export function RunAttempt({ run, card, onCancel, onStopSession, working, loadAt
   const draft = publication && run.source !== "existing" && (run.state === "completed" || run.state === "partial") &&
     result?.reviewed && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*\/?$/i.test(publication.url) ? publication : undefined;
   const publicationPending = draft && !historic && run.publication === "pending";
-  const updateReview = draft?.onUpdateReview;
+  const catchUp = draft?.onCatchUp;
   return <article className="desk-run" aria-label={'Review attempt ' + run.id}>
     <header className="desk-run-head">
       <div className="desk-run-state">
@@ -193,12 +196,11 @@ export function RunAttempt({ run, card, onCancel, onStopSession, working, loadAt
     </div>}
     {draft && publishOpen && <ReviewPublishDialog cwd={draft.cwd} target={draft.target} id={run.id} desktopRound={run.round} command={draft.publishCommand}
       onAccessLost={onAccessLost} onDecision={onPublicationDecision} onClose={() => setPublishOpen(false)}
-      // Another action of this review is in flight: an update round could not start until it answers.
-      updateDisabled={working}
-      {...(updateReview && { onUpdateReview: (currentHead: string) => {
+      // Another action of this review is in flight: a catch-up could not start until it answers.
+      catchUpDisabled={working}
+      {...(catchUp && { onCatchUp: (currentHead: string) => {
         setPublishOpen(false);
-        // The as-is variant exists only while the base is unchanged, so the current range keeps this attempt's base.
-        updateReview(run, { baseSha: run.baseSha, headSha: currentHead });
+        catchUp(run, currentHead);
       } })} />}
   </article>;
 }

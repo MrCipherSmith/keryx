@@ -11,7 +11,7 @@ import { resolveProjectActiveReview, sessionReleasedReviewIds } from "./active-r
 import { reviewCompletionBlockers, reviewsRoot } from "./managed";
 import { SCRATCH_DIR } from "./mutate";
 import { readManifestHead } from "./package-location";
-import { listReviewStates } from "./review-state";
+import { lastPassOf, listReviewStates } from "./review-state";
 import { parseReviewResult } from "./ledger";
 import type { DriverFile } from "./driver-read";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
@@ -369,6 +369,7 @@ export const VALUELESS_FLAGS: ReadonlySet<string> = new Set([
   "--from-shell-config",
   "--forced-strategy-change",
   "--allow-flagged",
+  "--pass",
 ]);
 /** The lines `keryx review start|attach|ingest` prints about the package it opened. */
 const OWN_OUTPUT_LINE = /^(# managed review(?: released)?|path): (\S.*)$/;
@@ -1029,7 +1030,11 @@ export async function sessionBinding(roots: readonly string[], sessionIds: reado
       const round = review.rounds[review.rounds.length - 1];
       // A round replaced by `state open --fresh` is finished: it binds nothing.
       if (round === undefined || round.state === "abandoned") continue;
-      if (!((round.sessionId !== null && ids.has(round.sessionId)) || round.sessions.some((session) => ids.has(session.id)))) continue;
+      // A later pass (flow 566, R1) binds like a new round did: a session that joined only an earlier pass, and is not
+      // the current one, is not nudged about the package of another session's pass.
+      const pass = lastPassOf(round);
+      const joined = pass.number === 1 ? round.sessions : round.sessions.filter((session) => session.openedAt >= pass.openedAt);
+      if (!((round.sessionId !== null && ids.has(round.sessionId)) || joined.some((session) => ids.has(session.id)))) continue;
       const parsed = Date.parse(round.updatedAt);
       const at = Number.isNaN(parsed) ? 0 : parsed;
       if (best !== undefined && at <= best.at) continue;

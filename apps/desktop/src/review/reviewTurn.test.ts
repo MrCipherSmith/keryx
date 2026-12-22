@@ -182,6 +182,16 @@ test("an update round's state open reopens a closed Review; a start does not", (
   expect(reviewStartTurn({ key, revision, sessionId: "s1", reopen: true })).toContain("--reopen");
 });
 
+test("a new round opened by a review re-request on an unchanged head carries the request time to state open", () => {
+  const at = "2026-12-22T10:00:00.000Z";
+  const command = reviewStateOpenCommand({ key, revision, sessionId: "s1", reopen: true, requestedAt: at });
+  expect(command).toMatch(new RegExp(` --source desktop --reopen --requested-at ${at}$`));
+  expect(reviewStateOpenCommand({ key, revision, sessionId: "s1", reopen: true })).not.toContain("--requested-at");
+  const text = reviewStartTurn({ key, revision, sessionId: "s1", reopen: true, requestedAt: at });
+  expect(text).toContain(`--requested-at ${at}`);
+  expect(reviewLaunchReceipt(text)).toMatchObject({ headSha: revision.headSha });
+});
+
 test("an update round's turn says it updates the same Review as a delta from the reviewed head; a start says nothing of it", () => {
   const reviewed = "c".repeat(40);
   const text = reviewStartTurn({ key, revision, sessionId: "s1", options, reopen: true, updateFrom: reviewed });

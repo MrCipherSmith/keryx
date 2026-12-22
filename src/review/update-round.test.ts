@@ -1,7 +1,7 @@
 // Flow 520 AC5: the previous attempt of an update round is the newest one with accepted findings, whatever its settings.
 import { describe, expect, test } from "bun:test";
 import { DESK_RUN_SCOPE, type DeskResult, type DeskRun } from "./desk-run-types";
-import { newerRoundOf, priorAttemptCandidates } from "./update-round";
+import { earlierRoundAttempts, laterPassOf, newerRoundOf, previousRunInputs, priorAttemptCandidates } from "./update-round";
 
 const SHA = (c: string): string => c.repeat(40);
 /** Overrides may set a field to undefined to model a legacy record that lacks it. */
@@ -157,5 +157,29 @@ describe("newerRoundOf", () => {
     const at2 = (id: string, over: Loose<DeskRun>) => run(id, { reviewId: "review-1", round: 2, ...over });
     expect(newerRoundOf([at2("retry", { state: "running", result: null }), at2("done", {}), round1], round1)?.status).toBe("ready");
     expect(newerRoundOf([at2("retry", { state: "running", result: null }), at2("failed", { state: "failed", result: null }), round1], round1)?.status).toBe("running");
+  });
+});
+
+describe("flow 566: passes of one round", () => {
+  const pass = (id: string, round: number, n: number | undefined, sha: string) => run(id, { reviewId: "review-1", round, ...(n !== undefined && { pass: n }), headSha: SHA(sha) });
+
+  test("a later pass of the same round is not a newer round; laterPassOf names it", () => {
+    const first = pass("p1", 1, 1, "b"), second = pass("p2", 1, 2, "c");
+    expect(newerRoundOf([second, first], first)).toBeUndefined();
+    expect(laterPassOf([second, first], first)).toBe(2);
+    expect(laterPassOf([second, first], second)).toBeUndefined();
+    // A row placed before passes reads as pass 1.
+    expect(laterPassOf([second, pass("legacy", 1, undefined, "b")], pass("legacy", 1, undefined, "b"))).toBe(2);
+  });
+
+  test("the previous pass of the same round is the prior package a pass builds on, newest pass first", () => {
+    const r1 = pass("r1", 1, 1, "b"), p1 = pass("p1", 2, 1, "c"), p2 = pass("p2", 2, 2, "d"), p3 = pass("p3", 2, 3, "e");
+    const runs = [p3, p2, p1, r1];
+    expect(earlierRoundAttempts(runs, p3).map((item) => item.id)).toEqual(["p2", "p1", "r1"]);
+    expect(priorAttemptCandidates(earlierRoundAttempts(runs, p3)).map((item) => item.attempt.id)).toEqual(["p2", "p1", "r1"]);
+    expect(previousRunInputs(runs, p3, (id) => id).map((item) => [item.runDir, item.samePass ?? false])).toEqual([["p2", true], ["p1", true], ["r1", false]]);
+    // A new round's first pass builds on the round before it.
+    expect(previousRunInputs([pass("n1", 3, 1, "f"), ...runs], pass("n1", 3, 1, "f"), (id) => id).map((item) => [item.runDir, item.samePass ?? false]))
+      .toEqual([["p3", false], ["p2", false], ["p1", false], ["r1", false]]);
   });
 });

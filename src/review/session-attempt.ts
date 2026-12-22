@@ -15,12 +15,13 @@ import { readJsonFileOr } from "../lib/json";
 import { knownFindingList } from "./autonomous-summary";
 import { isPrBound } from "./complete-head-gate";
 import { DeskRunStore, deskRunRoot } from "./desk-run-store";
+import { parseDeskReviewOptions, readDeskOptionsJson, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "./desk-run-options";
 import { readPublicationReceipt, receiptPath } from "./publication-guard";
 import { DESK_RUN_SCOPE, type DeskRun, type DeskRunKey } from "./desk-run-types";
 import { computeReadiness, failingItems, type ReadinessOptions } from "./readiness";
 import { readRoundNumber } from "./round-record";
 import { pullRequestPath } from "./session-publish-github";
-import { newerRoundOf } from "./update-round";
+import { laterPassOf, newerRoundOf, passOf, type RoundPlacement } from "./update-round";
 import { packageReviewerUsage } from "./package-usage";
 import type { ManagedReviewManifest } from "./types";
 import { ingestedFindingCounts } from "./verdict";
@@ -89,7 +90,19 @@ export type RegisterSessionInput = {
   sessionId?: string | undefined;
   sessionOwner?: import("../lib/hub-machine/process-identity").ProcessIdentity | undefined;
   taskToken?: string | undefined;
+  /**
+   * The launch settings of the session's review run (flow 566, R6), recorded on the Attempt so a later pass or round
+   * keeps them instead of the defaults. Absent: the settings an earlier registration recorded stay.
+   */
+  options?: DeskReviewOptions | undefined;
 };
+
+/** The launch settings a session's host bound to this command (`KERYX_REVIEW_SESSION_OPTIONS`); none when absent or unreadable. */
+export function sessionRunOptions(env: Readonly<Record<string, string | undefined>> = process.env): DeskReviewOptions | undefined {
+  const json = env[SESSION_REVIEW_OPTIONS_ENV];
+  if (!json) return undefined;
+  try { return readDeskOptionsJson(json); } catch { return undefined; }
+}
 
 /**
  * Register (or refresh) a PR-bound session package as a `session` Attempt. Returns the record, or the reason it was not
@@ -159,11 +172,13 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
   const base = baseSha.toLowerCase();
   const head = headSha.toLowerCase();
   const sessionId = input.sessionId ?? store.byId(id)?.run.sessionId;
+  const options = input.options ?? store.byId(id)?.run.options;
   const usage = await packageReviewerUsage(input.packageDir);
   const run: DeskRun = {
     id,
     source: "session",
     ...(sessionId === undefined ? {} : { sessionId }),
+    ...(options === undefined ? {} : { options: parseDeskReviewOptions(options) }),
     scope: DESK_RUN_SCOPE,
     baseSha: base,
     headSha: head,
@@ -246,9 +261,10 @@ export async function sessionProjectRoot(cwd: string, env: Readonly<Record<strin
  * Registers a package against the project's selected GitHub account, as Desktop reads it. Throws with the reason when it
  * was not registered, so the caller can say so.
  */
-export async function registerSessionPackageForProject(cwd: string, packageDir: string, readiness?: ReadinessOptions, sessionId?: string, sessionOwner?: import("../lib/hub-machine/process-identity").ProcessIdentity, taskToken?: string): Promise<SessionAttemptRecord | undefined> {
+export async function registerSessionPackageForProject(cwd: string, packageDir: string, readiness?: ReadinessOptions, sessionId?: string, sessionOwner?: import("../lib/hub-machine/process-identity").ProcessIdentity, taskToken?: string,
+  options: DeskReviewOptions | undefined = sessionRunOptions()): Promise<SessionAttemptRecord | undefined> {
   const result = await registerSessionPackage({
-    cwd, packageDir, readiness, sessionId, sessionOwner, taskToken,
+    cwd, packageDir, readiness, sessionId, sessionOwner, taskToken, options,
     resolveKey: async (repo, number) => {
       const { projectGithubConnection } = await import("./board-github");
       const { resolveDeskSubject } = await import("./desk-run-service");
@@ -285,6 +301,30 @@ export async function sessionPublication(packageDir: string, register: SessionRe
 
 /** The round of the same Review that follows the Attempt `attemptId`, read from the Desktop store; undefined when none does. */
 export function laterRoundOf(attemptId: string, root: string = deskRunRoot()): number | undefined {
+  return readAttempt(attemptId, root, (runs, run) => newerRoundOf(runs, run)?.round);
+}
+
+/** A later pass of an Attempt's own round: its number and whether it can be published from. */
+export type LaterPass = { pass: number; status: "ready" | "running" | "no-result" };
+
+/**
+ * The later pass of the Attempt `attemptId`'s round (flow 566, R3: a round publishes its last pass), read from the Desktop
+ * store; undefined when the Attempt is its round's last pass. The status is read as Desktop's publication reads it
+ * (desk-publication.ts): a pass with a result is `ready`, else one in progress is `running`.
+ */
+export function laterPassOfAttempt(attemptId: string, root: string = deskRunRoot()): LaterPass | undefined {
+  return readAttempt(attemptId, root, (runs, run) => {
+    const pass = laterPassOf(runs, run);
+    if (pass === undefined) return undefined;
+    const attempts = runs.filter((item) => item.id !== run.id && item.source !== "existing" && item.decision?.action !== "delete" &&
+      item.decision?.action !== "archive" && item.reviewId === run.reviewId && item.round === run.round && passOf(item) === pass);
+    if (attempts.some((item) => (item.state === "completed" || item.state === "partial") && !!item.result?.reviewed)) return { pass, status: "ready" };
+    const running = attempts.some((item) => item.state === "queued" || item.state === "running" || item.state === "cancelling");
+    return { pass, status: running ? "running" : "no-result" };
+  });
+}
+
+function readAttempt<T>(attemptId: string, root: string, read: (runs: readonly RoundPlacement[], run: RoundPlacement) => T): T | undefined {
   let store: DeskRunStore;
   try {
     store = new DeskRunStore(root, true);
@@ -293,7 +333,7 @@ export function laterRoundOf(attemptId: string, root: string = deskRunRoot()): n
   }
   try {
     const attempt = store.byId(attemptId);
-    return attempt === undefined ? undefined : newerRoundOf(store.history(attempt.key).runs, attempt.run)?.round;
+    return attempt === undefined ? undefined : read(store.history(attempt.key).runs, attempt.run);
   } finally {
     store.close();
   }
