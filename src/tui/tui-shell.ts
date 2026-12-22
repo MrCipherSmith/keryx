@@ -106,6 +106,7 @@ import {
 } from "../commands/remote-policy-command";
 import { openPermissions, PERMISSIONS_COMMAND } from "./permissions-inspector";
 import { approvalCauseLine, causeOfMeta, type ApprovalCause } from "../commands/approval-cause";
+import { forwardedTurn } from "../assistant/forwarded-message";
 import { describeApprovalForTopic, mirrorUndeliveredNote, operatorCardTooLongForTopic, RemoteBridge, type RemoteStatus, TG_SOURCE } from "../remote/shell-bridge";
 import type { LiveShellShare } from "../lib/hub-machine/live-shell-share";
 import { liveShellLimits, type LiveShellContext, type LiveShellDecision, type LiveShellUsage } from "../remote-control/live-shell";
@@ -11929,15 +11930,19 @@ export async function launchTuiAgentShell(opts: {
         // Flow 481 T8: an hc agent message reaches the model framed as one (and the
         // history stores that framed text); every other line is passed as typed. A
         // Telegram line is the operator's own words and is never framed.
-        const modelLine = source === undefined
+        // A forwarded Telegram message is not: it goes in as outside text, and the turn starts with the untrusted latch set
+        // (also when `/queue edit` re-queued it with its tag).
+        const forwarded = forwardedTurn(line);
+        const modelLine = source === undefined && forwarded.options.untrustedPrompt !== true
           ? agentShaped && !looksLikeHcMessage(line) ? `${HC_PASTED_HEADER}\n\n${line}` : frameSubmittedLine(line)
-          : line;
+          : forwarded.line;
         const issueDir = liveSlateSession()?.dir;
         const externalContext = issueShellSource(issueDir, modelLine, history.some(row => row.role === "user" && !row.injected));
         const finishIssueActivity = startIssueSessionActivity(issueDir);
         // A line the operator queued while this turn runs comes before any reminder the managed-review gate would add.
         deps.hasPendingUserInput = () => turnLoop.queue.length > 0;
         void (turnSignal.aborted ? Promise.resolve() : runAgentTurn(foregroundIo, deps, history, modelLine, {
+        ...forwarded.options,
         ...(externalContext ? { externalContext } : {}),
         signal: turnSignal,
         recovery: {},

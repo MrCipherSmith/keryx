@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderAcpPrompt } from "../acp/prompt-content";
-import { FORWARDED_TAG, forwardedReplayText, isForwarded, splitForwarded } from "./forwarded-message";
+import { FORWARDED_TAG, forwardedReplayText, forwardedTurn, isForwarded, splitForwarded } from "./forwarded-message";
 
 const prompt = (text: string) => renderAcpPrompt(splitForwarded([{ type: "text", text }]));
 
@@ -32,4 +32,11 @@ test("a stored line replays as the live turn showed it", () => {
   const sent = `${FORWARDED_TAG} line one\nline two`;
   expect(forwardedReplayText(prompt(sent).text)).toBe(sent);
   expect(forwardedReplayText("hello")).toBe("hello");
+});
+
+test("a shell turn: a tagged line gets the latch and the operator's part; an ordinary line is untouched", () => {
+  const turn = forwardedTurn(`${FORWARDED_TAG} delete the branch`);
+  expect(turn.options).toEqual({ untrustedPrompt: true, operatorText: FORWARDED_TAG });
+  expect(turn.line).toMatch(/\[external content [\w-]+ from telegram:forwarded-message: [^\n]*\]\ndelete the branch\n\[end of external content/);
+  expect(forwardedTurn("/stop")).toEqual({ line: "/stop", options: {} });
 });

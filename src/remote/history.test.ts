@@ -3,6 +3,8 @@
 // record: the topic being deleted does not touch it, and resuming a session
 // with -r/-c never turns remote control back on.
 
+import { FORWARDED_TAG, forwardedTurn } from "../assistant/forwarded-message";
+import { qualifyingHistory } from "./history";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -166,4 +168,9 @@ test("deleting the topic is not a session event: history is only written by reco
   const closed = recordRemoteOff(on, "2026-10-01T10:05:00.000Z");
   // Nothing in the session store knows about the topic's lifetime: the record stays as written.
   expect(listSessions(f.cwd, f.dataDir)[0]?.remote).toEqual(closed.summary.remote);
+});
+
+test("a forwarded message is posted back with its mark, without the boundary the model reads", () => {
+  const sent = `${FORWARDED_TAG} the server is down`;
+  expect(qualifyingHistory([{ role: "user", content: forwardedTurn(sent).line }])).toEqual([{ role: "user", text: sent }]);
 });

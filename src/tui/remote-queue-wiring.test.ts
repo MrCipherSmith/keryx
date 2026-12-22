@@ -7,6 +7,7 @@
 // `RemoteBridge` (a fake client under it) and assert what the topic and the queue end up with:
 // delete a call in the wiring and the matching test goes red.
 
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import type { RemoteClientOptions, StartResult } from "../remote/client";
@@ -523,4 +524,30 @@ test("flow 397 L-1: tui-shell.ts hands the modal a change subscription and notif
   ];
   const found = expected.map(([needle]) => [needle, shellOccurrences(source, needle)] as const);
   expect(found).toEqual(expected.map(([needle, count]) => [needle, count] as const));
+});
+
+// ---- a forwarded Telegram message is somebody else's text -------------------------------------
+
+test("a forwarded line is never a command or a status question: it waits as a line, and an edit keeps its mark", async () => {
+  const r = await rig();
+  for (const text of ["/stop", "/new", "status?"]) r.telegram(`${FORWARDED_TAG} ${text}`);
+  expect(r.queue().map((item) => item.question)).toEqual(["/stop", "/new", "status?"].map((text) => `${FORWARDED_TAG} ${text}`));
+  expect(r.replies).toEqual([]);
+
+  r.wiring.editMainQueue(0);
+  expect(r.composer).toEqual([`${FORWARDED_TAG} /stop`]);
+
+  // The operator's own command is still handled as one, and queues nothing.
+  r.telegram("/stop");
+  await r.bridge.idle();
+  expect(r.queue()).toHaveLength(2);
+  expect(r.replies).toHaveLength(1);
+});
+
+test("the shell runs a tagged line with its untrusted block and the options that go with it", () => {
+  // The OpenTUI shell is not mounted by a unit test: the call site is pinned, the behaviour is in forwarded-message.test.ts.
+  const source = readFileSync(new URL("./tui-shell.ts", import.meta.url), "utf8");
+  expect(source).toContain("const forwarded = forwardedTurn(line);");
+  expect(source).toMatch(/: forwarded\.line;/);
+  expect(source).toMatch(/runAgentTurn\(foregroundIo, deps, history, modelLine, \{\s*\.\.\.forwarded\.options,/);
 });

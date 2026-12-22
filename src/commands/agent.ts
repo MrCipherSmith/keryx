@@ -3767,7 +3767,8 @@ async function runAgentTurnCore(
     // on any failure, skip slate lifecycle bookkeeping for this turn and let
     // the real request proceed.
     try {
-      if ((options.origin ?? "operator") === "operator" && options.skipCloseTrigger !== true && isClosePhrase(userLine)) {
+      if ((options.origin ?? "operator") === "operator" && options.skipCloseTrigger !== true && isClosePhrase(options.untrustedPrompt === true ? options.operatorText ?? "" : userLine)) {
+        // Only in the operator's own words: outside text in the prompt (a forwarded message, a page) closes nothing.
         // SLATE-18 "explicit" trigger: a human declared the task done in
         // plain language ("wrap up", "task complete", …) — dispatch BEFORE
         // the close archives the slate, so there is still a live Slate to
