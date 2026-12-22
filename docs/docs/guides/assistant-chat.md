@@ -279,7 +279,7 @@ Three parts of the assistant can be turned on and off. A change applies after th
 
 From the CLI: `keryx assistant config set switches.service on`. An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
 
-An older keryx refuses a `config.json` that holds `switches`. Before you go back to one, remove that block.
+An older keryx refuses a `config.json` that holds `switches` or `digest`. Before you go back to one, remove those blocks.
 
 #### Run the chat in the background
 
@@ -352,6 +352,7 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | What it decided | `keryx assistant history` (relayed requests, outcome, where answered). |
 | What it ran in the shell | `keryx assistant audit [--since 24h] [--project <folder>] [--from chat\|subagent\|<label>] [--json]`: every `shell_exec` of the chat and of the subagents it spawned (named on the record), newest first, with the mode, how it was let run (by the mode or on a card, and where), and how it ended. Secrets are redacted; only the output's tail is kept. |
 | What it may do | `keryx assistant capabilities [--json]`: each of the chat's tools and operator cards, each keryx command in a project and each kind of project-session request, as `read` (it does it unasked), `change-with-card` (you confirm it on a card) or `never`. With `switches.capabilities` on (off by default) the capability, not the command's text, decides which project-session requests it answers itself: shell commands and edits then go to your card. |
+| Daily digest | At 09:00 local time the background assistant posts one message to its general Telegram topic: what waits on you, what failed, what ran and the spend. Nothing comes on a day with nothing to report. Change the time with `keryx assistant config set digest.time 08:30`, turn it off with `keryx assistant config set digest.enabled false`; both apply at once. `keryx assistant digest --now` prints it, `--send` posts it now. |
 | What waits now | `keryx assistant pending --session <id>` or the Status panel. |
 | The model ran out of money or a key broke | The chat and Telegram show "The model call failed: …". Switch the provider in the chat's model menu, or set the default with `keryx assistant config set-chat-model <provider> <model>`, then **New chat**. |
 | Turn everything off | Start the app with `KERYX_ASSISTANT=0`, or stop the background assistant. Nothing leaves the machine for Telegram then. |

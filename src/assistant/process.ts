@@ -31,6 +31,7 @@ import { createAssistantProvider, type AnswerProvider } from "./answer-provider"
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
+import { createDigestClock, type DigestClockOptions } from "./digest-clock";
 import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
 import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
 import { ensureWriteHerePinned } from "./telegram-topic";
@@ -237,6 +238,8 @@ export interface RunAssistantOptions {
    * the way out. Absent: started when the `addressBook` switch is on, else not at all. A test passes its own.
    */
   addressBook?: () => { stop(): Promise<void> };
+  /** The daily digest (AV-5.3): where its spend comes from, and its clock seams. */
+  digest?: Pick<DigestClockOptions, "spend" | "now" | "timeZone">;
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
@@ -355,6 +358,12 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     };
     /** The live status message of each assistant-chat turn (turn-status-message.ts). */
     const turnStatus = createTurnStatusPublisher();
+    const digest = createDigestClock({
+      isAlive,
+      ...(options.dir === undefined ? {} : { dir: options.dir }),
+      ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+      ...options.digest,
+    });
     const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
 
     /** Since when the Telegram loop has been stopped by a 409; it is started again after `CONFLICT_RETRY_MS`. */
@@ -449,6 +458,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             await turnStatus.flush(topicDeps);
             await flushMirror(mirrorDeps);
             await flushAccepted(topicDeps);
+            await digest.tick({ bot: telegram.bot, telegram: current });
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
             // flushVoice is single-flight, so a tick that finds one running skips it.

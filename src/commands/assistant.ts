@@ -13,6 +13,7 @@
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
 //   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
+//   digest [--now] [--send] (the daily digest of the last 24 hours, AV-5.3)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
@@ -54,7 +55,12 @@ import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { selfEntryArgs } from "../lib/self-invocation";
 import path from "node:path";
-import { saveAssistantBotToken } from "../assistant/telegram-config";
+import { loadAssistantBot, saveAssistantBotToken } from "../assistant/telegram-config";
+import { readLiveTelegram } from "../assistant/callbacks";
+import { digestWindow } from "../assistant/digest-clock";
+import { readDigest } from "../assistant/digest-sources";
+import { sendToAssistantTopic } from "../assistant/telegram-topic";
+import type { BotApi } from "../remote/types";
 import { addressBookEnabled, addressBookPath, readAddressBook, refreshAddressBook, type AddressBook } from "../assistant/address-book";
 
 const HIDDEN_DIR_FLAG = "--dir";
@@ -81,6 +87,8 @@ export interface AssistantCommandDeps {
   isTerminal?: boolean;
   /** The environment `answer` reads its caller from. Default: `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** The Bot API `digest --send` posts through. Default: the assistant's own bot. */
+  bot?: BotApi;
   /** The launchd or systemd `autostart` talks to. Default: this machine's. */
   scheduleHost?: ScheduleHost;
 }
@@ -156,6 +164,34 @@ async function runProjects(args: string[]): Promise<void> {
     return;
   }
   console.log(renderAddressBookText(stored.book, addressBookPath(dir), addressBookEnabled(process.env, dir)).trimEnd());
+}
+
+/**
+ * `digest`: the daily digest of the last 24 hours, printed. It never counts as the day's digest, and it sends nothing
+ * without `--send`. On a day with nothing to report it says so, as the timer would stay silent; `--now` prints it anyway.
+ */
+async function runDigest(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const flags = ["--now", "--send", HIDDEN_DIR_FLAG];
+  rejectUnknownFlags(args, flags, "assistant digest", { valueFlags: [HIDDEN_DIR_FLAG] });
+  if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) return fail("Usage: keryx assistant digest [--now] [--send]");
+  const dir = dirOf(args);
+  const seam = dir === undefined ? {} : { dir };
+  const digest = await readDigest({ ...digestWindow(undefined, new Date()), ...seam });
+  if (digest.quiet && !args.includes("--now")) {
+    console.log("Nothing to report for the last 24 hours, so no digest would be sent. Print it anyway: keryx assistant digest --now");
+    return;
+  }
+  console.log(digest.text);
+  if (!args.includes("--send")) return;
+  const telegram = readLiveTelegram(dir);
+  const bot = loadAssistantBot(dir, deps.bot === undefined ? {} : { api: deps.bot });
+  if (!bot.ok || telegram === undefined) return fail(`\nNot sent: ${bot.ok ? "the assistant's Telegram chat is not set up" : bot.detail}.`);
+  try {
+    await sendToAssistantTopic({ bot: bot.bot, telegram, ...seam }, { text: digest.text });
+    console.log("\nSent to the assistant's Telegram topic.");
+  } catch (error) {
+    fail(`\nNot sent: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 async function runStart(args: string[]): Promise<void> {
@@ -639,6 +675,8 @@ export type ConfigShowView =
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
         /** The assistant chat's own provider and model (review r1 F-064); `null`: not chosen. */
         chat: { provider: string | null; model: string | null };
+        /** The daily digest: whether it goes out, and its local time. */
+        digest: AssistantConfig["digest"];
       };
     }
   | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
@@ -668,6 +706,7 @@ function configShowView(dir: string | undefined): ConfigShowView {
         topicName: config.telegram.topicName ?? null,
       },
       chat: { provider: config.chat.provider, model: config.chat.model },
+      digest: { ...config.digest },
     },
   };
 }
@@ -691,6 +730,8 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
     `telegram.topicName: ${config.telegram.topicName ?? "(default)"}`,
     `chat.provider: ${config.chat.provider ?? "(not chosen)"}`,
     `chat.model: ${config.chat.model ?? "(not chosen)"}`,
+    `digest.enabled: ${config.digest.enabled}`,
+    `digest.time: ${config.digest.time} (local time)`,
   ].join("\n");
 }
 
@@ -1005,6 +1046,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "run") return runForeground(rest, deps);
   if (command === "attach") return runAttach(rest);
   if (command === "projects") return runProjects(rest);
+  if (command === "digest") return runDigest(rest, deps);
   console.error(`Unknown assistant subcommand: ${command}`);
   printHelp();
   process.exitCode = 1;
@@ -1040,6 +1082,7 @@ Usage:
   keryx assistant rights set [--expected-revision <n>] < rights.json
   keryx assistant attach
   keryx assistant projects [--refresh] [--json]
+  keryx assistant digest [--now] [--send]
 
 The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
 default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
@@ -1117,5 +1160,11 @@ registry and the roots in <config dir>/assistant/projects.json, each with the @h
 by. Two projects with the same name get handles with their parent folder (goodea/keryx); an alias in
 projects.json pins one. --refresh rebuilds the book here and now, without the assistant; with
 switches.addressBook on (the default) the running assistant keeps it up to date. --json prints the stored book.
+
+digest prints the daily digest of the last 24 hours: what waits on you, what failed, what could not be
+read, what ran and the spend. It sends nothing without --send, which also posts it to the assistant's
+Telegram topic. A day with nothing to report says only that; --now prints the digest anyway. The running
+assistant sends one by itself each day at digest.time (local, 09:00 by default; config set digest.time 08:30),
+nothing on a day with nothing to report, and none with digest.enabled false. Yours never replaces it.
 `);
 }

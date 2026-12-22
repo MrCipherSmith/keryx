@@ -1,0 +1,284 @@
+// The assistant's daily digest (assistant v2 P5, AV-5.3): what ran, what waits on the owner, what failed, and spend.
+//
+// Pure: plain records in, one plain-text Telegram message out. No I/O and no clock; `digest-sources.ts` reads the
+// journals and `digest-clock.ts` decides when a digest goes out and sends it.
+//
+// Every string a project or a session wrote (names, run summaries, block reasons, questions) is untrusted text that
+// leaves this machine, and `runs.jsonl` is trackable, so a commit can plant a record: each one goes through
+// `sanitiseNotifyText`, the rule of a schedule's own notification (control characters out, secrets scrubbed, links
+// defanged, cut by code points), and a field of the wrong type is dropped rather than trusted.
+//
+// The per-project digest of a schedule (scheduler/digest-run.ts) already told the owner about its pull requests and CI:
+// it gets one line with its outcome here, never its content.
+
+import path from "node:path";
+import type { DeliveryStatus } from "../scheduler/digest-delivery";
+import type { TriggerRunRecord } from "../trigger/record";
+import { sanitiseNotifyText } from "../trigger/run-report";
+import type { RequestRecord } from "./request-registry";
+
+/** The longest digest, in UTF-16 units as Telegram counts them (its limit is 4 096). */
+export const DIGEST_TEXT_MAX = 3_800;
+const ITEMS_MAX = 10;
+const NAME_MAX = 60;
+const DETAIL_MAX = 140;
+
+export interface DigestRun {
+  /** How the owner knows the project (its address-book handle). */
+  readonly project: string;
+  readonly record: TriggerRunRecord;
+  /** A per-project digest's delivery, when its queue still knows this run. */
+  readonly delivery?: DeliveryStatus;
+}
+
+export interface DigestWaiting {
+  readonly project?: string;
+  readonly what: string;
+  readonly since: string;
+  /** The process that asked has ended, so an answer may reach nobody. */
+  readonly askerEnded?: boolean;
+}
+
+export interface DigestSession {
+  readonly project: string;
+  readonly title: string;
+  readonly updatedAt: string;
+}
+
+/** Something the digest could not read. `where` names the project or journal; it is never left out silently. */
+export interface DigestProblem {
+  readonly where: string;
+  readonly reason: string;
+}
+
+/**
+ * Model spend in the digest's window. `usd` sums the calls whose price is known; `unpricedCalls` counts the ones whose
+ * price is not (a ledger line's `null`), which are said, never added as 0.
+ */
+export interface DigestSpend {
+  readonly usd: number;
+  /** Every model call in the window, priced or not. */
+  readonly calls: number;
+  readonly unpricedCalls: number;
+}
+
+export interface DigestInput {
+  readonly since: Date;
+  readonly until: Date;
+  /** IANA zone the times are shown in. Default: this machine's. */
+  readonly timeZone?: string;
+  /** Scheduled runs recorded in the window, any order. */
+  readonly runs: readonly DigestRun[];
+  /** Everything that waits on the owner now, whenever it was asked. */
+  readonly waiting: readonly DigestWaiting[];
+  /** Requests that expired in the window. */
+  readonly expired: readonly RequestRecord[];
+  /** Sessions the assistant drives that were active in the window. */
+  readonly sessions: readonly DigestSession[];
+  /** The assistant chat's own shell commands in the window. */
+  readonly shell: { readonly commands: number; readonly failed: number };
+  readonly problems: readonly DigestProblem[];
+  /** Absent: spend is not tracked. `unreadable`: it is, and could not be read. */
+  readonly spend?: DigestSpend | "unreadable";
+}
+
+export interface Digest {
+  readonly text: string;
+  /** Nothing to report: the timer sends nothing. */
+  readonly quiet: boolean;
+}
+
+/** A local wall-clock instant: `2026-12-22` and `09:05`. */
+export function localStamp(at: Date, timeZone?: string): { readonly day: string; readonly time: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...(timeZone === undefined ? {} : { timeZone }),
+  }).formatToParts(at);
+  const of = (type: string): string => parts.find((part) => part.type === type)?.value ?? "";
+  return { day: `${of("year")}-${of("month")}-${of("day")}`, time: `${of("hour")}:${of("minute")}` };
+}
+
+/** Outcomes of a run that found nothing to do: counted, never listed, and no reason to send a digest. */
+const IDLE = new Set<string>(["no-op", "skipped-no-work", "lock-refused"]);
+/** Bookkeeping lines of a run that has, or will have, a record of its own. */
+const BOOKKEEPING = new Set<string>(["reserved", "reservation-resolved"]);
+
+// Maps, not objects: the key comes from a file, and "constructor" must not find anything.
+const FAILED_WORDS = new Map<string, string>([
+  ["failed", "failed"],
+  ["budget-refused", "stopped by its spend limit"],
+  ["dispatch-refused", "not started"],
+  ["gate-unreachable", "not started, its check could not reach the service"],
+  ["gate-failed", "not started, its check failed"],
+]);
+
+const DELIVERY_WORDS = new Map<string, string>([
+  ["sent", "sent"],
+  ["queued", "queued for Telegram"],
+  ["pending", "waiting to be sent"],
+  ["failed", "not delivered yet, it is tried again"],
+  ["gave-up", "could not be delivered"],
+]);
+
+const textOf = (value: unknown): string | undefined => (typeof value === "string" && value.trim().length > 0 ? value : undefined);
+
+/** A record's `action` as far as it can be trusted: true for the read-only digest a project schedules itself. */
+export function isProjectDigest(record: TriggerRunRecord): boolean {
+  const action = record.action as TriggerRunRecord["action"] | undefined | null;
+  return action?.kind === "agent-task" && action.digest !== undefined;
+}
+
+type RunClass =
+  | { readonly kind: "idle" | "bookkeeping" }
+  | { readonly kind: "ran"; readonly detail: string | undefined }
+  | { readonly kind: "failed"; readonly word: string; readonly detail: string | undefined };
+
+function classify(record: TriggerRunRecord): RunClass {
+  const outcome: string = record.outcome;
+  if (BOOKKEEPING.has(outcome)) return { kind: "bookkeeping" };
+  if (IDLE.has(outcome) || record.dispatch?.refusal === "nothing-ready") return { kind: "idle" };
+  const report = record.agentTask?.runReport;
+  const detail = textOf(record.detail);
+  if (outcome !== "ok") return { kind: "failed", word: FAILED_WORDS.get(outcome) ?? `ended as ${outcome}`, detail };
+  const summary = textOf(report?.summary) ?? detail;
+  return report?.blocked === true ? { kind: "failed", word: "blocked", detail: textOf(report.blockReason) ?? summary } : { kind: "ran", detail: summary };
+}
+
+interface Section {
+  readonly title: string;
+  readonly items: readonly string[];
+  /** Said after the items, never cut. */
+  readonly tail?: string;
+}
+
+function renderSection(section: Section, limit: number): string[] {
+  if (section.items.length === 0 && section.tail === undefined) return [];
+  const left = section.items.length - limit;
+  return [
+    "",
+    section.items.length > 0 ? `${section.title} (${section.items.length})` : section.title,
+    ...section.items.slice(0, limit).map((item) => `- ${item}`),
+    ...(left > 0 ? [`- and ${left} more`] : []),
+    ...(section.tail === undefined ? [] : [`- ${section.tail}`]),
+  ];
+}
+
+const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+function spendLine(spend: DigestInput["spend"]): string {
+  if (spend === undefined) return "spend: not tracked yet";
+  if (spend === "unreadable") return "spend: could not be read";
+  const calls = plural(spend.calls, "model call");
+  if (spend.unpricedCalls <= 0) return `spend: $${spend.usd.toFixed(2)} (${calls})`;
+  if (spend.unpricedCalls >= spend.calls) return `spend: price unknown (${calls})`;
+  return `spend: $${spend.usd.toFixed(2)} (${calls}, price unknown for ${spend.unpricedCalls})`;
+}
+
+/** The runs of one schedule in one section: the newest, and how many there were. */
+interface RunGroup {
+  readonly run: DigestRun;
+  readonly word: string;
+  readonly detail: string | undefined;
+  count: number;
+}
+
+function addTo(groups: Map<string, RunGroup>, run: DigestRun, word: string, detail: string | undefined): void {
+  const key = `${run.project}\0${run.record.trigger}`;
+  const seen = groups.get(key);
+  if (seen === undefined) groups.set(key, { run, word, detail, count: 1 });
+  else seen.count += 1;
+}
+
+/** The digest of `input`. `redact` is the scrubber every project-written string goes through whole, before it is cut. */
+export function buildDigest(input: DigestInput, redact: (text: string) => string): Digest {
+  const clean = (raw: string, max: number): string => sanitiseNotifyText(raw, max, redact);
+  const name = (raw: string): string => clean(raw, NAME_MAX) || "unnamed";
+  const suffix = (detail: string | undefined): string => {
+    const cut = detail === undefined ? "" : clean(detail, DETAIL_MAX);
+    return cut === "" ? "" : `: ${cut}`;
+  };
+  const today = localStamp(input.until, input.timeZone).day;
+  const when = (iso: string): string => {
+    const at = new Date(iso);
+    if (Number.isNaN(at.getTime())) return "an unknown time";
+    const stamp = localStamp(at, input.timeZone);
+    return stamp.day === today ? stamp.time : `${stamp.day} ${stamp.time}`;
+  };
+
+  // Newest first, and one line per schedule: a schedule that runs every hour is one fact, not twenty-four.
+  const ran = new Map<string, RunGroup>();
+  const failed = new Map<string, RunGroup>();
+  const digests = new Map<string, RunGroup>();
+  let idle = 0;
+  for (const run of [...input.runs].sort((a, b) => Date.parse(b.record.at) - Date.parse(a.record.at))) {
+    const verdict = classify(run.record);
+    if (verdict.kind === "idle") idle += 1;
+    else if (verdict.kind === "failed") addTo(failed, run, verdict.word, verdict.detail);
+    else if (verdict.kind === "ran") addTo(isProjectDigest(run.record) ? digests : ran, run, "", verdict.detail);
+  }
+
+  const label = ({ run }: RunGroup): string => `${name(run.project)} · ${name(run.record.trigger)}`;
+  const times = ({ run, count }: RunGroup): string => (count === 1 ? when(run.record.at) : `${count} times, last ${when(run.record.at)}`);
+
+  const waiting = [...input.waiting]
+    .sort((a, b) => a.since.localeCompare(b.since))
+    .map((item) => {
+      const project = item.project === undefined ? "" : `${name(item.project)}: `;
+      return `${project}${clean(item.what, DETAIL_MAX) || "a request"}, since ${when(item.since)}${item.askerEnded === true ? " (the session that asked has ended)" : ""}`;
+    });
+
+  const failures = [
+    ...[...failed].map(([key, group]) => {
+      const later = ran.get(key) ?? digests.get(key);
+      const recovered = later !== undefined && Date.parse(later.run.record.at) > Date.parse(group.run.record.at) ? " (a later run was fine)" : "";
+      return `${label(group)} ${clean(group.word, NAME_MAX)}, ${times(group)}${recovered}${suffix(group.detail)}`;
+    }),
+    ...input.expired.map((record) => {
+      const project = record.source.project === undefined ? "" : `${name(path.basename(record.source.project))}: `;
+      return `${project}request expired unanswered, ${when(record.history.at(-1)?.at ?? "")}${suffix(record.question?.text ?? record.permission?.title)}`;
+    }),
+  ];
+
+  const { commands, failed: failedCommands } = input.shell;
+  const work = [
+    ...[...ran.values()].map((group) => `${label(group)}, ${times(group)}${suffix(group.detail)}`),
+    ...[...input.sessions]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((session) => `${name(session.project)} session, active ${when(session.updatedAt)}${suffix(session.title)}`),
+    ...(commands > 0 ? [`assistant chat: ${plural(commands, "shell command")}${failedCommands > 0 ? `, ${failedCommands} with an error` : ""}`] : []),
+  ];
+
+  const digestLines = [...digests.values()].map((group) => `${label(group)} digest ${DELIVERY_WORDS.get(group.run.delivery ?? "") ?? "ran"}, ${times(group)}`);
+  const problems = input.problems.map((problem) => `${name(problem.where)}${suffix(problem.reason)}`);
+
+  const sections: Section[] = [
+    { title: "Waiting on you", items: waiting },
+    { title: "Failed", items: failures },
+    { title: "Could not be read", items: problems },
+    { title: "Ran", items: work, ...(idle > 0 ? { tail: `${plural(idle, "scheduled run")} found nothing to do` } : {}) },
+    { title: "Project digests", items: digestLines },
+  ];
+  // A digest a project already sent, or a check that found nothing, is no news of its own.
+  const undelivered = [...digests.values()].some(({ run }) => run.delivery === "failed" || run.delivery === "gave-up");
+  const spent = input.spend === "unreadable" || (input.spend !== undefined && input.spend.calls > 0);
+  const quiet = waiting.length + failures.length + problems.length + work.length === 0 && !undelivered && !spent;
+
+  const since = localStamp(input.since, input.timeZone);
+  const render = (limit: number): string =>
+    [
+      `Daily digest ${today}, since ${since.day} ${since.time}`,
+      ...(quiet ? ["", "Nothing to report: nothing ran, nothing failed and nothing waits on you."] : []),
+      ...sections.flatMap((section) => renderSection(section, limit)),
+      "",
+      spendLine(input.spend),
+    ].join("\n");
+  // Whole lines are left out, and counted, until it fits: a cut in the middle could end a line on half a fact.
+  let limit = ITEMS_MAX;
+  while (limit > 1 && render(limit).length > DIGEST_TEXT_MAX) limit -= 1;
+  return { text: render(limit), quiet };
+}

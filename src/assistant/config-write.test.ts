@@ -106,6 +106,21 @@ describe("F-014, F-032: the chat model is one pair, never written half by `confi
   });
 });
 
+describe("the daily digest's settings", () => {
+  test("digest.time takes HH:MM and digest.enabled on or off; anything else is refused and the file stays", () => {
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { digest: { enabled: true, time: "09:00" } } });
+    expect(setAssistantConfigValue("digest.time", "18:45", dir)).toMatchObject({ ok: true });
+    expect(setAssistantConfigValue("digest.enabled", "off", dir)).toMatchObject({ ok: true });
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { digest: { enabled: false, time: "18:45" } } });
+    const before = readFileSync(assistantConfigPath(dir), "utf8");
+    for (const time of ["9:00", "24:00", "09:60", "09:00:00", "morning", ""]) expect(setAssistantConfigValue("digest.time", time, dir)).toMatchObject({ ok: false });
+    expect(setAssistantConfigValue("digest.enabled", "maybe", dir)).toMatchObject({ ok: false });
+    expect(readFileSync(assistantConfigPath(dir), "utf8")).toBe(before);
+    putConfig({ digest: { time: "09:00", zone: "UTC" } });
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: false, kind: "invalid" });
+  });
+});
+
 describe("the Telegram block writer", () => {
   test("saveAssistantTelegramConfig lives beside the other config writers and keeps the file's other keys", () => {
     putConfig({ deadlineSeconds: 45 });
