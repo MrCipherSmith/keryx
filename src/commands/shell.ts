@@ -93,7 +93,8 @@ import {
 import { connectedMessage, createDefaultSearchProviderController, describeConnectionFailure } from "../harness/search";
 import type { SearchProviderDescriptor, SearchProviderId } from "../harness/search";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
-import { recordSpend } from "../assistant/spend-ledger";
+import { externalRunCall, recordSpend } from "../assistant/spend-ledger";
+import { meterModelCalls } from "../harness/provider/model-call-meter";
 import { buildSessionSpawnDeps, childProviderBaseUrl, routingCatalogueSpawnDeps, withSessionProvider } from "./spawn-deps";
 import { createLazyRunExternal } from "../harness/run-external-factory";
 import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";
@@ -1361,7 +1362,8 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
         signal: turn.abort.signal,
         ...(modelParams.timeoutMs !== undefined ? { timeoutMs: modelParams.timeoutMs } : {}),
       };
-      for await (const event of provider.stream(request, streamOptions)) {
+      const metered = meterModelCalls(provider, (call) => recordSpend({ ...call, sessionId: live?.summary.id ?? null, projectRoot: sessionCwd, surface: "shell" }));
+      for await (const event of metered.stream(request, streamOptions)) {
         if (closing || turn.abort.signal.aborted) break;
         if (event.kind === "text_delta") {
           const text = event.text ?? "";
@@ -2146,8 +2148,8 @@ export async function runAgentRepl(
       total.exact = (turnUsage === undefined || turnUsage.exact === true) && usage.exact === true;
       turnUsage = total;
       events?.emit({ type: "usage", usage });
-      recordSpend({ sessionId: live?.summary.id ?? null, projectRoot: sessionCwd, surface: "shell", provider: deps.providerId, model: deps.modelId, usage });
     },
+    onModelCall: (call) => recordSpend({ ...call, sessionId: live?.summary.id ?? null, projectRoot: sessionCwd, surface: "shell" }),
     requestApproval: async (tool, input, meta) => {
       stopSpinner();
       const toolApprovalLine = (): Promise<string | undefined> => {
@@ -4555,7 +4557,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           buildSessionSpawnDeps({
             cwd,
             onFleetEvent: emitSubagentFleet,
-            onChildUsage: (call) => recordSpend({ ...call, sessionId: spendSessionId(getSlateSession()), projectRoot: cwd, surface: "child", parentSurface: "shell" }),
+            onChildCall: (call) => recordSpend({ ...call, sessionId: spendSessionId(getSlateSession()), projectRoot: cwd, surface: "child", parentSurface: "shell" }),
             // Flow 306 (W6 T13): the TUI session's own hook runtime, so `SubagentStart`/`SubagentStop`
             // fire and a native child's tool calls run under `hooks.forChild(...)`. `getShellHooks()` is
             // the same lazily-built-once runtime `deps.hooks` below is populated from.
@@ -4591,6 +4593,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
               // The shell renders the live transcript and offers a per-addressee message queue, so a
               // steerable run pays for its open stdin pipe.
               steerable: true,
+              onRunSpend: (run) => recordSpend({ ...externalRunCall(run), sessionId: spendSessionId(getSlateSession()), projectRoot: cwd, surface: "child", parentSurface: "shell" }),
             }),
           }),
         );
@@ -5192,7 +5195,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       readlineCatalogue.read = () => mergeLiveCodexModels(reviewerProviders, liveReviewModels.models(), liveReviewModels.observedAt?.());
       const spawnTool = createSpawnSubagentTool({
         cwd: agentCwd,
-        onChildUsage: (call) => recordSpend({ ...call, sessionId: spendSessionId(slateSessionBox.current), projectRoot: agentCwd, surface: "child", parentSurface: "shell" }),
+        onChildCall: (call) => recordSpend({ ...call, sessionId: spendSessionId(slateSessionBox.current), projectRoot: agentCwd, surface: "child", parentSurface: "shell" }),
         ...(askReviewerContext ? { askReviewerContext } : {}),
         ...(reviewOptions ? { deskOptions: reviewOptions } : {}),
         ...(reviewerRoutingRoot ? { routingProjectRoot: reviewerRoutingRoot, preparedReviewOnly: true } : {}),

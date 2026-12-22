@@ -209,6 +209,25 @@ describe("readSpend", () => {
     expect(report.incomplete).toBe(true);
   });
 
+  test("a writer that died mid-line loses its own line only: the next call starts a new one", async () => {
+    recordSpend(call({ usage: usd(2) }), options(dec(20)));
+    writeFileSync(dayFile(dec(20)), `${readFileSync(dayFile(dec(20)), "utf8")}{"v":1,"at":"2026-12-`);
+    recordSpend(call({ usage: usd(5) }), options(dec(20)));
+    const report = await read(DAY20);
+    expect(report.total).toMatchObject({ usd: 7, calls: 2 });
+    expect(report.problems).toEqual(["spend/2026-12-20.jsonl: 1 line(s) could not be read and are missing here"]);
+  });
+
+  test.each(["project", "session", "day"] as const)("a cut last line makes the report incomplete, and the rows by %s say it too", async (by) => {
+    recordSpend(call({ usage: usd(2) }), options(dec(20)));
+    writeFileSync(dayFile(dec(20)), `${readFileSync(dayFile(dec(20)), "utf8")}{"v":1,"at":"2026-12-`);
+    const report = await read(DAY20);
+    expect(report.incomplete).toBe(true);
+    const rows = renderSpendText(report, by).split("everything above:\n")[1]!.split("\n").filter((line) => line.startsWith("  "));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEndWith("$2.00 (1 call), incomplete");
+  });
+
   test("an unreadable list of driven sessions is named", async () => {
     mkdirSync(assistantDrivenPath(dir), { recursive: true });
     expect((await read(DAY20)).problems.join("\n")).toContain("a session the assistant drove may be shown as your own");
@@ -237,10 +256,17 @@ describe("readSpend", () => {
 
 describe("words", () => {
   test("an unpriced call is said with its tokens and never reads as $0", () => {
-    const totals = { calls: 3, usd: 1.5, unpricedCalls: 1, tokens: { in: 3000, out: 60 }, unpricedTokens: { in: 1200, out: 34 } };
+    const totals = { calls: 3, usd: 1.5, unpricedCalls: 1, tokens: { in: 3000, out: 60 }, unpricedTokens: { in: 1200, out: 34 }, unpricedWithoutTokens: 0 };
     expect(spendWords(totals)).toBe("$1.50 (3 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
     expect(spendWords({ ...totals, calls: 1, usd: null })).toBe("price unknown: 1 call unpriced (1.2K in, 34 out tokens)");
     expect(spendWords({ ...totals, usd: 0.0004, unpricedCalls: 0 })).toBe("$0.0004 (3 calls)");
+  });
+
+  test("token counts nobody reported are said as unknown, never as 0", () => {
+    const none = { in: 0, out: 0 };
+    const totals = { calls: 2, usd: null, unpricedCalls: 2, tokens: none, unpricedTokens: none, unpricedWithoutTokens: 2 };
+    expect(spendWords(totals)).toBe("price unknown: 2 calls unpriced (tokens unknown)");
+    expect(spendWords({ ...totals, calls: 3, unpricedCalls: 3, unpricedTokens: { in: 12, out: 3 } })).toBe("price unknown: 3 calls unpriced (12 in, 3 out tokens; tokens unknown for 2)");
   });
 
   test("a date that does not exist is no window", () => {

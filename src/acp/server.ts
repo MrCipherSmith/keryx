@@ -3509,7 +3509,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       onFleetEvent: (event) => {
         if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
       },
-      onChildUsage: (call) => spend.subagent(spendSession(sessionId, projectRoot), call),
+      onChildCall: (call) => spend.subagent(spendSession(sessionId, projectRoot), call),
       // Only the roster the session keeps owns the turn's budget; the throwaway `/status` builds none.
       onLedgerReady: (controls) => {
         if (ownsBudget) subagentBudgetResets.set(sessionId, controls.resetBudget);
@@ -3997,6 +3997,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       openTerminal: (launch) => {
         if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
       },
+      onRunSpend: (run) => spend.external(spendSession(sessionId, state.resolvedRoot), run),
       onHookError: (message) => options.logError(`acp: ${message}`),
       gateEnv: options.externalGateEnv,
       makeRunExternal: options.makeRunExternal,
@@ -4175,7 +4176,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const phase = activeTurns.has(sessionId) ? "main turn running" : "idle: no turn is running; the last turn ended";
     const answer = await withSessionWork(sessionId, () => sideQuestions.enqueue(sessionId, (signal) =>
       answerSideQuestion({ provider, providerId, modelId, recentHistory, signal, question, requestId: idSeq(),
-        snapshot: { phase }, onUsage: (usage) => spend.call(spendSession(sessionId, state.resolvedRoot), { providerId, modelId }, usage),
+        snapshot: { phase }, onModelCall: (call) => spend.call(spendSession(sessionId, state.resolvedRoot), call),
       })));
     return { answer };
   }
@@ -4635,7 +4636,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
         };
       }
-      spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId }, deps);
+      spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId });
       // Flow 387 review r1 F-001 / r2 F-021: `persistHistory` without an archive writes the
       // CONTEXT as the archive, so this host keeps the originals itself (`state.archive`). It is
       // synced on every history change (the shells' `onHistoryChange` contract) and its cursor is
@@ -5527,8 +5528,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 // Outside any turn: the session's total grows, and no turn's tally is touched.
                 onUsage: (sessionId, usage) => {
                   sessionUsage.set(sessionId, addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage));
-                  spend.call(spendSession(sessionId, registry.get(sessionId)?.resolvedRoot ?? ""), sessionModel(sessionId, KERYX_ACP_EXTENSION_METHODS.voiceRecap).binding, usage);
                 },
+                onModelCall: (sessionId, call) => spend.call(spendSession(sessionId, registry.get(sessionId)?.resolvedRoot ?? ""), call),
                 ...(options.voiceRecapTimeoutMs === undefined ? {} : { timeoutMs: options.voiceRecapTimeoutMs }),
               })).requests,
               [SESSION_REVIEWS_METHOD]: handleSessionReviews,

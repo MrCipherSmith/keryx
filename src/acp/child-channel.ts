@@ -741,34 +741,43 @@ export class ChildChannel {
     const turnAbort = new AbortController();
     child.turnAbort = turnAbort;
     const permissions = adapter.tier === "gated" ? this.permissionsFor(child, managed, turnAbort.signal) : undefined;
-    const result: AdapterTurnResult = await adapter.runTurn(
-      {
-        cwd: record.worktree,
-        prompt,
-        sessionRef: record.sessionRef,
-        ...(assigned !== undefined ? { assignedSessionRef: assigned } : {}),
-        reportSchema,
-        timeoutMs: config.defaultTimeoutMs,
-        ...(record.model !== undefined ? { model: record.model } : {}),
-        env: this.childEnv(record.agent),
-      },
-      {
-        spawn: this.spawn,
-        onEvent: (event) => this.onEvent(child, turn, event),
-        onSpawned: (handle) => {
-          child.handle = handle;
-          if (child.stopReason !== undefined || child.released === true) handle.kill();
+    let processStarted = false;
+    let costUsd: number | null = null;
+    let result: AdapterTurnResult;
+    try {
+      result = await adapter.runTurn(
+        {
+          cwd: record.worktree,
+          prompt,
+          sessionRef: record.sessionRef,
+          ...(assigned !== undefined ? { assignedSessionRef: assigned } : {}),
+          reportSchema,
+          timeoutMs: config.defaultTimeoutMs,
+          ...(record.model !== undefined ? { model: record.model } : {}),
+          env: this.childEnv(record.agent),
         },
-        ...(permissions !== undefined ? { permissions } : {}),
-      },
-    );
+        {
+          spawn: this.spawn,
+          onEvent: (event) => this.onEvent(child, turn, event),
+          onSpawned: (handle) => {
+            processStarted = true;
+            child.handle = handle;
+            if (child.stopReason !== undefined || child.released === true) handle.kill();
+          },
+          ...(permissions !== undefined ? { permissions } : {}),
+        },
+      );
+      costUsd = result.costUsd;
+    } finally {
+      // Also for a turn that threw half way. One whose agent never came up spent nothing: it is no call at all.
+      if (processStarted) this.host.onTurnCost?.({ agent: record.agent, model: record.model, costUsd });
+    }
     delete child.handle;
     delete child.turnAbort;
     child.humanWaits = 0;
     const durationMs = this.now().getTime() - startedAt;
     if (result.sessionRef !== null) record.sessionRef = result.sessionRef;
     if (result.costUsd !== null) record.cost = (record.cost ?? 0) + result.costUsd;
-    this.host.onTurnCost?.({ agent: record.agent, model: record.model, costUsd: result.costUsd });
 
     // How the turn ended (§6.1), and the report it carries.
     const expect = { criteria: record.criteria, ...(record.brief.verification !== undefined ? { verification: record.brief.verification } : {}) };

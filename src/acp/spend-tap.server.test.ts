@@ -7,7 +7,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setModelCapabilityField } from "../harness/routing/model-profile";
 import { localDay, spendDirPath } from "../assistant/spend-ledger";
-import { readSpend } from "../assistant/spend";
+import { readSpend, spendWords } from "../assistant/spend";
+import { EXTERNAL_AGENTS_DEFAULTS } from "../commands/external-agent-gates";
+import type { WorktreePort } from "../harness/child/worktree";
+import { createLazyRunExternal } from "../harness/run-external-factory";
+import { BRIEF, claudeSessionOf, claudeTurn, report as childReport, scriptedSpawn, testConfig, type ScriptedSpawn } from "./child-channel.test-helpers";
+import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
+import { ACP_CLIENT_METHODS } from "./protocol";
 import { driveTurn, removeFixtureFiles, shellHarness, textRound, toolRound, type Round, type ShellHarness, type ShellHarnessOptions } from "./shell-profile.test-helpers";
 
 const open: ShellHarness[] = [];
@@ -22,9 +28,9 @@ afterEach(async () => {
   else process.env["KERYX_SPEND_LEDGER"] = flagBefore;
 });
 
-async function connect(rounds: readonly Round[], serverOptions: ShellHarnessOptions["serverOptions"] = {}, flag = "1"): Promise<{ h: ShellHarness; sessionId: string }> {
+async function connect(rounds: readonly Round[], serverOptions: ShellHarnessOptions["serverOptions"] = {}, flag = "1", client: Pick<ShellHarnessOptions, "storedMode" | "clientCapabilities"> = {}): Promise<{ h: ShellHarness; sessionId: string }> {
   process.env["KERYX_SPEND_LEDGER"] = flag;
-  const h = shellHarness({ rounds, serverOptions });
+  const h = shellHarness({ rounds, serverOptions, ...client });
   open.push(h);
   await h.initialize();
   return { h, sessionId: (await h.newSession()).sessionId };
@@ -104,3 +110,84 @@ test("with the flag off a turn writes no ledger", async () => {
   await driveTurn(h, sessionId, "go");
   expect(existsSync(spendDirPath(dataDir(h)))).toBe(false);
 });
+
+test("a call that reports no usage is a line without tokens or cost, and the report never says $0 for it", async () => {
+  const { h, sessionId } = await connect([textRound("no usage here")]);
+  await driveTurn(h, sessionId, "go");
+  expect(ledger(h)).toMatchObject([{ sessionId, surface: "acp", provider: "test", model: "test-model", tokens: null, costUsd: null, costBasis: "unknown" }]);
+  const report = await readSpend({ since: new Date(Date.now() - 60_000), until: new Date(Date.now() + 1000) }, { dir: path.join(h.projectDir, "config"), dataDir: dataDir(h) });
+  expect(spendWords(report.total)).toBe("price unknown: 1 call unpriced (tokens unknown)");
+});
+
+test("a voice recap is a line of its session, outside any turn", async () => {
+  const { h, sessionId } = await connect([textRound("Done.", { inputTokens: 40, outputTokens: 6 })]);
+  const id = h.request(M.voiceRecap, { sessionId, text: "All of it is done." });
+  expect((await h.waitFor((f) => f.id === id)).result).toEqual({ recap: "Done." });
+  const lines = ledger(h);
+  expect(lines).toMatchObject([{ sessionId, projectRoot: h.projectDir, surface: "acp", tokens: { in: 40, out: 6 } }]);
+  expect(lines[0]).not.toHaveProperty("turnId");
+});
+
+const KNOWN = { providerId: "ollama", modelId: "fixture" } as const;
+/** The real external runtime over a scripted agent process. */
+function externalOver(spawn: ScriptedSpawn): ShellHarnessOptions["serverOptions"] {
+  const worktree: WorktreePort = {
+    create: async (id) => ({ worktreeId: id, path: tmpdir() }),
+    remove: async () => undefined,
+    merge: async (id) => ({ worktreeId: id, ok: true }),
+  };
+  return {
+    ...KNOWN,
+    externalGateEnv: {},
+    makeRunExternal: (options) => createLazyRunExternal({ ...options, spawn, worktree, config: { ...EXTERNAL_AGENTS_DEFAULTS, enabled: true }, readWorkingDiff: async () => undefined }),
+  };
+}
+const answering = (): ScriptedSpawn => scriptedSpawn((call) => claudeTurn(claudeSessionOf(call.argv) ?? "s", "found it"));
+const externalLine = { surface: "child", parentSurface: "acp", provider: "claude-cli", model: "default", costUsd: 0.01, costBasis: "provider-reported" };
+const childLines = (h: ShellHarness) => ledger(h).filter((line) => line["surface"] === "child");
+
+test("an external agent the model starts is one child line with the cost the agent reported", async () => {
+  const spawn = answering();
+  const start = toolRound("s1", "spawn_subagent", { task: "look", label: "ext", runtime: { kind: "external", agent: "claude", sandbox: "read-only" } });
+  const { h, sessionId } = await connect([start, textRound("parent done")], externalOver(spawn), "1", { storedMode: "trust", clientCapabilities: { _meta: { keryx: { terminal: true } } } });
+  await driveTurn(h, sessionId, "delegate it");
+  expect(spawn.calls).toHaveLength(1);
+  expect(childLines(h)).toMatchObject([{ ...externalLine, sessionId, projectRoot: h.projectDir }]);
+});
+
+test("a headless /delegate is one child line; an agent that never started is none", async () => {
+  const run = async (spawn: ScriptedSpawn) => {
+    const { h, sessionId } = await connect([textRound("noted")], externalOver(spawn));
+    const id = h.request(M.command, { sessionId, name: "delegate", args: "claude audit the parser" });
+    const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+    h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+    await h.waitFor((f) => f.id === id);
+    return { h, sessionId };
+  };
+  const { h, sessionId } = await run(answering());
+  expect(childLines(h)).toMatchObject([{ ...externalLine, sessionId }]);
+  const broken = await run(scriptedSpawn(() => { throw new Error("ENOENT"); }));
+  expect(existsSync(spendDirPath(dataDir(broken.h))) ? childLines(broken.h) : []).toEqual([]);
+});
+
+const wakeFinished = (f: { method?: string; params?: unknown }): boolean => f.method === M.childWake && (f.params as Record<string, unknown> | undefined)?.["finished"] === true;
+test("each turn of a managed child is one child line, and a turn whose agent never started is none", async () => {
+  const run = async (agent: string, spawn: ScriptedSpawn, ended: (h: ShellHarness) => Promise<unknown>) => {
+    const start = toolRound("c1", "spawn_subagent", { task: "notes", brief: BRIEF, runtime: { kind: "external", agent, managed: true } });
+    const { h, sessionId } = await connect(
+      [start, ...Array.from({ length: 5 }, () => textRound("noted"))],
+      { ...KNOWN, childChannelDeps: { spawn, env: { PATH: process.env["PATH"] ?? "" }, gate: async () => ({ ok: true as const, config: testConfig({ isolation: "shared" }) }) } },
+      "1",
+      { storedMode: "trust", clientCapabilities: { _meta: { keryx: { managedChildren: true } } } },
+    );
+    await driveTurn(h, sessionId, "start a child");
+    await ended(h);
+    return { h, sessionId };
+  };
+  const { h, sessionId } = await run("claude", scriptedSpawn((call) => claudeTurn(claudeSessionOf(call.argv) ?? "s", JSON.stringify(childReport("NEEDS_CONTEXT")))), (one) => one.waitFor(wakeFinished));
+  expect(childLines(h)).toMatchObject([{ ...externalLine, sessionId }]);
+  // codex reports a process that could not start as a failed turn instead of throwing.
+  const broken = await run("codex", scriptedSpawn(() => { throw new Error("ENOENT"); }), (one) => one.waitFor(wakeFinished));
+  expect(JSON.stringify(broken.h.frames)).toContain("could not start");
+  expect(childLines(broken.h)).toEqual([]);
+}, 60_000);

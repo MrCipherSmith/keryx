@@ -1128,7 +1128,9 @@ spend adds up the model calls recorded in the spend ledger: the assistant chat's
 it drives (from its first send to a session on), and your own sessions', which are only shown. The window
 is today, or --since (as in audit), one local --day, or the last --days days; --by lists it per project
 (the default), session or day. A call whose price keryx does not know is counted as unpriced with its
-tokens, never as $0, and a ledger file that cannot be read is named. Unattended runs keep their own ledger
+tokens (or as "tokens unknown" when it was cancelled or its provider reports none), never as $0, and a
+ledger file that cannot be read is named. Not in it: external agents you run in a terminal tab, review and
+wiki workers, digests, the request decider, the model router and one-off keryx commands. Unattended runs keep their own ledger
 and are listed apart. A keryx records only when it was started with ${SPEND_LEDGER_ENV}=1; the files are
 <data dir>/spend/<date>.jsonl, kept ${SPEND_KEEP_DAYS} days, with no prompt, reply or key in them.
 

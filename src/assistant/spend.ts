@@ -37,6 +37,8 @@ export interface SpendTotals {
   readonly tokens: { readonly in: number; readonly out: number };
   /** The unpriced calls' share of `tokens`. */
   readonly unpricedTokens: { readonly in: number; readonly out: number };
+  /** The unpriced calls whose token counts are not known either: they are in no token figure. */
+  readonly unpricedWithoutTokens: number;
 }
 
 export interface SessionSpend extends SpendTotals {
@@ -101,9 +103,10 @@ interface Sum {
   unpricedCalls: number;
   tokens: { in: number; out: number };
   unpricedTokens: { in: number; out: number };
+  unpricedWithoutTokens: number;
 }
 
-const emptySum = (): Sum => ({ calls: 0, usd: 0, unpricedCalls: 0, tokens: { in: 0, out: 0 }, unpricedTokens: { in: 0, out: 0 } });
+const emptySum = (): Sum => ({ calls: 0, usd: 0, unpricedCalls: 0, tokens: { in: 0, out: 0 }, unpricedTokens: { in: 0, out: 0 }, unpricedWithoutTokens: 0 });
 
 function add(sum: Sum, call: SpendLine): void {
   sum.calls += 1;
@@ -114,6 +117,7 @@ function add(sum: Sum, call: SpendLine): void {
     return;
   }
   sum.unpricedCalls += 1;
+  if (call.tokens === null) sum.unpricedWithoutTokens += 1;
   sum.unpricedTokens.in += call.tokens?.in ?? 0;
   sum.unpricedTokens.out += call.tokens?.out ?? 0;
 }
@@ -226,6 +230,8 @@ function readLines<T>(file: string, name: string, usable: (value: unknown) => va
     if (usable(value)) lines.push(value);
     else skipped += 1;
   }
+  // A line cut off at the end is one too: it is no complete line, so it is not among those above.
+  if (read.unterminated) skipped += 1;
   return skipped === 0 ? { lines } : { lines, problem: `${name}: ${skipped} line(s) could not be read and are missing here` };
 }
 
@@ -293,9 +299,11 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" 
  */
 export function spendWords(totals: SpendTotals, incomplete = false): string {
   if (incomplete) return totals.calls === 0 ? "unknown, the ledger could not be read in full" : `${spendWords(totals)}, incomplete`;
-  const { usd, calls, unpricedCalls, unpricedTokens } = totals;
+  const { usd, calls, unpricedCalls, unpricedTokens, unpricedWithoutTokens } = totals;
   if (calls === 0) return "$0.00 (no calls)";
-  const unpriced = `${plural(unpricedCalls, "call")} unpriced (${count(unpricedTokens.in)} in, ${count(unpricedTokens.out)} out tokens)`;
+  const known = `${count(unpricedTokens.in)} in, ${count(unpricedTokens.out)} out tokens`;
+  const tokens = unpricedWithoutTokens === unpricedCalls ? "tokens unknown" : unpricedWithoutTokens === 0 ? known : `${known}; tokens unknown for ${unpricedWithoutTokens}`;
+  const unpriced = `${plural(unpricedCalls, "call")} unpriced (${tokens})`;
   if (usd === null) return `price unknown: ${unpriced}`;
   return `${dollars(usd)} (${plural(calls, "call")})${unpricedCalls === 0 ? "" : `, plus ${unpriced}`}`;
 }
@@ -322,12 +330,13 @@ export function renderSpendText(report: SpendReport, by: SpendBy): string {
     if (group === "external" && report.groups.external.calls === 0) continue;
     lines.push(`  ${GROUP_WORDS[group]}: ${spendWords(report.groups[group], report.incomplete)}`);
   }
+  const words = (row: SpendTotals): string => spendWords(row, report.incomplete);
   const rows =
     by === "project"
-      ? report.projects.map((row) => `  ${sanitizeForDisplay(row.projectRoot)}: ${spendWords(row)}`)
+      ? report.projects.map((row) => `  ${sanitizeForDisplay(row.projectRoot)}: ${words(row)}`)
       : by === "day"
-        ? report.days.map((row) => `  ${row.day}: ${spendWords(row)}`)
-        : report.sessions.map((row) => `  ${sanitizeForDisplay(row.sessionId ?? "(no session)")} (${GROUP_WORDS[row.group]}, ${sanitizeForDisplay(row.projectRoot)}): ${spendWords(row)}`);
+        ? report.days.map((row) => `  ${row.day}: ${words(row)}`)
+        : report.sessions.map((row) => `  ${sanitizeForDisplay(row.sessionId ?? "(no session)")} (${GROUP_WORDS[row.group]}, ${sanitizeForDisplay(row.projectRoot)}): ${words(row)}`);
   if (rows.length > 0) lines.push(`By ${by}, everything above:`, ...rows);
   if (report.unattended.length > 0) {
     lines.push("Unattended runs (their own ledger, in no total above):");

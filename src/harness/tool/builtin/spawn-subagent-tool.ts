@@ -56,6 +56,7 @@ import {
 } from "../../../commands/agent";
 import type { ShellHookContext } from "../../../commands/agent-hooks";
 import type { NormalizedRequest, NormalizedUsage, ProviderDescription, ProviderPort } from "../../provider/types";
+import type { ModelCallListener } from "../../provider/model-call-meter";
 import {
   readSlate,
   renderAnchorsBlock,
@@ -741,8 +742,8 @@ export interface SpawnSubagentToolDeps {
   observeExternal?: (reviewer: string, runtime: string) => (usage?: NormalizedUsage) => void;
   askReviewerContext?: AskReviewerContext;
   onReviewerActivity?: (event: ReviewerActivityEvent) => void;
-  /** Every provider request a native child made, as its usage was reported (the spend ledger). Must not throw. */
-  onChildUsage?: (call: { readonly provider: string; readonly model: string; readonly usage: NormalizedUsage }) => void;
+  /** Every model call a native child made, with its usage or without it (the spend ledger). Must not throw. */
+  onChildCall?: ModelCallListener;
   observeProvider?: (port: ProviderPort, reviewer: string, provider: string, model: string, sessionId?: string) => ProviderPort;
   onNativeTurn?: (turn: Promise<RunAgentTurnResult>) => void;
   /**
@@ -2704,6 +2705,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       };
       const io: AgentIO = {
         ...(deps.beforeAction === undefined ? {} : { beforeAction: deps.beforeAction }),
+        ...(deps.onChildCall === undefined ? {} : { onModelCall: deps.onChildCall }),
         write: (s) => {
           assistant += s;
         },
@@ -2711,7 +2713,6 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         // response.completed, openai-compat on the trailing usage chunk, gemini once before model_end, fake on finish),
         // so the sum is the child's total over its requests, not a cumulative count added twice.
         onUsage: (usage) => {
-          deps.onChildUsage?.({ provider: runModel.provider, model: runModel.model, usage });
           const tokensIn = finiteNumber(usage.inputTokens);
           const tokensOut = finiteNumber(usage.outputTokens);
           if (tokensIn === undefined && tokensOut === undefined) return;

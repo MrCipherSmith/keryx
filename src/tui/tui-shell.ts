@@ -188,7 +188,8 @@ import {
   type RemoteDeviceLogin,
   testProviderForRemote,
 } from "./remote-provider-hooks";
-import { recordSpend } from "../assistant/spend-ledger";
+import { externalRunCall, recordSpend } from "../assistant/spend-ledger";
+import type { ModelCallListener } from "../harness/provider/model-call-meter";
 import { estimateTurnCostUsd } from "../harness/routing/turn-cost";
 export { estimateTurnCostUsd } from "../harness/routing/turn-cost";
 import type { ProfileRefreshSummary } from "../harness/routing/model-profile";
@@ -6062,6 +6063,7 @@ export async function launchTuiAgentShell(opts: {
     const external: ExternalOperator = (() => {
       const attached = attachExternalOperator({
         cwd: opts.session?.cwd ?? process.cwd(),
+        onRunSpend: (run) => recordSpend({ ...externalRunCall(run), sessionId: liveSession.summary.id, projectRoot: sessionCwd, surface: "child", parentSurface: "shell" }),
         // A message that waited in a run's queue and then turned out to be
         // undeliverable has no caller to return its reason to, so it is surfaced
         // here instead of dropped (§7.5: an operator who thinks a message landed
@@ -6340,13 +6342,12 @@ export async function launchTuiAgentShell(opts: {
     });
     let lastUsage: NormalizedUsage | undefined;
     const recordedUsage = io.onUsage?.bind(io);
-    // The spend ledger (ADR-0006 S1): one line per model call, on the model `on` runs on at that moment.
-    const recordCallSpend = (on: Pick<AgentDeps, "providerId" | "modelId">, usage: NormalizedUsage): void =>
-      recordSpend({ sessionId: liveSession.summary.id, projectRoot: sessionCwd, surface: "shell", provider: on.providerId, model: on.modelId, usage });
+    // The spend ledger (ADR-0006 S1): one line per model call, whoever in this shell made it.
+    const recordCallSpend: ModelCallListener = (call) => recordSpend({ ...call, sessionId: liveSession.summary.id, projectRoot: sessionCwd, surface: "shell" });
+    io.onModelCall = recordCallSpend;
     io.onUsage = (usage) => {
       lastUsage = usage;
       recordedUsage?.(usage);
-      recordCallSpend(deps, usage);
     };
     // Flow 483: the ONE hook that feeds the per-turn usage accounting (see `turn-usage.ts`).
     const turnUsageSlot = installTurnUsageSink(io);
@@ -8990,6 +8991,7 @@ export async function launchTuiAgentShell(opts: {
       const timeoutMatch = /\/game\s+(\d+)/.exec(line);
       openGamesModal(otui, chrome, {
         renderer: r,
+        onModelCall: recordCallSpend,
         ...inspectorKeys,
         ...(timeoutMatch !== null ? { timeoutMs: Math.max(1, Number(timeoutMatch[1])) * 1000 } : {}),
       });
@@ -10151,7 +10153,7 @@ export async function launchTuiAgentShell(opts: {
                   }),
                 );
               },
-              onUsage: (usage) => recordCallSpend(sideDeps, usage),
+              onModelCall: recordCallSpend,
               // Side workers never get shell approval — tools are read-only only.
               requestApproval: async () => false,
             };
@@ -11685,6 +11687,7 @@ export async function launchTuiAgentShell(opts: {
             maxOutputTokens: 40,
             requestId: `suggest-next-step-${Date.now()}`,
             signal,
+            onModelCall: recordCallSpend,
           });
           // A new turn, a new suggestion request, or composer activity may
           // have superseded/cancelled this one while it was in flight — a

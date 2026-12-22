@@ -346,6 +346,18 @@ describe("AC1 — response.incomplete and response.failed terminate as provider_
     expect(events[0]!.error?.message.length).toBeGreaterThan(0);
   });
 
+  test("what an unfinished response used is reported before the error, and one that says nothing may still have been charged", async () => {
+    const run = async (response: Record<string, unknown>) => {
+      const sse = `event: response.incomplete\ndata: ${JSON.stringify({ type: "response.incomplete", sequence_number: 1, response })}\n\n`;
+      const { fetch: fetchMock } = makeFetchMock(() => new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } }));
+      return collectEvents(new OpenAiProvider({ fetch: fetchMock, grant: validGrant() }).stream(buildRequest("request-incomplete"), { attemptId: "a" }));
+    };
+    const used = await run({ status: "incomplete", usage: { input_tokens: 90, output_tokens: 1024, input_tokens_details: { cached_tokens: 40 } } });
+    expect(used.map((event) => event.kind)).toEqual(["usage_update", "provider_error"]);
+    expect(used[0]!.usage).toMatchObject({ inputTokens: 90, outputTokens: 1024, cacheReadTokens: 40 });
+    expect((await run({ status: "incomplete" }))[0]!.error?.detail).toEqual({ maybeBilled: true });
+  });
+
   test("response.failed with a real error code classifies as invalid_request, not silently dropped", async () => {
     const sse = [
       'event: response.created\ndata: {"type":"response.created","sequence_number":0,"response":{"id":"resp_failed","status":"in_progress"}}\n\n',

@@ -1,4 +1,5 @@
-import type { NormalizedMessage, NormalizedUsage, ProviderPort } from "../harness/provider/types";
+import { meterModelCalls, type ModelCallListener } from "../harness/provider/model-call-meter";
+import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { buildSideWorkerPrompt, buildSideWorkerSystemInstruction, type MainSnapshot } from "../tui/side-worker";
 import { capResultText } from "./delegate-turn-hook";
 
@@ -32,10 +33,11 @@ export class SideQuestions {
 export async function answerSideQuestion(input: {
   provider: ProviderPort; providerId: string; modelId: string; requestId: string;
   question: string; snapshot: MainSnapshot; recentHistory: readonly NormalizedMessage[]; signal: AbortSignal;
-  /** The call's tokens, for the spend ledger. */
-  onUsage?: (usage: NormalizedUsage) => void;
+  /** Hears the model call when it ends, with or without usage (the spend ledger). */
+  onModelCall?: ModelCallListener;
 }): Promise<string> {
-  const { provider, providerId, modelId, requestId, signal } = input;
+  const { providerId, modelId, requestId, signal } = input;
+  const provider = input.onModelCall === undefined ? input.provider : meterModelCalls(input.provider, input.onModelCall);
   const content = buildSideWorkerPrompt(input);
   let text = "";
   for await (const event of provider.stream({
@@ -45,7 +47,6 @@ export async function answerSideQuestion(input: {
     budget: { maxOutputTokens: SIDE_OUTPUT_TOKENS, runReservation: SIDE_OUTPUT_TOKENS },
   }, { attemptId: requestId, signal })) {
     signal.throwIfAborted();
-    if (event.kind === "usage_update" && event.usage !== undefined) input.onUsage?.(event.usage);
     if (event.kind === "provider_error") throw new Error(`Side model failed: ${event.error?.kind ?? "unknown"}`);
     if (event.kind === "text_delta") text = capResultText(text + (event.text ?? ""));
   }

@@ -26,7 +26,7 @@ export const SPEND_KEEP_DAYS = 90;
 const SPEND_DIRNAME = "spend";
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
-export const SPEND_SURFACES = ["assistant-chat", "acp", "shell", "external", "child"] as const;
+export const SPEND_SURFACES = ["assistant-chat", "acp", "shell", "hub", "external", "child"] as const;
 export type SpendSurface = (typeof SPEND_SURFACES)[number];
 export type SpendCostBasis = "profile-estimate" | "provider-reported" | "unknown";
 
@@ -146,6 +146,11 @@ function bestEffort(options: SpendLedgerOptions, what: string, write: () => void
       // A reporter that fails must not reach the model turn either.
     }
   }
+}
+
+/** An external agent's run as a call: `default` is the CLI's own model, and only a cost it reported is known. */
+export function externalRunCall(run: { readonly agent: string; readonly model: string | undefined; readonly usage: NormalizedUsage | undefined }): Pick<SpendCall, "provider" | "model" | "usage" | "estimate"> {
+  return { provider: run.agent, model: run.model ?? "default", usage: run.usage, estimate: false };
 }
 
 /** Append one model call. Never throws; does nothing while the ledger is off. */

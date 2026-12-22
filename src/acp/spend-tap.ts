@@ -1,9 +1,10 @@
 // The ACP server's side of the spend ledger (assistant v2, AV-6.2; ADR-0006 §2). The server names the call it is in; what
 // a line holds, and that a failed write never reaches a turn, is `src/assistant/spend-ledger.ts`.
 
-import { recordDrivenSession, recordSpend, type SpendLedgerOptions } from "../assistant/spend-ledger";
+import { externalRunCall, recordDrivenSession, recordSpend, type SpendLedgerOptions } from "../assistant/spend-ledger";
 import type { AgentIO } from "../commands/agent";
-import type { NormalizedUsage } from "../harness/provider/types";
+import type { ModelCall } from "../harness/provider/model-call-meter";
+import type { ExternalRunSpend } from "../harness/run-external-factory";
 
 export interface AcpSpendOptions extends SpendLedgerOptions {
   /** The assistant profile's calls are the assistant's own (`assistant-chat`); any other session's are `acp`. */
@@ -19,19 +20,15 @@ export interface AcpSpendSession {
   readonly turnId?: string;
 }
 
-/** The model a call ran on, read at the call: a turn can move to another model half way. */
-export interface AcpSpendModel {
-  readonly providerId: string;
-  readonly modelId: string;
-}
-
 export interface AcpSpend {
-  /** Records every model call of the turn `io` runs, after what already listens to its usage. */
-  tap(io: AgentIO, session: AcpSpendSession, model: AcpSpendModel): void;
+  /** Records every model call of the turn `io` runs. */
+  tap(io: AgentIO, session: AcpSpendSession): void;
   /** Records one call the session made outside its turn loop (a side question, a voice recap). */
-  call(session: AcpSpendSession, model: AcpSpendModel, usage: NormalizedUsage): void;
+  call(session: AcpSpendSession, call: ModelCall): void;
   /** Records one provider request of a native subagent the session started. */
-  subagent(session: AcpSpendSession, call: { readonly provider: string; readonly model: string; readonly usage: NormalizedUsage }): void;
+  subagent(session: AcpSpendSession, call: ModelCall): void;
+  /** Records one external agent run the session started (`/delegate`, or the model's own request). */
+  external(session: AcpSpendSession, run: ExternalRunSpend): void;
   /** Records one turn of an external agent the session started: only a cost it reported is known. */
   child(session: AcpSpendSession, turn: { readonly agent: string; readonly model: string | undefined; readonly costUsd: number | null }): void;
   /** The assistant's send at `at` reached `sessionId` of `project`. */
@@ -50,18 +47,15 @@ export function createAcpSpend(options: AcpSpendOptions): AcpSpend {
     },
   };
   const surface = options.assistant ? "assistant-chat" : "acp";
-  const call: AcpSpend["call"] = (session, model, usage) => recordSpend({ ...session, surface, provider: model.providerId, model: model.modelId, usage }, ledger);
+  const call: AcpSpend["call"] = (session, made) => recordSpend({ ...session, surface, ...made }, ledger);
   const asChild = { surface: "child", parentSurface: surface } as const;
   return {
     call,
-    tap: (io, session, model) => {
-      const shown = io.onUsage?.bind(io);
-      io.onUsage = (usage) => {
-        shown?.(usage);
-        call(session, model, usage);
-      };
+    tap: (io, session) => {
+      io.onModelCall = (made) => call(session, made);
     },
     subagent: (session, child) => recordSpend({ ...session, ...asChild, ...child }, ledger),
+    external: (session, run) => recordSpend({ ...session, ...asChild, ...externalRunCall(run) }, ledger),
     child: (session, turn) =>
       recordSpend(
         {

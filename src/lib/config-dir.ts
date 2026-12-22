@@ -299,9 +299,10 @@ export function readTurnFile(file: string): ConfigReadResult {
  * The complete lines an append-only turn file gained after byte `from`: the text up to and including its last newline,
  * and `end`, the byte the next read starts at. A line still being written is left for the next read. `reset`: the file
  * is now shorter than `from` (it was replaced), so the text is read from the start. Same checks as `readTurnFile`, with
- * the bound applied to what is read.
+ * the bound applied to what is read. `unterminated`: the file does not end in a newline, so its last line is still being
+ * written or was cut off, and is not in `text`.
  */
-export function readTurnFileFrom(file: string, from: number): { ok: true; text: string; end: number; reset: boolean } | { ok: false; reason: ConfigReadFailure; size?: number } {
+export function readTurnFileFrom(file: string, from: number): { ok: true; text: string; end: number; reset: boolean; unterminated: boolean } | { ok: false; reason: ConfigReadFailure; size?: number } {
   let fd: number;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -317,7 +318,7 @@ export function readTurnFileFrom(file: string, from: number): { ok: true; text: 
     const start = reset ? 0 : from;
     const length = stats.size - start;
     if (length > MAX_TURN_FILE_BYTES) return { ok: false, reason: "too-large", size: stats.size };
-    if (length === 0) return { ok: true, text: "", end: start, reset };
+    if (length === 0) return { ok: true, text: "", end: start, reset, unterminated: false };
     const bytes = Buffer.alloc(length);
     let read = 0;
     while (read < length) {
@@ -326,8 +327,8 @@ export function readTurnFileFrom(file: string, from: number): { ok: true; text: 
       read += got;
     }
     const last = bytes.subarray(0, read).lastIndexOf(0x0a);
-    if (last < 0) return { ok: true, text: "", end: start, reset };
-    return { ok: true, text: bytes.subarray(0, last + 1).toString("utf8"), end: start + last + 1, reset };
+    if (last < 0) return { ok: true, text: "", end: start, reset, unterminated: true };
+    return { ok: true, text: bytes.subarray(0, last + 1).toString("utf8"), end: start + last + 1, reset, unterminated: last + 1 < read };
   } catch {
     return { ok: false, reason: "unreadable" };
   } finally {
@@ -407,15 +408,21 @@ export function appendOwnerOnlyLine(file: string, line: string): void {
   }
 }
 
-/** Append one record to a private regular file, refusing links and unsafe permissions. */
+/**
+ * Append one record to a private regular file, refusing links and unsafe permissions. A file that does not end in a
+ * newline (a writer that died mid-line) gets one first, as the request journal's second write does: the torn line stays
+ * one unreadable line instead of swallowing this one.
+ */
 export function appendPrivateRecord(file: string, line: string): void {
-  const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  const fd = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
     const info = fstatSync(fd);
     if (!info.isFile() || (process.platform !== "win32" && (info.mode & 0o077) !== 0) || info.nlink !== 1) {
       throw new Error("Private journal requires an owner-only regular file.");
     }
-    const bytes = Buffer.from(`${line}\n`);
+    const last = Buffer.alloc(1);
+    const torn = info.size > 0 && readSync(fd, last, 0, 1, info.size - 1) === 1 && last[0] !== 0x0a;
+    const bytes = Buffer.from(`${torn ? "\n" : ""}${line}\n`);
     if (writeSync(fd, bytes) !== bytes.length) throw new Error("Incomplete private journal write.");
   } finally {
     closeSync(fd);

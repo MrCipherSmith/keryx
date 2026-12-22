@@ -1,3 +1,4 @@
+import { spendLinesOf } from "../assistant/spend.test-helpers";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,5 +40,15 @@ test("a denied approval under the ask restriction leaves the call unexecuted", a
     await runtime.run({ write: () => {}, permissionMode: () => "auto", onToolResult: (_name, result) => results.push(result.output), requestApproval: async () => false }, [], "Run the echo", snapshot, {});
     expect(results.some((output) => output.includes("must-not-run"))).toBe(false);
     expect(runtime.jobs.list()).toEqual([]);
+  } finally { await runtime.stop(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("each model call of a session the Hub runs is a line of the spend ledger, also without usage (ADR-0006)", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "keryx-runtime-spend-"));
+  const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([okReply]).provider, providerId: "scripted", modelId: "m" });
+  try {
+    const snapshot = await runtime.routing(config).select("hello", config);
+    const lines = await spendLinesOf(() => runtime.run({ write: () => {} }, [], "hello", snapshot, {}));
+    expect(lines).toMatchObject([{ surface: "hub", projectRoot: cwd, provider: "scripted", model: "m", costUsd: null }]);
   } finally { await runtime.stop(); await rm(cwd, { recursive: true, force: true }); }
 });
