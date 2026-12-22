@@ -1,5 +1,5 @@
 // The broker adapter of the request registry (assistant v2 P2 slice 3, ADR-0001), on the wire of a project session in
-// Keryx Desktop's `shell` profile with the assistant leg on (`KERYX_ASSISTANT=1`) and `KERYX_REQUEST_REGISTRY=1`:
+// Keryx Desktop's `shell` profile with the assistant leg on (`KERYX_ASSISTANT=1`) and the request registry (always on):
 //
 //   - the row the leg posts to the assistant's broker is linked to the session's own record (`registryId`), so one
 //     owner question is one record wherever it is shown;
@@ -50,7 +50,7 @@ function relayHarness(): { h: ShellHarness; dir: string } {
   const h = shellHarness({
     rounds: [SHELL, textRound("done")],
     clientCapabilities: { _meta: { keryx: { askUser: true } } },
-    serverOptions: { assistant: { env: { KERYX_REQUEST_REGISTRY: "1", KERYX_ASSISTANT: "1" }, dir, pollMs: 10, deadlineMs: DEADLINE_MS } },
+    serverOptions: { assistant: { env: { KERYX_ASSISTANT: "1" }, dir, pollMs: 10, deadlineMs: DEADLINE_MS } },
   });
   return { h, dir };
 }
@@ -105,7 +105,6 @@ describe("flag on: the broker row is one projection of the session's record", ()
       expect(registryUpdates(h)).toHaveLength(1);
       expect(registryUpdates(h)[0]).toMatchObject({ requestId: ask.id, request: { id: record!.id, state: "answered", settled: { by: "owner", where: "telegram" } } });
       expect(h.frames.some((f) => f.method === "$/cancel_request" && (f.params as { requestId?: unknown } | undefined)?.requestId === ask.id)).toBe(true);
-      expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
       expect(api.message(messageId)?.text).toContain("Allowed");
     } finally {
       await h.end();
@@ -188,7 +187,7 @@ describe("flag on: the vetted format question records what the tool got", () => 
     const h = harness({
       profile: "shell",
       provider,
-      assistant: { env: { KERYX_REQUEST_REGISTRY: "1" }, dir, relayAvailable: () => false },
+      assistant: { dir, relayAvailable: () => false },
       buildShellRoster: (input) => { if (input.askUser) ask = input.askUser; return []; },
       telegramBindingTestOnly: { create: () => ({
         start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true,

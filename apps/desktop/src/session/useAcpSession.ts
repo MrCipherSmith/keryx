@@ -10,7 +10,7 @@ import { isUnknownSession } from "./nextToCheck";
 import { CLIENT_INFO, isBusyRefusal, isProfileUsageExit, stopReasonNotice } from "./clientRules";
 import { refusalReason, writeSessionFlags, type SessionFlagsChange } from "./sessionFlagsWrite";
 import { COMMAND_METHOD, hasCommandExtension } from "../acp/commands";
-import { settledRegistryRequest, settledRequestsAfterAttach } from "../acp/requestRegistry";
+import { dropSettledCard, settledRequestsAfterAttach } from "../acp/requestRegistry";
 import {
   extensionsOf,
   PROVIDERS_LOGIN_CHALLENGE,
@@ -462,11 +462,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         // Only a state that is the command's outcome ends a held command; keryx has spoken, so its note goes.
         if (hubShareCommands.report(u.sessionId, hubShare, last)) dispatch({ t: "hubShareCommand", sessionId: u.sessionId, pending: false, note: null });
       }
-      if (u.update.sessionUpdate === "_keryx/telegram/decision" && u.update.phase === "closed" &&
-        typeof u.update.requestId === "string") dialogs.dropRequest(u.sessionId, u.update.requestId);
-      // With the request registry on (the default): the request registry settled one of this session's requests; its card goes.
-      const settledRequest = settledRegistryRequest(u.update);
-      if (settledRequest !== null) dialogs.dropRequest(u.sessionId, settledRequest);
+      // The request registry settled one of this session's requests (answered anywhere, withdrawn, expired): its card goes.
+      dropSettledCard(dialogs, u.sessionId, u.update);
       if (u.update.sessionUpdate === "_keryx/telegram/delivery" && u.update.status === "unconfirmed") {
         dispatch({ t: "notice", sessionId: u.sessionId, level: "warn", text: "Telegram reply delivery could not be confirmed. The reply is available in Desktop." });
       }

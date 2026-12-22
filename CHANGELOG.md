@@ -19,6 +19,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Changed
 
+- Every close of a question or approval goes through the request registry (assistant v2 AV-2.6, ADR-0001 slice 7): keryx no longer sends `_keryx/telegram/decision {phase:"closed"}`, Keryx Desktop's project view and assistant chat close a card only on the registry's `_keryx/request` update (and ACP's `$/cancel_request`), and the `KERYX_REQUEST_REGISTRY` switch is gone (ignored if set). A record settled in another keryx process now reaches the others as they write it: every process follows the shared request journal, a settle reads it first so a stale copy cannot settle a request already settled, and the assistant daemon closes the Telegram card on the settle instead of at its next poll (slice 6).
 - Keryx Desktop questions in a project session now go through the recommendation journal, as TUI questions do: each gets an arm and a journal record (channel `desktop`), and Desktop preselects the recommended answer only in the arm that preselects. A deviation reveals the recommendation as a note in the chat. Questions in the assistant chat are still not journaled.
 
 ### Fixed

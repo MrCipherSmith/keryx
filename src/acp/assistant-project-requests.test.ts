@@ -442,7 +442,7 @@ describe("the request turn's prompt", () => {
 
 // ---- wire ---------------------------------------------------------------------------------------------------------
 
-function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number; askUser?: boolean; registry?: boolean } = {}) {
+function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number; askUser?: boolean } = {}) {
   const base = tempDir("keryx-project-requests-");
   const configDir = path.join(base, "config");
   mkdirSync(configDir);
@@ -462,7 +462,7 @@ function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number
       assistantWorkspace: path.join(base, "assistant"),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { env: { KERYX_REQUEST_REGISTRY: extra.registry === true ? "1" : "0" }, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...(extra.permissionWaitMs === undefined ? {} : { permissionWaitMs: extra.permissionWaitMs }) },
+      assistant: { dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...(extra.permissionWaitMs === undefined ? {} : { permissionWaitMs: extra.permissionWaitMs }) },
     },
   });
   return { h, alpha, brokerDir, requests: recorded.requests };
@@ -591,8 +591,8 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       const notes = updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
       // Under a minute the note says seconds, never a rounded-up "1 min".
       expect(notes).toContain("was not answered within 1 s, so it was denied");
-      // The app's card for the ask is closed.
-      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      // The app's card for the ask is closed, by the registry's update (the only close since AV-2.6).
+      expect(updates(h.frames, KERYX_REQUEST_UPDATE).some((u) => u["requestId"] === ask.id && (u["request"] as { state?: string } | undefined)?.state === "expired")).toBe(true);
       expect(listMirror(brokerDir).some((entry) => entry.kind === "note" && entry.text.startsWith("⏱ Permission for project_session_send"))).toBe(true);
       expect(h.stderr.join("\n")).toContain("was not answered within");
 
@@ -605,7 +605,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
     }
   }, TIMEOUT_MS);
 
-  test("KERYX_REQUEST_REGISTRY=1: the permission wait running out is one `expired` transition the card closes on; a late allow is refused", async () => {
+  test("the permission wait running out is one `expired` transition the card closes on; a late allow is refused", async () => {
     const { h, brokerDir, alpha } = harnessFor(
       [
         toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status and report the result", newSession: true }),
@@ -614,7 +614,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
         textRound("The push was not allowed."),
         textRound("Here."),
       ],
-      { permissionWaitMs: 150, registry: true },
+      { permissionWaitMs: 150 },
     );
     try {
       await h.initialize();
@@ -631,8 +631,6 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       const closes = updates(h.frames, KERYX_REQUEST_UPDATE).filter((u) => u["requestId"] === ask.id);
       expect(closes).toHaveLength(1);
       expect(closes[0]).toMatchObject({ request: { kind: "permission", state: "expired", settled: { by: "keryx", where: "deadline", reason: "the permission wait timed out" } } });
-      // The registry event replaces the v1 close for this request.
-      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id)).toBe(false);
       const record = RequestRegistry.load(fileRequestStore(brokerDir)).registry.list().find((r) => r.source.clientRequestId === ask.id);
       expect(record?.history.map((e) => e.to)).toEqual(["open", "expired"]);
       // The operator's allow crossed the withdrawal: refused, told in the chat, never run.
@@ -645,7 +643,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       await h.end();
     }
   }, TIMEOUT_MS);
-  test("KERYX_REQUEST_REGISTRY=1: the deadline expires the request on every surface: Desktop's card and the Telegram card", async () => {
+  test("the deadline expires the request on every surface: Desktop's card and the Telegram card", async () => {
     const { h, brokerDir, alpha } = harnessFor(
       [
         toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status and report the result", newSession: true }),
@@ -654,7 +652,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
         textRound("The push was not allowed."),
         textRound("Here."),
       ],
-      { permissionWaitMs: 2_000, registry: true },
+      { permissionWaitMs: 2_000 },
     );
     const api = new FakeBotApi();
     try {

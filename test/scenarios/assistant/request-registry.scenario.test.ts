@@ -1,4 +1,4 @@
-// Scenarios 3 and 4 (AV-1.2) with the request registry on (assistant v2 P2 slice 3, ADR-0001, `KERYX_REQUEST_REGISTRY=1`):
+// Scenarios 3 and 4 (AV-1.2) with the request registry on (assistant v2 P2 slice 3, ADR-0001):
 // the chat's question is one registry record, Desktop drops its card on the record's settled event, and the Telegram
 // card closes in the record's words; a late Telegram press is refused naming the state and the place (AV-2.4).
 
@@ -27,7 +27,7 @@ function firstButton(cardId: number): string {
 }
 
 test("registry on: answered in Desktop, the Telegram card says 'Answered in the assistant chat' and refuses a late press", async () => {
-  world = await startWorld({ scenario: "own-question", askUser: true, requestRegistry: true });
+  world = await startWorld({ scenario: "own-question", askUser: true });
   const { chat, api } = world;
 
   const { promptId } = await world.ownerSaysInTelegram("make me a report");
@@ -45,7 +45,6 @@ test("registry on: answered in Desktop, the Telegram card says 'Answered in the 
   const closes = updates(chat.frames, KERYX_REQUEST_UPDATE).filter((u) => u["requestId"] === desktopCard.id);
   expect(closes).toHaveLength(1);
   expect(closes[0]).toMatchObject({ request: { state: "answered", settled: { by: "owner", where: "desktop" } } });
-  expect(updates(chat.frames, "_keryx/telegram/decision")).toEqual([]);
   // One record for the question, one transition.
   expect(records()).toHaveLength(1);
   expect(records()[0]?.history.map((entry) => entry.to)).toEqual(["open", "answered"]);
@@ -62,7 +61,7 @@ test("registry on: answered in Desktop, the Telegram card says 'Answered in the 
 }, 20_000);
 
 test("registry on: the question's wait runs out, and it is expired in Desktop and in Telegram alike", async () => {
-  world = await startWorld({ scenario: "question-timeout", askUser: true, projects: true, permissionWaitMs: 400, requestRegistry: true });
+  world = await startWorld({ scenario: "question-timeout", askUser: true, projects: true, permissionWaitMs: 400 });
   const { chat, sessionId, api } = world;
   const mode = chat.request("session/set_mode", { sessionId, modeId: "trust" });
   await chat.waitFor((f) => f.id === mode);

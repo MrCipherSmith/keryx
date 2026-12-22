@@ -149,7 +149,8 @@ import {
   KERYX_REQUESTS_METHOD,
   type AcpRequestsResult,
 } from "./protocol";
-import { REQUEST_QUERY_MAX_IDS, requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
+import { REQUEST_QUERY_MAX_IDS, startClientRequestBridge, type BridgeSettleActor } from "./request-registry";
+import type { SettledState } from "../assistant/request-registry";
 import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
 import { renderAcpPrompt } from "./prompt-content";
 import { AcpSessionRegistry, AcpSessionTranscriptUnreadableError, syncAcpArchive, type AcpSessionState } from "./session";
@@ -774,24 +775,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   });
 
   /**
-   * Assistant v2 P2 (`request-registry.ts`): unless `KERYX_REQUEST_REGISTRY=0`, every `_keryx/ask_user` and
-   * `session/request_permission` this connection raises opens, settles and closes through the request registry: the
-   * assistant chat's own (slice 1) and a project session's (slice 2). Undefined with `0`: the v1 paths, unchanged.
+   * Assistant v2 P2 (`request-registry.ts`, ADR-0001): every `_keryx/ask_user` and `session/request_permission` this
+   * connection raises opens, settles and closes through the request registry: the assistant chat's own and a project
+   * session's alike. There is no other close path (AV-2.6): the registry's `settled` event is what reaches the client.
    */
-  const requestBridge = requestRegistryEnabled(options.assistant?.env ?? process.env)
-    ? startClientRequestBridge({
-        ...(options.assistant?.dir !== undefined ? { dir: options.assistant.dir } : {}),
-        sourceKind: profile === "assistant" ? "assistant-chat" : "project-session",
-        sendUpdate,
-        refused: (sessionId, message) => {
-          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META });
-          options.logError(`acp: session ${sessionId}: ${message}`);
-        },
-        // A record settled by another process withdraws the client request it raised here (ACP's `$/cancel_request`).
-        withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
-        logError: (message) => options.logError(`acp: ${message}`),
-      })
-    : undefined;
+  const requestBridge = startClientRequestBridge({
+    ...(options.assistant?.dir !== undefined ? { dir: options.assistant.dir } : {}),
+    sourceKind: profile === "assistant" ? "assistant-chat" : "project-session",
+    sendUpdate,
+    refused: (sessionId, message) => {
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META });
+      options.logError(`acp: session ${sessionId}: ${message}`);
+    },
+    // A record settled by another process withdraws the client request it raised here (ACP's `$/cancel_request`).
+    withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
+    logError: (message) => options.logError(`acp: ${message}`),
+  });
 
   /**
    * Assistant v2 P4 (AV-4.3, ADR-0003): the assistant chat's own `shell_exec` is written to the shell audit journal.
@@ -1252,25 +1251,25 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       !request.allowFreeform && !request.irreversible && !request.untrustedContent && request.action === undefined && request.policy === undefined && request.source === undefined;
   }
 
+  /** How keryx closes a request it raised: the record's one transition and who made it. */
+  type RequestClose = BridgeSettleActor & { readonly to: SettledState };
+
   /**
    * Closes one outstanding client request this server raised (a question or a permission card) because it was settled
-   * elsewhere or its wait ran out. The client hears it twice: ACP's own `$/cancel_request` (which every client that
-   * shows a dialog for the request understands) and the `closed` decision update the session view keys its card on.
-   * Returns false, and tells nobody, when the request is no longer pending.
+   * elsewhere, its wait ran out or its turn stopped. Through the registry only (AV-2.6): the client request is withdrawn
+   * (ACP's `$/cancel_request`) and the record takes its one transition, whose `_keryx/request` update closes the card on
+   * every view. False when nothing open is tracked under `requestId` or it is no longer pending.
    */
-  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string; optionId?: string }): boolean {
-    // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
-    if (requestBridge?.tracks(requestId) === true) return requestBridge.close(requestId, settledAs?.to ?? "withdrawn", settledAs ?? { by: "keryx", where: "keryx", reason }, reason);
-    if (!clientRequests.withdraw(requestId, reason)) return false;
-    sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
-    return true;
+  function closeRequest(requestId: string, reason: string, settled: RequestClose = { to: "withdrawn", by: "keryx", where: "keryx", reason }): boolean {
+    const { to, ...actor } = settled;
+    return requestBridge.close(requestId, to, actor, reason);
   }
 
   /**
    * How a request closed by a projected decision is recorded (registry only): answered by the owner where they gave the
    * answer (Telegram, the Hub), or by the assistant; with no answer, withdrawn by keryx, naming whether the wait ran out.
    */
-  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor, optionId?: string): Parameters<typeof closeClientRequest>[3] {
+  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor, optionId?: string): RequestClose {
     // The option a remote permission answer picked: the record names the decision it made (slice 5).
     const picked = optionId === undefined ? {} : { optionId };
     // An answer that came through the assistant's broker names where it was given (Telegram, Desktop, the chat).
@@ -1281,14 +1280,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** A wait that ran out (slice 3): the record expires at its deadline, so every surface closes it as expired. */
-  function deadlineSettled(reason: string): NonNullable<Parameters<typeof closeClientRequest>[3]> {
+  function deadlineSettled(reason: string): RequestClose {
     return { to: "expired", by: "keryx", where: "deadline", reason };
   }
 
   /** Registry only: one open record for the `session/request_permission` `requestId` raised for `toolCall`. */
   function openPermissionRecord(sessionId: string, requestId: string, request: Pick<AcpRequestPermissionRequest, "toolCall" | "options">): void {
     const { toolCall } = request;
-    requestBridge?.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId), request.options);
+    requestBridge.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId), request.options);
   }
 
   /**
@@ -1302,31 +1301,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       openPermissionRecord(sessionId, id, request);
       onSent?.(id);
     });
-    if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+    if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome);
     return outcome;
   }
 
   /** Closes a child's permission request: through the registry when it tracks it, else as `fallback` did before. */
   function withdrawChildPermission(requestId: string, reason: string, fallback: "withdraw" | "cancel"): void {
-    if (requestBridge?.tracks(requestId) === true) closeClientRequest("", requestId, reason);
+    if (requestBridge.tracks(requestId)) closeRequest(requestId, reason);
     else if (fallback === "withdraw") clientRequests.withdraw(requestId, reason);
     else clientRequests.cancel(requestId, reason);
   }
 
   /**
-   * Registry on: links the broker row an assistant leg posts to the record of the client request `requestId()` names
-   * (one record per owner question, ADR-0001 slice 3), and hears where a broker answer was given. Nothing otherwise.
+   * Links the broker row an assistant leg posts to the record of the client request `requestId()` names (one record per
+   * owner question, ADR-0001 slice 3), and hears where a broker answer was given.
    */
   function registryLink(
     requestId: () => string | undefined,
     onAnswered: (actor: RegistryAnswerActor) => void,
   ): { registryId?: () => string | undefined; onAnswered?: (actor: RegistryAnswerActor) => void } {
-    const bridge = requestBridge;
-    if (bridge === undefined) return {};
     return {
       registryId: () => {
         const id = requestId();
-        return id === undefined ? undefined : bridge.recordIdOf(id);
+        return id === undefined ? undefined : requestBridge.recordIdOf(id);
       },
       onAnswered,
     };
@@ -1348,7 +1345,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       onSettled: (outcome) => {
         if (outcome.kind !== "answered" || outcome.source !== "telegram") projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
         if (requestId !== undefined && (outcome.kind !== "answered" || outcome.source !== "desktop")) {
-          closeClientRequest(sessionId, requestId, "the question was settled elsewhere", registrySettledAs(outcome.kind === "answered" ? outcome.source : undefined, outcome.kind, turn.controller.signal.aborted));
+          closeRequest(requestId, "the question was settled elsewhere", registrySettledAs(outcome.kind === "answered" ? outcome.source : undefined, outcome.kind, turn.controller.signal.aborted));
         }
       },
     });
@@ -1360,7 +1357,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const desktop = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, projectedParams, (id) => {
       requestId = id;
       turn.permissionRequestIds.add(id);
-      requestBridge?.opened(sessionId, id, request, registryProjectOf(sessionId));
+      requestBridge.opened(sessionId, id, request, registryProjectOf(sessionId));
       telegramQuestions.set(id, { sessionId, revoke: () => projection.abort("cancelled"), project: () => {
         if (projected || projection.signal.aborted || !telegramBindings.isCurrent(sessionId, generation)) return false;
         projected = telegramBindings.projectChoice(sessionId, generation, projection.signal, (index, actor) => {
@@ -1376,7 +1373,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (!used) decision.cancel();
       // Recorded after the claim: a Desktop answer the decision could not use (it settled or went stale first) is
       // not the tool's answer, so the record does not say answered (ADR-0001, slice 3).
-      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : VETTED_ANSWER_UNUSED);
+      if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome, used ? undefined : VETTED_ANSWER_UNUSED);
     }, () => decision.cancel());
     if (turn.controller.signal.aborted) decision.cancel();
     const result = await decision.result;
@@ -1410,7 +1407,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ms: wait.ms,
       ask: (own) => askClientOnce(sessionId, request, turn, own),
       closeOwn: (id) => {
-        closeClientRequest(sessionId, id, "the question wait timed out", deadlineSettled("the question wait timed out"));
+        closeRequest(id, "the question wait timed out", deadlineSettled("the question wait timed out"));
       },
       timedOut: () => wait.timedOut(questionLabel(request.question), "question"),
     });
@@ -1436,7 +1433,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       own.requestId = id;
       // Settled by `session/cancel` exactly like a pending permission ask.
       turn?.permissionRequestIds.add(id);
-      requestBridge?.opened(sessionId, id, request, registryProjectOf(sessionId));
+      requestBridge.opened(sessionId, id, request, registryProjectOf(sessionId));
     });
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
     let viaBroker: RegistryAnswerActor | undefined;
@@ -1455,12 +1452,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
       // Like the sibling sites: the client is told, so the card it raised for this question closes.
       cancelDesktop: () => {
-        if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant", { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) });
+        if (requestId !== undefined) closeRequest(requestId, "the question was answered through the assistant", { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) });
       },
     });
     const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
-    if (requestId !== undefined && outcome !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+    if (requestId !== undefined && outcome !== undefined) requestBridge.settleFromOutcome(requestId, outcome);
     if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(
@@ -2371,11 +2368,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               return outcome;
             },
             cancelDesktop: (settledBy, kind, optionId) => {
-              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
+              if (requestId !== undefined) closeRequest(requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
             },
             // After the claim (slice 5): a Desktop answer the decision could not use is not recorded as the answer.
             desktopSettled: (outcome, used) => {
-              if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
+              if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
             },
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
@@ -2403,7 +2400,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           openPermissionRecord(sessionId, id, params);
         },
       );
-      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+      if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome);
       if (requestId !== undefined) {
         // Settled one way or another (answered, errored, closed, or — F-14 —
         // cancelled out from under it by `handleSessionCancel`): it is no
@@ -2457,7 +2454,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             return askClient(ask, hub, waitOwn);
           },
           closeOwn: (id) => {
-            closeClientRequest(sessionId, id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
+            closeRequest(id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
           },
           timedOut: () => wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call"),
         });
@@ -3229,7 +3226,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (!Array.isArray(ids) || ids.length > REQUEST_QUERY_MAX_IDS || ids.some((id) => typeof id !== "string" || id.length === 0 || id.length > 200)) {
       refuse(invalidParams(`${method}: requestIds must be at most ${REQUEST_QUERY_MAX_IDS} non-empty strings`));
     }
-    return { requests: requestBridge?.states(sessionId, ids as string[]) ?? [] };
+    return { requests: requestBridge.states(sessionId, ids as string[]) ?? [] };
   }
 
   /** `_keryx/info` (any profile): what a client checks before it relies on a keryx extension. */
@@ -4463,7 +4460,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             sessionId,
             turnId: hubTurnId,
             cwd: () => deps.tools.find((tool) => tool.definition.name === "shell_exec")?.workingDirectory ?? state.resolvedRoot,
-            cardRecord: (requestId) => requestBridge?.states(sessionId, [requestId])[0]?.request,
+            cardRecord: (requestId) => requestBridge.states(sessionId, [requestId])[0]?.request,
           });
       const io = createAcpAgentIo(
         sessionId,
@@ -4793,9 +4790,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turn.cancelled = true;
     turn.controller.abort();
     for (const requestId of turn.permissionRequestIds) {
-      // Registry only: a tracked request is withdrawn (the client hears ACP's cancel, a crossing answer is refused) and
-      // recorded once; every other request is settled locally as before.
-      if (requestBridge?.tracks(requestId) === true) closeClientRequest("", requestId, "the turn was cancelled");
+      // A tracked request is withdrawn (the client hears ACP's cancel, a crossing answer is refused) and recorded once;
+      // a request that is not a record (a send to the project, a model switch) is settled locally.
+      if (requestBridge.tracks(requestId)) closeRequest(requestId, "the turn was cancelled");
       else clientRequests.cancel(requestId, "the turn was cancelled");
     }
     turn.permissionRequestIds.clear();
@@ -5396,7 +5393,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         [ACP_AGENT_METHODS.sessionSetConfigOption]: (params) => handleSetConfigOption(params),
         [KERYX_ACP_EXTENSION_METHODS.info]: () => handleKeryxInfo(),
         // Registry on only: with it off the method is unknown (-32601) and a client goes by the live updates alone.
-        ...(requestBridge !== undefined ? { [KERYX_REQUESTS_METHOD]: (params: unknown) => handleRequestStates(params) } : {}),
+        [KERYX_REQUESTS_METHOD]: (params: unknown) => handleRequestStates(params),
         // Shell profile only: the editor profile keeps refusing it with -32601.
         ...(shellProfile
           ? {
@@ -5634,7 +5631,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     providers?.close();
     chatBridge?.close();
     // Stops tailing the request journal; the records stay in the journal for the next process.
-    requestBridge?.dispose();
+    requestBridge.dispose();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only
     // boundary every session this process created actually has. The same

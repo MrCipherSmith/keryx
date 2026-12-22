@@ -2,17 +2,16 @@
 // slice 2, ADR-0001), on the wire of the `shell` profile (a project session in Keryx Desktop):
 //
 //   - flag on: the Desktop answer is one `answered` transition, journaled as a `project-session` record naming the
-//     project, and reaches the client as one `_keryx/request` update; no v1 `_keryx/telegram/decision`;
+//     project, and reaches the client as one `_keryx/request` update;
 //   - flag on: the turn cancelled is one `withdrawn` transition; the client hears ACP's `$/cancel_request` and the
 //     registry event; an answer that crosses the withdrawal is refused naming the state and the place;
 //   - flag on: a project-session request a process that ended left open is expired at start;
 //   - flag off: no registry update, no journal, as before.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { assistantRequestsJournalPath } from "../assistant/paths";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { ACP_CLIENT_METHODS, KERYX_REQUEST_UPDATE, KERYX_REQUESTS_METHOD } from "./protocol";
 import { removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
@@ -33,14 +32,14 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function harnessFor(rounds: readonly Round[], options: { registry: boolean; dir?: string }) {
+function harnessFor(rounds: readonly Round[], options: { dir?: string } = {}) {
   const dir = options.dir ?? path.join(tempDir("keryx-project-registry-"), "home");
   mkdirSync(dir, { recursive: true });
   const h = shellHarness({
     rounds,
     clientCapabilities: { _meta: { keryx: { askUser: true } } },
     serverOptions: {
-      assistant: { env: { KERYX_REQUEST_REGISTRY: options.registry ? "1" : "0" }, dir, relayAvailable: () => false },
+      assistant: { dir, relayAvailable: () => false },
     },
   });
   return { h, dir };
@@ -59,7 +58,7 @@ const selected = (optionId: string) => ({ result: { outcome: { outcome: "selecte
 
 describe("flag on: a project session's ask_user settles through the registry", () => {
   test("open → answered in Desktop: one journaled project-session transition, one `_keryx/request` update, no v1 close", async () => {
-    const { h, dir } = harnessFor([ASK, textRound("ok")], { registry: true });
+    const { h, dir } = harnessFor([ASK, textRound("ok")]);
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
@@ -75,14 +74,13 @@ describe("flag on: a project session's ask_user settles through the registry", (
       expect(registryUpdates(h)).toHaveLength(1);
       expect(registryUpdates(h)[0]).toMatchObject({ requestId: ask.id, request: { id: open!.id, kind: "question", state: "answered", settled: { to: "answered", by: "owner", where: "desktop" } } });
       expect(journal(dir).get(open!.id)?.history.map((e) => e.to)).toEqual(["open", "answered"]);
-      expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
     } finally {
       await h.end();
     }
   }, TIMEOUT_MS);
 
   test("open → withdrawn on the turn's cancel: ACP's cancel and one registry event; a crossing answer is refused", async () => {
-    const { h, dir } = harnessFor([ASK, textRound("ok")], { registry: true });
+    const { h, dir } = harnessFor([ASK, textRound("ok")]);
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
@@ -101,7 +99,6 @@ describe("flag on: a project session's ask_user settles through the registry", (
       const [record] = journal(dir).list();
       expect(record?.history.map((e) => e.to)).toEqual(["open", "withdrawn"]);
       expect(registryUpdates(h)).toHaveLength(1);
-      expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
     } finally {
       await h.end();
     }
@@ -110,7 +107,7 @@ describe("flag on: a project session's ask_user settles through the registry", (
 
 describe("slice 5: `_keryx/requests` tells a reattached view what became of its requests", () => {
   test("registry on: each named request's state on the session, this process's only; bad params are refused", async () => {
-    const { h, dir } = harnessFor([SHELL, textRound("done")], { registry: true });
+    const { h, dir } = harnessFor([SHELL, textRound("done")]);
     try {
       // A request id an earlier process used: the same client id, another request, never answered for.
       RequestRegistry.load(fileRequestStore(dir), { owner: `${process.pid}/earlier` }).registry.open({ source: { kind: "project-session", sessionId: "s-old", clientRequestId: "acp-agent-1" }, kind: "permission" });
@@ -140,22 +137,11 @@ describe("slice 5: `_keryx/requests` tells a reattached view what became of its 
     }
   }, TIMEOUT_MS);
 
-  test("registry off: the method is not served, so a client goes by the live updates as before", async () => {
-    const { h } = harnessFor([textRound("ok")], { registry: false });
-    try {
-      await h.initialize();
-      const { sessionId } = await h.newSession();
-      const query = h.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: ["acp-agent-1"] });
-      expect((await h.waitFor((f) => f.id === query)).error).toMatchObject({ code: -32601 });
-    } finally {
-      await h.end();
-    }
-  }, TIMEOUT_MS);
 });
 
 describe("flag on: a project session's permission request settles through the registry", () => {
   test("open → answered (a reject is an answer too): one journaled permission transition, one update", async () => {
-    const { h, dir } = harnessFor([SHELL, textRound("done")], { registry: true });
+    const { h, dir } = harnessFor([SHELL, textRound("done")]);
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
@@ -170,14 +156,13 @@ describe("flag on: a project session's permission request settles through the re
       expect(registryUpdates(h)).toHaveLength(1);
       expect(registryUpdates(h)[0]).toMatchObject({ requestId: ask.id, request: { kind: "permission", state: "answered", settled: { by: "owner", where: "desktop" } } });
       expect(journal(dir).get(open!.id)?.history.map((e) => e.to)).toEqual(["open", "answered"]);
-      expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
     } finally {
       await h.end();
     }
   }, TIMEOUT_MS);
 
   test("open → withdrawn on the turn's cancel; a crossing allow is refused and never runs the call", async () => {
-    const { h, dir } = harnessFor([SHELL, textRound("done")], { registry: true });
+    const { h, dir } = harnessFor([SHELL, textRound("done")]);
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
@@ -201,7 +186,7 @@ describe("flag on: a project session's permission request settles through the re
   }, TIMEOUT_MS);
 
   test("a crossing allow after the cancel is refused naming the state and the place", async () => {
-    const { h, dir } = harnessFor([SHELL, textRound("done")], { registry: true });
+    const { h, dir } = harnessFor([SHELL, textRound("done")]);
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
@@ -224,33 +209,13 @@ describe("flag on: a project session's permission request settles through the re
     const dir = tempDir("keryx-project-registry-home-");
     const stale = RequestRegistry.load(fileRequestStore(dir), { owner: "999999999/gone" }).registry;
     const orphan = stale.open({ source: { kind: "project-session", sessionId: "old", clientRequestId: "acp-agent-1" }, kind: "permission", permission: { title: "shell_exec" } });
-    const { h } = harnessFor([textRound("hi")], { registry: true, dir });
+    const { h } = harnessFor([textRound("hi")], { dir });
     try {
       await h.initialize();
       const record = journal(dir).get(orphan.id)!;
       expect(record.state).toBe("expired");
       expect(record.history.at(-1)).toMatchObject({ by: "keryx", where: "restart" });
       expect(registryUpdates(h)).toEqual([]);
-    } finally {
-      await h.end();
-    }
-  }, TIMEOUT_MS);
-});
-
-describe("flag off: v1 unchanged in the shell profile", () => {
-  test("ask_user and a permission ask: no registry update, no journal", async () => {
-    const { h, dir } = harnessFor([ASK, SHELL, textRound("done")], { registry: false });
-    try {
-      await h.initialize();
-      const { sessionId } = await h.newSession();
-      const turn = h.prompt(sessionId, "go");
-      const ask = await h.waitFor((f) => f.method === ASK_USER);
-      h.respond(ask.id as string, { result: { outcome: "answered", answers: ["main"] } });
-      await h.waitFor((f) => f.method === PERMISSION);
-      cancel(h, sessionId);
-      await h.waitFor((f) => f.id === turn);
-      expect(registryUpdates(h)).toEqual([]);
-      expect(existsSync(assistantRequestsJournalPath(dir))).toBe(false);
     } finally {
       await h.end();
     }

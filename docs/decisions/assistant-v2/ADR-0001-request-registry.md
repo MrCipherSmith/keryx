@@ -1,7 +1,8 @@
 # ADR-0001: One request registry for owner-facing questions and approvals
 
 - **Status:** Accepted for slices 1 (2026-12-19), 2, 3 and 5 (2026-12-20); on by default since slice 4 (2026-12-20); slice 6
-  (2026-12-22) follows the journal across processes
+  (2026-12-22) follows the journal across processes; slice 7 (2026-12-22, AV-2.6) removes the v1 close paths and the
+  `KERYX_REQUEST_REGISTRY` switch
 - **Scope:** `src/assistant/request-registry.ts`, `src/acp/request-registry.ts`, `src/acp/server.ts` (`askClientOnce`,
   `askVettedQuestion`, `askPermissionFor`, `cancelTurn`, `closeClientRequest`), `src/acp/telegram-approval.ts`,
   `apps/desktop/src/assistant/useAssistantChat.ts`, `apps/desktop/src/session/useAcpSession.ts`; slice 3: `src/acp/assistant-leg.ts`,
@@ -105,7 +106,7 @@ restart and remain answerable.
 
 ## Migration
 
-`KERYX_REQUEST_REGISTRY` (read from the assistant options' env, else `process.env`) switches the registry for the
+Historical since slice 7, which removed the switch. `KERYX_REQUEST_REGISTRY` (read from the assistant options' env, else `process.env`) switched the registry for the
 `assistant` profile (slice 1) and every other profile (slice 2). Slices 1–3 shipped it off unless the value was `1`.
 Since slice 4 it is **on by default**: only the exact value `0` turns it off, and with it off nothing is constructed and
 every v1 path is byte-identical. `0` is the way back while both paths live side by side; AV-2.6 removes the v1 close
@@ -294,6 +295,33 @@ Wired:
 The grace (`REGISTRY_SETTLE_GRACE_MS`) and the press watch stay: they now end on the wake that follows the settle line,
 not on the next poll, and still bound the case where the record never settles.
 
+### Slice 7: the v1 close paths removed (AV-2.6)
+
+The registry shipped on by default in 0.6.10 and has stayed on through 0.7.0, so the way back is removed with the paths
+it led to:
+
+- **No switch.** `KERYX_REQUEST_REGISTRY` and `requestRegistryEnabled` are gone; every ACP connection starts the bridge.
+  The variable is ignored if set, and `keryx assistant autostart on` no longer copies it into the service file.
+- **One close in the server.** `closeClientRequest` and its v1 branch (`clientRequests.withdraw` plus
+  `_keryx/telegram/decision {phase:"closed"}`) are replaced by `closeRequest(requestId, reason, settled)`, which only
+  calls `ClientRequestBridge.close`: the client request is withdrawn (ACP's `$/cancel_request`, the late-answer listener
+  armed) and the record takes its one transition, whose `_keryx/request` update is the one word to the client. The five
+  close sites (the vetted question settled elsewhere, the question wait, the assistant-leg answer, the projected
+  decision, the permission wait) and the two closes of a turn or a child (`cancelTurn`, `withdrawChildPermission`) all
+  go through it. `_keryx/requests` is always served.
+- **One close in Desktop.** The project view (`useAcpSession.ts`) and the assistant chat (`useAssistantChat.ts`) no
+  longer read `_keryx/telegram/decision`; both call `dropSettledCard` (`apps/desktop/src/acp/requestRegistry.ts`) for
+  every session update. ACP's `$/cancel_request` still drops the dialog a withdrawn request raised; that covers the
+  agent → client requests that are not records (the send to the project, the model switch).
+- **Protocol.** The `_keryx/telegram/decision` variant is removed from `AcpSessionUpdate`; keryx no longer sends it.
+
+Compatibility: a Desktop from this release with a keryx older than 0.6.10 (or one run with `KERYX_REQUEST_REGISTRY=0`)
+no longer drops a card on the v1 update; ACP's `$/cancel_request`, which that keryx sends with every close, still drops
+it. Desktop ships its own keryx, so only a custom keryx path can pair them.
+
+Tests that pinned v1 are gone (the flag-off suites, the `desktop-answer` and `question-timeout` scenarios, which
+`request-registry` covers with the registry); tests that asserted the v1 update now assert the `_keryx/request` one.
+
 ### Next slices
 
 1. ~~Project-session `ask_user` and `session/request_permission`~~ (slice 2).
@@ -301,8 +329,9 @@ not on the next poll, and still bound the case where the record never settles.
 3. Desktop card queue (`dialogQueue.ts`) renders from `_keryx/request`. ~~Reconnect catch-up~~ (slice 5, by query; a
    cross-process catch-up from the journal waits for P3).
 4. ~~Cross-process events (daemon ↔ ACP ↔ Desktop)~~ (slice 6, by following the journal).
-5. Remove the v1 paths (AV-2.6): `_keryx/telegram/decision {closed}`, per-surface close handling, the five close
-   sites, and the row-only closing words in `escalation.ts`.
+5. ~~Remove the v1 paths (AV-2.6)~~ (slice 7): `_keryx/telegram/decision {closed}`, per-surface close handling and the
+   five close sites. Still open: the row-only closing words in `escalation.ts` (a row with no linked record, raised by a
+   keryx older than 0.6.10, still closes in them).
 
 ## Open questions (conservative choice taken)
 
