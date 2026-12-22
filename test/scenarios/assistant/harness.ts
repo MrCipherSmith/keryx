@@ -22,6 +22,7 @@ import { removeFixtureFiles, shellHarness, updates, type ShellHarness } from "..
 import { saveAssistantTelegramConfig } from "../../../src/assistant/config-write";
 import { type AssistantTick, runAssistant } from "../../../src/assistant/process";
 import type { SessionFeedDeps } from "../../../src/assistant/session-feed";
+import type { VoiceDeps } from "../../../src/assistant/voice";
 import { cardsSent, stubProvider } from "../../../src/assistant/telegram.test-helpers";
 import { registerProject } from "../../../src/lib/project-registry";
 import { FakeBotApi } from "../../../src/remote/fake-bot-api";
@@ -55,6 +56,8 @@ export interface WorldOptions {
   readonly permissionWaitMs?: number;
   /** The owner's preferences are on (ADR-0006, `KERYX_ASSISTANT_PREFERENCES=1`). */
   readonly preferences?: boolean;
+  /** The speech process (`kesha`) the daemon runs for a voice note and a spoken recap; the scenario injects a fake. */
+  readonly voice?: VoiceDeps;
 }
 
 export interface World extends Daemon {
@@ -65,6 +68,8 @@ export interface World extends Daemon {
   readonly modelRequests: { messages: { role: string; content: unknown }[] }[];
   /** The owner types `text` in the assistant's Telegram topic; Desktop takes it and sends it as the chat's next prompt. `forwarded`: they forward somebody else's message. */
   ownerSaysInTelegram(text: string, how?: { forwarded?: boolean }): Promise<{ promptId: number }>;
+  /** The owner sends a voice note (`bytes` are what Telegram serves for it); Desktop takes the transcript the daemon queued and prompts with it. */
+  ownerSendsVoiceInTelegram(bytes?: Uint8Array): Promise<{ promptId: number; prompt: string }>;
   /** The chat turn `promptId` ended (its prompt reply frame). */
   turnEnded(promptId: number): Promise<Frame>;
   /** What the chat shows as the assistant's words, in order. */
@@ -89,7 +94,7 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
-export async function startDaemon(): Promise<Daemon> {
+export async function startDaemon(options: { readonly voice?: VoiceDeps } = {}): Promise<Daemon> {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-scenario-")));
   const dir = path.join(base, "broker");
   mkdirSync(dir);
@@ -112,6 +117,7 @@ export async function startDaemon(): Promise<Daemon> {
     pollMs: 10,
     telegramTimeoutSec: 1,
     signal: stopDaemon.signal,
+    ...(options.voice === undefined ? {} : { voice: options.voice }),
     onTick: (tick) => ticks.push(tick),
   });
   await until(() => ticks.length >= 1 && api.topics().length >= 1, "the daemon to open the assistant's topic");
@@ -135,7 +141,7 @@ export async function startDaemon(): Promise<Daemon> {
 }
 
 export async function startWorld(options: WorldOptions): Promise<World> {
-  const daemon = await startDaemon();
+  const daemon = await startDaemon(options.voice === undefined ? {} : { voice: options.voice });
   const { api, dir, base, configDir, threadId } = daemon;
 
   // The chat: a real ACP server in the assistant profile, its model a replay of the recording (or, with
@@ -192,6 +198,16 @@ export async function startWorld(options: WorldOptions): Promise<World> {
   await chat.initialize();
   const { sessionId } = await chat.newSession();
   const incomingSeen = new Set<unknown>();
+  let voiceNotes = 0;
+  // Desktop takes the topic's message (`_keryx/assistant/incoming`) and sends it as the chat's next prompt.
+  const takeIncoming = async (fallback: string): Promise<{ promptId: number; prompt: string }> => {
+    const incoming = await chat.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming && !incomingSeen.has(f.id));
+    incomingSeen.add(incoming.id);
+    const message = incoming.params as { text?: string };
+    chat.respond(incoming.id, { result: { accepted: true } });
+    const prompt = message.text ?? fallback;
+    return { promptId: chat.prompt(sessionId, prompt), prompt };
+  };
 
   return {
     ...daemon,
@@ -200,12 +216,15 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     modelRequests: replay.requests,
     async ownerSaysInTelegram(text, how) {
       api.pushMessage({ fromId: OWNER_ID, text, threadId, ...(how?.forwarded === true ? { forwarded: true } : {}) });
-      // Desktop takes the topic's message (`_keryx/assistant/incoming`) and sends it as the chat's next prompt.
-      const incoming = await chat.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming && !incomingSeen.has(f.id));
-      incomingSeen.add(incoming.id);
-      const message = incoming.params as { text?: string };
-      chat.respond(incoming.id, { result: { accepted: true } });
-      return { promptId: chat.prompt(sessionId, message.text ?? text) };
+      return takeIncoming(text);
+    },
+    async ownerSendsVoiceInTelegram(bytes = new Uint8Array([1, 2, 3, 4])) {
+      voiceNotes += 1;
+      const fileId = `voice-${voiceNotes}`;
+      api.registerFile(fileId, bytes);
+      api.pushVoice({ fromId: OWNER_ID, fileId, duration: 3, threadId, mimeType: "audio/ogg" });
+      const { promptId, prompt } = await takeIncoming("");
+      return { promptId, prompt };
     },
     turnEnded: (promptId) => chat.waitFor((f) => f.id === promptId && f.method === undefined),
     chatReply: () => updates(chat.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join(""),
