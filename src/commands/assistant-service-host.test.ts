@@ -8,7 +8,7 @@ import { assistantCommand, assistantServiceHost } from "./assistant";
 test("with the flag off, `keryx assistant run` hosts no chat: the options are what they were", async () => {
   const seen: RunAssistantOptions[] = [];
   const target = { once: () => undefined, off: () => undefined } as unknown as NodeJS.Process;
-  await assistantCommand(["run"], { env: {}, signalTarget: target, run: async (options) => (seen.push(options), { ok: true, ticks: 0 }) });
+  await assistantCommand(["run"], { env: { KERYX_ASSISTANT_SERVICE: "0" }, signalTarget: target, run: async (options) => (seen.push(options), { ok: true, ticks: 0 }) });
   expect(seen).toHaveLength(1);
   expect(Object.keys(seen[0] ?? {}).sort()).toEqual(["signal"]);
 });
@@ -27,7 +27,7 @@ test("a --dir the chat process cannot be pointed at keeps the chat Desktop's, an
     expect(assistantServiceHost(path.join(base, "elsewhere"), { KERYX_ASSISTANT_SERVICE: "1" }, (line) => lines.push(line))).toBeUndefined();
     expect(lines.join("\n")).toContain('needs a --dir named "keryx"');
     expect(typeof assistantServiceHost(path.join(base, "keryx"), { KERYX_ASSISTANT_SERVICE: "1" }, () => undefined)).toBe("function");
-    expect(assistantServiceHost(path.join(base, "keryx"), {}, () => undefined)).toBeUndefined();
+    expect(assistantServiceHost(path.join(base, "keryx"), { KERYX_ASSISTANT_SERVICE: "0" }, () => undefined)).toBeUndefined();
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

@@ -13,7 +13,7 @@ pub const MAX_RECENT: usize = 10;
 /// The settings layout version. 1 = decision D-15 (`auto` keryx source).
 pub const SETTINGS_VERSION: u32 = 1;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub keryx_source: KeryxSource,
@@ -28,8 +28,25 @@ pub struct Settings {
     pub settings_version: u32,
     /// The change review's view options; absent in older files, which load the defaults.
     pub changes_review: ChangesReview,
-    /// Run the bundled `keryx assistant start` when the app opens. Off by default (ADR-0005 decision 7).
+    /// Run the bundled `keryx assistant start` when the app opens. On by default since assistant v2 P3 (the assistant
+    /// is a service now); it was off before (ADR-0005 decision 7), and a file that stores `false` keeps it off.
     pub assistant_autostart: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            keryx_source: KeryxSource::default(),
+            custom_path: None,
+            recent_projects: Vec::new(),
+            removed_projects: Vec::new(),
+            browser_engine: Default::default(),
+            browser_profile: Default::default(),
+            settings_version: 0,
+            changes_review: ChangesReview::default(),
+            assistant_autostart: true,
+        }
+    }
 }
 
 /// How the change review lays out a diff (spec keryx-desktop-change-review §4, R4).
@@ -309,18 +326,22 @@ mod tests {
     }
 
     #[test]
-    fn assistant_autostart_is_off_by_default_and_the_form_never_reverts_it() {
+    fn assistant_autostart_is_on_by_default_and_the_form_never_reverts_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let form = Settings::load(&path);
-        assert!(!form.assistant_autostart, "off by default, also for files written before the setting");
+        assert!(form.assistant_autostart, "on by default, also for files written before the setting");
+        // A file that stores the choice to leave it off keeps it off.
+        std::fs::write(&path, "{\"assistantAutostart\":false}").unwrap();
+        assert!(!Settings::load(&path).assistant_autostart);
         assert!(set_assistant_autostart(&path, true).unwrap().assistant_autostart);
-        // The form was loaded while it was off: saving it keeps the stored switch.
-        let saved = set_settings(&path, Settings { keryx_source: KeryxSource::Path, ..form }).unwrap();
-        assert!(saved.assistant_autostart);
-        assert!(Settings::load(&path).assistant_autostart);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("\"assistantAutostart\": true"));
+        // The form was loaded while it was on: saving it keeps the stored switch.
         assert!(!set_assistant_autostart(&path, false).unwrap().assistant_autostart);
+        let saved = set_settings(&path, Settings { keryx_source: KeryxSource::Path, ..form }).unwrap();
+        assert!(!saved.assistant_autostart);
+        assert!(!Settings::load(&path).assistant_autostart);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"assistantAutostart\": false"));
+        assert!(set_assistant_autostart(&path, true).unwrap().assistant_autostart);
     }
 
     #[test]
