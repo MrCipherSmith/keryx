@@ -1424,7 +1424,8 @@ Refusals print a named message, exit non-zero and write nothing:
   argument, prints the state — `off`, `on` or `offline` when `serve` is
   unreachable — the topic, the last heartbeat and recent events; `off` removes the
   topic. A line sent from the topic runs as if typed here, shown as `tg ❯` in the
-  transcript and `[tg]` in the queue panel. In the full-screen shell the sidebar
+  transcript and `[tg]` in the queue panel. A forwarded message does not: it is
+  outside text, never a command, and what it leads to asks for approval. In the full-screen shell the sidebar
   row and the `/remote-control` modal (key `o` toggles) show the same state; the
   readline shell (`--no-tui`) can only print that it is off. Each time it is
   turned on or off is recorded in the session's history (see
