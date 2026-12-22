@@ -1191,3 +1191,16 @@ test("a switch an environment variable decides shows that value and cannot be ch
   await mount(fakeCli({ config: older }));
   expect(featureBox("Project address book")).toBeNull();
 });
+
+test("the done card's switch is shown and saved with a keryx that has it, and left out with one that does not know it", async () => {
+  const label = "One Telegram card when a session finishes";
+  await mount(fakeCli());
+  expect(featureBox("Project address book")).not.toBeNull();
+  expect(featureBox(label)).toBeNull();
+  await React.act(() => root.render(null));
+  const cli = fakeCli({ config: { ...defaultConfig(), switches: { addressBook: true, service: false, capabilities: false, doneCard: false } } });
+  await mount(cli);
+  await React.act(async () => { featureBox(label)!.click(); });
+  await settle();
+  expect(cli.calls.filter(([name]) => name === "configSet")).toEqual([["configSet", "switches.doneCard", "true", "false"]]);
+});

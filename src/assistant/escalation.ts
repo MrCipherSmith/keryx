@@ -88,13 +88,15 @@ export type TelegramEventSink = (kind: string, detail: string) => void;
  * option the button showed or nothing.
  */
 export type CallbackVerb = "allow" | "deny" | "other" | "opt";
+/** The buttons of a card that is a registry request of its own (done-card.ts): their id is the record's, not an inbox row's. */
+export type CardVerb = "continue" | "dismiss";
 export const CALLBACK_PREFIX = "ast";
 /** Telegram's limit for `callback_data`. */
 export const CALLBACK_DATA_MAX_BYTES = 64;
 /** The most option buttons a question card offers; a question with more gets none (Other answer takes an id). */
 export const OPTION_BUTTONS_MAX = 6;
 
-export function callbackData(verb: CallbackVerb, requestId: string, index?: number): string {
+export function callbackData(verb: CallbackVerb | CardVerb, requestId: string, index?: number): string {
   if ((verb === "opt") !== (index !== undefined)) throw new Error("an option button needs its index, and only an option button has one");
   if (index !== undefined && (!Number.isSafeInteger(index) || index < 0 || index >= OPTION_BUTTONS_MAX)) throw new Error("option index out of range");
   const data = index === undefined ? `${CALLBACK_PREFIX}:${verb}:${requestId}` : `${CALLBACK_PREFIX}:opt:${index}:${requestId}`;
@@ -102,7 +104,7 @@ export function callbackData(verb: CallbackVerb, requestId: string, index?: numb
   return data;
 }
 
-const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|continue|dismiss)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
 const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other", "opt"];
 
 // ---------------------------------------------------------------------------------------------
@@ -224,7 +226,7 @@ export function matchAskText(args: AskRowArgs, raw: string): AskTextMatch {
 }
 
 export interface ParsedCallback {
-  verb: CallbackVerb;
+  verb: CallbackVerb | CardVerb;
   requestId: string;
   /** The option's index (0-based), for `opt` only. */
   index?: number;
@@ -236,7 +238,7 @@ export function parseCallbackData(data: string | undefined): ParsedCallback | un
   if (match === null) return undefined;
   const requestId = match[3] as string;
   if (match[2] !== undefined) return { verb: "opt", requestId, index: Number(match[2]) };
-  return { verb: match[1] as CallbackVerb, requestId };
+  return { verb: match[1] as CallbackVerb | CardVerb, requestId };
 }
 
 /** Why a question's options cannot be offered as buttons, or undefined when they can. */

@@ -151,7 +151,7 @@ const DELIVERY_WORDS = new Map<string, string>([
  * `text` with this machine's folders shortened: an absolute path names the owner's account. A folder matches only as a
  * whole path segment, in any letter case (macOS paths ignore it), the longest first.
  */
-function shortenFolders(text: string, folders: DigestInput["folders"]): string {
+export function shortenFolders(text: string, folders: DigestInput["folders"]): string {
   if (folders === undefined) return text;
   const all = [...folders.projects.map((folder) => ({ folder, home: false })), ...(folders.home === undefined ? [] : [{ folder: folders.home, home: true }])]
     .filter(({ folder }) => folder.length > 1)

@@ -121,6 +121,18 @@ The address book is on by default. Turn it off under [Features](#features).
 
 When the chat sends text to a project session with `project_session_send`, Desktop follows the turn that text starts. At its end, the session's final reply comes back to the assistant as a follow-up turn, and the assistant passes it on to you in the chat (and in Telegram, when it is mirrored there). A turn that failed, was stopped or was closed comes back as a short note instead of silence. The reply is handled as untrusted data, so the follow-up turn is subject to the rule above. This needs Keryx Desktop to be running.
 
+#### One card when a session finishes
+
+With **One Telegram card when a session finishes** on ([Features](#features), off by default), the end of such a turn is one Telegram message instead of the chat's own words: a card in the session's topic (the machine topic when it has none).
+
+- **What it says.** How the turn ended (Done, Failed, Stopped, Closed before it answered), the project and session, and the first 500 characters of the session's final message. Links in it are made unclickable and secrets are masked, as in schedule notifications, and the project and home folders are written short. The chat in Keryx Desktop still gets the reply and comments on it there.
+- **Continue** puts a fixed line into the assistant chat, which then sends "Continue." to that session. Nothing of the session's message goes into it. If the chat is not open, the card says so and stays open. The text can reach only that session: when the project shows another one in Keryx Desktop, nothing is sent, and the card changes from "Continued" to "Not continued" with the name of the session that is open. A Keryx Desktop that cannot check this is sent nothing either.
+- **Dismiss** closes the card and does nothing else.
+- **Where to answer.** The same card shows in the assistant chat in Keryx Desktop; the first answer wins, and the Telegram message then says what was chosen and where. A second press is refused with that text. In Desktop, **Decline** only hides the card there.
+- **When it closes by itself.** After a day, or when the same session finishes again: only its newest result can be continued.
+
+A card written while the background assistant is off is posted when it starts, up to a day later. If the assistant is killed in the instant between Telegram taking the message and the assistant noting it, the card can be posted twice. If the assistant chat's own process restarts while the session is still working, that turn gets no card: the chat no longer waits for its reply, and the result is only in the session itself.
+
 ### Sessions the assistant drives
 
 - **Mode.** A new session the chat opens with `project_session_send` starts in the chat's own mode: **trust** by default, **ask** when you switched the chat to ask. A session that is already open keeps its own mode; the chat never changes it.
@@ -282,15 +294,16 @@ On a machine with neither launchd nor systemd the second switch stays disabled a
 
 ### Features
 
-Three parts of the assistant can be turned on and off. A change applies after the assistant and Keryx Desktop restart: stop and start the assistant under **Process** if it is running, then quit and open the app.
+Four parts of the assistant can be turned on and off. A change applies after the assistant and Keryx Desktop restart: stop and start the assistant under **Process** if it is running, then quit and open the app.
 
 | Switch | Default | What it does |
 | --- | --- | --- |
 | **Project address book** (`switches.addressBook`) | on | The chat knows every keryx project on this machine; type `@` to name one, or one of its live sessions. A new session in a project then opens only after you confirm a card, in every permission mode. |
 | **Run the chat in the background** (`switches.service`) | on | The chat runs in the background assistant and keeps answering in Telegram when the app is closed. The assistant has to be running. |
 | **Ask me for every shell command and edit** (`switches.capabilities`) | off | Commands and edits in the project sessions the assistant drives always come to you. |
+| **One Telegram card when a session finishes** (`switches.doneCard`) | off | A project session that finishes what the chat asked is one card in Telegram, with **Continue** and **Dismiss** (see [One card when a session finishes](#one-card-when-a-session-finishes)). |
 
-From the CLI: `keryx assistant config set switches.service off` turns the background chat off (it is on by default since assistant v2 P3). An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
+From the CLI: `keryx assistant config set switches.service off` turns the background chat off (it is on by default since assistant v2 P3). An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`, `KERYX_ASSISTANT_DONE_CARD`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
 
 An older keryx refuses a `config.json` that holds `switches` or `digest`. Before you go back to one, remove those blocks.
 

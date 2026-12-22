@@ -1,0 +1,518 @@
+// The "done" card (assistant v2 P5, AV-5.2 and AV-5.4 Continue): one Telegram message when a turn the assistant chat
+// started in a project session ends, with Continue and Dismiss.
+//
+// The chat's process writes the card (`queueDoneCard`), one file per card in `<assistant dir>/done-cards/`. The
+// assistant process posts it, keeps its message id in the same file and removes the file once the card is closed
+// (`createDoneCardPublisher`). So a restart between the end and the post neither loses the card nor posts it twice. What
+// is left is the instant between Telegram taking the message and the id being written: a crash there posts it again.
+//
+// Continue is for the card's session only, and that is checked in code: the turn it starts can send to that session and no
+// other (`continueTargetOf`, read by project_session_send), and Keryx Desktop refuses the text when the project shows
+// another session. The card, closed as "Continued" by the press, is then corrected (`noteNotContinued`).
+//
+// The card is a registry request (ADR-0001, source `telegram-escalation`): the assistant process opens it, and whichever
+// surface the owner answers on settles it, from any process (the journal's first settle line wins). Only the call whose
+// settle won has an effect, so a second press, or a press after Dismiss or expiry, is refused in the record's words.
+//
+// The summary is text a project session wrote. It leaves the machine only through the run report's rules
+// (`sanitiseNotifyText`: controls out, secrets scrubbed, links defanged), with the project and home folders shortened, and it is shown to the owner only: neither the
+// record nor the text Continue puts into the chat carries any of it.
+
+import { randomBytes } from "node:crypto";
+import { readdirSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { escapeHtml, isNotModified } from "../remote/format-html";
+import { type BotApi, type InlineKeyboard, isBotApiError } from "../remote/types";
+import { redactSensitiveText } from "../security/service";
+import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_SUMMARY_MAX, sanitiseNotifyText } from "../trigger/run-report";
+import { queueIncoming } from "./chat-mailbox";
+import { shortenFolders } from "./digest";
+import { callbackData, type TelegramEventSink } from "./escalation";
+import { assistantDirPath, ensureAssistantDir } from "./paths";
+import { lateAnswerNotice, registryClosure } from "./registry-closure";
+import type { RequestRecord, RequestRegistry } from "./request-registry";
+import { readSessionTopic } from "./session-topics";
+import type { AssistantTelegramConfig } from "./telegram-config";
+import { sendToAssistantTopic } from "./telegram-topic";
+
+export type DoneOutcome = "answered" | "failed" | "cancelled" | "closed";
+export type DoneChoice = "continue" | "dismiss";
+
+const DONE_CARDS_DIRNAME = "done-cards";
+/** A card nobody answered expires after this long, and one that could not be posted by then is dropped. */
+export const DONE_CARD_TTL_MS = 24 * 60 * 60_000;
+/** Failed closing edits before a card's buttons are left as they are (a press is then still refused). */
+const MAX_CLOSE_ATTEMPTS = 5;
+const RETRY_BASE_MS = 5_000;
+const RETRY_MAX_MS = 10 * 60_000;
+const LABEL_MAX = 160;
+/** How long a continued card is kept after the press, for the word that its send was refused after all. */
+export const CONTINUE_WATCH_MS = 60 * 60_000;
+
+/** Time-ordered, so cards are posted in the order the turns ended. */
+const CARD_ID = /^done-\d{15}-[0-9a-f]{8}$/;
+
+/** What the end of a driven turn gives the card. */
+export interface DoneCardInput {
+  readonly status: DoneOutcome;
+  /** The project's root folder. */
+  readonly project: string;
+  /** The project session, as keryx mints ids; absent when the client named none (the card then offers no Continue). */
+  readonly sessionId?: string;
+  /** The assistant chat's session that sent the work: the view that shows the card in Keryx Desktop. */
+  readonly chatSession: string;
+  /** The session's final message, as it came. */
+  readonly text: string;
+  /** Why there is no answer, as Keryx Desktop said it. */
+  readonly reason?: string;
+}
+
+interface DoneMessage {
+  readonly chatId: number;
+  readonly threadId: number;
+  readonly messageId: number;
+  /** The message is in the topic of the card's session, not in the machine topic. */
+  readonly inSessionTopic: boolean;
+  /** What was posted, without its closing line. */
+  readonly text: string;
+}
+
+export interface DoneCard {
+  readonly id: string;
+  readonly at: string;
+  readonly status: DoneOutcome;
+  readonly project: string;
+  readonly sessionId?: string;
+  readonly chatSession: string;
+  /** Sanitised before it reached the disk. */
+  readonly summary: string;
+  readonly reason?: string;
+  /** Absent until the card is in Telegram. */
+  readonly message?: DoneMessage;
+  /** The card was closed as continued; it is kept for {@link CONTINUE_WATCH_MS}. */
+  readonly closed?: true;
+}
+
+const OUTCOME: Readonly<Record<DoneOutcome, { icon: string; word: string }>> = {
+  answered: { icon: "✅", word: "Done" },
+  failed: { icon: "⚠️", word: "Failed" },
+  cancelled: { icon: "⏹️", word: "Stopped" },
+  closed: { icon: "🚪", word: "Closed before it answered" },
+};
+
+const CHOICE_LABEL: Readonly<Record<DoneChoice, string>> = { continue: "Continue", dismiss: "Dismiss" };
+/** The record's `reason` for each answer: the word every surface closes the card with (registry-closure.ts). */
+const CHOICE_DONE: Readonly<Record<DoneChoice, string>> = { continue: "continued", dismiss: "dismissed" };
+
+const cardsDir = (dir: string | undefined): string => path.join(assistantDirPath(dir), DONE_CARDS_DIRNAME);
+const cardFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.json`);
+const clean = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveText);
+
+export function isDoneRecord(record: Pick<RequestRecord, "source">): boolean {
+  return record.source.kind === "telegram-escalation";
+}
+
+function writeCard(dir: string | undefined, card: DoneCard): void {
+  ensureAssistantDir(dir, DONE_CARDS_DIRNAME);
+  writeOwnerOnlyFileAtomic(cardFile(dir, card.id), `${JSON.stringify(card)}\n`);
+}
+
+/** The words that correct a card closed as continued: a file of its own, so the two processes never write the same one. */
+const notContinuedFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.not-continued`);
+
+/** False when the card's file is still there. */
+function removeCard(dir: string | undefined, id: string): boolean {
+  try {
+    rmSync(notContinuedFile(dir, id), { force: true });
+    rmSync(cardFile(dir, id), { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function parseMessage(value: unknown): DoneMessage | undefined {
+  if (!isRecord(value)) return undefined;
+  const { chatId, threadId, messageId, inSessionTopic, text } = value;
+  if (typeof chatId !== "number" || typeof threadId !== "number" || typeof messageId !== "number" || typeof text !== "string") return undefined;
+  return { chatId, threadId, messageId, text, inSessionTopic: inSessionTopic === true };
+}
+
+function parseCard(id: string, value: unknown): DoneCard | undefined {
+  if (!isRecord(value)) return undefined;
+  const { at, status, project, sessionId, chatSession, summary, reason } = value;
+  if (typeof at !== "string" || typeof project !== "string" || typeof chatSession !== "string" || typeof summary !== "string") return undefined;
+  if (typeof status !== "string" || !Object.hasOwn(OUTCOME, status)) return undefined;
+  const message = parseMessage(value["message"]);
+  return {
+    id,
+    at,
+    status: status as DoneOutcome,
+    project,
+    chatSession,
+    summary,
+    ...(typeof sessionId === "string" ? { sessionId } : {}),
+    ...(typeof reason === "string" ? { reason } : {}),
+    ...(message === undefined ? {} : { message }),
+    ...(value["closed"] === true ? { closed: true as const } : {}),
+  };
+}
+
+export function readDoneCard(dir: string | undefined, id: string): DoneCard | undefined {
+  if (!CARD_ID.test(id)) return undefined;
+  const read = readConfigFile(cardFile(dir, id));
+  if (!read.ok) return undefined;
+  try {
+    return parseCard(id, JSON.parse(read.text));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The cards not closed yet, oldest first. */
+export function listDoneCards(dir: string | undefined): DoneCard[] {
+  let names: string[];
+  try {
+    names = readdirSync(cardsDir(dir));
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => readDoneCard(dir, name.slice(0, -".json".length)))
+    .filter((card) => card !== undefined);
+}
+
+/** True for a time that cannot be read, too: such a card must not stay for good. */
+const isOld = (at: string, now: number): boolean => !(now - Date.parse(at) <= DONE_CARD_TTL_MS);
+
+/** Write the card of one ended turn for the assistant process to post. Its text is sanitised here, before the disk. */
+export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now: number = Date.now()): DoneCard {
+  // Nobody posts them while the assistant process is off: the ones too old to post go here.
+  for (const old of listDoneCards(dir)) if (old.message === undefined && isOld(old.at, now)) removeCard(dir, old.id);
+  // An absolute path names the owner's account, so it leaves the machine as the digest writes it.
+  const short = (text: string): string => shortenFolders(text, { projects: [input.project], home: os.homedir() });
+  const reason = input.reason === undefined ? "" : clean(short(input.reason), RUN_REPORT_BLOCK_REASON_MAX);
+  const card: DoneCard = {
+    id: `done-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`,
+    at: new Date(now).toISOString(),
+    status: input.status,
+    project: input.project,
+    ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+    chatSession: input.chatSession,
+    summary: clean(short(input.text), RUN_REPORT_SUMMARY_MAX),
+    ...(reason === "" ? {} : { reason }),
+  };
+  writeCard(dir, card);
+  return card;
+}
+
+/** "<project> · <session>": the session's topic name, else the project folder and the start of the session id. */
+function cardLabel(card: Pick<DoneCard, "project" | "sessionId">, topicName: string | undefined): string {
+  const folder = path.basename(card.project) || card.project;
+  return clean(topicName ?? `${folder} · ${card.sessionId?.slice(0, 8) ?? "session"}`, LABEL_MAX);
+}
+
+/** The card's text as Telegram HTML. */
+export function renderDoneCard(card: DoneCard, topicName?: string): string {
+  const { icon, word } = OUTCOME[card.status];
+  return [
+    `${icon} <b>${word}</b> · ${escapeHtml(cardLabel(card, topicName))}`,
+    ...(card.reason === undefined ? [] : [`<i>${escapeHtml(card.reason)}</i>`]),
+    card.summary === "" ? "<i>The session left no final message.</i>" : `<blockquote>${escapeHtml(card.summary)}</blockquote>`,
+  ].join("\n");
+}
+
+const choicesOf = (card: Pick<DoneCard, "sessionId">): DoneChoice[] => (card.sessionId === undefined ? ["dismiss"] : ["continue", "dismiss"]);
+
+function keyboard(card: DoneCard): InlineKeyboard {
+  return [choicesOf(card).map((choice) => ({ text: `${choice === "continue" ? "▶️ " : ""}${CHOICE_LABEL[choice]}`, callback_data: callbackData(choice, card.id) }))];
+}
+
+/** The record's question: keryx's own words and the card's label, never the session's message. */
+function openRecord(registry: RequestRegistry, card: DoneCard, topicName: string | undefined): RequestRecord {
+  return registry.open({
+    id: card.id,
+    source: { kind: "telegram-escalation", sessionId: card.sessionId ?? "unknown", project: card.project },
+    kind: "question",
+    question: {
+      text: `${cardLabel(card, topicName)}: ${OUTCOME[card.status].word.toLowerCase()}. ${card.sessionId === undefined ? "Dismiss this?" : "Continue this session?"}`,
+      options: choicesOf(card).map((choice) => ({ id: choice, label: CHOICE_LABEL[choice] })),
+    },
+    by: "keryx",
+    where: "telegram",
+  });
+}
+
+/** What Continue puts into the assistant chat: fixed words, the card, the project and the session id. Nothing the session wrote. */
+export function continueText(cardId: string, project: string, sessionId: string): string {
+  const root = project.replace(/[\n\r]/g, " ");
+  const name = (path.basename(root) || root).replace(/"/g, " ");
+  return (
+    `[Continue pressed on result card ${cardId} of a project session you drive: project "${name}" (${root}), session ${sessionId}] ` +
+    `Send this session the text "Continue." with project_session_send, sessionId ${sessionId}. If it is refused, send nothing else and tell me which session is open.`
+  );
+}
+
+/** The one session a Continue may be sent to. */
+export interface ContinueTarget {
+  readonly cardId: string;
+  readonly project: string;
+  readonly sessionId: string;
+}
+
+const CONTINUE_LINE = /\[Continue pressed on result card (done-\d{15}-[0-9a-f]{8}) of a project session you drive: project "[^"\n]*" \((.*)\), session ([^\s\]]+)\]/;
+
+/** The target of the turn `prompt` starts, when a Continue started it. A prompt that only quotes the line is held to it too. */
+export function continueTargetOf(prompt: string | undefined): ContinueTarget | undefined {
+  const [, cardId, project, sessionId] = CONTINUE_LINE.exec(prompt ?? "") ?? [];
+  return cardId === undefined || project === undefined || sessionId === undefined ? undefined : { cardId, project, sessionId };
+}
+
+/** Why a Continue reached no session: another one is open (`open`, its id), the client cannot check that, or it took nothing. */
+export type NotContinued = { readonly why: "other-session"; readonly open: string } | { readonly why: "client-too-old" | "not-taken" };
+
+function refusalWords(dir: string | undefined, card: DoneCard, refusal: NotContinued): string {
+  if (refusal.why === "other-session") {
+    const topic = card.message === undefined ? undefined : readSessionTopic(dir, refusal.open, card.message.chatId)?.name;
+    return `${path.basename(card.project) || "the project"} has another session open: ${topic ?? `session ${refusal.open.slice(0, 8)}`}. Nothing was sent.`;
+  }
+  return refusal.why === "client-too-old"
+    ? "this Keryx Desktop cannot send to one named session. Update it, or write to the session there."
+    : "Keryx Desktop did not hand it to the session.";
+}
+
+/**
+ * The send of a Continue was refused: the card, closed as continued, is corrected on the assistant process's next poll.
+ * Returns the words, for the chat. Nothing in them is the session's or the client's own text.
+ */
+export function noteNotContinued(dir: string | undefined, cardId: string, refusal: NotContinued): string | undefined {
+  const card = readDoneCard(dir, cardId);
+  if (card === undefined) return undefined;
+  const text = clean(`Not continued: ${refusalWords(dir, card, refusal)}`, RUN_REPORT_BLOCK_REASON_MAX);
+  writeOwnerOnlyFileAtomic(notContinuedFile(dir, cardId), text);
+  return text;
+}
+
+/** The text of a Continue was taken after all (a second try in the same turn): the correction goes, if not yet shown. */
+export function clearNotContinued(dir: string | undefined, cardId: string): void {
+  rmSync(notContinuedFile(dir, cardId), { force: true });
+}
+
+export interface DoneAnswerInput {
+  readonly dir?: string;
+  readonly registry: RequestRegistry;
+  readonly id: string;
+  readonly choice: DoneChoice;
+  readonly where: "telegram" | "desktop";
+  /** Whether the assistant chat can take the text of a Continue now. */
+  readonly chatTakesMessages: () => boolean;
+  readonly now?: () => number;
+}
+
+export const CONTINUE_NOT_OPEN = "The assistant chat is not open, so nothing was sent. Open it in Keryx Desktop and press again.";
+
+/** The record as it stands after an expiry: expired now, or settled another way meanwhile. */
+function expire(registry: RequestRegistry, id: string): RequestRecord | undefined {
+  registry.settle(id, "expired", { by: "keryx", where: "deadline", reason: "not answered within a day" });
+  return registry.get(id);
+}
+
+/**
+ * The owner answered a done card, on any surface: settle its record and, when this call's settle won and the answer is
+ * Continue, put the fixed text into the assistant chat. `message` is what the owner is told.
+ */
+export function answerDoneCard(input: DoneAnswerInput): { readonly ok: boolean; readonly message: string } {
+  const { dir, registry, id, choice, where } = input;
+  const now = (input.now ?? Date.now)();
+  registry.refresh();
+  const record = registry.get(id);
+  if (record === undefined || !isDoneRecord(record)) return { ok: false, message: "Unknown request." };
+  if (record.state !== "open") return { ok: false, message: lateAnswerNotice(record) };
+  if (isOld(record.history[0]?.at ?? "", now)) return { ok: false, message: lateAnswerNotice(expire(registry, id) ?? record) };
+  const { project, sessionId } = record.source;
+  if (record.question?.options.some((option) => option.id === choice) !== true) return { ok: false, message: "That answer is not offered for this request." };
+  // Before the settle: a Continue nobody can take leaves the card open for a later press.
+  if (choice === "continue" && !input.chatTakesMessages()) return { ok: false, message: CONTINUE_NOT_OPEN };
+  const settled = registry.settle(id, "answered", { by: "owner", where, reason: CHOICE_DONE[choice] });
+  if (!settled.ok) return { ok: false, message: lateAnswerNotice(registry.get(id) ?? record) };
+  if (choice === "dismiss") return { ok: true, message: "Dismissed." };
+  const message = readDoneCard(dir, id)?.message;
+  try {
+    queueIncoming(dir, continueText(id, project ?? "", sessionId), now, {
+      // The chat's reply answers the card, in the topic the card is in.
+      ...(message === undefined ? {} : { chatId: message.chatId, messageId: message.messageId, threadId: message.threadId }),
+      ...(message?.inSessionTopic === true ? { session: sessionId } : {}),
+    });
+  } catch {
+    return { ok: false, message: "Continue could not be handed to the assistant chat. Write to it instead." };
+  }
+  return { ok: true, message: "Continuing." };
+}
+
+export interface DoneFlushDeps {
+  readonly bot: BotApi;
+  readonly telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">;
+  readonly registry: RequestRegistry;
+  readonly dir?: string;
+  readonly now?: () => number;
+  readonly onEvent?: TelegramEventSink;
+}
+
+function closedText(posted: string, record: RequestRecord, correction?: string): string {
+  if (correction !== undefined) return `${posted}\n<b>${escapeHtml(correction)}</b>`;
+  const closure = registryClosure(record);
+  if (closure === undefined) return posted;
+  const why = record.state === "withdrawn" ? `: ${escapeHtml(closure.closing)}` : "";
+  return `${posted}\n<b>${escapeHtml(closure.label)}</b>${why}`;
+}
+
+const continued = (record: RequestRecord): boolean => record.state === "answered" && record.history.at(-1)?.reason === CHOICE_DONE.continue;
+
+function readNotContinued(dir: string | undefined, id: string): string | undefined {
+  const read = readConfigFile(notContinuedFile(dir, id));
+  return read.ok && read.text.trim() !== "" ? read.text.trim() : undefined;
+}
+
+/**
+ * The assistant process's step for the done cards, once per poll: post the new ones, close the ones settled on any
+ * surface, expire the old ones. Built once per process: it holds the retry waits, and what a card file could not be
+ * brought up to (a full or read-only disk), so a message already in Telegram is never sent again for it. `disk`: test seam.
+ */
+export function createDoneCardPublisher(disk: { write: typeof writeCard; remove: typeof removeCard } = { write: writeCard, remove: removeCard }): { flush(deps: DoneFlushDeps): Promise<void> } {
+  /** No post before this time: Telegram asked to wait, or could not be reached. */
+  let postAfter = 0;
+  let postFailures = 0;
+  const closing = new Map<string, { attempts: number; after: number }>();
+  /** Cards whose file could not be written: this is how they really stand. */
+  const unsaved = new Map<string, DoneCard>();
+  /** Cards that are done with but whose file could not be deleted. */
+  const undeleted = new Set<string>();
+
+  const save = (dir: string | undefined, card: DoneCard): void => {
+    try {
+      disk.write(dir, card);
+      unsaved.delete(card.id);
+    } catch {
+      unsaved.set(card.id, card);
+    }
+  };
+  const drop = (dir: string | undefined, id: string): void => {
+    unsaved.delete(id);
+    closing.delete(id);
+    if (disk.remove(dir, id)) undeleted.delete(id);
+    else undeleted.add(id);
+  };
+
+  /** False when Telegram could not take the message now: the later cards wait too, so they keep their order. */
+  const post = async (deps: DoneFlushDeps, card: DoneCard, now: number): Promise<boolean> => {
+    const { dir, registry, telegram } = deps;
+    const topic = card.sessionId === undefined ? undefined : readSessionTopic(dir, card.sessionId, telegram.chatId);
+    registry.refresh();
+    let record = registry.get(card.id);
+    if (record === undefined) {
+      // Only a session's newest result can be continued: an older card of it closes.
+      for (const older of registry.list({ state: "open" })) {
+        if (card.sessionId === undefined || !isDoneRecord(older) || older.source.sessionId !== card.sessionId) continue;
+        registry.settle(older.id, "withdrawn", { by: "keryx", where: "keryx", reason: "the session has a newer result" });
+      }
+      record = openRecord(registry, card, topic?.name);
+    }
+    const text = renderDoneCard(card, topic?.name);
+    const open = record.state === "open";
+    let sent: { messageId: number; threadId: number };
+    try {
+      sent = await sendToAssistantTopic(
+        { bot: deps.bot, telegram, ...(dir === undefined ? {} : { dir }) },
+        // Closed before it was posted (answered in Keryx Desktop, or a newer result): the owner still gets the message.
+        open ? { text, parseMode: "HTML", inlineKeyboard: keyboard(card) } : { text: closedText(text, record), parseMode: "HTML" },
+        card.sessionId === undefined ? undefined : { session: card.sessionId },
+      );
+    } catch (error) {
+      deps.onEvent?.("done-card-failed", card.id);
+      if (isBotApiError(error) && error.kind === "rejected") {
+        // No retry fixes a refusal: the request closes, so no surface waits on a card that never came.
+        registry.settle(card.id, "withdrawn", { by: "keryx", where: "keryx", reason: "Telegram refused the message" });
+        drop(dir, card.id);
+        return true;
+      }
+      postFailures += 1;
+      const wait = isBotApiError(error) && error.kind === "rate-limited" ? Math.max(1, error.retryAfterSec ?? 1) * 1000 : RETRY_BASE_MS * 2 ** (postFailures - 1);
+      postAfter = now + Math.min(wait, RETRY_MAX_MS);
+      return false;
+    }
+    postFailures = 0;
+    if (!open) drop(dir, card.id);
+    else {
+      const inSessionTopic = card.sessionId !== undefined && readSessionTopic(dir, card.sessionId, telegram.chatId)?.threadId === sent.threadId;
+      save(dir, { ...card, message: { chatId: telegram.chatId, threadId: sent.threadId, messageId: sent.messageId, inSessionTopic, text } });
+    }
+    return true;
+  };
+
+  /** `correction`: what replaces "Continued" once its send was refused. */
+  const close = async (deps: DoneFlushDeps, card: DoneCard, message: DoneMessage, record: RequestRecord, now: number, correction?: string): Promise<void> => {
+    const failed = closing.get(card.id);
+    if (failed !== undefined && failed.after > now) return;
+    try {
+      // No keyboard in the edit: the buttons go.
+      await deps.bot.editMessageText({ chatId: message.chatId, messageId: message.messageId, text: closedText(message.text, record, correction), parseMode: "HTML" });
+    } catch (error) {
+      if (!isNotModified(error)) {
+        deps.onEvent?.("done-card-edit-failed", card.id);
+        if (isBotApiError(error) && error.kind === "rate-limited") {
+          // Telegram named the wait: not a failed attempt, so a long limit never leaves the buttons for good.
+          closing.set(card.id, { attempts: failed?.attempts ?? 0, after: now + Math.min(Math.max(1, error.retryAfterSec ?? 1) * 1000, RETRY_MAX_MS) });
+          return;
+        }
+        const attempts = (failed?.attempts ?? 0) + 1;
+        if (!(isBotApiError(error) && error.kind === "rejected") && attempts < MAX_CLOSE_ATTEMPTS) {
+          closing.set(card.id, { attempts, after: now + RETRY_BASE_MS * 2 ** (attempts - 1) });
+          return;
+        }
+      }
+    }
+    closing.delete(card.id);
+    if (correction === undefined && continued(record)) save(deps.dir, { ...card, closed: true });
+    else drop(deps.dir, card.id);
+  };
+
+  return {
+    async flush(deps) {
+      const now = (deps.now ?? Date.now)();
+      const { registry, dir } = deps;
+      for (const card of [...unsaved.values()]) save(dir, card);
+      for (const id of [...undeleted]) drop(dir, id);
+      const cards = listDoneCards(dir).filter((card) => !undeleted.has(card.id)).map((card) => unsaved.get(card.id) ?? card);
+      if (cards.length === 0) return;
+      let posting = postAfter <= now;
+      for (const card of cards) {
+        const old = isOld(card.at, now);
+        if (card.message === undefined) {
+          if (old) {
+            if (registry.get(card.id) !== undefined) expire(registry, card.id);
+            drop(dir, card.id);
+          } else if (posting) posting = await post(deps, card, now);
+          continue;
+        }
+        registry.refresh();
+        let record = registry.get(card.id);
+        if (record?.state === "open" && old) record = expire(registry, card.id);
+        if (record === undefined) {
+          // The journal cannot be read now, or no longer holds the record: once old, nothing is left to wait for.
+          if (old) drop(dir, card.id);
+          continue;
+        }
+        if (record.state === "open") continue;
+        const correction = continued(record) ? readNotContinued(dir, card.id) : undefined;
+        if (card.closed !== true || correction !== undefined) await close(deps, card, card.message, record, now, correction);
+        else if (!(now - Date.parse(record.history.at(-1)?.at ?? "") <= CONTINUE_WATCH_MS)) drop(dir, card.id);
+      }
+    },
+  };
+}

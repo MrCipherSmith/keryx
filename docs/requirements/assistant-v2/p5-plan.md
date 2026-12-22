@@ -116,5 +116,5 @@ Each has a recommendation; none changes a decided item (Q1–Q5 of `open-questio
 ## 5. Not covered here
 
 - No code, no flow packages (flows are created when each slice starts).
-- Not verified: Telegram's accepted URL schemes for inline buttons; whether a non-owner process may settle a registry record the daemon opened (the record `owner` field is the opening process, `request-registry.ts:56`) — Slice A's first task is to check it, and Q2 = a depends on the answer.
+- Not verified: Telegram's accepted URL schemes for inline buttons. Whether a non-owner process may settle a registry record the daemon opened was open here; Slice A checked it: it may, with no change to the registry (ADR-0001, "The done card").
 - Service mode (P3) behaviour of A, B and C is assumed from `chatService` and the supervised-child design; the P3 soak is where it is proved.
