@@ -165,7 +165,11 @@ export interface InteractiveTool {
         /** Flow 456: the question the dialog asks (`ApprovalMeta.cardTitle`). Absent: the schedule wording. */
         readonly title?: string;
       }
-    | { readonly error: string }
+    | {
+        readonly error: string;
+        /** The error carries text from outside (a project session's words, a project's state): the refusal is marked as a result would be. */
+        readonly untrusted?: true;
+      }
   >;
   /**
    * Whether THIS call needs the `confirmation` card. Absent: every call does. False: the call goes through the ordinary

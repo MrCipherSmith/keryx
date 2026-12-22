@@ -11,6 +11,7 @@
 
 import path from "node:path";
 import { sanitizeForDisplay } from "../lib/project-registry";
+import { isPlainId } from "./assistant-outside-text";
 import { projectRequestHeadline, projectRequestPrompt, projectRequestReplayHeadline, type ProjectRequestNotice } from "./assistant-project-requests";
 import type { AcpClientCapabilities, AcpContentBlock } from "./protocol";
 
@@ -220,7 +221,8 @@ export function projectFollowUpPrompt(followUp: ProjectFollowUp): AcpContentBloc
   if (followUp.request !== undefined) return projectRequestPrompt(followUp.wait, followUp.request);
   const { reply, wait } = followUp;
   const name = projectName(wait.project);
-  const session = reply.projectSessionId !== undefined ? ` (session ${reply.projectSessionId})` : "";
+  // The framing is keryx's own words: an id that is not one (a client's free text) is left out of it.
+  const session = reply.projectSessionId !== undefined && isPlainId(reply.projectSessionId) ? ` (session ${reply.projectSessionId})` : "";
   const data = [reply.text, reply.reason !== undefined ? `Reason: ${reply.reason}` : ""].filter((part) => part.length > 0).join("\n\n");
   const framing =
     `[project reply] The project session in ${name} (${sanitizeForDisplay(wait.project)})${session} that you sent a message to with ` +
