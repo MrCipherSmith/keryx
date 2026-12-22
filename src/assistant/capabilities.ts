@@ -72,6 +72,9 @@ export const CHAT_TOOL_CAPABILITIES: Readonly<Record<string, DeclaredCapability>
     capability: "change-with-card",
     why: "answers a project session's request: itself when the request allows it, else the operator's answer on a card",
   },
+  preferences_list: { capability: "read", why: "lists the preferences the owner confirmed (only with KERYX_ASSISTANT_PREFERENCES=1)" },
+  preference_save: { capability: "change-with-card", why: "saves one preference to the owner's memory; the operator always sees its card with the exact text (only with KERYX_ASSISTANT_PREFERENCES=1)" },
+  preference_remove: { capability: "change-with-card", why: "takes a preference out of use; the operator always sees its card (only with KERYX_ASSISTANT_PREFERENCES=1)" },
   schedule_list: { capability: "read", why: "lists a project's schedules" },
   schedule_create: { capability: "change-with-card", why: "adds a schedule to a project; the operator always sees its card" },
 };

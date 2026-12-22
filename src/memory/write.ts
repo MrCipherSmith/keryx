@@ -20,8 +20,9 @@ export type CanonicalPairWriteResult =
 
 type PreparedWrite = { relativePath: string; absolutePath: string; content: string; warnings: string[] };
 
-export async function resolveCanonicalEntryPath(cwd: string, relativePath: string): Promise<{ absolutePath: string; relativePath: string } | null> {
-  const root = path.resolve(memoryRoot(cwd));
+/** `memoryDir`: the memory root to confine to instead of the project's (the user scope, `memoryRootFor("user", …)`). */
+export async function resolveCanonicalEntryPath(cwd: string, relativePath: string, memoryDir?: string): Promise<{ absolutePath: string; relativePath: string } | null> {
+  const root = path.resolve(memoryDir ?? memoryRoot(cwd));
   const absolutePath = path.resolve(root, relativePath);
   const normalized = toPosix(path.relative(root, absolutePath));
   if (!normalized || normalized.startsWith("../") || path.isAbsolute(normalized) || !normalized.endsWith(".md")) {
@@ -30,11 +31,18 @@ export async function resolveCanonicalEntryPath(cwd: string, relativePath: strin
   return { absolutePath, relativePath: normalized };
 }
 
-export async function writeCanonicalEntry(input: { cwd: string; relativePath: string; content: string }): Promise<CanonicalWriteResult> {
-  const prepared = await prepare(input.cwd, input);
+/**
+ * `memoryDir`: another memory root than the project's (the user scope). `exact`: the bytes are what a person confirmed, so
+ * a write the guard would change is refused (`skipped`) instead of stored changed.
+ */
+export async function writeCanonicalEntry(input: { cwd: string; relativePath: string; content: string; memoryDir?: string; exact?: boolean }): Promise<CanonicalWriteResult> {
+  const prepared = await prepare(input.cwd, input, input.memoryDir);
   if ("result" in prepared) return prepared.result;
   const guarded = await guardPrepared(input.cwd, prepared.value);
   if ("result" in guarded) return guarded.result;
+  if (input.exact === true && guarded.value.content !== input.content) {
+    return { status: "skipped", path: guarded.value.relativePath, warnings: guarded.value.warnings, reason: "the security guard would change the text" };
+  }
   try {
     await replaceAtomically(guarded.value.absolutePath, guarded.value.content);
     return { status: "written", path: guarded.value.relativePath, warnings: guarded.value.warnings };
@@ -86,8 +94,8 @@ export async function writeCanonicalPair(input: { cwd: string; entries: [Canonic
   }
 }
 
-async function prepare(cwd: string, entry: CanonicalEntryWrite): Promise<{ value: PreparedWrite } | { result: CanonicalWriteResult }> {
-  const resolved = await resolveCanonicalEntryPath(cwd, entry.relativePath);
+async function prepare(cwd: string, entry: CanonicalEntryWrite, memoryDir?: string): Promise<{ value: PreparedWrite } | { result: CanonicalWriteResult }> {
+  const resolved = await resolveCanonicalEntryPath(cwd, entry.relativePath, memoryDir);
   if (!resolved) return { result: { status: "error", path: entry.relativePath, warnings: [], error: { code: "path-outside-memory", message: "Memory entry path must be a confined typed Markdown path." } } };
   const validation = validateNextEntry(resolved.relativePath, entry.content);
   if (validation) return { result: { status: "error", path: resolved.relativePath, warnings: [], error: { code: "invalid-entry", message: validation } } };

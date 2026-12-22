@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import type { AgentIO, ApprovalMeta, ApprovalResponse } from "../commands/agent";
 import type { PermissionMode } from "../commands/permission-mode";
 import type { InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
-import { acpOperatorCard,
+import type { ConfirmedCard } from "../lib/operator-card";
+import { acpOperatorCard, CARD_CHOICE_OPTION_ID,
   acpPermissionReasons, approvalFromPermissionResponse, permissionIsEscalated, permissionOptionsFor } from "./permission";
 import {
   SYSTEM_NOTE_META,
@@ -30,6 +31,8 @@ export interface AcpPermissionRequest {
   readonly telegramPrompt?: string;
   /** The gate's own view of the call, for a host-side projection of the ask. Never sent to the ACP client. */
   readonly approval?: { readonly tool: string; readonly input: string; readonly meta?: ApprovalMeta };
+  /** Told once a card ask ended, with the request it was and where it was answered. Never sent to the ACP client. */
+  readonly cardAnswered?: (card: ConfirmedCard) => void;
 }
 
 /**
@@ -128,6 +131,10 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   // Asks or stops another project's session through Keryx Desktop: neither reads a file nor runs a command here.
   project_session_ask: "other",
   project_session_stop: "other",
+  // The owner's preferences for the assistant (ADR-0006): kept in their memory, listed and taken out of use.
+  preferences_list: "read",
+  preference_save: "edit",
+  preference_remove: "edit",
 };
 
 /**
@@ -359,7 +366,9 @@ export function createAcpAgentIo(
     const routineRootListing = tool === "list_dir" && meta?.risk === "read" && meta.cause === "mode-ask" && !permissionIsEscalated(meta) &&
       meta.card === undefined && !meta.mcpTrustAvailable && typeof parsedInput === "object" && parsedInput !== null && !Array.isArray(parsedInput) &&
       Object.keys(parsedInput).every((key) => key === "path") && ((parsedInput as Record<string, unknown>).path === "." || (parsedInput as Record<string, unknown>).path === undefined);
+    let card: ConfirmedCard | undefined;
     const response = await askPermission({
+      ...(meta?.card !== undefined ? { cardAnswered: (answered: ConfirmedCard) => { card = answered; } } : {}),
       ...(routineRootListing ? { telegramPrompt: "Allow listing the project root directory once?" } : {}),
       approval: { tool, input, ...(meta !== undefined ? { meta } : {}) },
       toolCall: {
@@ -390,6 +399,13 @@ export function createAcpAgentIo(
     // "allow_always" shape carries a fingerprint for the allowlist match
     // elsewhere) — `closePseudoToolCall` only needs the plain outcome.
     closePseudoToolCall(tool, toolCallId, typeof approved === "boolean" ? approved : approved.approved, subagent);
+    if (approved === true && meta?.card !== undefined) {
+      const picked = response.outcome.outcome === "selected" && response.outcome.optionId === CARD_CHOICE_OPTION_ID;
+      const choice = picked ? meta.cardChoice?.id : undefined;
+      if (choice !== undefined || card !== undefined) {
+        return { approved: true, fingerprint: meta.fingerprint, ...(choice === undefined ? {} : { choice }), ...(card === undefined ? {} : { card }) };
+      }
+    }
     return approved;
   };
 

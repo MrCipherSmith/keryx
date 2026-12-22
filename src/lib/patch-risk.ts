@@ -9,6 +9,7 @@
 // nothing here ever blocks on its own.
 
 import { touchesAgentCredentials } from "./command-risk";
+import { pathsTouchOwnerFiles, type OwnerFilesDeps } from "./owner-files";
 
 /** One file touched by a patch, and what the patch does to it. */
 export interface PatchTarget {
@@ -194,9 +195,10 @@ export interface PatchRiskClassification {
  * {@link MAX_FILES_BEFORE_ESCALATION} distinct files in one call.
  * `credentials` reuses `touchesAgentCredentials` against the joined target
  * path list — same markers, same "matched on text" trade-off command-risk.ts
- * already accepts for the shell path. Pure.
+ * already accepts for the shell path. With `root`, the folder the patch is applied in, a target is also placed on disk,
+ * so a relative path into the owner's memory or rights counts too (owner-files.ts).
  */
-export function classifyPatchRisk(patch: string): PatchRiskClassification {
+export function classifyPatchRisk(patch: string, root?: string, ownerFiles?: OwnerFilesDeps): PatchRiskClassification {
   const targets = parsePatchTargets(patch);
   const reasons: string[] = [];
   let destructive = false;
@@ -218,7 +220,8 @@ export function classifyPatchRisk(patch: string): PatchRiskClassification {
     reasons.push(`touches ${targets.length} files in one call (over ${MAX_FILES_BEFORE_ESCALATION})`);
   }
 
-  const credentials = touchesAgentCredentials(targets.map((t) => t.path).join(" "));
+  const paths = targets.map((t) => t.path);
+  const credentials = touchesAgentCredentials(paths.join(" ")) || (root !== undefined && pathsTouchOwnerFiles(paths, root, ownerFiles));
   if (credentials) {
     reasons.push("touches the agent's own permission/credential files");
   }

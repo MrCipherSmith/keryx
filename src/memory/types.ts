@@ -350,6 +350,8 @@ export type MemoryTransitionInput = {
   cwd: string;
   path: string;
   to: Exclude<MemoryStatus, "superseded">;
+  /** Another memory root than the project's: the user scope (`memoryRootFor("user", …)`). */
+  memoryDir?: string | undefined;
   reason?: string | undefined;
   /** Injectable clock for deterministic lifecycle tests. */
   now?: Date | undefined;

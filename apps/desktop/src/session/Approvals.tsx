@@ -208,6 +208,16 @@ function escapeDeclines(e: React.KeyboardEvent<HTMLElement>, decline: () => void
   return true;
 }
 
+/** Shown on every approval of a call made after outside content entered the turn (`reasons.untrustedOrigin`). */
+export function UntrustedOriginBanner() {
+  return (
+    <Banner tone="info">
+      <Icon name="shield" size={14} />
+      <span>This call follows content from an untrusted source (a web page or tool output). Check what it does with care.</span>
+    </Banner>
+  );
+}
+
 /**
  * A decision only the operator takes (close a review round, uphold a finding's premise, waive a gate), asked as a
  * card. The text is the one keryx built from the state the decision changes, not the model's arguments. No is the
@@ -215,7 +225,8 @@ function escapeDeclines(e: React.KeyboardEvent<HTMLElement>, decline: () => void
  */
 function OperatorCardPrompt({ pending, queued, onAnswer, card }: PermissionProps & { card: OperatorCard }) {
   const options = pending.req.options ?? [];
-  const allow = options.find((o) => o.kind === "allow_once");
+  // The first allow is the plain yes; one after it is the card's second yes, named by keryx (`ApprovalMeta.cardChoice`).
+  const [allow, ...choices] = options.filter((o) => o.kind === "allow_once");
   const reject = defaultReject(options);
   const decline = () => onAnswer(pending, reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" });
   return (
@@ -229,6 +240,11 @@ function OperatorCardPrompt({ pending, queued, onAnswer, card }: PermissionProps
       footer={
         <div className="approval-main">
           <Button onClick={decline}>No</Button>
+          {choices.map((choice) => (
+            <Button key={choice.optionId} onClick={() => onAnswer(pending, { outcome: "selected", optionId: choice.optionId })}>
+              {visibleText(choice.name)}
+            </Button>
+          ))}
           <Button variant="primary" disabled={!allow} onClick={() => allow && onAnswer(pending, { outcome: "selected", optionId: allow.optionId })}>
             Yes
           </Button>
@@ -236,6 +252,7 @@ function OperatorCardPrompt({ pending, queued, onAnswer, card }: PermissionProps
       }
     >
       <div className="approval-content operator-card" data-testid="operator-card">
+        {permissionReasons(pending.req.toolCall._meta).untrustedOrigin ? <UntrustedOriginBanner /> : null}
         <div className="approval-tool">
           <span className="tag">your decision</span>
           <span className="approval-title">{visibleText(pending.req.toolCall.title ?? pending.req.toolCall.toolCallId)}</span>
@@ -381,12 +398,7 @@ function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionP
           </Banner>
         ) : null}
         {/* A child's request is always marked untrusted by keryx (its text is the agent's output); the child banner says so. */}
-        {reasons.untrustedOrigin && !child ? (
-          <Banner tone="info">
-            <Icon name="shield" size={14} />
-            <span>This call follows content from an untrusted source (a web page or tool output). Check what it does with care.</span>
-          </Banner>
-        ) : null}
+        {reasons.untrustedOrigin && !child ? <UntrustedOriginBanner /> : null}
         {primary ? (
           <div className="approval-what">
             <div className="tool-label">{primary.label}</div>

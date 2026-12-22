@@ -1,6 +1,6 @@
 # ADR-0006: Owner preferences, the spend ledger, limits and errands
 
-- **Status:** Accepted (2026-12-22). Design only; no code. The owner accepted every recommendation in Q6.1–Q6.8 on
+- **Status:** Accepted (2026-12-22). Slice S2 is implemented; see "As built: S2". The owner accepted every recommendation in Q6.1–Q6.8 on
   2026-12-22; a decision marked **(owner, Q6.n)** follows the answer recorded under that question. Slice S1 (the spend
   ledger, AV-6.2) moved to P5 (Q6.1).
 - **Scope:** P6 of the assistant v2 program: AV-6.1 (owner preferences), AV-6.2 (spend tracking), AV-6.3 (limits),
@@ -166,6 +166,30 @@ same.
 
 Order: S1 ships in P5 (Q6.1), ahead of the digest that reads it. In P6, S2 can start once P4 and P2 are in. S3 follows
 S1 (from P5) and P3. S4 follows P3. S5 comes last.
+
+### As built: S2 (owner preferences)
+
+- `preference_save` takes an optional `rightsClass` besides `text` and `why`: the model names the request class a
+  preference is about, and the card then has the second button. keryx does not guess a class from the text.
+- The button sets the class to `never`, for every project. `suggest-only` would not bring to the owner a request the
+  assistant may answer itself, which is what the button promises.
+- A confirmation record (`<config dir>/assistant/preferences.json`: id, hash of the text and reason, card, place, time) sits next to
+  the memory entry. The block reads an entry only while both match the record, so an entry written into the memory
+  folder another way, or edited after the press, never enters the context.
+- A text is one plain line of at most 300 characters (the reason: 200), with no hidden characters and nothing that looks
+  like a secret, so a Telegram card always shows it whole. The call's JSON is left off these cards for that reason.
+- A removed preference stays on disk as `deprecated`, but `keryx memory search` reads a project's memory only, so it does
+  not find it.
+- "Questions" sets `question-clarify`, `review-confirm` and `unknown`: keryx classes a free-form question as `unknown`,
+  and the assistant may answer it. "Review decisions" sets `review-confirm` and `unknown` for the same reason.
+- The chat's workspace sits beside the memory folder, so a shell command or patch that reaches the memory or the
+  assistant's config folder, by a relative path too, asks in every mode, and so does `keryx assistant rights set`.
+  Plain reads, searches and commit messages do not ask, unless the command could write through them.
+  Not seen: aliases, variables, links made by an earlier command, script files, a copied or renamed `keryx`, a tree
+  copied or extracted from higher up (`cp -r tree ~`, `tar -C ~`, `rsync t/ ~/.config/`), a search from higher up that
+  deletes (`find ~ -name 'assistant-preference*' -delete`), brace lists (`mem{ory,}`), and interpreter code that builds
+  the path.
+- Both files are the owner's: a process running as the owner that writes both by hand is outside what this protects against.
 
 ## Consequences
 

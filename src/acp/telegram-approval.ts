@@ -4,6 +4,7 @@ import type { PressedApproval } from "../remote/client";
 import type { LiveShellDecision } from "../remote-control/live-shell";
 import { ProjectedDecision, type DecisionSource } from "./telegram-decision";
 import { DESKTOP_ANSWERED } from "./assistant-leg";
+import { CARD_CHOICE_OPTION_ID } from "./permission";
 
 /**
  * Race projections of the same host-vetted, one-shot permission request: the desktop's own request, and
@@ -34,10 +35,11 @@ export async function raceProjectedApproval(options: {
   projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
   /**
    * Assistant leg (flow 540): present only for a session that opted in. The operator's answer arrives through the
-   * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer. Its signal
-   * aborts as soon as the decision settles, whoever settled it.
+   * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer; `choice` marks
+   * an allow given with the card's second yes, an `allow_once` of its own. Its signal aborts as soon as the decision
+   * settles, whoever settled it.
    */
-  assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
+  assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny"; choice?: true }) => boolean) => void;
   current: (source: DecisionSource) => boolean;
   turnSignal: AbortSignal;
   choices: readonly AcpPermissionOption[];
@@ -117,7 +119,12 @@ export async function raceProjectedApproval(options: {
   });
   options.assistant?.(assistantProjection.signal, (answer) => {
     if (answer.decision !== "allow" && answer.decision !== "deny") return false;
-    const response = remoteChoice(answer.decision === "allow");
+    const second = answer.decision === "allow" && answer.choice === true;
+    // A second yes the ask does not offer claims nothing: it is never taken for the plain one.
+    if (second && !options.choices.some((item) => item.optionId === CARD_CHOICE_OPTION_ID && item.kind === "allow_once")) return false;
+    const response: AcpRequestPermissionResponse | undefined = second
+      ? { outcome: { outcome: "selected", optionId: CARD_CHOICE_OPTION_ID } }
+      : remoteChoice(answer.decision === "allow");
     return response !== undefined && decision.claim("assistant", response);
   });
   const result = await decision.result;

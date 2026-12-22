@@ -9,7 +9,7 @@ import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/auton
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
 import { forwardedTurn } from "../assistant/forwarded-message";
-import { shellReadOnly } from "../assistant/shell-answerable";
+import { shellReadOnly, withoutPlainReads } from "../assistant/shell-answerable";
 import type { ApprovalCause } from "./approval-cause";
 // Interactive agent-mode driver (flow 033 / SA-01 Flow A).
 //
@@ -161,6 +161,8 @@ import {
   type SlateSessionRef,
 } from "../session/slate-lifecycle";
 import { spillToolOutput, writeToolOutputFile } from "../harness/tool/output-spill";
+import type { CardChoice, ConfirmedCard } from "../lib/operator-card";
+import { commandTouchesOwnerFiles } from "../lib/owner-files";
 import { WORKING_MEMORY_TOOL_NAMES } from "../harness/tool/builtin/slate-memory-tools";
 import { renderTerminalStateBlock, writeTerminalState, type TerminalState, type TerminalStateReason } from "../session/slate-terminal-state";
 
@@ -364,6 +366,11 @@ export interface ApprovalMeta {
    */
   cardTitle?: string;
   /**
+   * The card's second yes: everything the plain yes does plus one more thing the card names (`preference_save`'s
+   * tighter right). An approver that cannot show a third button leaves it out; it never replaces the plain yes.
+   */
+  cardChoice?: CardChoice;
+  /**
    * What the call acts on, in keryx's words rather than the model's input (`InteractiveTool.approvalSummary`): the
    * assistant's `project_request_answer` names the project session's request it answers. An approver shows it.
    */
@@ -427,6 +434,10 @@ export type ApprovalResponse =
        * operator-confirmed tool writes (`confirmedVia`); it never changes whether the call runs.
        */
       via?: "remote";
+      /** The operator pressed the card's second yes (`ApprovalMeta.cardChoice`): its id. */
+      choice?: string;
+      /** The card that was answered, as the host recorded it. */
+      card?: ConfirmedCard;
       /** Flow 464: the Telegram user id that pressed the button and the ISO time on this shell's clock when the press arrived, not Telegram's time (remote answers only). */
       pressedBy?: number;
       pressedAt?: string;
@@ -6700,6 +6711,8 @@ async function executeCallUnbounded(
   let confirmationToken: string | undefined;
   // Flow 456: where the operator answered an operator-confirmed card (`InteractiveToolContext.confirmationVia`).
   let confirmationVia: "local" | "remote" | "auto" | undefined;
+  let confirmationChoice: string | undefined;
+  let confirmationCard: ConfirmedCard | undefined;
   let confirmationPressedBy: number | undefined;
   let confirmationPressedAt: string | undefined;
   if (tool.confirmation !== undefined && risk !== "write") {
@@ -6731,7 +6744,7 @@ async function executeCallUnbounded(
       if (operatorDenied(key)) return { output: REFUSED_EARLIER, isError: true };
     }
     const destructive = risk === "destructive" || isDestructiveCommand(command);
-    const credentials = touchesAgentCredentials(command);
+    const credentials = touchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), tool.workingDirectory ?? process.cwd());
     // Flow 299: SAC's `confirm-review` and `flow confirm` share this floor.
     const sacReviewConfirmation = touchesHumanConfirmation(command);
     // specification §4.4 / D-05: a `git-publish` pause lease targeting this
@@ -6962,13 +6975,14 @@ async function executeCallUnbounded(
     // its own.
     const { destructive, credentials } =
       call.name === "apply_patch"
-        ? classifyPatchRisk(typeof input.patch === "string" ? input.patch : "")
+        ? classifyPatchRisk(typeof input.patch === "string" ? input.patch : "", tool.workingDirectory ?? process.cwd())
         : { destructive: false, credentials: false };
     // Flow 295 (AC7): an operator-confirmed tool. The card is computed first; a
     // draft that cannot be built refuses without asking. Then it is a hard floor like
     // `credentials`: every mode, `auto` included, asks.
     let card: readonly string[] | undefined;
     let cardTitle: string | undefined;
+    let cardChoice: CardChoice | undefined;
     if (tool.confirmation !== undefined && tool.confirmationApplies?.(input) !== false) {
       const confirmation = await tool.confirmation(input);
       if ("error" in confirmation) {
@@ -6976,6 +6990,7 @@ async function executeCallUnbounded(
       }
       card = confirmation.card;
       cardTitle = confirmation.title;
+      cardChoice = confirmation.choice;
       confirmationToken = confirmation.token;
     }
     const rawDecision = resolveApprovalDecision({
@@ -7041,7 +7056,9 @@ async function executeCallUnbounded(
               destructive,
               ...(summary !== undefined && summary.length > 0 ? { summary } : {}),
               ...(credentials ? { credentials } : {}),
-              ...(card !== undefined ? { alwaysAsk: true, card, ...(cardTitle !== undefined ? { cardTitle } : {}) } : {}),
+              ...(card !== undefined
+                ? { alwaysAsk: true, card, ...(cardTitle !== undefined ? { cardTitle } : {}), ...(cardChoice !== undefined ? { cardChoice } : {}) }
+                : {}),
               ...(gated.hookAsked ? { hookAsk: true } : {}),
               ...(untrustedOrigin ? { untrustedOrigin: true } : {}),
               cause: classifyApprovalCause({
@@ -7065,6 +7082,10 @@ async function executeCallUnbounded(
         confirmationVia = remote !== undefined ? "remote" : "local";
         confirmationPressedBy = remote?.pressedBy;
         confirmationPressedAt = remote?.pressedAt;
+        const answered = typeof response === "object" ? response : undefined;
+        // Only the choice this card offered counts; anything else is the plain yes.
+        confirmationChoice = answered?.choice !== undefined && answered.choice === cardChoice?.id ? answered.choice : undefined;
+        confirmationCard = answered?.card;
       }
       // Fix round 4, F-001: an interactive operator's approval of a
       // `keryx.impact-evidence` `ask` IS the acknowledgement W8 strict mode
@@ -7135,6 +7156,8 @@ async function executeCallUnbounded(
     ...(confirmationToken !== undefined && confirmationVia !== undefined ? { confirmationVia } : {}),
     ...(confirmationToken !== undefined && confirmationVia === "remote" && confirmationPressedBy !== undefined ? { confirmationPressedBy } : {}),
     ...(confirmationToken !== undefined && confirmationVia === "remote" && confirmationPressedAt !== undefined ? { confirmationPressedAt } : {}),
+    ...(confirmationToken !== undefined && confirmationChoice !== undefined ? { confirmationChoice } : {}),
+    ...(confirmationToken !== undefined && confirmationCard !== undefined ? { confirmationCard } : {}),
     ...(untrustedContentSeen ? { untrustedContentSeen: true } : {}),
     // A `general` subagent answers its own mutating calls through this turn's gate (spawn-subagent-tool.ts).
     ...(call.name === "spawn_subagent" && requestApproval !== undefined

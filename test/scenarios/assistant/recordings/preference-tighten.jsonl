@@ -1,0 +1,6 @@
+[{"kind":"tool_call_start","toolCallId":"c1","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"c1","input":"{\"project\": \"alpha\", \"text\": \"prepare the release notes for the next version\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Sent."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"c2","toolName":"preference_save"},{"kind":"tool_call_end","toolCallId":"c2","input":"{\"text\": \"Always ask me when a project session has a question.\", \"why\": \"The owner said they want to answer those questions themselves.\", \"rightsClass\": \"question-clarify\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Saved."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"c3","toolName":"project_request_answer"},{"kind":"tool_call_end","toolCallId":"c3","input":"{\"requestId\": \"pq1\", \"option\": \"1\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"I asked you first."},{"kind":"model_end"}]

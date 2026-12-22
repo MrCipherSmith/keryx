@@ -576,6 +576,46 @@ function readOnlyHead(head: string, args: readonly string[]): boolean {
   return false;
 }
 
+/** A path the shell may expand without making an option of it: it starts with `~/`, `/`, `./` or `../`. */
+const EXPANDABLE_PATH = /(^|\s)(?:~|\.{1,2})?\/[A-Za-z0-9_./*?~-]*(?=\s|$)|(^|\s)~(?=\s|$)/g;
+/** Output thrown away or joined to the other stream: it writes no file. */
+const DISCARDED_OUTPUT = /(^|\s)(?:[12]?>\s?\/dev\/null|2>&1)(?=\s|$)/g;
+
+/** A simple command that changes no file whatever its operands name: a plain read, or `git commit -m` with no pathspec. */
+function onlyReadsOrMentions(segment: Segment): boolean {
+  const head = plainHead(segment);
+  if (head === undefined) return false;
+  const args = segment.words.slice(1);
+  if (head === "git" && args[0] === "commit") {
+    const parsed = operandsOf(args.slice(1), GIT_VERBS.get("commit") ?? {});
+    return parsed.ok && parsed.operands.length === 0;
+  }
+  return readOnlyHead(head, args) && simpleCommandRefusal(head, args, {}, 0, { folder: "." }) === undefined;
+}
+
+/**
+ * `command` without the simple commands that plainly only read or only mention a path, wherever that path is: what is
+ * left may write (`lib/owner-files.ts`). The same tables as `shellReadOnly`, without its rule that a path stays in the
+ * project. Fail-closed: a command with a redirect to a file, a substitution, a variable, a brace or a background job
+ * comes back whole, and so does a read whose pipe ends in anything but another read (`ls … | xargs rm`).
+ */
+export function withoutPlainReads(command: string): string {
+  const judged = command.replace(DISCARDED_OUTPUT, "$1");
+  if (structuralOutsideQuotes(judged) !== undefined || hasUnquotedExpansion(judged.replace(EXPANDABLE_PATH, "$1$2p"))) return command;
+  const segments = splitSegments(judged);
+  const kept: Segment[] = [];
+  let pipeKept = false;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const segment = segments[i] as Segment;
+    const harmless: boolean = onlyReadsOrMentions(segment) && !(pipeKept && segments[i + 1]?.precededBy === "|");
+    pipeKept = !harmless;
+    if (!harmless) kept.unshift(segment);
+  }
+  // A `cd` matters only to what runs after it.
+  if (kept.every((segment) => plainHead(segment) === "cd")) return "";
+  return kept.map((segment) => segment.raw).join(" ; ");
+}
+
 /**
  * Whether `command` only reads (owner decision 2026-12-18: the assistant chat's request turn may run it without the
  * operator). Fail-closed and stricter than `shellAnswerable`, which it applies first with no project context (so no

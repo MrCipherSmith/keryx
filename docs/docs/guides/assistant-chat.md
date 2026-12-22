@@ -364,10 +364,23 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | Topic name | `keryx assistant telegram set-topic "<name>"` |
 | Show rights | `keryx assistant rights show [--json]` |
 | Replace rights | `keryx assistant rights set < rights.json` |
+| Your preferences | `keryx assistant preferences list [--json]`, `keryx assistant preferences remove <id>` |
 | Start, stop, status | `keryx assistant start`, `stop`, `status` |
 | Answer a pending request | `keryx assistant answer <request-id> allow\|deny\|answer` (answer text on standard input) |
 | Answer a question with an option | `keryx assistant answer <request-id> option <id\|label\|number>` |
 | One session's pending requests | `keryx assistant pending --session <session-id> [--json]` |
+
+## Preferences
+
+Off by default; set `KERYX_ASSISTANT_PREFERENCES=1` where the assistant chat starts (run `keryx assistant autostart on` again if the system starts it).
+
+Tell the chat how you want it to work ("answer in short messages", "always ask me before running commands") and it can propose to remember it. You get a card, in Keryx Desktop and in Telegram, with the exact text that will be stored. Nothing is saved until you say yes, in any permission mode. From the next turn on the chat reads your preferences in one block of at most 50 lines and 4 KB; the newest are kept when they do not all fit, and the block says how many were left out.
+
+- **A preference is not a permission.** It never lets the assistant do or answer more than your rights file allows.
+- **The second button.** When a preference is about one kind of project request (reads, edits, shell commands, questions or review decisions), the card also offers **Save, always ask me: …**. It sets that kind to `never` in your rights file, for every project, so those requests come to you. "Questions" covers every question a project session asks: free-form ones and review confirmations too. It can only make a right stricter; removing the preference later does not loosen it (`keryx assistant rights set` does).
+- **Where it is kept.** The text is an ordinary decision in your own memory (`~/.keryx/memory/decisions/`), tagged `assistant-preference`. `assistant/preferences.json` in the keryx config folder records what you confirmed. The chat uses a text only while it is the one you confirmed: an entry added or changed any other way is not read. To change a preference, remove it and confirm a new one.
+- **What asks you.** An agent's `keryx assistant rights set` or `preferences remove`, and any shell command or patch that reaches your memory folder or the assistant's config folder (relative paths, `cd`, globs and existing links included), asks in every permission mode. A plain read or search (`cat`, `ls`, `rg`, `find` without actions, `keryx ctx rg`) and a `git commit -m` message do not ask. They still do when the command also redirects to a file, substitutes, uses a variable or braces, or pipes into something that is not a read, and any other command that only mentions the folder asks too. Reading a file in keryx's config folder asks as before when the command names `~/.config/keryx` or `~/.local/share/keryx`. This is not a barrier against a program working around it. Not seen: a shell alias or variable, a link made by an earlier command, a script file, a copied or renamed `keryx` (`./k`), a tree copied or extracted from higher up (`cp -r tree ~`, `tar -C ~`, `rsync t/ ~/.config/`), a search from higher up that deletes (`find ~ -name 'assistant-preference*' -delete`), a brace list (`mem{ory,}`), and interpreter code that builds the path.
+- **Remove one** by asking the chat (it shows a card) or with `keryx assistant preferences remove <id>`.
 
 ## Run it day to day
 
