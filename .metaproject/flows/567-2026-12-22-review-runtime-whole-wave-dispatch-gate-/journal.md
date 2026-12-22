@@ -51,3 +51,8 @@
 
 ## T11 (2026-12-22) done by the orchestrator
 - Small fix from the T5 concern, made inline rather than dispatched (two edits and one test): rebindReviewDispatch rebuilds review_dispatch over the ACP-wrapped spawn_subagent; server.ts calls it after the wrappers. health --changed eslint,typescript PASS; tests not run locally.
+- 2026-12-22T11:04:27.956Z - task-done: T11: ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)
+- 2026-12-22T11:04:32.283Z - task-attempt: T9: started (attempt 1) — 567-T9
+
+## T9 (2026-12-22) DONE_WITH_CONCERNS
+- CHANGELOG [Unreleased] (1 Added, 3 Fixed), review-with-a-record guide, cli-reference, desktop-app docs. Orchestrator added [--run] to the review --help usage line and the guide quote.

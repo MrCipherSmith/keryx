@@ -11,7 +11,7 @@
   "title": "Review runtime: whole-wave dispatch, gate before final reply, bounded waits, Desktop publish record",
   "status": "in-progress",
   "createdAt": "2026-12-22T10:40:46.652Z",
-  "updatedAt": "2026-12-22T11:03:01.403Z",
+  "updatedAt": "2026-12-22T11:04:32.283Z",
   "source": {
     "type": "description",
     "ref": null
@@ -180,8 +180,14 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:04:32.283Z",
+            "outcome": "started",
+            "detail": "567-T9"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -205,7 +211,7 @@
       "id": "T11",
       "title": "ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -213,7 +219,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -319,6 +326,16 @@
       "at": "2026-12-22T11:03:01.403Z",
       "event": "task-added",
       "detail": "T11: ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)"
+    },
+    {
+      "at": "2026-12-22T11:04:27.956Z",
+      "event": "task-done",
+      "detail": "T11: ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)"
+    },
+    {
+      "at": "2026-12-22T11:04:32.283Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 567-T9"
     }
   ],
   "acKinds": {

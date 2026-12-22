@@ -6116,7 +6116,7 @@ Usage:
                           nothing new, or 6 failed rounds, are "Not run" — never a clean
                           pass. NEEDS_CONTEXT is not terminal: its questions are answered,
                           the scope stays open. --result is optional with --next-wave.
-  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
                           What is left to dispatch for the whole package at once: every
                           reviewer's next wave (slices, absolute paths, model, reason
                           missing|retry|stalled|escalated), or "done". Run it after each

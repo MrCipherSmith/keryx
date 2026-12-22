@@ -9,6 +9,9 @@ All notable changes to `keryx` are documented here. The format follows
 
 - A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
 - Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
+- A review that is still open no longer ends on a "paused" summary. A reply without tool calls is checked by the review gate first: if the review is not complete, it stays an interim message and keryx's reminder follows. A blocked plan item no longer stops the plan while the review is open.
+- A permission request in Keryx Desktop no longer waits forever: after 30 minutes it is withdrawn and the call denied (`KERYX_ACP_PERMISSION_TIMEOUT_MS`). The time a subagent's deadline is paused on your answers is capped at 60 minutes (`KERYX_SUBAGENT_MAX_PAUSED_MS`, `0` for no cap).
+- A review published from Desktop is now recorded in the pull request's `review.json`, once per round and head. A post that returned no URL counts as published on the Desktop board too.
 
 ### Live check
 
@@ -20,6 +23,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Added
 
+- A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once.
 - Keryx Desktop: a reasoning-effort selector next to the model chip, in session and assistant-chat composers. It lists Off and only the levels the selected model and provider accept, from the model's capability profile, and a pick is the same as `/reasoning <level>` in the terminal: from the next turn, and remembered as keryx shell's `reasoningEffort`, so new sessions start with it (a model's own default effort still wins after a restart, as in the terminal; the assistant chat keeps its level to the session). A model keryx knows no levels for shows no selector. `keryx acp` publishes the levels as a session config option of the ACP category `thought_level`, so any ACP client gets the selector; `session/set_config_option` sets it, `/reasoning <level>` over ACP now saves the level as the terminal's does and also sends `config_option_update`, and a model switch rebuilds the list and clamps a stored level the new model does not accept.
 
 ### Changed
