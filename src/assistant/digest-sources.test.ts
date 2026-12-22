@@ -295,6 +295,17 @@ describe("requests", () => {
     expect(quiet).toBe(false);
   });
 
+  test("a finished session's card waits on nobody: open or expired, it is not counted", async () => {
+    book();
+    const registry = RequestRegistry.load(fileRequestStore(dir), { now: () => new Date(IN) }).registry;
+    const card = () => registry.open({ source: { kind: "telegram-escalation", sessionId: "s1", project: "/work/app" }, kind: "question", question: { text: "Continue this session?", options: [] } }).id;
+    card();
+    registry.settle(card(), "expired", { by: "keryx", where: "keryx" });
+    const { text, quiet } = await readDigest(options());
+    expect(text).not.toContain("request");
+    expect(quiet).toBe(true);
+  });
+
   test("every open record waits, however old; an expired one failed only in its window; an answered one is neither", async () => {
     book();
     const at = { value: "2026-12-10T08:00:00.000Z" };
