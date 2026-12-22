@@ -96,7 +96,7 @@ function isLeaseError(e: unknown): boolean {
   return /(^|[^\w-])session-leased([^\w-]|$)/.test(errMessage(e));
 }
 
-export { modelOption } from "../acp/types";
+export { modelOption, thoughtLevelOption } from "../acp/types";
 
 function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -1430,7 +1430,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         const r = await client.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId, configId, value });
         if (r?.configOptions && l.client === client) dispatch({ t: "config", sessionId, configOptions: r.configOptions });
       } catch (e) {
-        if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change model: ${errMessage(e)}` });
+        if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change ${configId === "model" ? "model" : "reasoning effort"}: ${errMessage(e)}` });
       }
     },
     [dispatch],

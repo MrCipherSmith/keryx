@@ -783,7 +783,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       const r = await client.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId, configId, value });
       if (r?.configOptions && l.client === client) dispatch({ t: "config", sessionId, configOptions: r.configOptions });
     } catch (e) {
-      if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change model: ${errMessage(e)}` });
+      if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change ${configId === "model" ? "model" : "reasoning effort"}: ${errMessage(e)}` });
     }
   }, [dispatch]);
 

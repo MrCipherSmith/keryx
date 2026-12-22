@@ -159,6 +159,11 @@ export function modelOption(options: ConfigOption[]): ConfigOption | undefined {
   return options.find((o) => o.id === "model") ?? options.find((o) => o.category === "model");
 }
 
+/** The reasoning-effort option (ACP category `thought_level`): absent when keryx publishes none for the session's model. */
+export function thoughtLevelOption(options: ConfigOption[]): ConfigOption | undefined {
+  return options.find((o) => o.category === "thought_level") ?? options.find((o) => o.id === "thought_level");
+}
+
 /** How the person organised a stored session (`_keryx/session_flags`); ISO times, absent when unset. */
 export interface SessionFlags {
   hasIssue?: true;

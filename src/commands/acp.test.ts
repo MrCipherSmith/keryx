@@ -25,6 +25,7 @@ import {
   readAssistantChatSelection,
   rememberAcpModel,
   rememberModelFor,
+  rememberReasoningEffortFor,
   resolveAcpProvider,
   serveWithSessionSync,
   shellGrantRefresh,
@@ -33,6 +34,8 @@ import {
 } from "./acp";
 import type { DetectedProvider } from "./select";
 import { resolveTuiStartup } from "./shell";
+import { resolveReasoningEffortFields } from "./agent";
+import { loadShellConfig } from "../lib/shell-config";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -606,6 +609,23 @@ describe("the profile-dependent options acpCommand hands the server (review r2 F
       const options = acpProfileServeOptions(profile, { source: "fixture" }, {}, { shellConfigDir: configDir(), assistantDir: configDir() });
       expect(options.routingProviders).toBeUndefined();
     }
+  });
+
+  test("shell and editor: a reasoning level is saved as keryx shell's reasoningEffort, as the terminal's /reasoning saves it", () => {
+    for (const profile of ["shell", "editor"] as const) {
+      const dir = configDir();
+      const options = acpProfileServeOptions(profile, ready, {}, { shellConfigDir: dir, assistantDir: dir });
+      const resolved = options.rememberReasoningEffort?.("high");
+      expect(loadShellConfig(dir).reasoningEffort).toBe("high");
+      // What a session opened afterwards resolves below its own level (no KERYX_REASONING_EFFORT in a test run).
+      expect(resolved).toEqual(resolveReasoningEffortFields({ globalEffort: "high" }));
+    }
+  });
+
+  test("assistant: a reasoning level is not saved; the chat keeps it to the session", () => {
+    const dir = configDir();
+    expect(acpProfileServeOptions("assistant", ready, {}, { shellConfigDir: dir, assistantDir: dir, configDir: dir }).rememberReasoningEffort).toBeUndefined();
+    expect(rememberReasoningEffortFor("assistant", { shellConfigDir: dir })).toBeUndefined();
   });
 
   test("saving a chat model keeps the other config keys and refuses to throw away an unusable file", () => {

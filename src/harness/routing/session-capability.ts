@@ -83,12 +83,24 @@ export function resolveSessionCapability(
 export function createModelDefaultEffortReader(
   options: { readonly dir?: string | undefined; readonly load?: typeof loadModelCapabilityProfile | undefined } = {},
 ): (providerId: string, modelId: string) => ReasoningEffortLevel | undefined {
+  const profileOf = createModelProfileReader(options);
+  return (providerId, modelId) => modelOwnDefaultEffort(profileOf(providerId, modelId));
+}
+
+/**
+ * A model's capability profile through the same stamp-keyed cache, one owner per model: what a host reads for every
+ * held session (ACP's `thought_level` option reads the model's levels) without loading `model-profiles.json` each time.
+ * `undefined` when the stored profiles could not be loaded.
+ */
+export function createModelProfileReader(
+  options: { readonly dir?: string | undefined; readonly load?: typeof loadModelCapabilityProfile | undefined } = {},
+): (providerId: string, modelId: string) => ModelCapabilityProfile | undefined {
   const owners = new Map<string, object>();
   return (providerId, modelId) => {
     const key = JSON.stringify([providerId, modelId]);
     let owner = owners.get(key);
     if (owner === undefined) { owner = {}; owners.set(key, owner); }
-    return modelOwnDefaultEffort(resolveSessionCapability(owner, { providerId, modelId, dir: options.dir }, options.load).profile);
+    return resolveSessionCapability(owner, { providerId, modelId, dir: options.dir }, options.load).profile;
   };
 }
 
