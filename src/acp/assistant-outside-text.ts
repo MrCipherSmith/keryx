@@ -34,6 +34,10 @@ export const ASSISTANT_TOOL_TEXT: Readonly<Record<string, { readonly source: Exc
   plan_get: { source: "own", why: "the chat's own plan" },
   // The operator registered or opened these folders (owner decision 2026-12-16, F-082).
   projects_list: { source: "own", why: "the operator's own list of projects" },
+  // Every text they return was confirmed by the operator on a card; one changed since is named by its id only (ADR-0006).
+  preferences_list: { source: "own", why: "texts the operator confirmed, checked against what they confirmed" },
+  preference_save: { source: "own", why: "keryx's sentences and the text the operator just confirmed" },
+  preference_remove: { source: "own", why: "keryx's sentences" },
 
   search_tool: { source: "marks-itself", why: "mcp-servers/tools.ts marks what a server said" },
   use_tool: { source: "marks-itself", why: "mcp-servers/tools.ts marks what a server said, failures included" },

@@ -1,7 +1,7 @@
 // When the daily digest goes out (AV-5.3): once a local day, across restarts, failures and daylight-saving changes.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { MAX_CONFIG_FILE_BYTES } from "../lib/config-dir";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { BotApiError } from "../remote/types";
@@ -9,6 +9,7 @@ import { setAssistantConfigValue } from "./config-write";
 import { createDigestClock, digestDue, digestStatePath, digestWindow, readDigestState, type DigestTick } from "./digest-clock";
 import type { DigestWindow } from "./digest-sources";
 import { ensureAssistantDir } from "./paths";
+import { spendDirPath } from "./spend-ledger";
 import { makeDir, TELEGRAM } from "./telegram.test-helpers";
 
 const NEW_YORK = "America/New_York";
@@ -266,6 +267,21 @@ describe("the window and the state", () => {
     expect(reported).toEqual(["damage:a", "missing:b"]);
     await start().at("2026-12-24T09:00:00Z");
     expect(reported).toEqual(["damage:a"]);
+  });
+
+  test("one cut line in the spend ledger makes one digest, not one on each quiet day", async () => {
+    mkdirSync(spendDirPath(dir), { recursive: true, mode: 0o700 });
+    writeFileSync(`${spendDirPath(dir)}/2026-12-22.jsonl`, '{"v":1,"at":"20', { mode: 0o600 });
+    const clock = createDigestClock({ dir, timeZone: "UTC", now: () => now });
+    const at = (iso: string): Promise<DigestTick> => {
+      now = new Date(iso);
+      return clock.tick({ bot: api, telegram: TELEGRAM });
+    };
+    await at("2026-12-21T20:00:00Z");
+    expect(await at("2026-12-22T12:00:00Z")).toBe("sent");
+    // The next window starts on the damaged day too.
+    expect(await at("2026-12-23T12:00:00Z")).toBe("quiet");
+    expect(sent()).toHaveLength(1);
   });
 
   test("a digest that did not go out has named nothing", async () => {

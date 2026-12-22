@@ -43,6 +43,9 @@ export { selectHandoffEntries } from "./handoff";
 // project" through this facade rather than a second direct edge into
 // `memory/embedding/index.ts` (`src/lib/import-policy.ts`'s facade rule).
 export { loadEmbeddingIndex } from "./embedding/index";
+// The assistant's owner preferences (ADR-0006) are user-scope entries it writes and reads back itself.
+export { memoryRootFor, parseEntry } from "./store";
+export { writeCanonicalEntry } from "./write";
 import type {
   MemoryCreateInput,
   MemoryCreateResult,
@@ -219,7 +222,7 @@ export function createMemoryService(): MemoryService {
     },
 
     async transition(input: MemoryTransitionInput): Promise<MemoryTransitionResult> {
-      const resolved = await resolveCanonicalEntryPath(input.cwd, input.path);
+      const resolved = await resolveCanonicalEntryPath(input.cwd, input.path, input.memoryDir);
       if (!resolved) {
         return { path: input.path, from: "draft", to: input.to, changed: false, error: { code: "not-found", message: "Memory entry path must be confined to the typed memory root." } };
       }
@@ -236,7 +239,7 @@ export function createMemoryService(): MemoryService {
       if (!header(next, "Recorded-At")) next = setHeader(next, "Recorded-At", date);
       next = setProvenanceUpdated(next, date);
       next = appendChangelog(next, `- Lifecycle: ${from} -> ${input.to} on ${date}${input.reason ? `: ${input.reason}` : ""}.`);
-      const write = await writeCanonicalEntry({ cwd: input.cwd, relativePath: resolved.relativePath, content: next });
+      const write = await writeCanonicalEntry({ cwd: input.cwd, relativePath: resolved.relativePath, content: next, ...(input.memoryDir === undefined ? {} : { memoryDir: input.memoryDir }) });
       if (write.status === "skipped") return { path: resolved.relativePath, from, to: input.to, changed: false, securitySkipped: write.reason };
       if (write.status === "error") return { path: resolved.relativePath, from, to: input.to, changed: false, error: { code: "write-failed", message: write.error.message } };
       return { path: resolved.relativePath, from, to: input.to, changed: true };

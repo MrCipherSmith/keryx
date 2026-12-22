@@ -10,7 +10,7 @@ import { requestStatus, submitRequest } from "./broker";
 import { type CallbackDeps, createCallbackHandler } from "./callbacks";
 import { writeChatListener } from "./chat-mailbox";
 import { isEditSummary, readPatch, summarizeEdit } from "./diff-summary";
-import { type EscalationView, escalatePending, hasHiddenChars, headlineOf, readEscalation, renderEscalation } from "./escalation";
+import { type EscalationView, escalatePending, hasHiddenChars, headlineOf, kindVerbs, readEscalation, renderEscalation } from "./escalation";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { assistantDirPath, assistantInboxDir } from "./paths";
 import { runAssistant } from "./process";
@@ -38,6 +38,9 @@ const buttons = (row: AssistantRequest, view: EscalationView = ON): string[] => 
 /** The message as Telegram counts and shows it: tags gone, entities decoded. */
 const plain = (html: string): string => html.replace(/<[^>]+>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&amp;", "&");
 const ALL = ["✅ Approve", "❌ Reject", "💬 Ask"];
+/** A card's second yes, and its button. */
+const SECOND = { id: "save-and-tighten", label: "Save, always ask me: shell commands" };
+const SECOND_BUTTON = `✅ ${SECOND.label}`;
 
 describe("what an edit changes", () => {
   test("a three-file patch shows its paths, the counts of each and in total, and the diff", () => {
@@ -94,10 +97,13 @@ describe("what an edit changes", () => {
 
   test("the longest card stays inside Telegram's limit", () => {
     const wide = Array.from({ length: 30 }, (_, i) => change(`src/${"d".repeat(150)}/${i}.ts`, Array.from({ length: 30 }, () => `+${"<&".repeat(90)}`))).join("");
-    for (const patch of [wide, change("src/a.ts", [`+${"é".repeat(1_350)}`]), change("a\u202Eb.ts", Array.from({ length: 300 }, () => "+\u200B\u200B\u200B\u200B"))]) {
+    // Each part at its longest: the file list, the first change and its path, the arguments, and every warning.
+    const all = Array.from({ length: 5 }, (_, i) => change(`${"d".repeat(230)}/${i}.ts`, Array.from({ length: 200 }, () => "+\u200B\u200B\u200B"))).join("");
+    for (const patch of [all, wide, change("src/a.ts", [`+${"é".repeat(1_350)}`]), change("a\u202Eb.ts", Array.from({ length: 300 }, () => "+\u200B\u200B\u200B\u200B"))]) {
       for (const [mark, note] of [["n", 290], ["\u200B", 290], ["\u200B", 5_000]] as const) {
-      const row = patchRow(patch, { sessionName: (mark === "n" ? "s" : mark).repeat(200), sessionTask: (mark === "n" ? "t" : mark).repeat(400), project: `/${"p".repeat(300)}` }, { note: mark.repeat(note) });
-      const card = renderEscalation(row, { ...ON, suggestion: { verdict: "allow", reason: "r".repeat(400) } });
+      const row = patchRow(patch, { sessionName: (mark === "n" ? "s" : mark).repeat(200), sessionTask: (mark === "n" ? "t" : mark).repeat(900), project: `/${"p".repeat(300)}`, untrustedOrigin: true, cardChoice: { id: "second", label: "L".repeat(60) } }, { note: mark.repeat(note) });
+      const card = renderEscalation(row, { ...ON, reason: "z".repeat(900), suggestion: { verdict: "allow".repeat(9), reason: (mark === "n" ? "r" : mark).repeat(900) } });
+      expect(plain(card.text)).toContain("⚠️ After outside text: this call follows content from an untrusted source");
       expect(plain(card.text).length).toBeLessThanOrEqual(4_096);
       expect(checkTelegramHtml(card.text)).toMatchObject({ ok: true });
       }
@@ -253,6 +259,25 @@ describe("a header git reads otherwise than it looks", () => {
   });
 });
 
+test("a card's second yes is offered exactly where Approve is", () => {
+  const long = (name: string): string => change(name, Array.from({ length: 200 }, (_, i) => `+line ${i} of the file`));
+  const cases: Array<[string, string, boolean]> = [
+    ["whole", THREE, true], ["cut, every file listed", long("src/a.ts"), true], ["cut, a file not listed", long(`src/${"n".repeat(220)}.ts`), false],
+    ["cut, with a timestamp", long("src/a.ts").replace("+++ b/src/a.ts", "+++ b/src/a.ts\t2020-01-01 10:00:00 +0000"), false], ["hidden characters", change("src/a.ts", ["+a\u202Eb"]), false],
+  ];
+  for (const [name, patch, offered] of cases) {
+    const card = renderEscalation(patchRow(patch, { cardChoice: SECOND }), ON);
+    expect([name, card.inlineKeyboard.map((line) => line.map((button) => button.text))]).toEqual([name, offered ? [ALL, [SECOND_BUTTON]] : [["❌ Reject", "💬 Ask"]]]);
+    expect([name, card.verbs.includes("alt")]).toEqual([name, offered]);
+  }
+  // A press is held to the same rule, whatever the card's record says it offered.
+  expect(kindVerbs(patchRow(change("src/a.ts", ["+a\u202Eb"]), { cardChoice: SECOND }))).toEqual(["deny", "ask"]);
+  // With the switch off any cut request loses both.
+  const off: EscalationView = { reason: "suggest-only" };
+  expect(buttons(patchRow(THREE, { cardChoice: SECOND }), off)).toEqual(["✅ Allow", "❌ Deny", SECOND_BUTTON]);
+  expect(buttons(patchRow(long("src/a.ts"), { cardChoice: SECOND }), off)).toEqual(["❌ Deny"]);
+});
+
 test("a cut card needs room for every file's line, and every path unmasked", () => {
   const filler = Array.from({ length: 5 }, (_, i) => `+line ${i} of the file`);
   const forty = Array.from({ length: 40 }, (_, i) => change(`src/${"d".repeat(60)}/${i}.ts`, filler)).join("");
@@ -333,6 +358,18 @@ describe("pressing the buttons", () => {
     }
   });
 
+  test("the second yes settles the row with its choice, in the card's words", async () => {
+    for (const [id, approvalCard, notice, word] of [["r1", true, "Approved.", "Approved"], ["r2", false, "Allowed.", "Allowed"]] as const) {
+      const at = await postCard(patchRow(THREE, { id, cardChoice: SECOND }), approvalCard);
+      await handler().handle([press(api, "alt", id, at)]);
+      expect(requestStatus(id, dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow", choice: SECOND.id } } });
+      expect(said()).toBe(notice);
+      const closed = api.edits.filter((edit) => edit.kind === "text").at(-1)?.text;
+      expect(closed).toStartWith(`✅ <b>${word}</b>`);
+      expect(closed).toContain(SECOND.label);
+    }
+  });
+
   test("a press after Desktop answered names Desktop's answer", async () => {
     const registry = RequestRegistry.load(fileRequestStore(dir)).registry;
     const opened = registry.open({ source: { kind: "project-session", sessionId: "s1" }, kind: "permission", permission: { title: "apply_patch" } });
@@ -347,16 +384,17 @@ describe("pressing the buttons", () => {
     const other: Array<Partial<AssistantRequest>> = [
       { args: JSON.stringify({ patch: change("src/other.ts") }) }, { tool: "workspace_create" }, { project: "/work/other" }, { sessionId: "s2" },
       { edit: summarizeEdit("apply_patch", { patch: THREE }, hasHiddenChars) as EditSummary },
+      { cardChoice: { id: "save-and-tighten", label: "Save, always ask me: file edits" } }, { untrustedOrigin: true },
     ];
     let count = 0;
-    for (const approvalCard of [true, false]) for (const over of other) {
+    for (const approvalCard of [true, false]) for (const verb of ["allow", "alt"] as const) for (const over of other) {
       const id = `r${++count}`;
-      const at = await postCard(patchRow(THREE, { id }), approvalCard);
+      const at = await postCard(patchRow(THREE, { id, cardChoice: SECOND }), approvalCard);
       const file = path.join(assistantInboxDir(dir), `${id}.json`);
       const row = JSON.parse(readFileSync(file, "utf8")) as AssistantRequest;
       writeFileSync(file, JSON.stringify({ ...row, ...over }));
-      await handler().handle([press(api, "allow", id, at)]);
-      expect([approvalCard, Object.keys(over), said()]).toEqual([approvalCard, Object.keys(over), "The request changed after this card was posted. Answer it in Keryx Desktop."]);
+      await handler().handle([press(api, verb, id, at)]);
+      expect([approvalCard, verb, Object.keys(over), said()]).toEqual([approvalCard, verb, Object.keys(over), "The request changed after this card was posted. Answer it in Keryx Desktop."]);
       expect(requestStatus(id, dir)).toMatchObject({ status: "pending" });
     }
   });

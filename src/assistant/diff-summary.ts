@@ -373,9 +373,12 @@ function filesText(summary: EditSummary, max: number, show: (path: string) => st
   return { text: text(), whole: kept === summary.total };
 }
 
-/** The summary, the diff (or its first change) and the other arguments together, in characters as shown. */
-const BODY_MAX = 1_800;
-const FILES_TEXT_MAX = 1_100;
+/**
+ * The summary, the diff (or its first change and that change's path) and the other arguments together, in characters as
+ * shown. With the longest of everything else on the card this stays inside Telegram's 4 096.
+ */
+const BODY_MAX = 1_700;
+const FILES_TEXT_MAX = 1_000;
 const FILES_TEXT_MIN = 300;
 /** Where the owner reads the whole of a cut patch (owner decision, p5-plan Q5). */
 export const FULL_DIFF_AT = "Keryx Desktop → project → session → Changes";
@@ -419,7 +422,8 @@ export function renderEditBody(summary: EditSummary, args: { readonly patch: str
   const tail = other === "" ? [] : ["Other arguments:", pre(other)];
   if (whole) return { blocks: [...head, pre(patch.replace(/\n$/, ""), "diff"), ...tail], whole, enough: true };
 
-  const room = Math.max(200, BODY_MAX - files.text.length - other.length);
+  const hunkPath = summary.hunk === undefined ? "" : clip(show.path(summary.hunk.path), PATH_MAX);
+  const room = Math.max(200, BODY_MAX - files.text.length - other.length - hunkPath.length);
   const first = summary.hunk === undefined ? "" : show.text(summary.hunk.text);
   let shown = first;
   while (shown.length > room) {
@@ -429,7 +433,7 @@ export function renderEditBody(summary: EditSummary, args: { readonly patch: str
   const lines = shown === "" ? 0 : shown.split("\n").length;
   const what = lines === 0 ? "this patch has no text change to show" : `only the start of the first change is above (${n(lines, "line")} of ${summary.lines})`;
   return {
-    blocks: [...head, ...(summary.hunk === undefined || shown === "" ? [] : [`First change, in <code>${escapeHtml(clip(show.path(summary.hunk.path), PATH_MAX))}</code>:`, pre(shown, "diff")]), ...tail],
+    blocks: [...head, ...(summary.hunk === undefined || shown === "" ? [] : [`First change, in <code>${escapeHtml(hunkPath)}</code>:`, pre(shown, "diff")]), ...tail],
     whole,
     enough: listed,
     cut: `${what}; ${listed ? "every file it touches is listed" : "not every file is listed"}. Full diff: ${FULL_DIFF_AT} (once applied; before that, the session's own approval card).`,

@@ -456,27 +456,33 @@ function parseToolInput(rawArguments: string): Record<string, unknown> {
 
 /**
  * Merge Gemini's `usageMetadata` counters into a single exact
- * {@link NormalizedUsage}. `cachedContentTokenCount`/`thoughtsTokenCount`
- * have no neutral field and are folded into `unknownExtensions` by the
- * caller under namespaced `gemini.*` keys — this helper only builds the
- * mapped subset.
+ * {@link NormalizedUsage}. `candidatesTokenCount` leaves out the thinking
+ * tokens, which are billed as output, so `thoughtsTokenCount` is added to it;
+ * `cachedContentTokenCount` is a subset of the prompt count. The caller also
+ * passes both on under namespaced `gemini.*` keys in `unknownExtensions`.
  */
 function mergeUsage(
   promptTokens: number | undefined,
   candidatesTokens: number | undefined,
   totalTokens: number | undefined,
+  cachedContentTokens: number | undefined,
+  thoughtsTokens: number | undefined,
 ): NormalizedUsage {
   const usage: NormalizedUsage = { exact: true };
+  const outputTokens = candidatesTokens === undefined && thoughtsTokens === undefined ? undefined : (candidatesTokens ?? 0) + (thoughtsTokens ?? 0);
   if (promptTokens !== undefined) {
     usage.inputTokens = promptTokens;
   }
-  if (candidatesTokens !== undefined) {
-    usage.outputTokens = candidatesTokens;
+  if (outputTokens !== undefined) {
+    usage.outputTokens = outputTokens;
   }
   if (totalTokens !== undefined) {
     usage.totalTokens = totalTokens;
-  } else if (promptTokens !== undefined || candidatesTokens !== undefined) {
-    usage.totalTokens = (promptTokens ?? 0) + (candidatesTokens ?? 0);
+  } else if (promptTokens !== undefined || outputTokens !== undefined) {
+    usage.totalTokens = (promptTokens ?? 0) + (outputTokens ?? 0);
+  }
+  if (cachedContentTokens !== undefined) {
+    usage.cacheReadTokens = cachedContentTokens;
   }
   return usage;
 }
@@ -856,7 +862,7 @@ export class GeminiProvider implements ProviderPort {
       // unclear whether usageMetadata appears per-chunk or only on the final
       // chunk — folding progressively is correct either way).
       if (promptTokens !== undefined || candidatesTokens !== undefined || totalTokens !== undefined) {
-        const usage = mergeUsage(promptTokens, candidatesTokens, totalTokens);
+        const usage = mergeUsage(promptTokens, candidatesTokens, totalTokens, cachedContentTokens, thoughtsTokens);
         const unknownExtensions: Record<string, unknown> = {};
         if (cachedContentTokens !== undefined) {
           unknownExtensions["gemini.cached_content_tokens"] = cachedContentTokens;
@@ -904,6 +910,7 @@ export class GeminiProvider implements ProviderPort {
           message: `Gemini stream timed out waiting for ${
             receivedAnyChunk ? "the next chunk" : "the first byte"
           } (limit ${timeoutMs}ms)`,
+          detail: { maybeBilled: true },
         });
         return;
       }

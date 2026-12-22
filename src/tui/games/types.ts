@@ -105,6 +105,8 @@ export interface GamesModalOptions {
   /** Injected provider factory (tests). */
   providerFactory?: import("../../harness/provider/single-turn").ProviderFactory;
   env?: Record<string, string | undefined>;
+  /** Hears every model call a game makes (the spend ledger). */
+  onModelCall?: import("../../harness/provider/model-call-meter").ModelCallListener;
   /** Model deadline before a local move is played. */
   timeoutMs?: number;
   renderer?: unknown;

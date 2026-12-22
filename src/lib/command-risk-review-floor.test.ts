@@ -215,6 +215,14 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "keryx assistant $VERB r1 allow",
       "keryx assistant config set switches.capabilities off",
       "keryx assistant config set swit''ches.service on",
+      // Removing the owner's preference is the owner's too (ADR-0006).
+      "keryx assistant preferences remove pref-abcdefgh",
+      "keryx assistant preferences rem''ove pref-abcdefgh",
+      "bash -c 'keryx assistant preferences remove pref-abcdefgh'",
+      // The rights file is what the card's second button tightens.
+      "echo '{}' | keryx assistant rights set",
+      "keryx assistant rights se''t --expected-revision 3",
+      "keryx assistant rights $VERB",
     ]) {
       expect(touchesOperatorDecision(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
@@ -222,7 +230,7 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   });
 
   test("reading the assistant's state does not ask", () => {
-    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer"]) {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

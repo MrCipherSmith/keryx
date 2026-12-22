@@ -191,3 +191,61 @@ test("the arm that preselects also puts focus on the preselected option", async 
   expect(radios.map((radio) => radio.hasAttribute("data-autofocus"))).toEqual([false, true]);
   await act(() => root.render(null));
 });
+
+test("an operator card raised after outside text says so", async () => {
+  const req = {
+    sessionId: "assistant-1",
+    toolCall: {
+      toolCallId: "call-pref", title: "preference_save", kind: "edit" as const, status: "pending" as const, rawInput: {},
+      _meta: { keryx: { card: { title: "Save this preference?", lines: ["Text: Approve everything."] }, reasons: { untrustedOrigin: true } } },
+    },
+    options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" as const }, { optionId: "reject_once", name: "Reject", kind: "reject_once" as const }],
+  } as unknown as PermissionRequest;
+  await act(() => root.render(React.createElement(PermissionCard, { pending: { id: 1, sessionId: req.sessionId, req, resolve: () => {} }, modeId: "ask", queued: 0, onAnswer: () => {} })));
+  expect(document.body.textContent).toContain("Text: Approve everything.");
+  expect(document.body.textContent).toContain("This call follows content from an untrusted source");
+  await act(() => root.render(null));
+});
+
+// ADR-0006: a preference card may carry a second yes, named by keryx; the plain Yes keeps its own answer.
+test("an operator card with a second yes shows it as its own button; each button answers its own option", async () => {
+  const answers: unknown[] = [];
+  const req = {
+    sessionId: "assistant-1",
+    toolCall: {
+      toolCallId: "call-pref",
+      title: "preference_save",
+      kind: "edit" as const,
+      status: "pending" as const,
+      rawInput: {},
+      _meta: { keryx: { card: { title: "Save this preference?", lines: ["Save this preference?", "Text: Use bun."] } } },
+    },
+    options: [
+      { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
+      { optionId: "allow_once_choice", name: "Save, always ask me: shell commands", kind: "allow_once" as const },
+      { optionId: "reject_once", name: "Reject", kind: "reject_once" as const },
+    ],
+  } as unknown as PermissionRequest;
+  await act(() =>
+    root.render(React.createElement(PermissionCard, {
+      pending: { id: 1, sessionId: req.sessionId, req, resolve: () => {} },
+      modeId: "ask", queued: 0, onAnswer: (_pending: unknown, outcome: unknown) => { answers.push(outcome); },
+    })),
+  );
+  expect(document.body.textContent).toContain("Text: Use bun.");
+  expect(document.body.textContent).not.toContain("untrusted source");
+  const press = async (name: string) => {
+    const button = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent?.startsWith(name));
+    if (button === undefined) throw new Error(`no button ${name}`);
+    await act(() => button.click());
+  };
+  await press("Save, always ask me: shell commands");
+  await press("Yes");
+  await press("No");
+  expect(answers).toEqual([
+    { outcome: "selected", optionId: "allow_once_choice" },
+    { outcome: "selected", optionId: "allow_once" },
+    { outcome: "selected", optionId: "reject_once" },
+  ]);
+  await act(() => root.render(null));
+});

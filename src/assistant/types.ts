@@ -6,6 +6,8 @@
 // in the floor. That is the fail-closed default: a request nobody can classify is never answered by
 // the assistant.
 
+import type { CardChoice } from "../lib/operator-card";
+
 /** The request classes of specification section 3.1, in table order. */
 export const REQUEST_CLASSES = [
   "read-only-tool",
@@ -174,7 +176,18 @@ export interface AssistantRequest {
    * cut (diff-summary.ts). For display and for whether the card may offer Approve. Absent otherwise.
    */
   edit?: EditSummary;
+  /**
+   * The card's second yes (`ApprovalMeta.cardChoice`): what is allowed plus one more thing the card names. Its button
+   * is offered only where Allow is. Absent on a card with one yes.
+   */
+  cardChoice?: CardChoice;
+  /**
+   * The call was made after content from outside entered the turn (`ApprovalMeta.untrustedOrigin`): the message warns
+   * the operator, as the app's card does.
+   */
+  untrustedOrigin?: true;
 }
+
 
 /** The shape of a registry id a row may carry: a UUID, or any short id of letters, digits and dashes. */
 export const REGISTRY_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
@@ -184,7 +197,8 @@ export function rowDeadlineMs(request: Pick<AssistantRequest, "deadlineMs">, liv
   return request.deadlineMs === undefined ? liveMs : Math.min(request.deadlineMs, liveMs);
 }
 
-export type AssistantAnswer = { decision: "allow" | "deny" } | { decision: "other"; text: string };
+/** `choice`: an allow given with the card's second button (`AssistantRequest.cardChoice`), never with a deny. */
+export type AssistantAnswer = { decision: "allow" | "deny"; choice?: string } | { decision: "other"; text: string };
 
 /**
  * What closes a row. Written once, `O_EXCL`. A row resolved as `escalated`, `dropped` or

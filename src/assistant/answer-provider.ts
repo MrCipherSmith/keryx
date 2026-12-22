@@ -31,6 +31,7 @@ import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResu
 import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
 import { loadRights, type LoadRightsResult } from "./rights";
 import { assistantAnswerFits, assistantMayAnswer } from "./request-answer";
+import { recordSpend } from "./spend-ledger";
 import { dropIfStale } from "./stale";
 import { isAssistantChatRequest, isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
 
@@ -149,7 +150,14 @@ export function createAssistantProvider(deps: AssistantProviderDeps = {}): Answe
       return config.ok ? config.config.tiers.triage : "light";
     })();
     const prompt = buildProposalPrompt(judged);
-    const proposed = await proposeWithTimeout(propose, { tier, system: prompt.system, user: prompt.user, maxOutputTokens: 400 }, timeoutMs);
+    const input: ProposeInput = {
+      tier,
+      system: prompt.system,
+      user: prompt.user,
+      maxOutputTokens: 400,
+      onModelCall: (call) => recordSpend({ ...call, sessionId: request.sessionId, projectRoot: request.project, surface: "assistant-decider" }, { configDir: deps.dir }),
+    };
+    const proposed = await proposeWithTimeout(propose, input, timeoutMs);
 
     if (deps.isStopped?.() === true) return escalate("assistant-stopped");
     if (!proposed.ok) return escalate(proposed.reason === "timeout" ? "timeout" : `model-unavailable: ${proposed.reason}`);

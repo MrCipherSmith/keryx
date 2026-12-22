@@ -560,7 +560,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       answer.decision === "other"
         ? `answered by you: ${clip(option === undefined ? answer.text : `${option.id}: ${option.label}`, 300)}`
         : answer.decision === "allow"
-          ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : "allowed by you"
+          ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : answer.choice === undefined ? "allowed by you" : `allowed by you: ${request.cardChoice?.label ?? answer.choice}`
           : isAskRow(request) ? "dismissed by you" : "denied by you";
     // The press won the row, but the row is one projection of the session's record: a record the session settled some
     // other way in the meantime (it heard a Desktop answer first) is what the tool got, and the card says that instead.
@@ -717,15 +717,18 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       return;
     }
 
-    // What Approve settles is what the card showed: a row that reads otherwise now is not the one that was approved.
-    if (parsed.verb === "allow" && record.digest !== undefined && record.digest !== requestDigest(read.request)) {
+    // What a yes settles is what the card showed: a row that reads otherwise now is not the one that was approved.
+    if (parsed.verb !== "deny" && record.digest !== undefined && record.digest !== requestDigest(read.request)) {
       event("request-changed", parsed.requestId);
       await notice(query.id, "The request changed after this card was posted. Answer it in Keryx Desktop.");
       return;
     }
-    const outcome = await commitAnswer(read.request, record, { decision: parsed.verb }, { fromId: query.from.id, chatId: chatId as number });
+    // The card's second yes: an allow that also names what else the card said the button does.
+    const choice = parsed.verb === "alt" ? read.request.cardChoice : undefined;
+    const answer: AssistantAnswer = choice === undefined ? { decision: parsed.verb === "allow" ? "allow" : "deny" } : { decision: "allow", choice: choice.id };
+    const outcome = await commitAnswer(read.request, record, answer, { fromId: query.from.id, chatId: chatId as number });
     const [yes, no] = record.words === "approve" ? ["Approved.", "Rejected."] : ["Allowed.", "Denied."];
-    const done = parsed.verb === "allow" ? yes : isAskRow(read.request) ? "Dismissed." : no;
+    const done = answer.decision === "allow" ? yes : isAskRow(read.request) ? "Dismissed." : no;
     await notice(query.id, pressNotice(outcome, done));
   };
 

@@ -66,15 +66,12 @@ export interface DigestProblem {
   readonly known?: true;
 }
 
-/**
- * Model spend in the digest's window. `usd` sums the calls whose price is known; `unpricedCalls` counts the ones whose
- * price is not (a ledger line's `null`), which are said, never added as 0.
- */
+/** The assistant's spend in the digest's window. */
 export interface DigestSpend {
-  readonly usd: number;
-  /** Every model call in the window, priced or not. */
-  readonly calls: number;
-  readonly unpricedCalls: number;
+  /** The total in the words of `keryx assistant spend` (`spendWords`): unpriced calls and an incomplete ledger are said in it. */
+  readonly words: string;
+  /** No call: no reason to send a digest. What is missing is in `problems`, which are news once. */
+  readonly quiet: boolean;
 }
 
 export interface DigestInput {
@@ -221,10 +218,7 @@ const plural = (count: number, one: string): string => `${count} ${one}${count =
 function spendLine(spend: DigestInput["spend"]): string {
   if (spend === undefined) return "spend: not tracked yet";
   if (spend === "unreadable") return "spend: could not be read";
-  const calls = plural(spend.calls, "model call");
-  if (spend.unpricedCalls <= 0) return `spend: $${spend.usd.toFixed(2)} (${calls})`;
-  if (spend.unpricedCalls >= spend.calls) return `spend: price unknown (${calls})`;
-  return `spend: $${spend.usd.toFixed(2)} (${calls}, price unknown for ${spend.unpricedCalls})`;
+  return `spend: ${spend.words}`;
 }
 
 /** The runs of one schedule in one section: the newest, and how many there were. */
@@ -330,7 +324,7 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
   ];
   // A digest a project already sent, or a check that found nothing, is no news of its own.
   const undelivered = [...digests.values()].some(({ run }) => run.delivery === "failed" || run.delivery === "gave-up");
-  const spent = input.spend === "unreadable" || (input.spend !== undefined && input.spend.calls > 0);
+  const spent = input.spend !== "unreadable" && input.spend?.quiet === false;
   const news = input.problems.some((problem) => problem.known !== true);
   const quiet = waitingCount + failureCount + work.length + (hiddenSessions?.count ?? 0) === 0 && !news && !undelivered && !spent;
 

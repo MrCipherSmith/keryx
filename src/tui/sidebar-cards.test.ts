@@ -451,7 +451,7 @@ otuiTest("Work diagnostics record completed rows without their text", async () =
       });
       await h.flush();
       const text = readFileSync(callDiagnostics.journalPath() as string, "utf8");
-      const rows = text.trim().split("\n").map((line) => JSON.parse(line));
+      const rows = text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
       expect(rows.find((row) => row.kind === "work.paint")).toMatchObject({ items: 15, children: 16, subagents: true });
       expect(rows.some((row) => row.kind === "work.layout" && row.width > 0 && row.height > 0)).toBe(true);
       expect(text).not.toContain("private-");

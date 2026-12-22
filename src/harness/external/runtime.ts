@@ -765,7 +765,7 @@ function findSessionRef(events: readonly ExternalEvent[]): string | undefined {
 }
 
 /** The CLI result's terminal usage is a dispatch aggregate, including any prior updates. */
-function externalReceipt(events: readonly ExternalEvent[], accountCost?: NormalizedUsage["cost"]) {
+export function externalReceipt(events: readonly ExternalEvent[], accountCost?: NormalizedUsage["cost"]) {
   let receipt: NormalizedUsage | undefined;
   let costUnits: number | undefined;
   for (const e of events) {

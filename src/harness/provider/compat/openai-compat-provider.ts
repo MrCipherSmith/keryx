@@ -1070,6 +1070,7 @@ export class OpenAiCompatEngine implements ProviderPort {
           message: `${this.label} stream timed out waiting for ${
             receivedAnyChunk ? "the next chunk" : "the first byte"
           } (limit ${timeoutMs}ms)`,
+          detail: { maybeBilled: true },
         });
         return;
       }

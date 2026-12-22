@@ -355,6 +355,8 @@ export function createForegroundAgentIoFacade(
     onUsage: (usage) => {
       if (accepts()) io.onUsage?.(usage);
     },
+    // Not guarded: a call of a cancelled turn was still made, and the spend ledger must hear of it.
+    onModelCall: (call) => io.onModelCall?.(call),
     onToolCall: (name, input) => {
       if (accepts()) io.onToolCall?.(name, input);
     },

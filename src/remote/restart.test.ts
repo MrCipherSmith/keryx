@@ -2,6 +2,7 @@
 // topic binding, queued inbound lines, the poller's offset and unsent outbound
 // text all live on disk and are picked up by the next hub on the same directory.
 
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -83,6 +84,50 @@ describe("restart", () => {
     await second.start();
     await until(() => h.deliveries.length === 1, "delivery by the new hub");
     expect(h.deliveries[0]?.line).toBe("do not lose me");
+  });
+
+  test("a forwarded line keeps its mark in the queue and across a restart; the operator's own line has none", async () => {
+    h = makeHarness();
+    const first = h.makeHub();
+    const reg = await first.register({ sessionId: "sess-one-0001", project: "/w/app", name: "release" });
+    if (!reg.ok) throw new Error("register failed");
+    h.refuseDeliveries = true;
+    await first.start();
+    h.api.pushMessage({ fromId: OWNER_ID, text: "/stop", threadId: reg.threadId, forwarded: true });
+    h.api.pushMessage({ fromId: OWNER_ID, text: "/stop", threadId: reg.threadId });
+    await until(() => first.events().some((e) => e.type === "delivery-failed"), "failed delivery");
+    await first.stop();
+
+    h.refuseDeliveries = false;
+    await h.makeHub().start();
+    await until(() => h.deliveries.length === 2, "delivery by the new hub");
+    expect(h.deliveries.map((d) => d.line)).toEqual([`${FORWARDED_TAG} /stop`, "/stop"]);
+  });
+
+  test("a forwarded command for another bot is text for the session; the operator's own one is dropped", async () => {
+    h = makeHarness();
+    const hub = h.makeHub();
+    const reg = await hub.register({ sessionId: "sess-one-0001", project: "/w/app", name: "release" });
+    if (!reg.ok) throw new Error("register failed");
+    await hub.start();
+    h.api.pushMessage({ fromId: OWNER_ID, text: "/model@someotherbot", threadId: reg.threadId });
+    h.api.pushMessage({ fromId: OWNER_ID, text: "/model@someotherbot", threadId: reg.threadId, forwarded: true });
+    h.api.pushMessage({ fromId: OWNER_ID, text: "after them", threadId: reg.threadId });
+    await until(() => h.deliveries.some((d) => d.line === "after them"), "the last line");
+    expect(h.deliveries.map((d) => d.line)).toEqual([`${FORWARDED_TAG} /model@someotherbot`, "after them"]);
+  });
+
+  test("a voice note, forwarded or not, is not read in a session topic", async () => {
+    h = makeHarness();
+    const hub = h.makeHub();
+    const reg = await hub.register({ sessionId: "sess-one-0001", project: "/w/app", name: "release" });
+    if (!reg.ok) throw new Error("register failed");
+    await hub.start();
+    h.api.pushVoice({ fromId: OWNER_ID, fileId: "v1", duration: 2, threadId: reg.threadId, forwarded: true });
+    h.api.pushVoice({ fromId: OWNER_ID, fileId: "v2", duration: 2, threadId: reg.threadId });
+    h.api.pushMessage({ fromId: OWNER_ID, text: "after them", threadId: reg.threadId });
+    await until(() => h.deliveries.length > 0, "the text line");
+    expect(h.deliveries.map((d) => d.line)).toEqual(["after them"]);
   });
 
   test("a crash after delivery and before the ack redelivers once, with the same update id", async () => {

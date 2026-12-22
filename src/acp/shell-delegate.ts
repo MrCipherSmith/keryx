@@ -22,7 +22,7 @@ import { agentConfig, checkExternalAgentVendorGates, resolveExternalAgentsCapabi
 import {
   createLazyRunExternal,
   type CreateRunExternalOptions,
-  type ExternalRunObserver,
+  type ExternalRunObserver, type ExternalRunSpend,
   type RunExternalFn,
 } from "../harness/run-external-factory";
 import type { SpawnSubagentFleetEvent, StructuredSubagentResult } from "../harness/tool/builtin/spawn-subagent-tool";
@@ -158,6 +158,8 @@ export interface SessionExternalRunsInput {
   /** Test seam: reads a claude transcript for a Stop payload that carries no message. */
   readonly readTranscript?: ((path: string) => string | undefined) | undefined;
   readonly onHookError?: ((message: string) => void) | undefined;
+  /** What a headless run cost, once per run that started (`CreateRunExternalOptions.onRunSpend`). */
+  readonly onRunSpend?: ((run: ExternalRunSpend) => void) | undefined;
   /** Environment the capability gate reads (transport, CI markers); `process.env` otherwise. Test seam. */
   readonly gateEnv?: Readonly<Record<string, string | undefined>> | undefined;
   readonly emitFleet: (event: DelegateFleetEvent) => void;
@@ -279,6 +281,7 @@ export function createSessionExternalRuns(input: SessionExternalRunsInput): Sess
       ...(input.gateEnv !== undefined ? { env: input.gateEnv } : {}),
       defaultOn: true,
       observer,
+      ...(input.onRunSpend !== undefined ? { onRunSpend: input.onRunSpend } : {}),
       approve: async (request) => (request.workerId === runId ? { ok: true } : { ok: false, reason: "not the run that was approved" }),
     });
     try {

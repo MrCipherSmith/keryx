@@ -1,7 +1,7 @@
 // The rights file loader (flow 540, task T6, plan A1.3, R7, R8, R11, specification section 4).
 //
 // READ ONLY. This module has no function that writes `rights.json` and a test holds that: the file is
-// written by the operator (and, from A3.2, by the operator-side writer), never by the assistant.
+// written by the operator (and, from A3.2, by the operator-side writer), never by the assistant on its own.
 //
 // What the loader enforces:
 //   - the file has no write bit (`mode & 0o222 === 0`); otherwise `{ok:false, reason:"writable"}`. The

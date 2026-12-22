@@ -2,6 +2,7 @@ import { Button } from "../components/Button";
 import { Badge } from "../components/Status";
 import { absoluteTime, relativeTime } from "../lib/format";
 import type { PendingView } from "../platform/assistant";
+import { UntrustedOriginBanner } from "../session/Approvals";
 import { excerpt, kindLabel, projectFolder, verbsOf, type PendingDecision } from "./pendingRequest";
 
 export interface PendingRequestCardProps {
@@ -30,6 +31,7 @@ export function PendingRequestCard({ request: p, session, busy, error, onOpen, o
         <span className="assistant-pending-session">{session}</span>
         <span className="assistant-pending-excerpt">{excerpt(p)}</span>
       </button>
+      {p.untrustedOrigin === true ? <UntrustedOriginBanner /> : null}
       {quick && (verbs.includes("allow") || verbs.includes("deny")) ? (
         <div className="assistant-pending-actions">
           {verbs.includes("allow") ? <Button size="sm" variant="primary" disabled={busy} aria-busy={busy} onClick={() => onAnswer("allow")}>Allow once</Button> : null}

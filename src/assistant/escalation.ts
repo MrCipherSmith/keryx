@@ -70,6 +70,7 @@ import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { CARD_CHOICE_LABEL_MAX } from "../lib/operator-card";
 import { escapeHtml } from "../remote/format-html";
 import { copyTextButton, isBotApiError, type BotApi, type InlineButtonStyle, type InlineKeyboard } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
@@ -94,9 +95,9 @@ export type TelegramEventSink = (kind: string, detail: string) => void;
 /**
  * `opt` is one option of a question, pressed by name: its callback carries the option's index
  * (`ast:opt:<index>:<requestId>`), and the record keeps the option ids the buttons offered, so a press answers the
- * option the button showed or nothing.
+ * option the button showed or nothing. `alt` is a card's second yes (`AssistantRequest.cardChoice`).
  */
-export type CallbackVerb = "allow" | "deny" | "ask" | "other" | "opt";
+export type CallbackVerb = "allow" | "deny" | "ask" | "other" | "opt" | "alt";
 /** The buttons of a card that is a registry request of its own (done-card.ts): their id is the record's, not an inbox row's. */
 export type CardVerb = "continue" | "dismiss";
 export const CALLBACK_PREFIX = "ast";
@@ -113,8 +114,8 @@ export function callbackData(verb: CallbackVerb | CardVerb, requestId: string, i
   return data;
 }
 
-const CALLBACK_PATTERN = /^ast:(?:(allow|deny|ask|other|continue|dismiss)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
-const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "ask", "other", "opt"];
+const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "ask", "other", "opt", "alt"];
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|ask|other|alt|continue|dismiss)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
 
 // ---------------------------------------------------------------------------------------------
 // What each request kind can use. Shared by the message (escalation.ts), the press (callbacks.ts) and
@@ -171,8 +172,11 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
 // Everything shown makes them visible as `⟦U+XXXX⟧`, and a request that holds one is never allowed with
 // one press: what the operator reads may differ in order or structure from what Allow approves.
 
-const HIDDEN_CHAR = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/u;
-const HIDDEN_CHARS = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+// Also what draws as nothing or as a blank: the Hangul fillers and the variation selectors, the app's own set
+// (`apps/desktop/src/session/toolInput.ts`). U+FE0E and U+FE0F right after an emoji only pick how it is drawn.
+const HIDDEN = String.raw`(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]|[\uFE00-\uFE0D]|[\u{E0100}-\u{E01EF}]|(?<!\p{Extended_Pictographic})(?:\uFE0E|\uFE0F)`;
+const HIDDEN_CHAR = new RegExp(HIDDEN, "u");
+const HIDDEN_CHARS = new RegExp(HIDDEN, "gu");
 
 /** True when `text` holds a character `markHidden` would make visible. */
 export function hasHiddenChars(text: string): boolean {
@@ -217,7 +221,8 @@ export function kindVerbs(request: AssistantRequest): CallbackVerb[] {
   if (!isAskRow(request)) {
     // Ask goes to the assistant chat, so a request of that chat itself has none.
     const ask: CallbackVerb[] = isAssistantChatRequest(request) ? [] : ["ask"];
-    return requestHasHiddenChars(request) ? ["deny", ...ask] : ["allow", "deny", ...ask];
+    const alt: CallbackVerb[] = request.cardChoice === undefined ? [] : ["alt"];
+    return requestHasHiddenChars(request) ? ["deny", ...ask] : ["allow", "deny", ...ask, ...alt];
   }
   // A named option is the operator's explicit choice: offered for every class, floor classes included (owner decision
   // 2026-12-18), whenever the options can be shown whole.
@@ -363,7 +368,7 @@ export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
 /** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
 export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs" | "options">): CallbackVerb[] {
   const kind = kindVerbs(request);
-  const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow" && verb !== "opt" && verb !== "ask");
+  const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow" && verb !== "opt" && verb !== "ask" && verb !== "alt");
   return kind.filter((verb) => recorded.includes(verb) && (verb !== "opt" || (record.options !== undefined && record.options.length > 0)));
 }
 
@@ -377,10 +382,13 @@ export function pressedOption(request: AssistantRequest, record: Pick<Escalation
   return offered !== undefined && option !== undefined && option.id === offered ? option : undefined;
 }
 
-/** What an Allow approves, as one value: the call, where it runs, and the summary the card was made from. */
+/**
+ * What a yes approves, as one value: the call, where it runs, the summary the card was made from, what the second yes
+ * adds, and whether the card warned about outside text.
+ */
 export function requestDigest(request: AssistantRequest): string {
-  const { tool, args, project, sessionId, edit } = request;
-  return createHash("sha256").update(JSON.stringify([tool, args, project, sessionId, edit ?? null])).digest("hex");
+  const { tool, args, project, sessionId, edit, cardChoice, untrustedOrigin } = request;
+  return createHash("sha256").update(JSON.stringify([tool, args, project, sessionId, edit ?? null, cardChoice ?? null, untrustedOrigin ?? null])).digest("hex");
 }
 
 function escalationFile(requestId: string, dir?: string): string {
@@ -700,8 +708,8 @@ export interface RenderedEscalation {
   hiddenChars: boolean;
 }
 
-const BUTTON_TEXT: Record<Exclude<CallbackVerb, "opt">, string> = { allow: "✅ Allow", deny: "❌ Deny", ask: "💬 Ask", other: "✏️ Other answer" };
-/** The words of a permission card with the `approvalCard` switch on (owner decision, p5-plan Q3). */
+const BUTTON_TEXT: Record<Exclude<CallbackVerb, "opt" | "alt">, string> = { allow: "✅ Allow", deny: "❌ Deny", ask: "💬 Ask", other: "✏️ Other answer" };
+/** The words of a permission card with the `approvalCard` switch on (owner decision, p5-plan Q3). The second yes keeps its own label. */
 const APPROVE_TEXT: Partial<Record<CallbackVerb, string>> = { allow: "✅ Approve", deny: "❌ Reject" };
 const CANCEL_QUESTION_TEXT = "❌ Cancel question";
 const BUTTON_STYLE: Partial<Record<CallbackVerb, InlineButtonStyle>> = { allow: "success", deny: "danger" };
@@ -709,6 +717,10 @@ const BUTTON_STYLE: Partial<Record<CallbackVerb, InlineButtonStyle>> = { allow: 
 const COPY_MAX = 256;
 /** Longest "Working on" text the card shows, in characters. */
 const TASK_MAX = 300;
+/** Longest text of a card's second yes on its button, in characters. */
+const CHOICE_BUTTON_LABEL_MAX = CARD_CHOICE_LABEL_MAX;
+/** The app's card says the same (`Approvals.tsx`). */
+const UNTRUSTED_ORIGIN_WARNING = "this call follows content from an untrusted source (a web page or tool output). Check what it does with care.";
 /** Longest option label on a button, in characters. */
 const OPTION_BUTTON_LABEL_MAX = 40;
 /** Longest option description in a question card's option list; a longer one is cut (the label and id never are). */
@@ -803,7 +815,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here. With option
   // buttons a question needs no Allow: the recommended option has its own (★) button.
   const verbs = kindVerbs(request).filter((verb) => {
-    if (verb === "allow") return (fullyShown || edit?.enough === true) && !hiddenChars && optionIds.length === 0;
+    if (verb === "allow" || verb === "alt") return (fullyShown || edit?.enough === true) && !hiddenChars && optionIds.length === 0;
     if (verb === "ask") return approval !== undefined;
     if (verb === "opt") return optionIds.length > 0;
     // A question's Other answer is an own answer; without option buttons it also takes an option id or label.
@@ -850,6 +862,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   } else if (cutBySession) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).")}`);
   }
+  if (request.untrustedOrigin === true) lines.push(`⚠️ <b>After outside text</b>: ${escapeHtml(UNTRUSTED_ORIGIN_WARNING)}`);
   if (hiddenChars) {
     lines.push(`<b>Hidden characters</b>: ${escapeHtml(`the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so ${ask ? "no option button is" : `${allowWord} is not`} offered here.`)}`);
   }
@@ -876,7 +889,8 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const folder = approval === undefined ? request.project : shortenFolders(request.project, { projects: [], home: approval.home });
   lines.push(`<i>${escapeHtml(`${effectiveClass(request)} · ${oneLine(folder, FIELD_MAX)}`)}</i>`);
   const button = (verb: Exclude<CallbackVerb, "opt">) => ({
-    text: verb === "deny" && ask ? CANCEL_QUESTION_TEXT : ((approval === undefined ? undefined : APPROVE_TEXT[verb]) ?? BUTTON_TEXT[verb]),
+    text: verb === "alt" ? `✅ ${oneLine(request.cardChoice?.label ?? "", CHOICE_BUTTON_LABEL_MAX)}`
+      : verb === "deny" && ask ? CANCEL_QUESTION_TEXT : ((approval === undefined ? undefined : APPROVE_TEXT[verb]) ?? BUTTON_TEXT[verb]),
     callback_data: callbackData(verb, request.id),
     ...(BUTTON_STYLE[verb] === undefined ? {} : { style: BUTTON_STYLE[verb] }),
   });
@@ -885,11 +899,12 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     // `oneLine` redacts (redactSensitiveText) and marks hidden characters: a label is the session's text.
     .map((option, index) => [{ text: `${option.recommended ? "★ " : ""}${oneLine(option.label, OPTION_BUTTON_LABEL_MAX)}`, callback_data: callbackData("opt", request.id, index) }]);
   const plain = verbs.filter((verb): verb is Exclude<CallbackVerb, "opt"> => verb !== "opt");
-  const firstRow = plain.filter((verb) => verb !== "other").map(button);
+  const firstRow = plain.filter((verb) => verb !== "other" && verb !== "alt").map(button);
   const inlineKeyboard: InlineKeyboard = ask
     ? [...optionRows, ...(plain.length === 0 ? [] : [plain.map(button)])]
     : [
         ...(firstRow.length === 0 ? [] : [firstRow]),
+        ...(verbs.includes("alt") ? [[button("alt")]] : []),
         ...(verbs.includes("other") ? [[button("other")]] : []),
         ...(copyable ? [[copyTextButton("📋 Copy", shownCommand)]] : []),
       ];

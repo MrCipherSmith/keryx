@@ -11,8 +11,11 @@
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
+//   preferences list [--json] | preferences remove <id>   (the owner's preferences for the chat, ADR-0006)
 //   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
+//   spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
+//         (what the assistant, the sessions it drives and the operator's own sessions spent, ADR-0006)
 //   digest [--now] [--send] (the daily digest of the last 24 hours, AV-5.3)
 //   run (hidden, foreground loop the detached child executes)
 //
@@ -23,8 +26,7 @@
 // at all, so a token typed on the command line is refused without being echoed.
 //
 // The write verbs (flow 541, task T9, AC7, AC8) go through the same validators the loaders use:
-// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer;
-// the assistant process never imports it).
+// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer).
 //
 // There is no `reset-breaker` verb: the breaker is phase A2.
 
@@ -33,11 +35,14 @@ import { readHiddenLine } from "../lib/hidden-input";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
+import { dayWindow, lastDaysWindow, readSpend, renderSpendText, SPEND_BY, type SpendBy } from "../assistant/spend";
+import { pruneSpendLedger, SPEND_KEEP_DAYS, SPEND_LEDGER_ENV, spendLedgerOn } from "../assistant/spend-ledger";
 import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
 import { revokeDecision } from "../assistant/journal";
 import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
+import { preferencesEnabled, PREFERENCES_ENV, readPreferences, removePreference, type PreferenceDeps } from "../assistant/preferences";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
@@ -338,6 +343,41 @@ function runAudit(args: string[]): void {
   console.log(renderShellAuditText(listed, problems).trimEnd());
 }
 
+const SPEND_WINDOW_FLAGS = ["--since", "--day", "--days"] as const;
+
+/** `spend`: what was spent per project, session or day, from the spend ledger (ADR-0006 S1). */
+async function runSpend(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const valueFlags = [...SPEND_WINDOW_FLAGS, "--by", HIDDEN_DIR_FLAG];
+  rejectUnknownFlags(args, ["--json", ...valueFlags], "assistant spend", { valueFlags });
+  const by = optionValue(args, "--by") ?? "project";
+  if (!(SPEND_BY as readonly string[]).includes(by)) return fail(`--by takes ${SPEND_BY.join(", ")}, not "${by}".`);
+  const [since, day, days] = SPEND_WINDOW_FLAGS.map((flag) => optionValue(args, flag));
+  if ([since, day, days].filter((value) => value !== undefined).length > 1) return fail("Give one of --since, --day and --days.");
+  const now = new Date();
+  let window = lastDaysWindow(1, now);
+  if (since !== undefined) {
+    const from = parseSince(since, now);
+    if (from === undefined) return fail(`--since takes an ISO date or time (2026-12-20, 2026-12-20T10:00:00Z) or a duration (30m, 24h, 7d, 2w), not "${since}".`);
+    window = { since: from, until: now };
+  } else if (day !== undefined) {
+    const of = dayWindow(day);
+    if (of === undefined) return fail(`--day takes a date (2026-12-20), not "${day}".`);
+    window = of;
+  } else if (days !== undefined) {
+    const count = /^\d+$/.test(days) ? Number(days) : 0;
+    if (count < 1 || count > SPEND_KEEP_DAYS) return fail(`--days takes a whole number from 1 to ${SPEND_KEEP_DAYS} (older days are deleted), not "${days}".`);
+    window = lastDaysWindow(count, now);
+  }
+  const report = await readSpend(window, { dir: dirOf(args) });
+  const recording = spendLedgerOn(deps.env ?? process.env);
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ recording, ...report }));
+    return;
+  }
+  console.log(renderSpendText(report, by as SpendBy).trimEnd());
+  if (!recording) console.log(`note: the spend ledger is off in this shell. Only a keryx started with ${SPEND_LEDGER_ENV}=1 records what it spends.`);
+}
+
 /**
  * `capabilities`: what each action of the assistant is (`read`, `change-with-card`, `never`): the chat's tools, its
  * operator cards, the keryx verbs `keryx_query` runs and the project-session requests it may answer (ADR-0004).
@@ -357,6 +397,44 @@ async function runCapabilities(args: string[]): Promise<void> {
     return;
   }
   console.log(renderCapabilityInventory(rows, enabled).trimEnd());
+}
+
+/** `preferences list | remove <id>`: the owner's preferences for the assistant chat (ADR-0006). Saving one needs its card. */
+async function runPreferences(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const verb = args[0];
+  const rest = args.slice(1);
+  const env = deps.env ?? process.env;
+  const dir = dirOf(rest);
+  const store: PreferenceDeps = { env, ...(dir === undefined ? {} : { dir }) };
+  if (verb === "list") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant preferences list", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const { preferences, unused, problem } = readPreferences(store);
+    if (problem !== undefined) return fail(`The preferences cannot be read: ${problem}`);
+    const enabled = preferencesEnabled(env);
+    if (rest.includes("--json")) {
+      const rows = preferences.map(({ id, text, why, requestId, where, confirmedAt }) => ({ id, text, why, source: { confirmedBy: "owner", card: requestId, where, at: confirmedAt } }));
+      console.log(JSON.stringify({ enabled, preferences: rows, unused }));
+      return;
+    }
+    if (preferences.length === 0) console.log("No preferences are saved. The assistant chat proposes one on a card; you confirm it there.");
+    for (const { id, text, why, requestId, where, confirmedAt } of preferences) {
+      console.log(`${id}  ${text}\n  why: ${why}\n  confirmed ${confirmedAt} on ${where} (card ${requestId})`);
+    }
+    for (const entry of unused) console.log(`${entry.id}  not used: ${entry.why}`);
+    if (!enabled) console.log(`The assistant chat does not use preferences: ${PREFERENCES_ENV}=1 is not set here.`);
+    return;
+  }
+  if (verb === "remove") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant preferences remove", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [id, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (id === undefined || extra.length > 0) return fail("Name one preference: keryx assistant preferences remove <id> (keryx assistant preferences list shows the ids).");
+    const removed = await removePreference(id, "cli", store);
+    if (!removed.ok) return fail(`Nothing was removed: ${removed.error}.`);
+    console.log(`Removed ${removed.value.id}. The assistant stops reading it from its next turn; its memory entry stays, marked deprecated.`);
+    if (removed.value.warning !== undefined) console.error(`Warning: ${removed.value.warning}`);
+    return;
+  }
+  fail("Usage: keryx assistant preferences list [--json] | keryx assistant preferences remove <id>");
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -1005,6 +1083,7 @@ async function runForeground(args: string[], deps: AssistantCommandDeps): Promis
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
   trimAssistantLog(dir);
+  pruneSpendLedger({ dataDir: dir });
   const chatHost = assistantServiceHost(dir, deps.env ?? process.env);
   const controller = new AbortController();
   const target = deps.signalTarget ?? process;
@@ -1038,11 +1117,13 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
   if (command === "audit") return runAudit(rest);
+  if (command === "spend") return runSpend(rest, deps);
   if (command === "capabilities") return runCapabilities(rest);
   if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
   if (command === "rights") return runRights(rest, deps);
+  if (command === "preferences") return runPreferences(rest, deps);
   if (command === "run") return runForeground(rest, deps);
   if (command === "attach") return runAttach(rest);
   if (command === "projects") return runProjects(rest);
@@ -1069,6 +1150,7 @@ Usage:
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+  keryx assistant spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
   keryx assistant capabilities [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
@@ -1080,6 +1162,8 @@ Usage:
   keryx assistant config show [--json]
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
+  keryx assistant preferences list [--json]
+  keryx assistant preferences remove <id>
   keryx assistant attach
   keryx assistant projects [--refresh] [--json]
   keryx assistant digest [--now] [--send]
@@ -1125,6 +1209,17 @@ folder (a path) or a project of that name; --from keeps the chat's own (chat), e
 (subagent) or one subagent's (its label or id). --json prints the records with the output's byte
 count and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
 
+spend adds up the model calls recorded in the spend ledger: the assistant chat's (with what the assistant
+spends on judging a session's requests), the project sessions'
+it drives (from its first send to a session on), and your own sessions', which are only shown. The window
+is today, or --since (as in audit), one local --day, or the last --days days; --by lists it per project
+(the default), session or day. A call whose price keryx does not know is counted as unpriced with its
+tokens (or as "tokens unknown" when it was cancelled or its provider reports none), never as $0, and a
+ledger file that cannot be read is named. Not in it: external agents you run in a terminal tab, review and
+wiki workers, digests, the model router and one-off keryx commands. Unattended runs keep their own ledger
+and are listed apart. A keryx records only when it was started with ${SPEND_LEDGER_ENV}=1; the files are
+<data dir>/spend/<date>.jsonl, kept ${SPEND_KEEP_DAYS} days, with no prompt, reply or key in them.
+
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
 the supergroup id and the Telegram user ids whose button presses count; nobody else can answer.
@@ -1149,6 +1244,12 @@ document on standard input, refuses one that sets a floor class or the default t
 it), and writes the file read-only with its revision one above the previous file. With
 --expected-revision <n> (the revision you read; 0 for no file) it refuses with "(stale)" and writes
 nothing when the file is at another revision. The running assistant reads it on its next request.
+
+preferences list prints your preferences for the assistant chat, each with the card you confirmed it on
+(--json: the same, for a program). The chat proposes one on a card with its exact text, and nothing is saved until
+you say yes; the text is kept in your memory (~/.keryx/memory/decisions). preferences remove takes one out of use
+from the chat's next turn; its memory entry stays, marked deprecated. The chat uses preferences only with
+KERYX_ASSISTANT_PREFERENCES=1 (off by default). An agent's shell_exec of preferences remove always asks you.
 
 attach connects standard input and output to the assistant chat the assistant service runs
 (switches.service), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it

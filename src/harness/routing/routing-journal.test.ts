@@ -5,6 +5,8 @@ import path from "node:path";
 import type { RoutingDecision } from "./decision";
 import { appendRoutingJournal } from "./routing-journal";
 
+const rows = (text: string): string[] => text.split("\n").filter((line) => line !== "");
+
 test("journal records typed routing evidence without retaining the raw request id", async () => {
   const configDir = await mkdtemp(path.join(tmpdir(), "routing-journal-"));
   try {
@@ -23,7 +25,7 @@ test("journal records typed routing evidence without retaining the raw request i
     const file = path.join(root, name);
     const text = await readFile(file, "utf8");
     expect(text).not.toContain(decision.requestId);
-    expect(text.trim().split("\n").map((line) => JSON.parse(line))).toMatchObject([
+    expect(rows(text).map((line) => JSON.parse(line))).toMatchObject([
       { kind: "dispatch", decisionId: "decision", selection: decision.selection },
       { kind: "attempt", decisionId: "decision", outcome: "completed", inputTokens: 5 },
     ]);
@@ -58,13 +60,13 @@ test("an earlier release's journal is carried into the current path once, keepin
     await rename(path.join(current, name), path.join(legacyDir, name));
 
     appendRoutingJournal(location, { kind: "dispatch", decision });
-    const lines = (await readFile(path.join(current, name), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    const lines = rows(await readFile(path.join(current, name), "utf8")).map((line) => JSON.parse(line));
     expect(lines).toMatchObject([
       { kind: "attempt", decisionId: "old", outcome: "started" },
       { kind: "dispatch", decisionId: "decision-2" },
     ]);
     appendRoutingJournal(location, { kind: "dispatch", decision });
-    expect((await readFile(path.join(current, name), "utf8")).trim().split("\n")).toHaveLength(3);
+    expect(rows(await readFile(path.join(current, name), "utf8"))).toHaveLength(3);
     expect(await readFile(path.join(legacyDir, name), "utf8")).toContain('"decisionId":"old"');
   } finally {
     await rm(configDir, { recursive: true, force: true });

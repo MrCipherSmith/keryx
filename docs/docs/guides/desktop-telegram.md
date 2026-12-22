@@ -60,6 +60,7 @@ You can attach several sessions in the same project. Each session gets a separat
 | --- | --- |
 | Send a text message in the topic | The paired account starts a turn in that session. Desktop shows its busy state and transcript. |
 | Send another message while the session is busy | Telegram gets a busy reply. Wait for the current turn, then resend the message. |
+| Forward somebody else's message to the topic | The session reads it as outside text, not as your words. It is never a command such as `/stop`, and what it leads to needs your approval. Desktop shows **Forwarded** on it. |
 | Send `/status` in the topic | Check whether the attached session is idle or working. |
 | Send `/stop` in the topic | Request cancellation of that topic's current Telegram-origin turn. A turn started in Desktop stays under Desktop control. |
 | Answer a question | Use Desktop for privileged, destructive, credential-related or other Desktop-only decisions. For a question with **Send to Telegram**, you can explicitly send the offered choices to the topic. The first valid answer settles the question. |

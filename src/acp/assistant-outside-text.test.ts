@@ -74,7 +74,12 @@ function capturingProvider(rounds: readonly Round[]): { provider: ProviderPort; 
   };
 }
 
-const assistantDeps = (extra: Partial<AcpAssistantToolsInput> = {}): AcpAssistantToolsInput => ({ listProjects: () => [ALPHA], listSessions: async () => EMPTY_FEED, ...extra });
+const assistantDeps = (extra: Partial<AcpAssistantToolsInput> = {}): AcpAssistantToolsInput => ({
+  listProjects: () => [ALPHA],
+  listSessions: async () => EMPTY_FEED,
+  preferences: { dir: path.join(root, "preferences"), env: { KERYX_HOME: path.join(root, "home") } },
+  ...extra,
+});
 
 describe("the roster the chat is offered", () => {
   test("only these tools return text that is not marked by the roster, each for a stated reason", () => {
@@ -82,7 +87,7 @@ describe("the roster the chat is offered", () => {
     const of = (source: string) => names.filter((name) => toolTextSource(name) === source).sort();
     // Adding a name here says its text is keryx's, the operator's or the chat's own. A project's text is none of these.
     expect(of("own")).toEqual(
-      ["apply_patch", "ask_user", "get_cwd", "plan_get", "plan_set", "plan_update", "prepare_review", "projects_list", "slate_note", "slate_read", "slate_trail", "slate_write_seed"].sort(),
+      ["apply_patch", "ask_user", "get_cwd", "plan_get", "plan_set", "plan_update", "preference_remove", "preference_save", "preferences_list", "prepare_review", "projects_list", "slate_note", "slate_read", "slate_trail", "slate_write_seed"].sort(),
     );
     expect(of("marks-itself")).toEqual(
       [

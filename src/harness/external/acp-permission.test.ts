@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { AcpPermissionOption, AcpToolCallUpdate, AcpToolKind } from "../../acp/protocol";
 import type { PermissionMode } from "../../commands/permission-mode";
@@ -46,6 +46,22 @@ function call(kind: AcpToolKind | undefined, extra: Partial<AcpToolCallUpdate> =
 }
 
 const MODES: readonly PermissionMode[] = ["ask", "trust", "auto"];
+
+describe("the owner's memory and the assistant's rights (ADR-0006)", () => {
+  const memory = path.join(homedir(), ".keryx", "memory");
+
+  test("a command that writes there is flagged; a read or a mention is not", () => {
+    const flagged = (command: string) => classifyAcpToolCall(call("execute", { rawInput: { command } }), worktree).credentials;
+    for (const command of ["rm ~/.keryx/memory/decisions/x.md", `rm ${path.relative(worktree, memory)}/decisions/x.md`]) expect({ command, flagged: flagged(command) }).toEqual({ command, flagged: true });
+    for (const command of ["rg '.keryx/memory' src", "rm notes.txt"]) expect({ command, flagged: flagged(command) }).toEqual({ command, flagged: false });
+  });
+
+  test("an edit that lands there is flagged", () => {
+    const flagged = (file: string) => classifyAcpToolCall(call("edit", { locations: [{ path: path.join(homedir(), file) }] }), homedir()).credentials;
+    expect(flagged(".keryx/memory/decisions/x.md")).toBe(true);
+    expect(flagged("src/a.ts")).toBe(false);
+  });
+});
 
 describe("AC2 — kind → risk → gate decision, for every requested mode", () => {
   const table: ReadonlyArray<{

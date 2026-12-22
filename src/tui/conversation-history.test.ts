@@ -1,3 +1,4 @@
+import { FORWARDED_TAG, forwardedTurn } from "../assistant/forwarded-message";
 import { expect, test } from "bun:test";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { duePlanNotes } from "../session/plan-notes";
@@ -54,4 +55,17 @@ test("a plan note and its reminder are not shown, in the resumed turn or in the 
   expect(resumedConversation(history)).toEqual(shown);
   expect(conversationHistory(history)).toEqual(shown);
   expect(conversationHistoryText(history)).toBe("You: Question\n\nAssistant: Answer\n");
+});
+
+test("a forwarded message shows its mark and text, without the boundary the model reads, also when the preview cuts it", () => {
+  const sent = `${FORWARDED_TAG} the server is down`;
+  const history: NormalizedMessage[] = [{ role: "user", content: forwardedTurn(sent).line }];
+  const shown = [{ label: "You", text: sent }];
+  expect(conversationHistory(history)).toEqual(shown);
+  expect(resumedConversation(history)).toEqual(shown);
+  expect(conversationHistoryText(history)).toBe(`You: ${sent}\n`);
+
+  const long = `${FORWARDED_TAG} ${"x".repeat(5000)}`;
+  const [preview] = resumedConversation([{ role: "user", content: forwardedTurn(long).line }]);
+  expect(preview?.text).toBe(`${long.slice(0, 2048)}…`);
 });

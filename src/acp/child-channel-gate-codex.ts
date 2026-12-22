@@ -27,6 +27,7 @@
 
 import type { ExternalRunHandle, ExternalSpawnPort, SpawnedProcess } from "../harness/external/supervise";
 import type { ExternalEvent } from "../harness/external/types";
+import type { NormalizedUsage } from "../harness/provider/types";
 import type { ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
 
 /**
@@ -81,6 +82,8 @@ export interface CodexTurnResult {
   readonly toolCalls: number;
   readonly permissionRequests: number;
   readonly permissionDenials: number;
+  /** The turn's tokens; codex reports no cost. */
+  readonly tokens?: NormalizedUsage;
 }
 
 type Json = Record<string, unknown>;
@@ -128,6 +131,23 @@ export function codexFileChangeRequest(params: Json, itemPaths: readonly string[
 
 const DEFAULT_SETTLE_MS = 1_000;
 
+const TOKEN_COUNTS = { inputTokens: "inputTokens", outputTokens: "outputTokens", cacheReadTokens: "cachedInputTokens", cacheWriteTokens: "cacheWriteInputTokens" } as const;
+
+/**
+ * What one turn used, from its first and latest `thread/tokenUsage/updated`. `total` counts the whole thread, so what
+ * it held before the turn (the first `total` less its own `last` call) is taken off. Reports may repeat, so the `last`s
+ * are not added up. Undefined when a needed count is missing.
+ */
+export function codexTurnTokens(first: Json, latest: Json): NormalizedUsage | undefined {
+  const usage: { -readonly [K in keyof typeof TOKEN_COUNTS]?: number } = {};
+  for (const [name, field] of Object.entries(TOKEN_COUNTS) as [keyof typeof TOKEN_COUNTS, string][]) {
+    const counts = [obj(latest["total"])?.[field], obj(first["total"])?.[field], obj(first["last"])?.[field]];
+    if (!counts.every((count): count is number => typeof count === "number")) continue;
+    usage[name] = Math.max(0, counts[0]! - counts[1]! + counts[2]!);
+  }
+  return usage.inputTokens === undefined || usage.outputTokens === undefined ? undefined : usage;
+}
+
 /**
  * Run one turn of a codex child over `codex app-server`. Never throws for a
  * failed run: a process that dies, a JSON-RPC error and a failed turn are each
@@ -160,6 +180,9 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
   const texts: string[] = [];
   const stderrTail: string[] = [];
   const itemPaths = new Map<string, string[]>();
+  /** By turn: a resumed thread repeats what its last turn used. */
+  const tokenReports = new Map<string, { readonly first: Json; latest: Json }>();
+  let turnId: string | undefined;
   const emit = (event: ExternalEvent): void => deps.onEvent?.(event);
 
   let nextId = 1;
@@ -262,6 +285,9 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
           if (item !== undefined) onItem(method, item);
         } else if (method === "turn/completed" && (threadId === null || params["threadId"] === threadId)) {
           finishTurn(obj(params["turn"]) ?? {});
+        } else if (method === "thread/tokenUsage/updated") {
+          const [id, report] = [str(params["turnId"]), obj(params["tokenUsage"])];
+          if (id !== undefined && report !== undefined) tokenReports.set(id, { first: tokenReports.get(id)?.first ?? report, latest: report });
         } else if (method === "error") {
           const error = obj(params["error"]);
           const message = str(error?.["message"]) ?? str(params["message"]);
@@ -290,7 +316,11 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
     timer = setTimeout(() => resolve("timeout"), Math.max(1, input.timeoutMs));
   });
   const partial = (): { partialText?: string } => (texts.length > 0 ? { partialText: texts.join("\n") } : {});
-  const result = (end: CodexTurnEnd): CodexTurnResult => ({ end, threadId, toolCalls, permissionRequests, permissionDenials });
+  const result = (end: CodexTurnEnd): CodexTurnResult => {
+    const reports = turnId === undefined ? undefined : tokenReports.get(turnId);
+    const tokens = reports === undefined ? undefined : codexTurnTokens(reports.first, reports.latest);
+    return { end, threadId, toolCalls, permissionRequests, permissionDenials, ...(tokens === undefined ? {} : { tokens }) };
+  };
   /** A request's answer, or the stream's end, or the time limit. */
   const await3 = async (request: Promise<Json>): Promise<Json | "ended" | "timeout"> => Promise.race([request, ended, timedOut]);
   const rpcFailure = (step: string, outcome: Json | "ended" | "timeout"): CodexTurnResult => {
@@ -328,6 +358,7 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
       call(CODEX_RPC.turnStart, { threadId, input: [{ type: "text", text: input.prompt }], ...(outputSchema !== undefined ? { outputSchema } : {}) }),
     );
     if (typeof turnStart === "string" || turnStart["error"] !== undefined) return rpcFailure("turn/start", turnStart);
+    turnId = str(obj(obj(turnStart["result"])?.["turn"])?.["id"]);
 
     const done = await Promise.race([turnCompleted, ended, timedOut]);
     if (done === "timeout") return result({ kind: "timeout", ...partial() });

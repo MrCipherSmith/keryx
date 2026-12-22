@@ -75,6 +75,7 @@ import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
+import { preferencesBlock, preferencesEnabled, type PreferenceDeps } from "../assistant/preferences";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
 import {
@@ -252,6 +253,7 @@ import { childChannelTools } from "./child-channel-tools";
 import { ChildWakeController } from "./child-channel-wake";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { answerSideQuestion, SideQuestions } from "./side-question";
+import { createAcpSpend, type AcpSpendSession } from "./spend-tap";
 import { clientControlsSessions, type AskProjectFn, type StopProjectFn } from "./assistant-session-control";
 import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "./side-question-contract";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
@@ -821,6 +823,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         onError: (message) => options.logError(`acp: ${message}`),
       })
     : undefined;
+
+  /** The spend ledger (ADR-0006 S1, `KERYX_SPEND_LEDGER=1`): one line per model call of this connection's sessions. */
+  const spend = createAcpSpend({
+    assistant: profile === "assistant",
+    env: options.assistant?.env ?? process.env,
+    brokerDir: options.assistant?.dir,
+    dataDir: options.dataDir,
+    configDir: options.shellConfigDir,
+    onError: (message) => options.logError(`acp: ${message}`),
+  });
+  /** The session a call outside the turn loop belongs to, with the turn that is running, if any. */
+  const spendSession = (sessionId: string, projectRoot: string): AcpSpendSession => {
+    const turnId = activeTurns.get(sessionId)?.hubTurnId;
+    return { sessionId, projectRoot, ...(turnId === undefined ? {} : { turnId }) };
+  };
 
   /**
    * Set false the first time this client proves it cannot answer a permission
@@ -1579,6 +1596,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
     const turn = activeTurns.get(sessionId);
     let requestId: string | undefined;
+    const sentAt = new Date();
     // Only what the note needs: the listener lives as long as the withdrawn entry, and must not hold the sent text.
     const { project, newSession } = request;
     // What a request raised in the turn this text starts carries as its task: only those are handed to this chat.
@@ -1600,6 +1618,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const projectSessionId = answer?.["sessionId"];
       if (outcome.kind !== "result" || typeof projectSessionId !== "string") return;
       const wait = { sessionId, project };
+      spend.driven(sentAt, projectSessionId, project);
       // The session gets a Telegram topic of its own, which gets a copy of everything about it.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
@@ -1818,6 +1837,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
 
+  /** Where the owner's preferences are kept (ADR-0006 S2): the assistant chat with the flag on only. */
+  const preferencesEnv = options.assistant?.env ?? process.env;
+  const ownerPreferences: PreferenceDeps | undefined = profile === "assistant" && preferencesEnabled(preferencesEnv)
+    ? { env: preferencesEnv, ...(options.assistant?.dir === undefined ? {} : { dir: options.assistant.dir }) }
+    : undefined;
+
+  /** `instruction` with the owner's confirmed preferences after it, read for each turn; unchanged when there are none. */
+  const withPreferences = (instruction: string): string => {
+    const block = ownerPreferences === undefined ? undefined : preferencesBlock(ownerPreferences);
+    return block === undefined ? instruction : `${instruction}\n\n${block}`;
+  };
+
   /** The rebuild in flight for the `@` popup; opening it again joins that one. */
   let bookRebuild: Promise<AddressBook | undefined> | undefined;
 
@@ -1881,6 +1912,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
+    ...(ownerPreferences === undefined ? {} : { preferences: ownerPreferences }),
     listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
     refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
     ...(addressBookEnabled() ? { addressBook: true } : {}),
@@ -2566,6 +2598,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         });
       } finally {
         hub?.close();
+        if (own.requestId !== undefined && ask.cardAnswered !== undefined) {
+          // The registry record names the card and where it was answered.
+          const record = requestBridge.states(sessionId, [own.requestId])[0]?.request;
+          const where = record?.settled?.where;
+          ask.cardAnswered({ requestId: record?.id ?? own.requestId, ...(where === undefined ? {} : { where }) });
+        }
         if (cardRaised !== undefined && own.requestId !== undefined && ask.approval !== undefined) cardRaised(ask.approval.tool, ask.approval.input, own.requestId);
       }
     };
@@ -3483,6 +3521,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return { providerId: binding.providerId, modelId: binding.modelId, ...(choice.baseUrl !== undefined ? { baseUrl: choice.baseUrl } : {}) };
     };
     const hooks = shellHooksBySession.get(sessionId)?.runtime;
+    const projectRoot = registry.get(sessionId)?.resolvedRoot ?? "";
     return {
       // keryx-external-child-channel §5.1: `runtime.managed: true` goes to the session's channel, which refuses it
       // by name for a client without `managedChildren` (§7.1). No terminal capability is needed.
@@ -3522,6 +3561,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       onFleetEvent: (event) => {
         if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
       },
+      onChildCall: (call) => spend.subagent(spendSession(sessionId, projectRoot), call),
       // Only the roster the session keeps owns the turn's budget; the throwaway `/status` builds none.
       onLedgerReady: (controls) => {
         if (ownsBudget) subagentBudgetResets.set(sessionId, controls.resetBudget);
@@ -3909,6 +3949,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         emitFleet: (event) => {
           if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
         },
+        onTurnSpend: (turn) => spend.external(spendSession(sessionId, state.resolvedRoot), turn),
         // Lane 3C (§6.3): an escalated envelope entered the inbox. A running turn's drains deliver it; an idle
         // session gets a wake turn of origin `child-message`, below the cap of consecutive wakes.
         onInboxMessage: (pending) => {
@@ -4010,6 +4051,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       openTerminal: (launch) => {
         if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
       },
+      onRunSpend: (run) => spend.external(spendSession(sessionId, state.resolvedRoot), run),
       onHookError: (message) => options.logError(`acp: ${message}`),
       gateEnv: options.externalGateEnv,
       makeRunExternal: options.makeRunExternal,
@@ -4188,7 +4230,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const phase = activeTurns.has(sessionId) ? "main turn running" : "idle: no turn is running; the last turn ended";
     const answer = await withSessionWork(sessionId, () => sideQuestions.enqueue(sessionId, (signal) =>
       answerSideQuestion({ provider, providerId, modelId, recentHistory, signal, question, requestId: idSeq(),
-        snapshot: { phase },
+        snapshot: { phase }, onModelCall: (call) => spend.call(spendSession(sessionId, state.resolvedRoot), call),
       })));
     return { answer };
   }
@@ -4348,7 +4390,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       "Continue the existing issue Flow from its saved work. Inspect current artifacts before proposing any edits.",
       "Fresh approval is needed for any gated action. Never assume an earlier request was approved.",
       issuePreparationPrompt(bound),
-    ].join("\n"))] : profile === "assistant" ? splitForwarded(promptField) : promptField;
+    ].join("\n"))] : shellProfile ? splitForwarded(promptField) : promptField;
     const includeSource = bound && (launchId !== undefined || resumePreparation || !state.history.some(message => message.role === "user" && !message.injected));
     // A terminal-results turn's user line is keryx's own continuation sentence, untrusted from its start
     // (the existing untrusted-prompt floor below), with no operator text in it.
@@ -4376,7 +4418,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       providerId,
       modelId,
       tools,
-      systemInstruction: buildAgentSystemInstruction(undefined, {
+      systemInstruction: withPreferences(buildAgentSystemInstruction(undefined, {
         providerId,
         modelId,
         toolNames,
@@ -4384,7 +4426,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Flow 523: the desktop's Run button and the result note that comes back from it — for a client
         // that returns Run results, and never on a Telegram turn, whose operator has no Run button.
         ...(shellProfile && telegram === undefined && clientTakesTerminalResults(state.clientCapabilities) ? { clientReturnsRunResults: true } : {}),
-      }),
+      })),
       controlNonce: controlNonceFor(sessionId),
       idSeq,
       // keryx-external-child-channel §6.1: the first inbox an ACP turn drains (turn start for origin
@@ -4648,6 +4690,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
         };
       }
+      spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId });
       // Flow 387 review r1 F-001 / r2 F-021: `persistHistory` without an archive writes the
       // CONTEXT as the archive, so this host keeps the originals itself (`state.archive`). It is
       // synced on every history change (the shells' `onHistoryChange` contract) and its cursor is
@@ -5189,7 +5232,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           continue;
         }
         // A project's reply replays as the line the live turn showed, never keryx's prompt with the reply inside it.
-        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : profile === "assistant" ? forwardedReplayText(message.content) : message.content;
+        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : shellProfile ? forwardedReplayText(message.content) : message.content;
           sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(shown),
             _meta: { keryx: { parentTurn, ...(message.source === undefined ? {} : { source: message.source }) } } });
         continue;
@@ -5546,6 +5589,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 onUsage: (sessionId, usage) => {
                   sessionUsage.set(sessionId, addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage));
                 },
+                onModelCall: (sessionId, call) => spend.call(spendSession(sessionId, registry.get(sessionId)?.resolvedRoot ?? ""), call),
                 ...(options.voiceRecapTimeoutMs === undefined ? {} : { timeoutMs: options.voiceRecapTimeoutMs }),
               })).requests,
               [SESSION_REVIEWS_METHOD]: handleSessionReviews,
