@@ -32,6 +32,7 @@ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import type { ServerCatalog } from "../mcp-servers/catalog";
 import type { ServerState } from "../mcp-servers/manager";
 import { createMcpInteractiveTools } from "../mcp-servers/tools";
+import { githubAdapter } from "../flow/tracker/github";
 import { issueShellAsk } from "../session/issues/runtime";
 import { journaledAskUser } from "../tui/ask-user-bridge";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
@@ -304,7 +305,10 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
         })),
     input.spawnTool,
     // Flow 567: a whole review wave in one call, spawned through the session's own `spawn_subagent` above.
-    reviewDispatchTool({ cwd: input.cwd, spawnTool: input.spawnTool, jobRegistry }),
+    reviewDispatchTool({
+      cwd: input.cwd, spawnTool: input.spawnTool, jobRegistry,
+      prLookup: async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+    }),
     ...(input.reviewSource ? [input.reviewSource] : []),
   ];
   // `review_dispatch` spawns through `spawn_subagent`, so a session denied the one is denied the other.

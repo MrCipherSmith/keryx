@@ -3,7 +3,9 @@ import { optionValue } from "../lib/args";
 import { ENV_SESSION_MODEL, ENV_SESSION_PROVIDER, resolveCallerSession } from "../lib/caller-session";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { DispatchWaveRefused, dispatchWave, renderDispatchWave, reviewTierResolver, type DispatchWaveDeps } from "../review/dispatch-wave";
-import { reviewNext, renderNext } from "../review/review-next";
+import type { PrLookup } from "../review/complete-head-gate";
+import { mergedNotice } from "../review/merged-notice";
+import { reviewNext, renderNext, type NextResult } from "../review/review-next";
 import { idleLine, recordWaveEvents } from "../review/wave-events";
 import { cliReviewerSpawner } from "./review-next-run";
 import { resolvePackageDir, wantsHelp } from "./review-layers";
@@ -32,6 +34,9 @@ When the operator's plan covers what is dispatched (no confirmation is asked for
 recorded for this plan) and there is something to dispatch, it adds a line after the first one:
 the orchestrator goes on without asking. --json carries the same as "planAuthorized" (true, false,
 or null when the plan could not be evaluated) and "continue".
+
+When the pull request is merged and reviewers are still to be dispatched, a "notice" line (and field in
+--json) says so: ask the operator whether to finish the waves or close the round with what was reviewed.
 
 Read-only by default: a reply already counted is remembered by hash, so asking again changes
 nothing, and it appends an event to tool-calls/wave-events.jsonl (the only file it writes without
@@ -64,6 +69,8 @@ export type RunNextDeps = {
   rejectUnknownFlags: (args: readonly string[], allowed: readonly string[], usage: string) => void;
   /** `--run`: runs one `keryx review <args>` and captures it (`review tier --json` for each reviewer's model). */
   runReviewStep?: (args: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  /** Reads the pull request's state, for the notice that it is merged. */
+  prLookup?: PrLookup;
   /** Test seam: replaces the spawner, the model resolver, the wait or `next` of `--run`. */
   dispatch?: Partial<DispatchWaveDeps>;
 };
@@ -85,10 +92,16 @@ export async function runNext(args: string[], deps: RunNextDeps): Promise<void> 
     await runWave({ packageDir, reviewers, json, deps });
     return;
   }
-  const result = await reviewNext({ packageDir, reviewers, apply: args.includes("--apply") });
+  const result = await withMergedNotice(await reviewNext({ packageDir, reviewers, apply: args.includes("--apply") }), deps);
   console.log(json ? JSON.stringify(result, null, 2) : renderNext(result));
   const recorded = await recordWaveEvents(result);
   for (const gap of recorded.idle) (json ? console.error : console.log)(idleLine(gap));
+}
+
+async function withMergedNotice(result: NextResult, deps: RunNextDeps): Promise<NextResult> {
+  if (deps.prLookup === undefined || result.dispatches.length === 0) return result;
+  const notice = await mergedNotice(result.package, deps.prLookup);
+  return notice === undefined ? result : { ...result, continue: false, notice };
 }
 
 /** Why no reviewer's model could be resolved: `review tier` routes from the caller's session model, and none is named. */
@@ -104,7 +117,7 @@ async function runWave(input: { packageDir: string; reviewers: string[] | undefi
   const resolveModel = seams.resolveModel ?? (deps.runReviewStep === undefined ? undefined : reviewTierResolver(deps.runReviewStep));
   if (resolveModel === undefined) throw new Error("review next --run has no `review tier` runner in this build");
   try {
-    const result = await dispatchWave(
+    const ran = await dispatchWave(
       { packageDir, ...(reviewers === undefined ? {} : { reviewers }) },
       {
         spawn: seams.spawn ?? cliReviewerSpawner(),
@@ -116,6 +129,7 @@ async function runWave(input: { packageDir: string; reviewers: string[] | undefi
         ...(seams.next === undefined ? {} : { next: seams.next }),
       },
     );
+    const result = { ...ran, next: await withMergedNotice(ran.next, deps) };
     console.log(json ? JSON.stringify(result, null, 2) : `${renderDispatchWave(result)}\n${renderNext(result.next)}`);
     const recorded = await recordWaveEvents(result.next);
     for (const gap of recorded.idle) (json ? console.error : console.log)(idleLine(gap));
