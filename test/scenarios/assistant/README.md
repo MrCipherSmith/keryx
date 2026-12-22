@@ -33,7 +33,7 @@ Scenarios run with the request registry on, as the product does (ADR-0001, slice
 scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and
 `request-registry` covers the same cases with the registry on.
 
-Not yet: service mode (the chat hosted by the daemon's own process, `chatService`); the harness only hosts the app-side chat, so the service path is not covered. A real project session on a fixture repo (here the project side is the broker row a session raises).
+`service.scenario.test.ts` hosts the chat as the service's child process and has its own `startDaemon`; it also runs one voice note (transcript echo, reply, spoken recap). Not yet: a real project session on a fixture repo (here the project side is the broker row a session raises).
 
 Reads of async state wait with `until(...)`; a scenario never reads a Telegram message, an edit or a frame the instant after
 the thing that causes it.
