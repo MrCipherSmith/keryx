@@ -10,6 +10,7 @@ import { evaluateRetry, withProcessed } from "./retry-eval";
 import { writeFileAtomic } from "../lib/fs";
 import { parseReviewResult, sha, type ParsedResult } from "./ledger";
 import { type RetryState, type ReviewerResult, applyEscalations, emptyRetryState, escalationsFor, needsContextQuestions, normalizeRetryState, scopeFingerprint } from "./retry-plan";
+import { reviewerStatus } from "./reviewer-status";
 import { type SliceEntry, type SliceManifest } from "./slice";
 import { DRIVERS_DIR, RAW_DIR, packageReviewers } from "./wave-drivers";
 import { desktopPassAllocator } from "./desktop-review-passes";
@@ -84,6 +85,8 @@ export type NextResult = {
   planAuthorized: boolean | null;
   /** True when the plan is authorized and there is something to dispatch: the orchestrator goes on without asking. */
   continue: boolean;
+  /** Set by the front ends when the pull request is merged and dispatches are left (`mergedNotice`); `continue` is then false. */
+  notice?: string;
 };
 
 type Reply = { name: string; hash: string; mtimeMs: number; wave: number | undefined; result: ParsedResult };
@@ -120,7 +123,7 @@ async function collectReplies(packageDir: string, driverOf: ReadonlyMap<string, 
 
 const FINISHED = new Set(["DONE", "DONE_WITH_CONCERNS"]);
 
-const statusOf = (reply: Reply): string => String(reply.result.status ?? "").trim().toUpperCase();
+const statusOf = (reply: Reply): string => reviewerStatus(reply.result.status);
 
 /** A finished reply that lists no `slices` and asks nothing: it says nothing about what was covered, so nothing is taken from it. */
 const isSliceless = (reply: Reply): boolean => FINISHED.has(statusOf(reply)) && !Array.isArray(reply.result.slices) && needsContextQuestions(reply.result.needs_context).length === 0;
@@ -348,7 +351,8 @@ export function renderNext(result: NextResult, relativeTo: string = process.cwd(
     const reviewers = new Set(result.dispatches.map((entry) => entry.reviewer)).size;
     lines.push(`review next: ${result.dispatches.length} dispatch(es) for ${reviewers} reviewer(s); dispatch them in one batch, save each reply under its result path, then run \`keryx review next --package ${rel(result.package)}\` again.`);
   }
-  if (result.continue) lines.push(CONTINUE_LINE);
+  if (result.notice !== undefined) lines.push(`notice: ${result.notice}`);
+  else if (result.continue) lines.push(CONTINUE_LINE);
   for (const entry of result.dispatches) {
     lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"} · ${entry.tier} tier (${entry.modelClass}): ${entry.tierReason}`);
     lines.push(`    result: ${entry.result}${entry.driver === undefined ? "" : `  driver: ${entry.driver}`}`);

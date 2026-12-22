@@ -50,6 +50,7 @@ import { releaseSessionReview } from "../review/active-review";
 import { parityLines, readReviewParity, renderParityReport } from "../review/parity";
 import type { PrLookup } from "../review/complete-head-gate";
 import { defaultGitRunner } from "../review/git-base";
+import { openRoundRefusal } from "../review/open-round";
 import { gitPullHead, withGitHeadFallback } from "../review/pr-head-fallback";
 import { checkFilterStats, renderFilterStatsLine } from "../review/filter-stats";
 import { costFrom, renderCostPerFinding, renderScopeEstimate } from "../review/cost";
@@ -924,7 +925,7 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       let catalog: ReturnType<typeof tierCatalog> | undefined;
       const nextSeams = { ...seams, tierCatalog: (flags: string[], session: SessionModelContext, dir?: string) =>
         catalog ??= (seams?.tierCatalog ?? tierCatalog)(flags, session, dir) };
-      await runNext(args.slice(1), { ...SLICE_DEPS, runReviewStep: (stepArgs) => captureReviewStep(stepArgs, nextSeams) });
+      await runNext(args.slice(1), { ...SLICE_DEPS, prLookup: nextSeams?.prLookup ?? trackerPrLookup, runReviewStep: (stepArgs) => captureReviewStep(stepArgs, nextSeams) });
       await tickSessionReviewStage(command, args.slice(1));
       return;
     }
@@ -1322,6 +1323,10 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Refused before any lookup: a path given as the id once made a nested `.metaproject` tree under the reviews root.
   const reviewIdRefusal = reviewId === undefined ? undefined : reviewIdProblem(reviewId);
   if (reviewIdRefusal !== undefined) throw new Error(`--review-id: ${reviewIdRefusal}`);
+  if (mode === "ingest" && targetKind === "pr" && reviewId === undefined) {
+    const refusal = await openRoundRefusal(cwd, targetRef, optionValue(args, "--head")?.trim() || undefined);
+    if (refusal !== undefined) throw new Error(refusal);
+  }
   const namedPrIngest = mode === "ingest" && targetKind === "pr" && reviewId !== undefined;
   const head = namedPrIngest && optionValue(args, "--head") === undefined
     ? undefined : await resolveCreateHead(args, targetKind, targetRef, cwd);

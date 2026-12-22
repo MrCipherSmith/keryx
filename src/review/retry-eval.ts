@@ -1,3 +1,4 @@
+import { reviewerStatus } from "./reviewer-status";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -74,7 +75,7 @@ export async function collectLateResults(packageDir: string, reviewer: string, k
     try { raw = await readFile(file, "utf8"); } catch { continue; }
     const result = wholeFileResult(raw) ?? parseReviewResult(raw);
     if (result === undefined) continue;
-    const status = String(result.status ?? "").trim().toUpperCase();
+    const status = reviewerStatus(result.status);
     const open = needsContextQuestions(result.needs_context).length > 0;
     if (open || (status !== "DONE" && status !== "DONE_WITH_CONCERNS") || unreadableInputClaim(result) !== undefined) continue;
     if (result.reviewer !== undefined && result.reviewer !== reviewer) continue;

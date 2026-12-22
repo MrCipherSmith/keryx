@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { publishCompletedDeskReview, requestDeskPublication } from "./desk-publication";
+import { nonEnglishLine, publishCompletedDeskReview, requestDeskPublication } from "./desk-publication";
 import { DESK_TEMPLATE_SELECTION, projectReviewOverlay, reportTemplateFingerprint } from "./desk-review-report";
 import { DeskRunStore } from "./desk-run-store";
 import { isolateGitDiscovery } from "./test-git-fixture";
@@ -1323,4 +1323,10 @@ test("flow 567 AC7: the publishers and the Desktop board judge a url-less receip
   writeFileSync(receipt, JSON.stringify({ url: `${pullUrl}#pullrequestreview-5` }));
   expect(receiptPublished(await readPublicationReceipt(directory))).toBe(true);
   expect(outcome()).toBe("published");
+});
+
+test("the language refusal quotes the line it is about", () => {
+  expect(nonEnglishLine("A clean line.\nОткрытый вопрос остался.\nAnother line.")).toBe("Открытый вопрос остался.");
+  expect(nonEnglishLine("The label `Открыть` is quoted.\n> Цитата\nCafé, naïve — fine.")).toBeUndefined();
+  expect(nonEnglishLine("я".repeat(300))).toHaveLength(120);
 });

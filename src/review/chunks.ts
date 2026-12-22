@@ -8,6 +8,7 @@ import path from "node:path";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
 import { type BlastRadius, BLAST_RADIUS_SCOPE_REVIEWER, DEFAULT_BLAST_RADIUS_MAX_FILES, isCapDrop } from "./blast-radius";
 import { type RetryDecision, type RetryState, emptyRetryState, planRetry, scopeFingerprint } from "./retry-plan";
+import { KNOWN_REVIEWER_STATUSES, reviewerStatus } from "./reviewer-status";
 import { DEFAULT_SLICE_MAX_BYTES, type SliceEntry, type SliceManifest } from "./slice";
 import { sliceGraph } from "./waves";
 import { readJsonFileOr } from "../lib/json";
@@ -312,6 +313,10 @@ export function recordChunk(packageDir: string, chunkId: string, result: ChunkRe
 type ChunkRecordResult = { decision: RetryDecision; reason: string; state: ChunkRunState };
 
 async function recordChunkLocked(packageDir: string, chunkId: string, result: ChunkResultInput, projectRoot: string | undefined): Promise<ChunkRecordResult> {
+  // Refused before anything is written: recorded, an unknown status would end the pass and drop its findings.
+  if (!KNOWN_REVIEWER_STATUSES.includes(reviewerStatus(result.status))) {
+    throw new Error(`Unknown status "${result.status}" for ${chunkId}: nothing was recorded. Use one of ${KNOWN_REVIEWER_STATUSES.join(", ")}.`);
+  }
   const plan = await readChunkPlan(packageDir);
   if (plan === undefined) throw new Error(`No ${CHUNKS_FILE} in ${packageDir}.`);
   const state = await readChunkState(packageDir);
@@ -339,7 +344,7 @@ function applyChunkResult(
 ): { next: ChunkState; decision: ReturnType<typeof planRetry> } {
   const manifest = chunkManifest(plan, state.derived);
   const read = readText(manifest);
-  const status = result.status.toUpperCase();
+  const status = reviewerStatus(result.status);
   const finished = status === "DONE" || status === "DONE_WITH_CONCERNS";
   const fingerprint = scopeFingerprint(manifest, read);
   const decision = planRetry({

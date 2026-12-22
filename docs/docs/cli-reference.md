@@ -6817,7 +6817,8 @@ once, so the orchestrator runs it after each batch instead of polling `retry-pla
 reviewer (a Claude Code review of a 151-file PR made 132 such polls, mostly with no
 change). It reads the manifest and its routing, `raw/` (every valid reply of each
 reviewer), the late results the drivers name and the retry state, and decides every
-reviewer with `retry-plan`'s own logic. A reviewer's replies are counted in wave order
+reviewer with `retry-plan`'s own logic. While dispatches are left and the pull request is
+merged, it adds a `notice` line (a field in `--json`). A reviewer's replies are counted in wave order
 (the number in `-w<n>`, or the driver's `wave`; the file mtime only orders replies with no
 number), so a slice covered in `-w1` stays covered when `-w2` is the newer file, and a
 major finding in an older reply still escalates its slice. Files matching `*.prev*.txt`
