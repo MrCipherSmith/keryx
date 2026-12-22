@@ -94,3 +94,7 @@
 - Known: a target with spaces, `?` or `#` is refused, and the skill then goes on without the check.
 - Not verified: no test was run locally (CI is the first run), and the question has not been tried in a live round. The gain is an estimate until real rounds are measured (AC10).
 - 2026-12-22T20:34:28.019Z - task-done: T9: review-orchestrator: approved steps, after flows 566 and 567 (AC8)
+
+## 2026-12-23 Subagent report (part of T11, AC11)
+- The owner asked to start on the subagent skills ("Да, начинай скилы сабагентов"). The report is `subagents.md`; candidates S1 to S4 are there, none is chosen yet.
+- T11 stays open: its second measurement (AC10) needs real rounds made with the merged skill.
