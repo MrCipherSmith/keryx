@@ -71,3 +71,11 @@
 - 2026-12-22T19:25:01.812Z - task-added: T14: Fix round 2 findings of pull request 1740 (major and minor)
 - 2026-12-22T19:25:02.405Z - task-attempt: T14: started (attempt 1) — 570-T14
 - 2026-12-22T19:38:18.812Z - task-done: T14: Fix round 2 findings of pull request 1740 (major and minor)
+
+## 2026-12-22 Fix round 2 (T14)
+- The owner asked to fix the findings of round 2. All 15 majors and 10 minors are fixed. The one form left as a documented limit: a redirect on a group or a loop is not applied to the commands inside it.
+- Decided by the orchestrator: a command is `ai` when calling a model or starting an agent is what it is for; an opt-in question to a model does not change its verdict. So `review advance` and `review next --run` are `ai`; `review tier`, `flow implemented` and `flow complete` stay `code`.
+- Regression check instead of a third review round: old and new step names compared over 55,728 real shell calls. 1,590 names changed, no crash, `sh: other` fell from 1,625 to 1,276. The kinds of change were listed and samples read; not every single change was looked at. The 5 calls with more skill reads are real reads, two of them of the bundled sources, which do not count.
+- Beyond the findings: `${...}`, `$'...'`, a line break after `|`, more text filters, `perl` as a script program.
+- Baseline measured at the same time point: runs, turns and spend are identical (18 / 358 / 500.9M and 15 / 457 / 524.7M), step shares moved by about 3%.
+- No test was run locally: CI is the first run of the new rows.

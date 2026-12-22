@@ -18,7 +18,7 @@
       "medianTokens": 34159,
       "rereadCost": 29987587.700000003
     },
-    "removableTurnsPerRun": 64,
+    "removableTurnsPerRun": 57.06666666666667,
     "steps": [
       {
         "step": "text only",
@@ -31,10 +31,10 @@
       {
         "step": "sh: python3",
         "verdict": "ai",
-        "turnsPerRun": 57.73661616161618,
-        "share": 0.09974371643641936,
+        "turnsPerRun": 64.81994949494951,
+        "share": 0.11224358486065465,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 466701.15166666673
+        "resultCarryCostPerRun": 496086.61666666676
       },
       {
         "step": "Agent",
@@ -45,28 +45,28 @@
         "resultCarryCostPerRun": 342021.9733333328
       },
       {
+        "step": "keryx review + script",
+        "verdict": "ai",
+        "turnsPerRun": 27.144444444444442,
+        "share": 0.05082367044967907,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 191469.21833333332
+      },
+      {
         "step": "Read",
         "verdict": "batch",
         "turnsPerRun": 28.11666666666667,
         "share": 0.043401346387198135,
-        "removableTurnsPerRun": 13.572222222222218,
+        "removableTurnsPerRun": 12.438888888888885,
         "resultCarryCostPerRun": 1554067.0433333323
-      },
-      {
-        "step": "keryx review + script",
-        "verdict": "ai",
-        "turnsPerRun": 21.5,
-        "share": 0.04092420624023389,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 160425.6566666666
       },
       {
         "step": "keryx ctx rg",
         "verdict": "batch",
-        "turnsPerRun": 24.011111111111116,
-        "share": 0.0388564664814825,
-        "removableTurnsPerRun": 12.138888888888888,
-        "resultCarryCostPerRun": 164520.28333333335
+        "turnsPerRun": 20.99444444444445,
+        "share": 0.033517756326187136,
+        "removableTurnsPerRun": 11.005555555555555,
+        "resultCarryCostPerRun": 151825.5233333333
       },
       {
         "step": "task list update",
@@ -101,44 +101,36 @@
         "resultCarryCostPerRun": 10530.34666666667
       },
       {
-        "step": "sh: other",
-        "verdict": "ai",
-        "turnsPerRun": 13.13888888888889,
-        "share": 0.025346482981978436,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 41812.800000000025
-      },
-      {
         "step": "sh: bun",
         "verdict": "ai",
-        "turnsPerRun": 11.6,
-        "share": 0.023638869589495234,
+        "turnsPerRun": 11.466666666666667,
+        "share": 0.023350419870539114,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 37559.73499999998
+        "resultCarryCostPerRun": 36836.46499999999
+      },
+      {
+        "step": "sh: other",
+        "verdict": "ai",
+        "turnsPerRun": 10.105555555555554,
+        "share": 0.020258605385944296,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 32255.51
       },
       {
         "step": "sh: write file",
         "verdict": "ai",
-        "turnsPerRun": 10.506190476190477,
-        "share": 0.019799359733487763,
+        "turnsPerRun": 10.472857142857144,
+        "share": 0.01969651187223267,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 41911.728333333325
+        "resultCarryCostPerRun": 41804.594999999994
       },
       {
-        "step": "gh pr view",
-        "verdict": "code",
-        "turnsPerRun": 5.366666666666666,
-        "share": 0.017758618349343766,
-        "removableTurnsPerRun": 1.2666666666666666,
-        "resultCarryCostPerRun": 13036.218333333334
-      },
-      {
-        "step": "git fetch",
-        "verdict": "code",
-        "turnsPerRun": 5.0777777777777775,
-        "share": 0.017366998903878862,
-        "removableTurnsPerRun": 1.5,
-        "resultCarryCostPerRun": 20848.913333333334
+        "step": "gh + script",
+        "verdict": "ai",
+        "turnsPerRun": 8.31111111111111,
+        "share": 0.019614561511025204,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 34079.57499999999
       },
       {
         "step": "Edit",
@@ -149,12 +141,20 @@
         "resultCarryCostPerRun": 14166.128333333336
       },
       {
-        "step": "git add",
+        "step": "git fetch",
         "verdict": "code",
-        "turnsPerRun": 7.322222222222222,
-        "share": 0.014743301454431992,
-        "removableTurnsPerRun": 2.066666666666667,
-        "resultCarryCostPerRun": 12027.729999999992
+        "turnsPerRun": 4.644444444444445,
+        "share": 0.01682313833703513,
+        "removableTurnsPerRun": 1.4,
+        "resultCarryCostPerRun": 17600.24
+      },
+      {
+        "step": "gh pr view",
+        "verdict": "code",
+        "turnsPerRun": 5.133333333333334,
+        "share": 0.01424770215536594,
+        "removableTurnsPerRun": 1.1333333333333333,
+        "resultCarryCostPerRun": 10669.918333333337
       },
       {
         "step": "AskUserQuestion",
@@ -163,6 +163,14 @@
         "share": 0.013656418752410623,
         "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 12374.269999999999
+      },
+      {
+        "step": "git add",
+        "verdict": "code",
+        "turnsPerRun": 6.722222222222222,
+        "share": 0.013407313566326953,
+        "removableTurnsPerRun": 1.8666666666666667,
+        "resultCarryCostPerRun": 11437.748333333328
       },
       {
         "step": "SendMessage",
@@ -175,82 +183,74 @@
       {
         "step": "keryx flow + script",
         "verdict": "ai",
-        "turnsPerRun": 5.4688888888888885,
-        "share": 0.010508452056558122,
+        "turnsPerRun": 6.368888888888889,
+        "share": 0.012169846097355679,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 21496.894999999997
-      },
-      {
-        "step": "gh + script",
-        "verdict": "ai",
-        "turnsPerRun": 4.377777777777778,
-        "share": 0.010160871910201534,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 17264.610000000004
+        "resultCarryCostPerRun": 25625.503333333338
       },
       {
         "step": "sh: sed",
         "verdict": "batch",
-        "turnsPerRun": 6.51111111111111,
-        "share": 0.009458751449743353,
-        "removableTurnsPerRun": 3.433333333333333,
-        "resultCarryCostPerRun": 93410.35333333336
-      },
-      {
-        "step": "keryx flow task",
-        "verdict": "code",
-        "turnsPerRun": 5.194444444444444,
-        "share": 0.008011437654603628,
-        "removableTurnsPerRun": 1.0666666666666667,
-        "resultCarryCostPerRun": 22976.835000000003
+        "turnsPerRun": 6.377777777777778,
+        "share": 0.009160424292269462,
+        "removableTurnsPerRun": 3.2333333333333334,
+        "resultCarryCostPerRun": 92902.44333333336
       },
       {
         "step": "keryx flow status",
         "verdict": "code",
-        "turnsPerRun": 1.288888888888889,
-        "share": 0.007951452336951615,
-        "removableTurnsPerRun": 0.5,
-        "resultCarryCostPerRun": 10638.451666666666
-      },
-      {
-        "step": "gh pr checks",
-        "verdict": "code",
-        "turnsPerRun": 3.3666666666666667,
-        "share": 0.007922949281765297,
-        "removableTurnsPerRun": 0.8666666666666667,
-        "resultCarryCostPerRun": 9741.336666666668
+        "turnsPerRun": 1.2555555555555555,
+        "share": 0.007871666032175652,
+        "removableTurnsPerRun": 0.4666666666666667,
+        "resultCarryCostPerRun": 10413.693333333333
       },
       {
         "step": "git status",
         "verdict": "code",
-        "turnsPerRun": 4,
-        "share": 0.007766748347344786,
-        "removableTurnsPerRun": 0.4,
-        "resultCarryCostPerRun": 19863.740000000005
+        "turnsPerRun": 3.6666666666666665,
+        "share": 0.007387345073307473,
+        "removableTurnsPerRun": 0.26666666666666666,
+        "resultCarryCostPerRun": 18818.83000000001
       },
       {
-        "step": "git diff",
+        "step": "keryx flow task",
         "verdict": "code",
-        "turnsPerRun": 4.133333333333334,
-        "share": 0.0076084833709785925,
-        "removableTurnsPerRun": 1.2,
-        "resultCarryCostPerRun": 70953
-      },
-      {
-        "step": "sh: ls",
-        "verdict": "batch",
-        "turnsPerRun": 5.555555555555555,
-        "share": 0.007422435057071935,
-        "removableTurnsPerRun": 1.6333333333333333,
-        "resultCarryCostPerRun": 49832.02999999999
+        "turnsPerRun": 4.76111111111111,
+        "share": 0.007286757654701864,
+        "removableTurnsPerRun": 0.8666666666666667,
+        "resultCarryCostPerRun": 20576.768333333333
       },
       {
         "step": "sh: awk",
         "verdict": "ai",
-        "turnsPerRun": 4.5,
-        "share": 0.006700686597768425,
+        "turnsPerRun": 4.566666666666666,
+        "share": 0.006807386644797189,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 67030.11500000002
+        "resultCarryCostPerRun": 68641.46500000003
+      },
+      {
+        "step": "gh pr checks",
+        "verdict": "code",
+        "turnsPerRun": 2.566666666666667,
+        "share": 0.006768534852938362,
+        "removableTurnsPerRun": 0.5333333333333333,
+        "resultCarryCostPerRun": 8141.61
+      },
+      {
+        "step": "git diff",
+        "verdict": "code",
+        "turnsPerRun": 3.6666666666666665,
+        "share": 0.006543635382516841,
+        "removableTurnsPerRun": 1.0666666666666667,
+        "resultCarryCostPerRun": 68469.01333333334
+      },
+      {
+        "step": "sh: ls",
+        "verdict": "batch",
+        "turnsPerRun": 5.088888888888889,
+        "share": 0.006499798967797514,
+        "removableTurnsPerRun": 1.5666666666666667,
+        "resultCarryCostPerRun": 49483.19333333332
       },
       {
         "step": "ToolSearch",
@@ -261,36 +261,12 @@
         "resultCarryCostPerRun": 1251.4250000000002
       },
       {
-        "step": "keryx review next",
-        "verdict": "code",
-        "turnsPerRun": 3.3222222222222224,
-        "share": 0.005946636552302939,
-        "removableTurnsPerRun": 0.4,
-        "resultCarryCostPerRun": 24751.99333333334
-      },
-      {
-        "step": "gh api",
-        "verdict": "code",
-        "turnsPerRun": 3.566666666666667,
-        "share": 0.005610444641590195,
-        "removableTurnsPerRun": 2.066666666666667,
-        "resultCarryCostPerRun": 11702.918333333335
-      },
-      {
         "step": "keryx skills contracts",
         "verdict": "ai",
         "turnsPerRun": 2.75,
         "share": 0.005046295921752204,
         "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 15906.856666666665
-      },
-      {
-        "step": "gh auth switch",
-        "verdict": "code",
-        "turnsPerRun": 1.4555555555555557,
-        "share": 0.0047900526461989975,
-        "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 1311.8766666666668
       },
       {
         "step": "sh: node",
@@ -301,36 +277,12 @@
         "resultCarryCostPerRun": 10643.933333333332
       },
       {
-        "step": "gh run view",
-        "verdict": "code",
-        "turnsPerRun": 2.7666666666666666,
-        "share": 0.004657904913121348,
-        "removableTurnsPerRun": 1.6666666666666667,
-        "resultCarryCostPerRun": 8315.086666666666
-      },
-      {
         "step": "keryx skills resolve-context",
         "verdict": "ai",
-        "turnsPerRun": 2.972222222222222,
-        "share": 0.004489128679095882,
+        "turnsPerRun": 2.9055555555555554,
+        "share": 0.004429397832586259,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 8383.891666666666
-      },
-      {
-        "step": "sh: bunx",
-        "verdict": "ai",
-        "turnsPerRun": 2.7777777777777777,
-        "share": 0.00448201549510985,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 9761.183333333332
-      },
-      {
-        "step": "keryx review plan",
-        "verdict": "code",
-        "turnsPerRun": 2.8,
-        "share": 0.004473849895609637,
-        "removableTurnsPerRun": 1.3333333333333333,
-        "resultCarryCostPerRun": 10593.063333333337
+        "resultCarryCostPerRun": 8337.561666666666
       },
       {
         "step": "keryx review override-reviewers",
@@ -341,6 +293,46 @@
         "resultCarryCostPerRun": 3723.4533333333334
       },
       {
+        "step": "gh auth switch",
+        "verdict": "code",
+        "turnsPerRun": 1.2555555555555558,
+        "share": 0.004379284664213484,
+        "removableTurnsPerRun": 0.06666666666666667,
+        "resultCarryCostPerRun": 1014.9150000000002
+      },
+      {
+        "step": "sh: bunx",
+        "verdict": "ai",
+        "turnsPerRun": 2.711111111111111,
+        "share": 0.004326875172140692,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 9580.983333333334
+      },
+      {
+        "step": "keryx review plan",
+        "verdict": "code",
+        "turnsPerRun": 2.566666666666667,
+        "share": 0.004031528508517718,
+        "removableTurnsPerRun": 1.2666666666666666,
+        "resultCarryCostPerRun": 9820.02666666667
+      },
+      {
+        "step": "gh api",
+        "verdict": "code",
+        "turnsPerRun": 2.3666666666666667,
+        "share": 0.003934784428521047,
+        "removableTurnsPerRun": 1.4666666666666666,
+        "resultCarryCostPerRun": 2689.4083333333338
+      },
+      {
+        "step": "gh run view",
+        "verdict": "code",
+        "turnsPerRun": 2.2333333333333334,
+        "share": 0.0038693713197079267,
+        "removableTurnsPerRun": 1.1333333333333333,
+        "resultCarryCostPerRun": 6312.759999999999
+      },
+      {
         "step": "sh: grep",
         "verdict": "batch",
         "turnsPerRun": 2.933333333333333,
@@ -349,52 +341,36 @@
         "resultCarryCostPerRun": 18114.11833333334
       },
       {
-        "step": "keryx review ledger",
+        "step": "keryx review next",
         "verdict": "code",
-        "turnsPerRun": 2.6666666666666665,
-        "share": 0.003730840254026365,
-        "removableTurnsPerRun": 1.1333333333333333,
-        "resultCarryCostPerRun": 38257.454999999994
+        "turnsPerRun": 2.0555555555555554,
+        "share": 0.003670399124728804,
+        "removableTurnsPerRun": 0.3333333333333333,
+        "resultCarryCostPerRun": 16723.19833333333
       },
       {
         "step": "keryx review ingest",
         "verdict": "code",
-        "turnsPerRun": 2.1,
-        "share": 0.0036403633022220367,
+        "turnsPerRun": 1.8333333333333333,
+        "share": 0.003221931737771856,
         "removableTurnsPerRun": 0.5333333333333333,
-        "resultCarryCostPerRun": 13882.986666666668
-      },
-      {
-        "step": "git push",
-        "verdict": "code",
-        "turnsPerRun": 2.2666666666666666,
-        "share": 0.003629389228249981,
-        "removableTurnsPerRun": 0.8666666666666667,
-        "resultCarryCostPerRun": 3901.685
+        "resultCarryCostPerRun": 11830.161666666669
       },
       {
         "step": "sh: cp",
         "verdict": "ai",
-        "turnsPerRun": 2.033333333333333,
-        "share": 0.0033453368201912443,
+        "turnsPerRun": 1.9666666666666666,
+        "share": 0.003180986360472885,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 6419.4733333333315
+        "resultCarryCostPerRun": 5820.913333333332
       },
       {
-        "step": "keryx review verify-run",
+        "step": "git push",
         "verdict": "code",
-        "turnsPerRun": 1.9333333333333333,
-        "share": 0.0030980943673173038,
-        "removableTurnsPerRun": 0.26666666666666666,
-        "resultCarryCostPerRun": 6302.761666666667
-      },
-      {
-        "step": "git show",
-        "verdict": "code",
-        "turnsPerRun": 1.8555555555555554,
-        "share": 0.003074647411187779,
-        "removableTurnsPerRun": 0.8666666666666667,
-        "resultCarryCostPerRun": 21052.90166666667
+        "turnsPerRun": 1.8333333333333333,
+        "share": 0.0030600207129820923,
+        "removableTurnsPerRun": 0.6,
+        "resultCarryCostPerRun": 2920.513333333334
       },
       {
         "step": "sh: wc",
@@ -405,36 +381,36 @@
         "resultCarryCostPerRun": 23944.801666666663
       },
       {
-        "step": "git log",
+        "step": "keryx review verify-run",
         "verdict": "code",
-        "turnsPerRun": 1.6666666666666667,
-        "share": 0.0028611731724893005,
-        "removableTurnsPerRun": 0.7333333333333333,
-        "resultCarryCostPerRun": 13673.703333333338
+        "turnsPerRun": 1.8333333333333333,
+        "share": 0.0029142235677888317,
+        "removableTurnsPerRun": 0.26666666666666666,
+        "resultCarryCostPerRun": 6007.488333333333
       },
       {
         "step": "keryx ctx read",
         "verdict": "batch",
-        "turnsPerRun": 1.9333333333333333,
-        "share": 0.002771938953484475,
+        "turnsPerRun": 1.8666666666666667,
+        "share": 0.002711212014703348,
         "removableTurnsPerRun": 0.4666666666666667,
-        "resultCarryCostPerRun": 46388.01
+        "resultCarryCostPerRun": 45921.333333333336
       },
       {
-        "step": "git rev-parse",
+        "step": "git log",
         "verdict": "code",
-        "turnsPerRun": 1.4666666666666666,
-        "share": 0.002609817502772831,
-        "removableTurnsPerRun": 0.26666666666666666,
-        "resultCarryCostPerRun": 6485.218333333332
+        "turnsPerRun": 1.5333333333333334,
+        "share": 0.0026441560016930953,
+        "removableTurnsPerRun": 0.6,
+        "resultCarryCostPerRun": 13489.58666666667
       },
       {
-        "step": "keryx review decide-premise",
+        "step": "keryx review ledger",
         "verdict": "code",
-        "turnsPerRun": 1.4,
-        "share": 0.0025314804493528544,
-        "removableTurnsPerRun": 0.2,
-        "resultCarryCostPerRun": 7332.661666666668
+        "turnsPerRun": 2.066666666666667,
+        "share": 0.002616339181525563,
+        "removableTurnsPerRun": 1,
+        "resultCarryCostPerRun": 31427.58
       },
       {
         "step": "keryx flow ac",
@@ -453,20 +429,36 @@
         "resultCarryCostPerRun": 2078.825
       },
       {
+        "step": "git rev-parse",
+        "verdict": "code",
+        "turnsPerRun": 1.3333333333333333,
+        "share": 0.0023711272244358412,
+        "removableTurnsPerRun": 0.26666666666666666,
+        "resultCarryCostPerRun": 6188.299999999999
+      },
+      {
+        "step": "git show",
+        "verdict": "code",
+        "turnsPerRun": 1.3888888888888888,
+        "share": 0.0023384025627262214,
+        "removableTurnsPerRun": 0.4666666666666667,
+        "resultCarryCostPerRun": 17823.27
+      },
+      {
+        "step": "sh: rm",
+        "verdict": "ai",
+        "turnsPerRun": 1.4,
+        "share": 0.0022951725202890218,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 8929.946666666665
+      },
+      {
         "step": "sh: npm",
         "verdict": "ai",
         "turnsPerRun": 0.9,
         "share": 0.002232228199295775,
         "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 630.3883333333334
-      },
-      {
-        "step": "sh: rm",
-        "verdict": "ai",
-        "turnsPerRun": 1.3333333333333333,
-        "share": 0.002109789570351829,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 8770.429999999998
       },
       {
         "step": "keryx review",
@@ -479,18 +471,10 @@
       {
         "step": "sh: cat",
         "verdict": "batch",
-        "turnsPerRun": 1.6,
-        "share": 0.0019989341831755233,
-        "removableTurnsPerRun": 0.6666666666666666,
-        "resultCarryCostPerRun": 36940.57
-      },
-      {
-        "step": "keryx flow complete",
-        "verdict": "code",
-        "turnsPerRun": 0.8666666666666667,
-        "share": 0.0019260789728046432,
-        "removableTurnsPerRun": 0.4,
-        "resultCarryCostPerRun": 1671.6116666666667
+        "turnsPerRun": 1.5333333333333334,
+        "share": 0.001954978800298368,
+        "removableTurnsPerRun": 0.6,
+        "resultCarryCostPerRun": 35091.983333333344
       },
       {
         "step": "gh run rerun",
@@ -509,6 +493,14 @@
         "resultCarryCostPerRun": 8640.913333333334
       },
       {
+        "step": "gh run list",
+        "verdict": "code",
+        "turnsPerRun": 0.9666666666666667,
+        "share": 0.0016884255758218393,
+        "removableTurnsPerRun": 0.4,
+        "resultCarryCostPerRun": 2123.4266666666667
+      },
+      {
         "step": "keryx flow",
         "verdict": "ai",
         "turnsPerRun": 1.0333333333333334,
@@ -525,20 +517,20 @@
         "resultCarryCostPerRun": 2982.7366666666667
       },
       {
-        "step": "gh run list",
+        "step": "keryx flow complete",
         "verdict": "code",
-        "turnsPerRun": 0.9,
-        "share": 0.00158494996296013,
-        "removableTurnsPerRun": 0.4,
-        "resultCarryCostPerRun": 2021.8266666666668
+        "turnsPerRun": 0.7333333333333333,
+        "share": 0.0016017954729018635,
+        "removableTurnsPerRun": 0.3333333333333333,
+        "resultCarryCostPerRun": 1557.8666666666666
       },
       {
-        "step": "keryx review dispatch-check",
+        "step": "keryx review decide-premise",
         "verdict": "code",
-        "turnsPerRun": 0.9,
-        "share": 0.0015103007953639548,
+        "turnsPerRun": 0.8666666666666667,
+        "share": 0.00154432575203649,
         "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 4877.568333333334
+        "resultCarryCostPerRun": 3397.233333333333
       },
       {
         "step": "keryx review tier",
@@ -565,19 +557,19 @@
         "resultCarryCostPerRun": 3530.146666666667
       },
       {
-        "step": "keryx review readiness",
+        "step": "keryx review dispatch-check",
         "verdict": "code",
-        "turnsPerRun": 0.8,
-        "share": 0.0011713540014429867,
-        "removableTurnsPerRun": 0.5333333333333333,
-        "resultCarryCostPerRun": 7072.083333333333
+        "turnsPerRun": 0.9,
+        "share": 0.0012712935439218149,
+        "removableTurnsPerRun": 0.26666666666666666,
+        "resultCarryCostPerRun": 6649.540000000002
       },
       {
         "step": "gh pr create",
         "verdict": "code",
         "turnsPerRun": 0.8666666666666667,
         "share": 0.0011237298883626347,
-        "removableTurnsPerRun": 0.26666666666666666,
+        "removableTurnsPerRun": 0.2,
         "resultCarryCostPerRun": 172.45833333333337
       },
       {
@@ -597,6 +589,14 @@
         "resultCarryCostPerRun": 3587.7566666666667
       },
       {
+        "step": "sh: perl",
+        "verdict": "ai",
+        "turnsPerRun": 0.6666666666666666,
+        "share": 0.001034118560946182,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 1283.321666666667
+      },
+      {
         "step": "gh pr merge",
         "verdict": "code",
         "turnsPerRun": 0.6,
@@ -613,6 +613,14 @@
         "resultCarryCostPerRun": 1035.835
       },
       {
+        "step": "keryx review readiness",
+        "verdict": "code",
+        "turnsPerRun": 0.6,
+        "share": 0.0009511954994706137,
+        "removableTurnsPerRun": 0.3333333333333333,
+        "resultCarryCostPerRun": 5581.343333333334
+      },
+      {
         "step": "git (other)",
         "verdict": "code",
         "turnsPerRun": 0.5666666666666667,
@@ -621,28 +629,12 @@
         "resultCarryCostPerRun": 3298.085
       },
       {
-        "step": "gh auth status",
-        "verdict": "code",
-        "turnsPerRun": 0.43333333333333335,
-        "share": 0.0008490236124292425,
-        "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 346.73499999999996
-      },
-      {
         "step": "keryx flow list",
         "verdict": "code",
         "turnsPerRun": 0.5,
         "share": 0.0008058629495532417,
         "removableTurnsPerRun": 0.13333333333333333,
         "resultCarryCostPerRun": 6372.945000000001
-      },
-      {
-        "step": "keryx review chunks",
-        "verdict": "code",
-        "turnsPerRun": 0.3333333333333333,
-        "share": 0.0007991053993527525,
-        "removableTurnsPerRun": 0.2,
-        "resultCarryCostPerRun": 586.5566666666667
       },
       {
         "step": "git branch",
@@ -659,14 +651,6 @@
         "share": 0.0007833259330532924,
         "removableTurnsPerRun": 0.26666666666666666,
         "resultCarryCostPerRun": 1131.6983333333333
-      },
-      {
-        "step": "keryx flow check-complete",
-        "verdict": "code",
-        "turnsPerRun": 0.5666666666666667,
-        "share": 0.0007761572517717406,
-        "removableTurnsPerRun": 0.2,
-        "resultCarryCostPerRun": 2769.32
       },
       {
         "step": "keryx ctx show",
@@ -717,6 +701,14 @@
         "resultCarryCostPerRun": 1159.12
       },
       {
+        "step": "gh auth status",
+        "verdict": "code",
+        "turnsPerRun": 0.36666666666666664,
+        "share": 0.0007130533959083736,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 314.9433333333334
+      },
+      {
         "step": "sh: sed -i",
         "verdict": "ai",
         "turnsPerRun": 0.3333333333333333,
@@ -757,28 +749,12 @@
         "resultCarryCostPerRun": 443.4483333333334
       },
       {
-        "step": "keryx review verdict",
+        "step": "keryx flow check-complete",
         "verdict": "code",
         "turnsPerRun": 0.4666666666666667,
-        "share": 0.0006088815095932002,
-        "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 9141.390000000001
-      },
-      {
-        "step": "keryx review mutate",
-        "verdict": "code",
-        "turnsPerRun": 0.47777777777777775,
-        "share": 0.0006002810806819549,
-        "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 5214.765
-      },
-      {
-        "step": "git ls-remote",
-        "verdict": "code",
-        "turnsPerRun": 0.3333333333333333,
-        "share": 0.000587867507883808,
-        "removableTurnsPerRun": 0.13333333333333333,
-        "resultCarryCostPerRun": 107.82000000000001
+        "share": 0.0005936056169220054,
+        "removableTurnsPerRun": 0.2,
+        "resultCarryCostPerRun": 2146.675
       },
       {
         "step": "sh: npx",
@@ -789,12 +765,36 @@
         "resultCarryCostPerRun": 1466.4066666666668
       },
       {
+        "step": "keryx review verdict",
+        "verdict": "code",
+        "turnsPerRun": 0.4,
+        "share": 0.0005190900621620952,
+        "removableTurnsPerRun": 0.06666666666666667,
+        "resultCarryCostPerRun": 8783.715
+      },
+      {
         "step": "git switch",
         "verdict": "code",
         "turnsPerRun": 0.3333333333333333,
         "share": 0.0005015340788292349,
         "removableTurnsPerRun": 0.06666666666666667,
         "resultCarryCostPerRun": 2612.2133333333336
+      },
+      {
+        "step": "keryx review chunks",
+        "verdict": "code",
+        "turnsPerRun": 0.2,
+        "share": 0.0004978764989126601,
+        "removableTurnsPerRun": 0.06666666666666667,
+        "resultCarryCostPerRun": 329.94666666666666
+      },
+      {
+        "step": "git ls-remote",
+        "verdict": "code",
+        "turnsPerRun": 0.26666666666666666,
+        "share": 0.0004923537714792845,
+        "removableTurnsPerRun": 0.13333333333333333,
+        "resultCarryCostPerRun": 91.82
       },
       {
         "step": "keryx flow origin",
@@ -813,14 +813,6 @@
         "resultCarryCostPerRun": 4278.6883333333335
       },
       {
-        "step": "gh pr edit",
-        "verdict": "code",
-        "turnsPerRun": 0.2555555555555556,
-        "share": 0.0004410298281085508,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 715.425
-      },
-      {
         "step": "git ls-files",
         "verdict": "code",
         "turnsPerRun": 0.3,
@@ -837,28 +829,12 @@
         "resultCarryCostPerRun": 231.11166666666665
       },
       {
-        "step": "keryx review loop",
-        "verdict": "code",
-        "turnsPerRun": 0.2,
-        "share": 0.0004090636082595686,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 583.8266666666667
-      },
-      {
         "step": "keryx health run",
         "verdict": "ai",
         "turnsPerRun": 0.26666666666666666,
         "share": 0.00040672662254565613,
         "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 404.05
-      },
-      {
-        "step": "keryx review report-parity",
-        "verdict": "code",
-        "turnsPerRun": 0.3333333333333333,
-        "share": 0.0004058134426618494,
-        "removableTurnsPerRun": 0.26666666666666666,
-        "resultCarryCostPerRun": 2213.331666666667
       },
       {
         "step": "keryx memory search",
@@ -909,14 +885,6 @@
         "resultCarryCostPerRun": 187.70499999999998
       },
       {
-        "step": "keryx review severity-audit",
-        "verdict": "code",
-        "turnsPerRun": 0.2,
-        "share": 0.0003225964710671349,
-        "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 1258.805
-      },
-      {
         "step": "keryx review ci-triage",
         "verdict": "ai",
         "turnsPerRun": 0.2,
@@ -925,12 +893,20 @@
         "resultCarryCostPerRun": 291.08000000000004
       },
       {
-        "step": "git merge",
+        "step": "keryx review mutate",
+        "verdict": "code",
+        "turnsPerRun": 0.36666666666666664,
+        "share": 0.0003109160216725397,
+        "removableTurnsPerRun": 0.06666666666666667,
+        "resultCarryCostPerRun": 4928.530000000001
+      },
+      {
+        "step": "keryx review report-parity",
         "verdict": "code",
         "turnsPerRun": 0.26666666666666666,
-        "share": 0.00031091078008481165,
+        "share": 0.0003058559834831511,
         "removableTurnsPerRun": 0.26666666666666666,
-        "resultCarryCostPerRun": 538.8183333333334
+        "resultCarryCostPerRun": 1081.0833333333333
       },
       {
         "step": "keryx test related",
@@ -941,20 +917,12 @@
         "resultCarryCostPerRun": 306.10166666666663
       },
       {
-        "step": "keryx review complete",
+        "step": "gh pr edit",
         "verdict": "code",
-        "turnsPerRun": 0.13333333333333333,
-        "share": 0.0002842330045813641,
+        "turnsPerRun": 0.15555555555555556,
+        "share": 0.00030297060062409983,
         "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 355.76166666666666
-      },
-      {
-        "step": "git config",
-        "verdict": "code",
-        "turnsPerRun": 0.13333333333333333,
-        "share": 0.00028213522587103697,
-        "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 114.49666666666668
+        "resultCarryCostPerRun": 25.280000000000005
       },
       {
         "step": "git merge-base",
@@ -963,14 +931,6 @@
         "share": 0.00025718717431781824,
         "removableTurnsPerRun": 0.2,
         "resultCarryCostPerRun": 955.19
-      },
-      {
-        "step": "git remote",
-        "verdict": "code",
-        "turnsPerRun": 0.23333333333333334,
-        "share": 0.00023176976240895896,
-        "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 1039.2983333333334
       },
       {
         "step": "other tool",
@@ -997,12 +957,12 @@
         "resultCarryCostPerRun": 1239.4133333333334
       },
       {
-        "step": "git worktree",
+        "step": "git merge",
         "verdict": "code",
-        "turnsPerRun": 0.1,
-        "share": 0.00019983534152552651,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 355.385
+        "turnsPerRun": 0.13333333333333333,
+        "share": 0.00019986059644821577,
+        "removableTurnsPerRun": 0.13333333333333333,
+        "resultCarryCostPerRun": 338.04833333333335
       },
       {
         "step": "keryx gdgraph build",
@@ -1041,31 +1001,23 @@
         "verdict": "code",
         "turnsPerRun": 0.13333333333333333,
         "share": 0.00018059576021444337,
-        "removableTurnsPerRun": 0.06666666666666667,
+        "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 107.97
       },
       {
-        "step": "keryx review estimate",
+        "step": "git config",
         "verdict": "code",
         "turnsPerRun": 0.06666666666666667,
-        "share": 0.0001801730023387841,
+        "share": 0.00017648063734001452,
         "removableTurnsPerRun": 0.06666666666666667,
-        "resultCarryCostPerRun": 47.580000000000005
-      },
-      {
-        "step": "keryx flow owner",
-        "verdict": "code",
-        "turnsPerRun": 0.1,
-        "share": 0.0001761817715379254,
-        "removableTurnsPerRun": 0,
-        "resultCarryCostPerRun": 122.82833333333333
+        "resultCarryCostPerRun": 9.63
       },
       {
         "step": "gh auth token",
         "verdict": "code",
         "turnsPerRun": 0.06666666666666667,
         "share": 0.00017564255511311026,
-        "removableTurnsPerRun": 0,
+        "removableTurnsPerRun": 0.06666666666666667,
         "resultCarryCostPerRun": 16.575
       },
       {
@@ -1083,6 +1035,14 @@
         "share": 0.00015503968448478059,
         "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 220.92833333333334
+      },
+      {
+        "step": "keryx review complete",
+        "verdict": "code",
+        "turnsPerRun": 0.06666666666666667,
+        "share": 0.0001532640251657357,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 170.86833333333334
       },
       {
         "step": "sh: chmod",
@@ -1129,8 +1089,16 @@
         "verdict": "code",
         "turnsPerRun": 0.06666666666666667,
         "share": 0.0001387657935101808,
-        "removableTurnsPerRun": 0.06666666666666667,
+        "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 117.19500000000001
+      },
+      {
+        "step": "git remote",
+        "verdict": "code",
+        "turnsPerRun": 0.16666666666666666,
+        "share": 0.00013322429166257976,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 740.2516666666668
       },
       {
         "step": "keryx review confirm-plan",
@@ -1189,6 +1157,14 @@
         "resultCarryCostPerRun": 178.97666666666666
       },
       {
+        "step": "keryx flow owner",
+        "verdict": "code",
+        "turnsPerRun": 0.06666666666666667,
+        "share": 0.00010264820441345102,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 85.45333333333333
+      },
+      {
         "step": "keryx flow recover",
         "verdict": "code",
         "turnsPerRun": 0.06666666666666667,
@@ -1227,6 +1203,22 @@
         "share": 0.0000769374541950157,
         "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 155.66
+      },
+      {
+        "step": "git worktree",
+        "verdict": "code",
+        "turnsPerRun": 0.03333333333333333,
+        "share": 0.00007504514572362481,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 38.56000000000001
+      },
+      {
+        "step": "gh run",
+        "verdict": "code",
+        "turnsPerRun": 0.03333333333333333,
+        "share": 0.00007319210150939612,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 4.260000000000001
       },
       {
         "step": "keryx flow (other)",
@@ -1291,6 +1283,14 @@
         "share": 0.000037869423017011196,
         "removableTurnsPerRun": 0,
         "resultCarryCostPerRun": 122.83333333333333
+      },
+      {
+        "step": "keryx ctx (other)",
+        "verdict": "ai",
+        "turnsPerRun": 0.06666666666666667,
+        "share": 0.000030426177840108887,
+        "removableTurnsPerRun": 0,
+        "resultCarryCostPerRun": 685.0300000000001
       }
     ]
   },
@@ -1311,31 +1311,31 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 17.80921052631579,
+      "removableTurnsPerRun": 17.782894736842106,
       "steps": [
         {
           "step": "Read",
           "verdict": "batch",
           "turnsPerRun": 10.842089598997426,
           "share": 0.1920504123099875,
-          "removableTurnsPerRun": 7.824034043441939,
+          "removableTurnsPerRun": 7.817455096073519,
           "resultCarryCostPerRun": 276985.3821546051
         },
         {
           "step": "keryx ctx rg",
           "verdict": "batch",
-          "turnsPerRun": 8.625368107769424,
-          "share": 0.1649626497863919,
-          "removableTurnsPerRun": 6.3454521720969135,
-          "resultCarryCostPerRun": 27083.177220394762
+          "turnsPerRun": 8.612210213032581,
+          "share": 0.16476190837376795,
+          "removableTurnsPerRun": 6.332294277360071,
+          "resultCarryCostPerRun": 27075.362828947393
         },
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 5.231359649122809,
-          "share": 0.12160573555244095,
+          "turnsPerRun": 5.251096491228072,
+          "share": 0.12192276707250302,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 6676.344078947371
+          "resultCarryCostPerRun": 6687.252220394739
         },
         {
           "step": "Edit",
@@ -1356,10 +1356,10 @@
         {
           "step": "sh: bun",
           "verdict": "ai",
-          "turnsPerRun": 2.9921313700918954,
-          "share": 0.06094924407042428,
+          "turnsPerRun": 3.0052892648287375,
+          "share": 0.06122771334151563,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 3553.7719572368414
+          "resultCarryCostPerRun": 3561.688898026315
         },
         {
           "step": "SubagentHandback",
@@ -1394,14 +1394,6 @@
           "resultCarryCostPerRun": 2379.0450657894744
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.7239035087719295,
-          "share": 0.01679194575378606,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 1052.1157072368424
-        },
-        {
           "step": "sh: bunx",
           "verdict": "ai",
           "turnsPerRun": 0.7935307017543858,
@@ -1412,10 +1404,10 @@
         {
           "step": "keryx ctx read",
           "verdict": "batch",
-          "turnsPerRun": 0.9248120300751875,
-          "share": 0.015355295699571572,
-          "removableTurnsPerRun": 0.6802944862155387,
-          "resultCarryCostPerRun": 9340.00008223684
+          "turnsPerRun": 0.9182330827067664,
+          "share": 0.015239005592133457,
+          "removableTurnsPerRun": 0.6737155388471177,
+          "resultCarryCostPerRun": 9336.90633223684
         },
         {
           "step": "sh: ls",
@@ -1440,6 +1432,14 @@
           "share": 0.01147897046806621,
           "removableTurnsPerRun": 0.013157894736842105,
           "resultCarryCostPerRun": 1421.7331414473688
+        },
+        {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.47609649122807,
+          "share": 0.011330426832526271,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 825.9182565789474
         },
         {
           "step": "git diff",
@@ -1480,6 +1480,14 @@
           "share": 0.008227121969339985,
           "removableTurnsPerRun": 0.4429824561403509,
           "resultCarryCostPerRun": 2633.8330592105276
+        },
+        {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.22587719298245612,
+          "share": 0.0049124846174270305,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 197.18832236842104
         },
         {
           "step": "git log",
@@ -1762,6 +1770,14 @@
           "resultCarryCostPerRun": 0.37212171052631576
         },
         {
+          "step": "keryx skills cost",
+          "verdict": "ai",
+          "turnsPerRun": 0.008771929824561403,
+          "share": 0.00020982287638142988,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 20.685855263157894
+        },
+        {
           "step": "sh: find",
           "verdict": "batch",
           "turnsPerRun": 0.01644736842105263,
@@ -1776,6 +1792,14 @@
           "share": 0.0001784850543073062,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 9.356496710526315
+        },
+        {
+          "step": "sh: tar",
+          "verdict": "ai",
+          "turnsPerRun": 0.006578947368421052,
+          "share": 0.00016913463782182228,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 1.6978618421052631
         },
         {
           "step": "keryx review",
@@ -1800,14 +1824,6 @@
           "share": 0.00011646061752396292,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 0.5346217105263157
-        },
-        {
-          "step": "keryx flow status",
-          "verdict": "code",
-          "turnsPerRun": 0.006578947368421052,
-          "share": 0.00010839248146185365,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 1.291529605263158
         },
         {
           "step": "git mv",
@@ -1891,23 +1907,23 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 16.489082969432314,
+      "removableTurnsPerRun": 16.46288209606987,
       "steps": [
         {
           "step": "Read",
           "verdict": "batch",
           "turnsPerRun": 8.790268247036728,
           "share": 0.36265083039808044,
-          "removableTurnsPerRun": 7.470773549594456,
+          "removableTurnsPerRun": 7.4685901434809185,
           "resultCarryCostPerRun": 152430.0353711789
         },
         {
           "step": "keryx ctx rg",
           "verdict": "batch",
-          "turnsPerRun": 6.644006030359741,
-          "share": 0.28542185468437914,
-          "removableTurnsPerRun": 6.001855895196508,
-          "resultCarryCostPerRun": 9806.070251091693
+          "turnsPerRun": 6.637455812019129,
+          "share": 0.28506675738362164,
+          "removableTurnsPerRun": 5.99312227074236,
+          "resultCarryCostPerRun": 9798.708133187763
         },
         {
           "step": "Write",
@@ -1928,18 +1944,18 @@
         {
           "step": "keryx ctx read",
           "verdict": "batch",
-          "turnsPerRun": 0.7116084425036391,
-          "share": 0.028377244429656626,
-          "removableTurnsPerRun": 0.6548398835516739,
-          "resultCarryCostPerRun": 2653.93193231441
+          "turnsPerRun": 0.7028748180494906,
+          "share": 0.0280256035418412,
+          "removableTurnsPerRun": 0.6461062590975254,
+          "resultCarryCostPerRun": 2643.4490720524013
         },
         {
           "step": "git diff",
           "verdict": "code",
-          "turnsPerRun": 0.688500727802038,
-          "share": 0.028030858767482323,
-          "removableTurnsPerRun": 0.28820960698689957,
-          "resultCarryCostPerRun": 2237.8074781659384
+          "turnsPerRun": 0.6797671033478894,
+          "share": 0.027597538357069684,
+          "removableTurnsPerRun": 0.2838427947598253,
+          "resultCarryCostPerRun": 2230.8236353711786
         },
         {
           "step": "sh: cat",
@@ -1952,42 +1968,42 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.6499272197962155,
-          "share": 0.023692774822076823,
+          "turnsPerRun": 0.6870451237263465,
+          "share": 0.025264399258940126,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 2550.8412117903927
+          "resultCarryCostPerRun": 2579.2125545851527
         },
         {
           "step": "sh: ls",
           "verdict": "batch",
           "turnsPerRun": 0.49844042420461626,
           "share": 0.02084050329898922,
-          "removableTurnsPerRun": 0.3943647327926803,
+          "removableTurnsPerRun": 0.3899979205656061,
           "resultCarryCostPerRun": 732.9444868995632
-        },
-        {
-          "step": "sh: grep",
-          "verdict": "batch",
-          "turnsPerRun": 0.40611353711790393,
-          "share": 0.01821497998191951,
-          "removableTurnsPerRun": 0.3799126637554585,
-          "resultCarryCostPerRun": 826.8262554585156
         },
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 0.45050946142649195,
-          "share": 0.018134485830079143,
-          "removableTurnsPerRun": 0.14410480349344978,
-          "resultCarryCostPerRun": 1028.6532751091702
+          "turnsPerRun": 0.4679767103347889,
+          "share": 0.019006958044277312,
+          "removableTurnsPerRun": 0.15283842794759825,
+          "resultCarryCostPerRun": 1071.7624999999998
+        },
+        {
+          "step": "sh: grep",
+          "verdict": "batch",
+          "turnsPerRun": 0.4104803493449782,
+          "share": 0.0183310900232736,
+          "removableTurnsPerRun": 0.38427947598253276,
+          "resultCarryCostPerRun": 852.9169213973802
         },
         {
           "step": "sh: sed",
           "verdict": "batch",
-          "turnsPerRun": 0.4104803493449782,
-          "share": 0.014935443991356696,
-          "removableTurnsPerRun": 0.35152838427947597,
-          "resultCarryCostPerRun": 863.1037117903926
+          "turnsPerRun": 0.40829694323144106,
+          "share": 0.015014063694088612,
+          "removableTurnsPerRun": 0.34934497816593885,
+          "resultCarryCostPerRun": 900.2405567685586
         },
         {
           "step": "sh: wc",
@@ -2046,14 +2062,6 @@
           "resultCarryCostPerRun": 33.128657205240174
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.07569141193595343,
-          "share": 0.0033326665765536197,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 152.00485807860264
-        },
-        {
           "step": "sh: awk",
           "verdict": "ai",
           "turnsPerRun": 0.09606986899563319,
@@ -2070,12 +2078,20 @@
           "resultCarryCostPerRun": 5.342794759825328
         },
         {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.04730713245997088,
+          "share": 0.001980692476966037,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 43.80196506550217
+        },
+        {
           "step": "keryx ctx show",
           "verdict": "batch",
-          "turnsPerRun": 0.06986899563318777,
-          "share": 0.0021578688656516925,
-          "removableTurnsPerRun": 0.048034934497816595,
-          "resultCarryCostPerRun": 369.5667030567686
+          "turnsPerRun": 0.0611353711790393,
+          "share": 0.0018747081910444885,
+          "removableTurnsPerRun": 0.039301310043668124,
+          "resultCarryCostPerRun": 366.85049126637557
         },
         {
           "step": "sh: mkdir",
@@ -2214,6 +2230,14 @@
           "resultCarryCostPerRun": 1.0899017467248908
         },
         {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.004366812227074236,
+          "share": 0.00013636697803294816,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 1.0398471615720524
+        },
+        {
           "step": "sh: find",
           "verdict": "batch",
           "turnsPerRun": 0.004366812227074236,
@@ -2271,7 +2295,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 15.18018018018018,
+      "removableTurnsPerRun": 15.207207207207206,
       "steps": [
         {
           "step": "Read",
@@ -2284,10 +2308,10 @@
         {
           "step": "keryx ctx rg",
           "verdict": "batch",
-          "turnsPerRun": 6.524549549549553,
-          "share": 0.22215351211567103,
-          "removableTurnsPerRun": 5.293393393393393,
-          "resultCarryCostPerRun": 10992.362950450453
+          "turnsPerRun": 6.542567567567571,
+          "share": 0.2229909387169317,
+          "removableTurnsPerRun": 5.320420420420421,
+          "resultCarryCostPerRun": 10987.079166666672
         },
         {
           "step": "Write",
@@ -2300,10 +2324,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 1.882882882882883,
-          "share": 0.06456314126830369,
+          "turnsPerRun": 1.90990990990991,
+          "share": 0.06524477394362937,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 5522.663626126128
+          "resultCarryCostPerRun": 5592.135022522523
         },
         {
           "step": "SubagentHandback",
@@ -2330,12 +2354,20 @@
           "resultCarryCostPerRun": 3885.849887387389
         },
         {
+          "step": "sh: bun",
+          "verdict": "ai",
+          "turnsPerRun": 0.8468468468468469,
+          "share": 0.02611599837017374,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 439.1931306306306
+        },
+        {
           "step": "git diff",
           "verdict": "code",
-          "turnsPerRun": 0.7867867867867867,
-          "share": 0.024676400520021704,
+          "turnsPerRun": 0.7777777777777778,
+          "share": 0.024463520688518644,
           "removableTurnsPerRun": 0.35135135135135137,
-          "resultCarryCostPerRun": 4492.590990990993
+          "resultCarryCostPerRun": 4492.123198198201
         },
         {
           "step": "sh: grep",
@@ -2344,14 +2376,6 @@
           "share": 0.024256690667624942,
           "removableTurnsPerRun": 0.5135135135135135,
           "resultCarryCostPerRun": 1027.5262387387388
-        },
-        {
-          "step": "sh: bun",
-          "verdict": "ai",
-          "turnsPerRun": 0.7657657657657657,
-          "share": 0.023469492185714643,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 414.6362612612613
         },
         {
           "step": "keryx review mutate",
@@ -2378,20 +2402,20 @@
           "resultCarryCostPerRun": 935.5157657657659
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.6291291291291291,
-          "share": 0.019968868727101186,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 584.9760135135136
-        },
-        {
           "step": "sh: sed",
           "verdict": "batch",
           "turnsPerRun": 0.5405405405405406,
           "share": 0.016257823021879354,
           "removableTurnsPerRun": 0.42792792792792794,
           "resultCarryCostPerRun": 1225.4064189189185
+        },
+        {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.48498498498498493,
+          "share": 0.015282852718785416,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 505.13209459459466
         },
         {
           "step": "sh: wc",
@@ -2412,10 +2436,10 @@
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 0.2852102102102102,
-          "share": 0.008128073265810548,
-          "removableTurnsPerRun": 0.11711711711711711,
-          "resultCarryCostPerRun": 798.6300675675674
+          "turnsPerRun": 0.2942192192192192,
+          "share": 0.00833291227542979,
+          "removableTurnsPerRun": 0.12612612612612611,
+          "resultCarryCostPerRun": 819.733108108108
         },
         {
           "step": "sh: awk",
@@ -2570,20 +2594,20 @@
           "resultCarryCostPerRun": 25.137612612612617
         },
         {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.02702702702702703,
+          "share": 0.0007046547950011861,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 10.647972972972973
+        },
+        {
           "step": "git merge-base",
           "verdict": "code",
           "turnsPerRun": 0.018018018018018018,
           "share": 0.0006743865477578248,
           "removableTurnsPerRun": 0.018018018018018018,
           "resultCarryCostPerRun": 13.010585585585588
-        },
-        {
-          "step": "keryx ctx show",
-          "verdict": "batch",
-          "turnsPerRun": 0.02702702702702703,
-          "share": 0.0006275667173195894,
-          "removableTurnsPerRun": 0.02702702702702703,
-          "resultCarryCostPerRun": 82.35315315315316
         },
         {
           "step": "git blame",
@@ -2616,6 +2640,14 @@
           "share": 0.0004614903420586931,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 1.7201576576576576
+        },
+        {
+          "step": "keryx ctx show",
+          "verdict": "batch",
+          "turnsPerRun": 0.018018018018018018,
+          "share": 0.0004514032914725607,
+          "removableTurnsPerRun": 0.018018018018018018,
+          "resultCarryCostPerRun": 42.16936936936937
         },
         {
           "step": "keryx (other)",
@@ -2707,7 +2739,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 16.347517730496453,
+      "removableTurnsPerRun": 16.340425531914892,
       "steps": [
         {
           "step": "Read",
@@ -2760,18 +2792,18 @@
         {
           "step": "keryx ctx read",
           "verdict": "batch",
-          "turnsPerRun": 0.8368794326241135,
-          "share": 0.028915855755495927,
+          "turnsPerRun": 0.8297872340425532,
+          "share": 0.02871204398307529,
           "removableTurnsPerRun": 0.776595744680851,
-          "resultCarryCostPerRun": 3275.288297872339
+          "resultCarryCostPerRun": 3274.6156914893604
         },
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 0.5864066193853429,
-          "share": 0.02554228641374718,
-          "removableTurnsPerRun": 0.24113475177304963,
-          "resultCarryCostPerRun": 1028.6414893617016
+          "turnsPerRun": 0.5970449172576834,
+          "share": 0.025821084045587615,
+          "removableTurnsPerRun": 0.24822695035460993,
+          "resultCarryCostPerRun": 1072.3423758865247
         },
         {
           "step": "sh: sed",
@@ -2784,10 +2816,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.6134751773049646,
-          "share": 0.022411069632309107,
+          "turnsPerRun": 0.6453900709219859,
+          "share": 0.02372739461954626,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 2099.9968085106384
+          "resultCarryCostPerRun": 2115.502570921986
         },
         {
           "step": "sh: ls",
@@ -2810,7 +2842,7 @@
           "verdict": "code",
           "turnsPerRun": 0.38061465721040194,
           "share": 0.014218977685545598,
-          "removableTurnsPerRun": 0.1276595744680851,
+          "removableTurnsPerRun": 0.12056737588652482,
           "resultCarryCostPerRun": 487.1576241134751
         },
         {
@@ -2878,14 +2910,6 @@
           "resultCarryCostPerRun": 103.15691489361704
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.05673758865248227,
-          "share": 0.002401914467074037,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 68.69663120567377
-        },
-        {
           "step": "sh: tail",
           "verdict": "batch",
           "turnsPerRun": 0.03900709219858156,
@@ -2902,12 +2926,12 @@
           "resultCarryCostPerRun": 26.4729609929078
         },
         {
-          "step": "keryx ctx show",
-          "verdict": "batch",
+          "step": "sh: other",
+          "verdict": "ai",
           "turnsPerRun": 0.028368794326241134,
-          "share": 0.0009365294050303646,
-          "removableTurnsPerRun": 0.02127659574468085,
-          "resultCarryCostPerRun": 70.97375886524823
+          "share": 0.0012283735871790875,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 16.83368794326241
         },
         {
           "step": "mcp tool",
@@ -2916,6 +2940,14 @@
           "share": 0.0008137375714650468,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 5.652127659574468
+        },
+        {
+          "step": "keryx ctx show",
+          "verdict": "batch",
+          "turnsPerRun": 0.02127659574468085,
+          "share": 0.0007187594382683587,
+          "removableTurnsPerRun": 0.014184397163120567,
+          "resultCarryCostPerRun": 64.30265957446808
         },
         {
           "step": "sh: cp",
@@ -3116,10 +3148,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.37988826815642457,
-          "share": 0.020264206131143384,
+          "turnsPerRun": 0.3854748603351955,
+          "share": 0.020651185198573827,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 1438.9201117318437
+          "resultCarryCostPerRun": 1439.176745810056
         },
         {
           "step": "git show",
@@ -3204,10 +3236,10 @@
         {
           "step": "sh: other",
           "verdict": "ai",
-          "turnsPerRun": 0.055865921787709494,
-          "share": 0.002760626978505629,
+          "turnsPerRun": 0.0446927374301676,
+          "share": 0.0020075269688953194,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 29.300418994413405
+          "resultCarryCostPerRun": 28.911103351955305
         },
         {
           "step": "git ls-files",
@@ -3298,6 +3330,14 @@
           "resultCarryCostPerRun": 18.071438547486036
         },
         {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.00558659217877095,
+          "share": 0.0003661209421798712,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 0.13268156424581007
+        },
+        {
           "step": "git grep",
           "verdict": "code",
           "turnsPerRun": 0.00558659217877095,
@@ -3379,7 +3419,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 12.53623188405797,
+      "removableTurnsPerRun": 12.528985507246377,
       "steps": [
         {
           "step": "Read",
@@ -3416,10 +3456,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.7741545893719807,
-          "share": 0.03689151388692751,
+          "turnsPerRun": 0.7814009661835748,
+          "share": 0.03735503678752155,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 3934.352083333332
+          "resultCarryCostPerRun": 3936.1667572463757
         },
         {
           "step": "keryx ctx read",
@@ -3472,10 +3512,10 @@
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 0.35712560386473435,
-          "share": 0.019891696621614264,
+          "turnsPerRun": 0.36437198067632853,
+          "share": 0.020660458920255233,
           "removableTurnsPerRun": 0.15942028985507245,
-          "resultCarryCostPerRun": 810.2551630434784
+          "resultCarryCostPerRun": 829.2464673913047
         },
         {
           "step": "sh: grep",
@@ -3536,10 +3576,10 @@
         {
           "step": "sh: jq",
           "verdict": "ai",
-          "turnsPerRun": 0.10144927536231885,
-          "share": 0.003929811658831138,
+          "turnsPerRun": 0.10869565217391304,
+          "share": 0.0042170582302485425,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 437.7186594202899
+          "resultCarryCostPerRun": 444.46811594202904
         },
         {
           "step": "sh: awk",
@@ -3566,28 +3606,12 @@
           "resultCarryCostPerRun": 0
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.050724637681159424,
-          "share": 0.0024263143591849836,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 44.13134057971015
-        },
-        {
           "step": "sh: mkdir",
           "verdict": "ai",
           "turnsPerRun": 0.043478260869565216,
           "share": 0.0022710344098684503,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 0.4292572463768116
-        },
-        {
-          "step": "keryx ctx show",
-          "verdict": "batch",
-          "turnsPerRun": 0.050724637681159424,
-          "share": 0.0018970892528810382,
-          "removableTurnsPerRun": 0.050724637681159424,
-          "resultCarryCostPerRun": 130.18134057971017
         },
         {
           "step": "sh: diff",
@@ -3614,12 +3638,28 @@
           "resultCarryCostPerRun": 35.721648550724645
         },
         {
+          "step": "keryx ctx show",
+          "verdict": "batch",
+          "turnsPerRun": 0.043478260869565216,
+          "share": 0.001433566352287,
+          "removableTurnsPerRun": 0.043478260869565216,
+          "resultCarryCostPerRun": 128.36666666666667
+        },
+        {
           "step": "keryx gdgraph affected",
           "verdict": "batch",
           "turnsPerRun": 0.018115942028985508,
           "share": 0.0011699771059679798,
           "removableTurnsPerRun": 0.007246376811594203,
           "resultCarryCostPerRun": 11.164402173913043
+        },
+        {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.028985507246376812,
+          "share": 0.001031056167074336,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 17.28550724637681
         },
         {
           "step": "keryx test related",
@@ -3758,6 +3798,14 @@
           "resultCarryCostPerRun": 20.847373188405797
         },
         {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.007246376811594203,
+          "share": 0.0003392493220522733,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 1.105072463768116
+        },
+        {
           "step": "sh: cp",
           "verdict": "ai",
           "turnsPerRun": 0.007246376811594203,
@@ -3804,10 +3852,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 4.142394822006472,
-          "share": 0.19640877776294313,
+          "turnsPerRun": 4.147249190938511,
+          "share": 0.1966722451682724,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 6618.360436893202
+          "resultCarryCostPerRun": 6620.763349514561
         },
         {
           "step": "keryx ctx rg",
@@ -3837,9 +3885,9 @@
           "step": "sh: bun",
           "verdict": "ai",
           "turnsPerRun": 0.8700647249190938,
-          "share": 0.03122611254532172,
+          "share": 0.03131479336472066,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 540.3865291262136
+          "resultCarryCostPerRun": 539.3444174757282
         },
         {
           "step": "sh: sed",
@@ -3868,10 +3916,10 @@
         {
           "step": "git status",
           "verdict": "code",
-          "turnsPerRun": 0.5032362459546926,
-          "share": 0.022700227250380258,
+          "turnsPerRun": 0.49838187702265374,
+          "share": 0.022436759845050985,
           "removableTurnsPerRun": 0.009708737864077669,
-          "resultCarryCostPerRun": 496.6979368932039
+          "resultCarryCostPerRun": 494.2950242718447
         },
         {
           "step": "sh: write file",
@@ -3972,10 +4020,10 @@
         {
           "step": "sh: other",
           "verdict": "ai",
-          "turnsPerRun": 0.13592233009708737,
-          "share": 0.004852351568899365,
+          "turnsPerRun": 0.1262135922330097,
+          "share": 0.004576582803044966,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 108.23762135922333
+          "resultCarryCostPerRun": 105.0859223300971
         },
         {
           "step": "gh run view",
@@ -4282,14 +4330,6 @@
           "resultCarryCostPerRun": 0.5339805825242718
         },
         {
-          "step": "keryx review state",
-          "verdict": "code",
-          "turnsPerRun": 0.009708737864077669,
-          "share": 0.00031086800917152065,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 1.3531553398058251
-        },
-        {
           "step": "git merge-base",
           "verdict": "code",
           "turnsPerRun": 0.009708737864077669,
@@ -4304,6 +4344,14 @@
           "share": 0.0002889262856677748,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 17.087985436893206
+        },
+        {
+          "step": "keryx review state",
+          "verdict": "code",
+          "turnsPerRun": 0.009708737864077669,
+          "share": 0.00027576876585439853,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 3.151699029126214
         },
         {
           "step": "git ls-files",
@@ -4328,6 +4376,14 @@
           "share": 0.00025098194472681506,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 8.28009708737864
+        },
+        {
+          "step": "sh: tar",
+          "verdict": "ai",
+          "turnsPerRun": 0.009708737864077669,
+          "share": 0.0002221871897725843,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 2.3952669902912618
         },
         {
           "step": "TaskStop",
@@ -4387,14 +4443,14 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 14.974025974025974,
+      "removableTurnsPerRun": 14.935064935064934,
       "steps": [
         {
           "step": "Read",
           "verdict": "batch",
           "turnsPerRun": 7.365507111935688,
           "share": 0.29292942789237025,
-          "removableTurnsPerRun": 5.989424860853435,
+          "removableTurnsPerRun": 5.976437847866422,
           "resultCarryCostPerRun": 141252.51964285734
         },
         {
@@ -4402,7 +4458,7 @@
           "verdict": "batch",
           "turnsPerRun": 6.696722325293756,
           "share": 0.2759177971824903,
-          "removableTurnsPerRun": 5.63178726035869,
+          "removableTurnsPerRun": 5.618800247371677,
           "resultCarryCostPerRun": 12033.123538961032
         },
         {
@@ -4424,10 +4480,10 @@
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 1.0581168831168835,
-          "share": 0.045417577632290845,
-          "removableTurnsPerRun": 0.4155844155844156,
-          "resultCarryCostPerRun": 2740.928409090909
+          "turnsPerRun": 1.0840909090909094,
+          "share": 0.04644512078162553,
+          "removableTurnsPerRun": 0.42857142857142855,
+          "resultCarryCostPerRun": 2889.16801948052
         },
         {
           "step": "git diff",
@@ -4448,10 +4504,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.935064935064935,
-          "share": 0.03179358713323861,
+          "turnsPerRun": 0.961038961038961,
+          "share": 0.032975561593949765,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 3473.207629870129
+          "resultCarryCostPerRun": 3483.244480519479
         },
         {
           "step": "sh: cat",
@@ -4518,14 +4574,6 @@
           "resultCarryCostPerRun": 502.1899350649352
         },
         {
-          "step": "keryx ctx show",
-          "verdict": "batch",
-          "turnsPerRun": 0.14285714285714285,
-          "share": 0.005085385017383837,
-          "removableTurnsPerRun": 0.12987012987012986,
-          "resultCarryCostPerRun": 302.8462662337662
-        },
-        {
           "step": "sh: jq",
           "verdict": "ai",
           "turnsPerRun": 0.11038961038961038,
@@ -4534,12 +4582,12 @@
           "resultCarryCostPerRun": 449.1530844155844
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.09090909090909091,
-          "share": 0.003921614215328689,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 159.8702922077922
+          "step": "keryx ctx show",
+          "verdict": "batch",
+          "turnsPerRun": 0.11688311688311688,
+          "share": 0.003903410556672686,
+          "removableTurnsPerRun": 0.1038961038961039,
+          "resultCarryCostPerRun": 292.80941558441555
         },
         {
           "step": "Edit",
@@ -4564,6 +4612,14 @@
           "share": 0.0023133527121992326,
           "removableTurnsPerRun": 0.012987012987012988,
           "resultCarryCostPerRun": 82.20876623376624
+        },
+        {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.05194805194805195,
+          "share": 0.002213100558959291,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 11.626623376623376
         },
         {
           "step": "git rev-parse",
@@ -4662,6 +4718,14 @@
           "resultCarryCostPerRun": 12.74237012987013
         },
         {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.012987012987012988,
+          "share": 0.0006809705070347195,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 0.004058441558441558
+        },
+        {
           "step": "sh: cp",
           "verdict": "ai",
           "turnsPerRun": 0.012987012987012988,
@@ -4719,14 +4783,14 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 11.775280898876405,
+      "removableTurnsPerRun": 11.741573033707866,
       "steps": [
         {
           "step": "Read",
           "verdict": "batch",
           "turnsPerRun": 5.79040485107899,
           "share": 0.30713290666647103,
-          "removableTurnsPerRun": 4.831915462814335,
+          "removableTurnsPerRun": 4.820679507758155,
           "resultCarryCostPerRun": 111473.44901685392
         },
         {
@@ -4788,10 +4852,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.5168539325842697,
-          "share": 0.024222243470145403,
+          "turnsPerRun": 0.550561797752809,
+          "share": 0.02525018034074552,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 1799.2436797752812
+          "resultCarryCostPerRun": 1971.6983146067419
         },
         {
           "step": "sh: sed",
@@ -4804,10 +4868,10 @@
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 0.297752808988764,
-          "share": 0.01801849852569756,
-          "removableTurnsPerRun": 0.0898876404494382,
-          "resultCarryCostPerRun": 578.0990168539325
+          "turnsPerRun": 0.32022471910112354,
+          "share": 0.018841211164269407,
+          "removableTurnsPerRun": 0.10112359550561797,
+          "resultCarryCostPerRun": 655.9676966292136
         },
         {
           "step": "sh: wc",
@@ -4858,20 +4922,20 @@
           "resultCarryCostPerRun": 36.48974719101124
         },
         {
-          "step": "keryx ctx show",
-          "verdict": "batch",
-          "turnsPerRun": 0.12359550561797752,
-          "share": 0.005389182322434679,
-          "removableTurnsPerRun": 0.10112359550561797,
-          "resultCarryCostPerRun": 403.74283707865175
-        },
-        {
           "step": "git rev-parse",
           "verdict": "code",
           "turnsPerRun": 0.08426966292134831,
           "share": 0.005314431401168521,
           "removableTurnsPerRun": 0.011235955056179775,
           "resultCarryCostPerRun": 218.4903089887641
+        },
+        {
+          "step": "keryx ctx show",
+          "verdict": "batch",
+          "turnsPerRun": 0.0898876404494382,
+          "share": 0.0043612454518345565,
+          "removableTurnsPerRun": 0.06741573033707865,
+          "resultCarryCostPerRun": 231.28820224719104
         },
         {
           "step": "sh: jq",
@@ -4938,14 +5002,6 @@
           "resultCarryCostPerRun": 0.1931179775280899
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.028089887640449437,
-          "share": 0.001028764470288849,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 77.88384831460675
-        },
-        {
           "step": "sh: bunx",
           "verdict": "ai",
           "turnsPerRun": 0.011235955056179775,
@@ -5010,6 +5066,14 @@
           "resultCarryCostPerRun": 13.23623595505618
         },
         {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.0056179775280898875,
+          "share": 0.00020605183171699954,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 0.015168539325842698
+        },
+        {
           "step": "ToolSearch",
           "verdict": "batch",
           "turnsPerRun": 0.011235955056179775,
@@ -5035,23 +5099,23 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 11.337662337662337,
+      "removableTurnsPerRun": 11.272727272727273,
       "steps": [
         {
           "step": "Read",
           "verdict": "batch",
           "turnsPerRun": 5.641769738198297,
           "share": 0.25856725355816745,
-          "removableTurnsPerRun": 4.590687487116052,
+          "removableTurnsPerRun": 4.584193980622547,
           "resultCarryCostPerRun": 107567.24967532474
         },
         {
           "step": "keryx ctx rg",
           "verdict": "batch",
-          "turnsPerRun": 4.154086786229643,
-          "share": 0.20867633466315677,
-          "removableTurnsPerRun": 3.2623118944547516,
-          "resultCarryCostPerRun": 7887.772402597401
+          "turnsPerRun": 4.134606266749123,
+          "share": 0.20797834547108854,
+          "removableTurnsPerRun": 3.255818387961245,
+          "resultCarryCostPerRun": 7879.174999999999
         },
         {
           "step": "Write",
@@ -5064,10 +5128,18 @@
         {
           "step": "git diff",
           "verdict": "code",
-          "turnsPerRun": 1.2645021645021643,
-          "share": 0.06350385653835097,
-          "removableTurnsPerRun": 0.45454545454545453,
-          "resultCarryCostPerRun": 4257.3331168831155
+          "turnsPerRun": 1.2385281385281384,
+          "share": 0.06259694449833227,
+          "removableTurnsPerRun": 0.4155844155844156,
+          "resultCarryCostPerRun": 4130.257792207791
+        },
+        {
+          "step": "sh: python3",
+          "verdict": "ai",
+          "turnsPerRun": 1.2748917748917747,
+          "share": 0.057913998724356465,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 4042.557142857143
         },
         {
           "step": "SubagentHandback",
@@ -5076,14 +5148,6 @@
           "share": 0.05773075322594577,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 0.30698051948051946
-        },
-        {
-          "step": "sh: python3",
-          "verdict": "ai",
-          "turnsPerRun": 1.1904761904761902,
-          "share": 0.05491140521151117,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 3858.0943181818193
         },
         {
           "step": "sh: cat",
@@ -5102,20 +5166,28 @@
           "resultCarryCostPerRun": 3107.5639610389603
         },
         {
-          "step": "sh: ls",
-          "verdict": "batch",
-          "turnsPerRun": 0.635822510822511,
-          "share": 0.029507375746231138,
-          "removableTurnsPerRun": 0.5016233766233767,
-          "resultCarryCostPerRun": 1970.3818181818178
-        },
-        {
           "step": "git show",
           "verdict": "code",
           "turnsPerRun": 0.584848484848485,
-          "share": 0.026810100753587765,
-          "removableTurnsPerRun": 0.3116883116883117,
-          "resultCarryCostPerRun": 1059.14448051948
+          "share": 0.029242405070546495,
+          "removableTurnsPerRun": 0.2987012987012987,
+          "resultCarryCostPerRun": 1174.105844155844
+        },
+        {
+          "step": "sh: ls",
+          "verdict": "batch",
+          "turnsPerRun": 0.622835497835498,
+          "share": 0.028995081693532165,
+          "removableTurnsPerRun": 0.4886363636363637,
+          "resultCarryCostPerRun": 1946.4727272727268
+        },
+        {
+          "step": "sh: sed",
+          "verdict": "batch",
+          "turnsPerRun": 0.4588744588744588,
+          "share": 0.01861556654790824,
+          "removableTurnsPerRun": 0.36363636363636365,
+          "resultCarryCostPerRun": 1025.3537337662335
         },
         {
           "step": "sh: wc",
@@ -5124,14 +5196,6 @@
           "share": 0.01824469921426134,
           "removableTurnsPerRun": 0.2857142857142857,
           "resultCarryCostPerRun": 478.86379870129866
-        },
-        {
-          "step": "sh: sed",
-          "verdict": "batch",
-          "turnsPerRun": 0.44588744588744583,
-          "share": 0.018130675670057446,
-          "removableTurnsPerRun": 0.35064935064935066,
-          "resultCarryCostPerRun": 994.8499999999999
         },
         {
           "step": "git log",
@@ -5180,14 +5244,6 @@
           "share": 0.009756097071566957,
           "removableTurnsPerRun": 0.07792207792207792,
           "resultCarryCostPerRun": 242.66574675324676
-        },
-        {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.05194805194805195,
-          "share": 0.005198799304096112,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 366.61574675324675
         },
         {
           "step": "git rev-parse",
@@ -5246,12 +5302,20 @@
           "resultCarryCostPerRun": 8.3612012987013
         },
         {
-          "step": "gh pr view",
-          "verdict": "code",
-          "turnsPerRun": 0.025974025974025976,
-          "share": 0.0014010881221637084,
-          "removableTurnsPerRun": 0.012987012987012988,
-          "resultCarryCostPerRun": 37.83863636363636
+          "step": "sh: diff",
+          "verdict": "ai",
+          "turnsPerRun": 0.021645021645021644,
+          "share": 0.0016441662074931842,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 152.71753246753246
+        },
+        {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.012987012987012988,
+          "share": 0.0013962058812271834,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 196.26964285714286
         },
         {
           "step": "sh: sed -i",
@@ -5302,14 +5366,6 @@
           "resultCarryCostPerRun": 25.460389610389612
         },
         {
-          "step": "sh: diff",
-          "verdict": "ai",
-          "turnsPerRun": 0.008658008658008658,
-          "share": 0.0007485165515406134,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 116.06282467532468
-        },
-        {
           "step": "sh: find",
           "verdict": "batch",
           "turnsPerRun": 0.025974025974025976,
@@ -5324,6 +5380,14 @@
           "share": 0.0006227630613658779,
           "removableTurnsPerRun": 0.012987012987012988,
           "resultCarryCostPerRun": 3.1118506493506493
+        },
+        {
+          "step": "gh pr view",
+          "verdict": "code",
+          "turnsPerRun": 0.012987012987012988,
+          "share": 0.0005054384662111376,
+          "removableTurnsPerRun": 0.012987012987012988,
+          "resultCarryCostPerRun": 1.1839285714285714
         },
         {
           "step": "sh: tail",
@@ -5388,10 +5452,10 @@
         {
           "step": "keryx ctx rg",
           "verdict": "batch",
-          "turnsPerRun": 4.178205128205126,
-          "share": 0.22834926864766789,
-          "removableTurnsPerRun": 3.8188034188034172,
-          "resultCarryCostPerRun": 5889.447115384615
+          "turnsPerRun": 4.191025641025639,
+          "share": 0.22893892756628964,
+          "removableTurnsPerRun": 3.844444444444443,
+          "resultCarryCostPerRun": 5899.308173076924
         },
         {
           "step": "Write",
@@ -5436,10 +5500,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.5730769230769232,
-          "share": 0.026703020955489945,
+          "turnsPerRun": 0.5987179487179487,
+          "share": 0.027563839828433283,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 1957.3312500000004
+          "resultCarryCostPerRun": 1972.6557692307695
         },
         {
           "step": "sh: sed",
@@ -5458,20 +5522,20 @@
           "resultCarryCostPerRun": 1072.6645833333332
         },
         {
+          "step": "git show",
+          "verdict": "code",
+          "turnsPerRun": 0.3,
+          "share": 0.020190886202155638,
+          "removableTurnsPerRun": 0.1282051282051282,
+          "resultCarryCostPerRun": 572.5580128205129
+        },
+        {
           "step": "sh: ls",
           "verdict": "batch",
           "turnsPerRun": 0.3226495726495726,
           "share": 0.019700651026966224,
           "removableTurnsPerRun": 0.2841880341880342,
           "resultCarryCostPerRun": 658.961217948718
-        },
-        {
-          "step": "git show",
-          "verdict": "code",
-          "turnsPerRun": 0.27435897435897433,
-          "share": 0.01782237685240513,
-          "removableTurnsPerRun": 0.11538461538461539,
-          "resultCarryCostPerRun": 545.311858974359
         },
         {
           "step": "sh: head",
@@ -5524,18 +5588,10 @@
         {
           "step": "keryx ctx show",
           "verdict": "batch",
-          "turnsPerRun": 0.12179487179487179,
-          "share": 0.004688218803183763,
-          "removableTurnsPerRun": 0.12179487179487179,
-          "resultCarryCostPerRun": 316.89358974358976
-        },
-        {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.038461538461538464,
-          "share": 0.0029581682683722946,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 37.10721153846154
+          "turnsPerRun": 0.09615384615384616,
+          "share": 0.003827399930240425,
+          "removableTurnsPerRun": 0.08333333333333333,
+          "resultCarryCostPerRun": 301.5690705128206
         },
         {
           "step": "sh: mkdir",
@@ -5643,7 +5699,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 11.43859649122807,
+      "removableTurnsPerRun": 11.421052631578947,
       "steps": [
         {
           "step": "Read",
@@ -5658,7 +5714,7 @@
           "verdict": "batch",
           "turnsPerRun": 4.411862990810359,
           "share": 0.2432455272374045,
-          "removableTurnsPerRun": 3.8592314118629902,
+          "removableTurnsPerRun": 3.841687552213868,
           "resultCarryCostPerRun": 6171.471491228072
         },
         {
@@ -5688,18 +5744,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.7192982456140351,
-          "share": 0.03287308694269715,
+          "turnsPerRun": 0.7543859649122807,
+          "share": 0.034818919554939924,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 2497.17302631579
-        },
-        {
-          "step": "keryx ctx read",
-          "verdict": "batch",
-          "turnsPerRun": 0.7105263157894737,
-          "share": 0.031634578542177785,
-          "removableTurnsPerRun": 0.6403508771929824,
-          "resultCarryCostPerRun": 2992.6778508771936
+          "resultCarryCostPerRun": 2626.7756578947374
         },
         {
           "step": "git diff",
@@ -5712,10 +5760,18 @@
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 0.4751461988304093,
-          "share": 0.02780125823550522,
-          "removableTurnsPerRun": 0.22807017543859648,
-          "resultCarryCostPerRun": 1096.6739035087721
+          "turnsPerRun": 0.5277777777777778,
+          "share": 0.03014426489623389,
+          "removableTurnsPerRun": 0.2631578947368421,
+          "resultCarryCostPerRun": 1298.3458333333335
+        },
+        {
+          "step": "keryx ctx read",
+          "verdict": "batch",
+          "turnsPerRun": 0.6754385964912281,
+          "share": 0.029688745929935003,
+          "removableTurnsPerRun": 0.6052631578947368,
+          "resultCarryCostPerRun": 2863.0752192982463
         },
         {
           "step": "sh: ls",
@@ -5838,14 +5894,6 @@
           "resultCarryCostPerRun": 214.65745614035092
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.05263157894736842,
-          "share": 0.0023430066607286696,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 201.67192982456143
-        },
-        {
           "step": "sh: cp",
           "verdict": "ai",
           "turnsPerRun": 0.02631578947368421,
@@ -5919,7 +5967,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 8.5,
+      "removableTurnsPerRun": 8.51388888888889,
       "steps": [
         {
           "step": "Read",
@@ -6002,20 +6050,20 @@
           "resultCarryCostPerRun": 159.8652777777778
         },
         {
+          "step": "git show",
+          "verdict": "code",
+          "turnsPerRun": 0.23194444444444443,
+          "share": 0.017654750741248785,
+          "removableTurnsPerRun": 0.06944444444444445,
+          "resultCarryCostPerRun": 393.7902777777778
+        },
+        {
           "step": "sh: head",
           "verdict": "batch",
           "turnsPerRun": 0.20601851851851852,
           "share": 0.01598793340597948,
           "removableTurnsPerRun": 0.04861111111111111,
           "resultCarryCostPerRun": 153.19288194444445
-        },
-        {
-          "step": "git show",
-          "verdict": "code",
-          "turnsPerRun": 0.20416666666666666,
-          "share": 0.0151462440855565,
-          "removableTurnsPerRun": 0.05555555555555555,
-          "resultCarryCostPerRun": 324.24930555555557
         },
         {
           "step": "sh: sed",
@@ -6056,14 +6104,6 @@
           "share": 0.006213538290124356,
           "removableTurnsPerRun": 0.041666666666666664,
           "resultCarryCostPerRun": 129.87604166666668
-        },
-        {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.05555555555555555,
-          "share": 0.0047836735897938175,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 107.40451388888889
         },
         {
           "step": "sh: mkdir",
@@ -6138,6 +6178,14 @@
           "resultCarryCostPerRun": 22.822743055555556
         },
         {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.013888888888888888,
+          "share": 0.0014028010523645022,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 31.749652777777776
+        },
+        {
           "step": "TaskStop",
           "verdict": "ai",
           "turnsPerRun": 0.020833333333333332,
@@ -6152,6 +6200,14 @@
           "share": 0.0009410496064996036,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 0.22500000000000003
+        },
+        {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.013888888888888888,
+          "share": 0.000872365881737029,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 6.113888888888889
         },
         {
           "step": "git ls-files",
@@ -6203,7 +6259,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 9.314814814814815,
+      "removableTurnsPerRun": 9.222222222222221,
       "steps": [
         {
           "step": "Read",
@@ -6216,10 +6272,10 @@
         {
           "step": "keryx ctx rg",
           "verdict": "batch",
-          "turnsPerRun": 3.6234567901234573,
-          "share": 0.20094343500655465,
-          "removableTurnsPerRun": 3.1265432098765427,
-          "resultCarryCostPerRun": 5939.08981481481
+          "turnsPerRun": 3.6049382716049387,
+          "share": 0.20016329260741028,
+          "removableTurnsPerRun": 3.089506172839506,
+          "resultCarryCostPerRun": 5931.584722222217
         },
         {
           "step": "Write",
@@ -6272,10 +6328,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.3425925925925926,
-          "share": 0.024294784522270317,
+          "turnsPerRun": 0.39814814814814814,
+          "share": 0.027077637749698732,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 1118.4555555555553
+          "resultCarryCostPerRun": 1139.5460648148146
         },
         {
           "step": "sh: ls",
@@ -6358,6 +6414,14 @@
           "resultCarryCostPerRun": 55.047222222222224
         },
         {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.08487654320987656,
+          "share": 0.004676953466162539,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 200.75069444444446
+        },
+        {
           "step": "sh: mkdir",
           "verdict": "ai",
           "turnsPerRun": 0.06481481481481481,
@@ -6366,28 +6430,12 @@
           "resultCarryCostPerRun": 0.45972222222222225
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.06635802469135801,
-          "share": 0.0038968110670181523,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 193.24560185185186
-        },
-        {
           "step": "git rev-parse",
           "verdict": "code",
           "turnsPerRun": 0.018518518518518517,
           "share": 0.002882617536919366,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 150.1513888888889
-        },
-        {
-          "step": "keryx ctx show",
-          "verdict": "batch",
-          "turnsPerRun": 0.05555555555555555,
-          "share": 0.0027828532274284177,
-          "removableTurnsPerRun": 0.05555555555555555,
-          "resultCarryCostPerRun": 21.09050925925926
         },
         {
           "step": "git grep",
@@ -6455,7 +6503,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 10.636363636363637,
+      "removableTurnsPerRun": 10.575757575757576,
       "steps": [
         {
           "step": "Read",
@@ -6484,10 +6532,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 1.6515151515151516,
-          "share": 0.0702646829278159,
+          "turnsPerRun": 1.6818181818181819,
+          "share": 0.07123070223726169,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 5392.474621212124
+          "resultCarryCostPerRun": 5428.124242424245
         },
         {
           "step": "SubagentHandback",
@@ -6500,10 +6548,10 @@
         {
           "step": "git show",
           "verdict": "code",
-          "turnsPerRun": 1.1515151515151516,
-          "share": 0.04962428515374591,
-          "removableTurnsPerRun": 0.6515151515151515,
-          "resultCarryCostPerRun": 1087.0768939393938
+          "turnsPerRun": 1.121212121212121,
+          "share": 0.048658265844300136,
+          "removableTurnsPerRun": 0.6212121212121212,
+          "resultCarryCostPerRun": 1051.4272727272728
         },
         {
           "step": "git log",
@@ -6630,16 +6678,8 @@
           "verdict": "code",
           "turnsPerRun": 0.13636363636363635,
           "share": 0.005802194767692187,
-          "removableTurnsPerRun": 0.12121212121212122,
+          "removableTurnsPerRun": 0.09090909090909091,
           "resultCarryCostPerRun": 221.90833333333333
-        },
-        {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.13636363636363635,
-          "share": 0.005168121333570563,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 72.56060606060606
         },
         {
           "step": "sh: bun",
@@ -6656,6 +6696,22 @@
           "share": 0.003330494939091505,
           "removableTurnsPerRun": 0.045454545454545456,
           "resultCarryCostPerRun": 37.32386363636363
+        },
+        {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.07575757575757576,
+          "share": 0.0029861542534789687,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 52.875
+        },
+        {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.06060606060606061,
+          "share": 0.002181967080091594,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 19.685606060606062
         },
         {
           "step": "keryx flow status",
@@ -6838,14 +6894,6 @@
           "resultCarryCostPerRun": 153.26348684210527
         },
         {
-          "step": "sh: other",
-          "verdict": "ai",
-          "turnsPerRun": 0.13157894736842105,
-          "share": 0.011808227677786266,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 109.89407894736843
-        },
-        {
           "step": "sh: grep",
           "verdict": "batch",
           "turnsPerRun": 0.16666666666666666,
@@ -6870,20 +6918,28 @@
           "resultCarryCostPerRun": 79.53388157894737
         },
         {
+          "step": "sh: other",
+          "verdict": "ai",
+          "turnsPerRun": 0.07894736842105263,
+          "share": 0.008707381220472387,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 96.33157894736841
+        },
+        {
+          "step": "sh: awk",
+          "verdict": "ai",
+          "turnsPerRun": 0.18421052631578946,
+          "share": 0.008220340209354287,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 353.78848684210527
+        },
+        {
           "step": "sh: write file",
           "verdict": "ai",
           "turnsPerRun": 0.13157894736842105,
           "share": 0.00728396993775116,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 188.67105263157896
-        },
-        {
-          "step": "sh: awk",
-          "verdict": "ai",
-          "turnsPerRun": 0.15789473684210525,
-          "share": 0.006180954760852354,
-          "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 345.22269736842105
         },
         {
           "step": "sh: bun",
@@ -6982,6 +7038,14 @@
           "resultCarryCostPerRun": 3.1588815789473683
         },
         {
+          "step": "sh: perl",
+          "verdict": "ai",
+          "turnsPerRun": 0.02631578947368421,
+          "share": 0.0010614610088119476,
+          "removableTurnsPerRun": 0,
+          "resultCarryCostPerRun": 4.996710526315789
+        },
+        {
           "step": "sh: sh",
           "verdict": "ai",
           "turnsPerRun": 0.02631578947368421,
@@ -7031,7 +7095,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 9.32,
+      "removableTurnsPerRun": 9.24,
       "steps": [
         {
           "step": "Read",
@@ -7084,10 +7148,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.74,
-          "share": 0.03773277885718588,
+          "turnsPerRun": 0.82,
+          "share": 0.041257629783165356,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 3242.7990000000004
+          "resultCarryCostPerRun": 3279.765000000001
         },
         {
           "step": "sh: cat",
@@ -7178,14 +7242,6 @@
           "resultCarryCostPerRun": 80.12200000000001
         },
         {
-          "step": "keryx ctx show",
-          "verdict": "batch",
-          "turnsPerRun": 0.12,
-          "share": 0.005833508879157001,
-          "removableTurnsPerRun": 0.12,
-          "resultCarryCostPerRun": 105.78450000000001
-        },
-        {
           "step": "Edit",
           "verdict": "ai",
           "turnsPerRun": 0.08,
@@ -7200,6 +7256,14 @@
           "share": 0.0027333223398401164,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 17.836499999999997
+        },
+        {
+          "step": "keryx ctx show",
+          "verdict": "batch",
+          "turnsPerRun": 0.04,
+          "share": 0.0023086579531775273,
+          "removableTurnsPerRun": 0.04,
+          "resultCarryCostPerRun": 68.8185
         },
         {
           "step": "sh: cp",
@@ -7235,7 +7299,7 @@
         "medianTokens": 0,
         "rereadCost": 0
       },
-      "removableTurnsPerRun": 6.730769230769231,
+      "removableTurnsPerRun": 6.6923076923076925,
       "steps": [
         {
           "step": "Read",
@@ -7296,10 +7360,10 @@
         {
           "step": "sh: python3",
           "verdict": "ai",
-          "turnsPerRun": 0.7115384615384616,
-          "share": 0.04126614589820089,
+          "turnsPerRun": 0.75,
+          "share": 0.043324192438861917,
           "removableTurnsPerRun": 0,
-          "resultCarryCostPerRun": 2876.7769230769236
+          "resultCarryCostPerRun": 2886.3956730769232
         },
         {
           "step": "keryx ctx read",
@@ -7380,14 +7444,6 @@
           "share": 0.0022728017377154214,
           "removableTurnsPerRun": 0,
           "resultCarryCostPerRun": 11.548557692307693
-        },
-        {
-          "step": "keryx ctx show",
-          "verdict": "batch",
-          "turnsPerRun": 0.038461538461538464,
-          "share": 0.0020580465406610264,
-          "removableTurnsPerRun": 0.038461538461538464,
-          "resultCarryCostPerRun": 9.61875
         },
         {
           "step": "git status",
@@ -8194,13 +8250,13 @@
     "unreadableFolders": 0,
     "runsWithDamagedLines": 0,
     "runsWithoutUsage": 0,
-    "runsStillActive": 5
+    "runsStillActive": 7
   },
   "caveats": [
     "Figures are weights, not money: input 1, cache write 1.25 (5-minute) or 2 (1-hour; 1.25 when the lifetime is not recorded), cache read 0.1, output 5.",
     "A run includes other work done in the session after the skill was loaded.",
     "A transcript changed in the last 60 minutes is left out as still running; a longer quiet does not prove the session ended.",
     "Reading an installed SKILL.md only to inspect it also counts as loading the skill.",
-    "Removable turns are an estimate: turns after the first in a row with one verdict. Mixed turns are not counted, and a later call may need an earlier result."
+    "Removable turns are an estimate: turns after the first in a row whose calls are all `code` or all `batch`. `ai` turns and mixed turns are not counted, and a later call may need an earlier result."
   ]
 }
