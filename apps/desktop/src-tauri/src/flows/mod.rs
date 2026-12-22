@@ -233,26 +233,22 @@ pub(super) fn detail_from_files(name: &str, mut read: impl FnMut(&str) -> Option
     }
 }
 
-/// The `status` of the flow package `package` under `cwd`, read from its
-/// `flow.json`; `None` when the package cannot be read (a broken card is not a
-/// closed one, and `keryx` itself refuses what it cannot read).
-fn package_status(cwd: &Path, package: &str) -> Result<Option<String>, String> {
-    let root = flows_root(cwd)?.ok_or_else(|| format!("This project has no {FLOWS_SUBDIR} folder"))?;
-    Ok(flow_dirs(&root).iter().find(|(name, _)| name == package).and_then(|(name, dir)| {
-        let (card, flow) = card_from_files(name, |file| read_inside(dir, file));
-        flow.map(|_| card.status)
-    }))
+/// The `status` in the `flow.json` of the package at `dir`; `None` when the
+/// file or the field cannot be read. Reads that one file only.
+fn package_status(dir: &Path) -> Option<String> {
+    let flow = parse::parse_flow_json(&read_inside(dir, "flow.json")?).ok()?;
+    flow.get("status")?.as_str().map(str::to_string)
 }
 
-/// Refuse unless `package` is one existing flow package under `cwd`.
-pub fn require_flow_dir(cwd: &Path, package: &str) -> Result<(), String> {
+/// The canonical directory of the one flow package `package` under `cwd`;
+/// refused when there is none.
+pub fn require_flow_dir(cwd: &Path, package: &str) -> Result<PathBuf, String> {
     actions::validate_flow_dir(package)?;
     let root = flows_root(cwd)?.ok_or_else(|| format!("This project has no {FLOWS_SUBDIR} folder"))?;
-    if flow_dirs(&root).iter().any(|(name, _)| name == package) {
-        Ok(())
-    } else {
-        Err(format!("Flow {package} was not found"))
-    }
+    flow_dirs(&root)
+        .into_iter()
+        .find_map(|(name, dir)| (name == package).then_some(dir))
+        .ok_or_else(|| format!("Flow {package} was not found"))
 }
 
 #[tauri::command]
@@ -297,11 +293,9 @@ pub async fn flows_get(view: Webview, cwd: String, dir: String) -> Result<FlowDe
 /// handed to keryx as a fuzzy reference.
 pub fn prepare_action(cwd: &Path, package: &str, action: &actions::FlowAction) -> Result<Vec<String>, String> {
     let argv = actions::build_argv(package, action)?;
-    require_flow_dir(cwd, package)?;
+    let dir = require_flow_dir(cwd, package)?;
     // Flow 565: a closed flow takes no action from the board, not even a read-only one.
-    if let Some(status) = package_status(cwd, package)? {
-        actions::refuse_if_closed(&status)?;
-    }
+    actions::refuse_if_closed(package_status(&dir).as_deref())?;
     Ok(argv)
 }
 
@@ -364,7 +358,7 @@ mod tests {
     fn lists_fixture_flows_including_the_broken_one() {
         let cards = list_flows(&fixture()).unwrap();
         // id-map.json and README.md are files and never appear.
-        assert_eq!(cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["101", "102", "103", "103"]);
+        assert_eq!(cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["101", "102", "103", "103", "104"]);
         let good = &cards[0];
         assert_eq!(good.title, "A good flow");
         assert!(good.blocked);
@@ -389,6 +383,10 @@ mod tests {
         // two packages share id 103: only the directory tells them apart
         assert_eq!(cards[3].id, "103");
         assert_ne!(cards[2].dir, cards[3].dir);
+
+        assert_eq!(cards[4].status, "closed");
+        assert!(!cards[4].blocked);
+        assert_eq!(cards[4].closure_kind.as_deref(), Some("abandoned"));
     }
 
     #[test]
@@ -557,6 +555,12 @@ mod tests {
             assert!(refusal.contains("closed"), "{action:?}: {refusal}");
         }
         assert!(prepare_action(tmp.path(), "566-2026-12-22-open", &block).is_ok());
+    }
+
+    #[test]
+    fn a_flow_whose_status_cannot_be_read_is_refused() {
+        let refusal = prepare_action(&fixture(), "102-2026-01-02-broken-flow", &actions::FlowAction::Next).unwrap_err();
+        assert!(refusal.contains("could not be read"), "{refusal}");
     }
 
     #[test]

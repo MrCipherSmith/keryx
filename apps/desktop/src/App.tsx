@@ -61,7 +61,7 @@ import { usePendingFlowLinks } from "./review/usePendingFlowLinks";
 import type { ReviewCard } from "./review/types";
 import { SessionSubjectLinks } from "./session/SessionSubjectLinks";
 import type { FlowCard } from "./platform/commands";
-import { laneOf, workPrompt } from "./flows/model";
+import { isTerminal, workPrompt } from "./flows/model";
 import { useFlows } from "./flows/useFlows";
 import { AskUserDialog, FatalDialog, shownPermissionCard } from "./session/Approvals";
 import type { ComposerHandle } from "./session/Composer";
@@ -669,7 +669,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     return () => window.removeEventListener("keydown", onKey);
   }, [go, openFolder, s, state.phase]);
 
-  const flowsActive = useMemo(() => flows.cards.filter((c) => laneOf(c) !== "done").length, [flows.cards]);
+  const flowsActive = useMemo(() => flows.cards.filter((c) => !isTerminal(c)).length, [flows.cards]);
 
   const status = useMemo<Status>(() => {
     if (s.fatal?.kind === "incompatible" || s.fatal?.kind === "noShell") {

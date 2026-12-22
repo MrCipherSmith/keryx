@@ -9,7 +9,7 @@ import { EmptyState, Kbd, overlayOpen, Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
 import { FlowDetailPanel, TextFormDialog, type LinkedSession } from "./FlowDetail";
 import { Menu } from "../components/Menu";
-import { LANES, STATUS_LABEL, blockReason, closureLine, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
+import { LANES, STATUS_LABEL, blockReason, closureLine, byUpdatedDesc, isTerminal, laneOf, matches, type LaneId } from "./model";
 import { NeedsYou } from "./NeedsYou";
 import { flowNeed, type FlowNeed } from "./needsYouFlows";
 import { useFlowAction } from "./useFlowAction";
@@ -124,7 +124,7 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   const openCard = openDir ? flows.cards.find((c) => c.dir === openDir) ?? null : null;
   const closedCount = visible.filter((c) => laneOf(c) === "closed").length;
   const doneCount = visible.filter((c) => laneOf(c) === "done").length;
-  const activeCount = visible.length - closedCount - doneCount;
+  const activeCount = visible.filter((c) => !isTerminal(c)).length;
   const boardReady = !flows.loading && !flows.error && flows.refreshedAt !== null;
 
   useEffect(() => {
@@ -335,7 +335,7 @@ function Lane({
   openDir: string | null;
   loading: boolean;
 }) {
-  const isDone = id === "done" || id === "closed";
+  const isDone = isTerminal({ status: id });
   const [collapsed, setCollapsed] = useState(isDone);
   const [limit, setLimit] = useState(isDone ? DONE_CAP : LANE_CAP);
   const shown = cards.slice(0, limit);

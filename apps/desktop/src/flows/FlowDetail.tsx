@@ -19,7 +19,7 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { useToast } from "../components/Toasts";
 import { StatusPill } from "./FlowsBoard";
 import { useFlowAction } from "./useFlowAction";
-import { closureLine, criteriaCountOf, flowRef, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
+import { closureLine, criteriaCountOf, flowRef, isTerminal, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
 
 const ACTION_ICON: Record<StateActionId, IconName> = {
   freeze: "snowflake",
@@ -582,10 +582,10 @@ function Tasks({
   onDone: (t: FlowTaskRow) => void;
   onAttempt: (t: FlowTaskRow) => void;
 }) {
-  const closed = d.card.status === "done";
+  const terminal = isTerminal(d.card);
   return (
     <div className="tasks">
-      {!closed ? (
+      {!terminal ? (
         <div className="tasks-toolbar">
           <Button size="sm" onClick={onAdd}>
             <Icon name="plus" size={13} /> Add task
@@ -623,7 +623,7 @@ function Tasks({
                 </div>
                 {t.dispositionReason ? <div className="task-reason">{t.dispositionReason}</div> : null}
               </div>
-              {t.status !== "done" && !closed ? (
+              {t.status !== "done" && !terminal ? (
                 <div className="task-actions">
                   <Button size="sm" variant="ghost" onClick={() => onAttempt(t)} disabled={busy !== null}>
                     Attempt…
@@ -731,7 +731,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
   const [check, setCheck] = useState<ReturnType<typeof readCompletionReadiness> | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const { dir, status, updatedAt } = d.card;
+  const { dir, updatedAt } = d.card;
   const current = check?.updatedAt === updatedAt ? check : null;
   async function checkReadiness() {
     setChecking(true);
@@ -748,7 +748,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
 
   return (
     <div className="gates">
-      {status !== "done" ? (
+      {!isTerminal(d.card) ? (
         <section>
           <div className="gate-readiness-heading">
             <h3 className="section-title">Completion readiness</h3>

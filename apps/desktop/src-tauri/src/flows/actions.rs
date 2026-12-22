@@ -64,12 +64,16 @@ pub fn validate_flow_dir(package: &str) -> Result<(), String> {
 
 /// Flow 565: a closed flow takes no action from the board. Closing and
 /// reopening need the operator's confirmation, which a subprocess without a
-/// terminal cannot ask for, so they are not offered here either.
-pub fn refuse_if_closed(status: &str) -> Result<(), String> {
-    if status == "closed" {
-        Err("This flow is closed. Reopen it with `keryx flow reopen` in a terminal or an agent session first.".to_string())
-    } else {
-        Ok(())
+/// terminal cannot ask for, so they are not offered here either. `None` is a
+/// status that could not be read: the flow may be closed, so it is refused too.
+/// The one rule for a local and a remote project.
+pub fn refuse_if_closed(status: Option<&str>) -> Result<(), String> {
+    match status {
+        Some("closed") => {
+            Err("This flow is closed. Reopen it with `keryx flow reopen` in a terminal or an agent session first.".to_string())
+        }
+        Some(_) => Ok(()),
+        None => Err("The action was not run: the flow's status could not be read from its flow.json.".to_string()),
     }
 }
 
@@ -331,10 +335,11 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_flow_is_refused_and_every_other_status_passes() {
-        assert!(refuse_if_closed("closed").unwrap_err().contains("closed"));
+    fn a_closed_or_unreadable_flow_is_refused_and_every_other_status_passes() {
+        assert!(refuse_if_closed(Some("closed")).unwrap_err().contains("closed"));
+        assert!(refuse_if_closed(None).unwrap_err().contains("could not be read"));
         for status in ["initializing", "ready", "in-progress", "implemented", "completing", "done", "blocked", "unknown"] {
-            assert!(refuse_if_closed(status).is_ok(), "{status}");
+            assert!(refuse_if_closed(Some(status)).is_ok(), "{status}");
         }
     }
 

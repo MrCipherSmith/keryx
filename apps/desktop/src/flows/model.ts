@@ -64,9 +64,13 @@ export const STATUS_LABEL: Record<string, string> = {
 
 const LANE_IDS = new Set<string>(LANES.map((l) => l.id));
 
+/** Done and closed: the flow is over, so its tasks and gates take no action and it is not counted as active. */
+export function isTerminal(card: Pick<FlowCard, "status">): boolean {
+  return card.status === "done" || card.status === "closed";
+}
+
 /** Blocked flows sit in the lane they were blocked from. */
 export function laneOf(card: FlowCard): LaneId {
-  if (card.status === "closed") return "closed";
   const status = card.blocked || card.status === "blocked" ? (card.previousStatus ?? "in-progress") : card.status;
   return LANE_IDS.has(status) ? (status as LaneId) : "other";
 }
@@ -163,7 +167,6 @@ export function blockReason(entries: readonly FlowJournalEntry[]): string | null
  * ready → start; initializing without criteria waits on the criteria being written (no action of ours); else nothing.
  */
 export function nextStep(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): { id: StateActionId | null; hint: string } | null {
-  if (card.status === "closed") return null;
   if (card.blocked || card.status === "blocked") return { id: "unblock", hint: "Blocked: unblock the flow to continue." };
   if (card.status === "initializing") {
     return criteriaCount === 0

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "id": "104",
+  "slug": "closed-flow",
+  "title": "A closed flow",
+  "status": "closed",
+  "createdAt": "2026-01-05T10:00:00.000Z",
+  "updatedAt": "2026-01-06T10:00:00.000Z",
+  "acConfirmed": {},
+  "tasks": [{ "id": "T1", "title": "Implement", "kind": "implement", "status": "todo", "dependsOn": [] }],
+  "closure": {
+    "kind": "abandoned",
+    "reason": "no longer needed",
+    "closedAt": "2026-01-06T10:00:00.000Z",
+    "closedBy": { "value": "alice", "basis": "stated" },
+    "confirmedVia": "terminal",
+    "operatorWords": "yes",
+    "fromStatus": "blocked",
+    "fromPreviousStatus": "in-progress",
+    "head": null,
+    "gates": [],
+    "transition": { "allowed": false, "detail": "blocked" }
+  },
+  "history": [{ "at": "2026-01-06T10:00:00.000Z", "event": "closed", "detail": "abandoned: no longer needed" }]
+}

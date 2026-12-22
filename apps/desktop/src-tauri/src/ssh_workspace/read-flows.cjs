@@ -81,7 +81,12 @@ function load() {
     return result;
   }
   const dir = packageDir(resolved, name);
-  if (operation === 'exists') return true;
+  if (operation === 'exists') {
+    // The status gates the action that follows; null when flow.json or the field cannot be read.
+    let status;
+    try { status = JSON.parse(read(dir, 'flow.json'))?.status; } catch { /* Reported as null. */ }
+    return {status: typeof status === 'string' ? status : null};
+  }
   if (operation !== 'detail') throw Error('Unknown flow operation');
   const files = {};
   for (const file of ['flow.json','acceptance-criteria.md','journal.md','description.md','plan.md','context.md']) files[file] = read(dir, file);
