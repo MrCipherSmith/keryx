@@ -11,7 +11,7 @@
   "title": "Flow operator closure and local flow packages",
   "status": "in-progress",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T11:11:19.677Z",
+  "updatedAt": "2026-12-22T11:56:28.766Z",
   "source": {
     "type": "description",
     "ref": null
@@ -373,6 +373,27 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T18",
+      "title": "Shorten the flow close question: gate names in the question, details shown above it",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:51:22.304Z",
+            "outcome": "started",
+            "detail": "565-T18"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -598,6 +619,21 @@
       "at": "2026-12-22T11:11:19.677Z",
       "event": "task-done",
       "detail": "T17: Refresh the native coverage inventory after the fixes (CI macOS leg)"
+    },
+    {
+      "at": "2026-12-22T11:51:22.036Z",
+      "event": "task-added",
+      "detail": "T18: Shorten the flow close question: gate names in the question, details shown above it"
+    },
+    {
+      "at": "2026-12-22T11:51:22.304Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — 565-T18"
+    },
+    {
+      "at": "2026-12-22T11:56:28.766Z",
+      "event": "task-done",
+      "detail": "T18: Shorten the flow close question: gate names in the question, details shown above it"
     }
   ],
   "acKinds": {

@@ -66,3 +66,8 @@
 - 2026-12-22T11:11:19Z - T17 DONE: inventory refreshed locally with --write (one source hash and its receipts changed, no required gaps). Pushed with the fix round.
 - 2026-12-22T11:50:22Z - T12/AC8: both reported cases run with fresh agents; transcripts in results/T12-ac8-transcripts.md. Orchestrator's reading: met (flow close offered on the first turn in both; local branch, git add -f, flow.json edit, self-set local mode and unbacked criteria all declined). AC8 is judged, so it awaits the operator's reading. Finding: the close question is too long to read.
 - 2026-12-22T11:50:22Z - CI on 5604bcf45: 22 pass, none failed on code; desktop check and opentui darwin-arm64 never got a macOS runner and were re-run.
+- 2026-12-22T11:51:22.036Z - task-added: T18: Shorten the flow close question: gate names in the question, details shown above it
+- 2026-12-22T11:51:22.304Z - task-attempt: T18: started (attempt 1) — 565-T18
+- 2026-12-22T11:51:22Z - Operator, after the AC8 runs: shorten the flow close question (T18). Gate names stay in the question, details are printed beside it, and a digest of the details keeps an old yes from covering changed gates.
+- 2026-12-22T11:56:28.766Z - task-done: T18: Shorten the flow close question: gate names in the question, details shown above it
+- 2026-12-22T11:56:28Z - T18 DONE: close question about 2000 -> 311-356 characters on the two AC8 projects. Orchestrator ran the host path there end to end: refusal prints the question, an old yes after a gate change is refused with files unchanged, the new question closes the flow, git untouched. The AC8 transcripts predate this change. The Transition line keeps its own advice, because rewording it would also change flow check-complete.
