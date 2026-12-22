@@ -396,7 +396,7 @@ const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
 const REPLY = KERYX_ACP_EXTENSION_METHODS.assistantProjectReply;
 const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
 
-function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_ASSISTANT_ERRANDS: "1" }, followUpGraceMs = 0, trash?: { home: string; platform: "darwin" }, client: Record<string, unknown> = {}): { h: ShellHarness; requests: NormalizedRequest[] } {
+function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_ASSISTANT_ERRANDS: "1" }, followUpGraceMs = 0, trash?: { home: string; platform: "darwin" }, client: Record<string, unknown> = {}, server: { buildShellRoster?: () => InteractiveTool[] } = {}): { h: ShellHarness; requests: NormalizedRequest[] } {
   const configDir = path.join(base, "config");
   mkdirSync(configDir, { recursive: true });
   registerProject(alpha, { dir: configDir, displayName: "alpha" });
@@ -412,6 +412,7 @@ function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_AS
       dataDir: path.join(base, "data"),
       assistantSessionFeed: NO_FEED,
       assistant: { dir, env: { KERYX_HOME: path.join(base, "home"), ...env }, relayAvailable: () => true, pollMs: 10, followUpGraceMs },
+      ...server,
     },
   });
   return { h, requests };
@@ -769,6 +770,37 @@ describe("wire", () => {
       expect((await h.waitFor((f) => f.id === gone)).error).toBeUndefined();
       await until(() => [...holds().values()].every((hold) => hold === undefined), "the deleted chat's cards");
       expect(followUpsEnded(h)).toBe(0);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("the card of an end whose follow-up is refused before it is a turn is let go: here its tools cannot be built after a restart", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, dir).ok).toBe(true);
+    const env = { KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_DONE_CARD: "1" };
+    const { id } = newErrand();
+    const first = wire([toolRound("c1", "project_session_send", { project: "alpha", text: "write the notes", errand: id }), textRound("Sent.")], env);
+    await first.h.initialize();
+    const { sessionId } = await first.h.newSession();
+    await setMode(first.h, sessionId, "trust");
+    await drive(first.h, sessionId, "have alpha write them");
+    const requestId = sends(first.h)[0]?.id;
+    await first.h.end();
+
+    const { h } = wire([], env, 0, undefined, {}, {
+      buildShellRoster: () => {
+        throw new Error("no tools");
+      },
+    });
+    try {
+      await h.initialize();
+      const load = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });
+      expect((await h.waitFor((f) => f.id === load)).error).toBeUndefined();
+      h.notify(REPLY, { requestId, status: "answered", projectSessionId: "alpha-s1", text: "The notes are written." });
+      await until(() => listDoneCards(dir).length === 1, "the card");
+      await until(() => listDoneCards(dir).every((card) => doneCardHold(dir, card.id) === undefined), "the card let go");
+      // Not the chat's turn let it go: there was none.
+      expect(updates(h.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE)).toEqual([]);
     } finally {
       await h.end();
     }

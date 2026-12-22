@@ -5,9 +5,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createCallbackHandler } from "../assistant/callbacks";
-import { listIncoming } from "../assistant/chat-mailbox";
+import { listIncoming, listMirror } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
-import { continueText, createDoneCardPublisher, queueDoneCard } from "../assistant/done-card";
+import { continueText, createDoneCardPublisher, doneCardHold, listDoneCards, queueDoneCard } from "../assistant/done-card";
 import { createErrandBook } from "../assistant/errand-book";
 import { type Errand, ERRANDS_ENV, finishErrand, linkErrandSend, readErrand, startErrand } from "../assistant/errands";
 import { answerLimitCard, type LimitChoice } from "../assistant/limit-card";
@@ -219,6 +219,11 @@ test("a reply to a paused errand starts no model call: its text is kept for the 
   expect(model.requests).toHaveLength(2);
   expect(get(notes.id).links).toMatchObject({ sessions: [{ sends: [], last: { status: "answered" } }] });
   expect(get(notes.id).links.turns).toHaveLength(2);
+  // Telegram has the done card, and one line that the chat went no further.
+  const notesSent = listMirror(box.dir).filter((entry) => entry.text.includes("This turn stops here"));
+  expect(notesSent).toMatchObject([{ kind: "note", session: "alpha-new" }]);
+  expect(notesSent[0]?.text).toContain(`errand ${notes.id} "Notes" is paused: ${REACHED}`);
+  expect(listDoneCards(box.dir).map((card) => doneCardHold(box.dir, card.id))).toEqual([undefined]);
   await drive(h, chat, "what came of it?");
   expect(model.requests).toHaveLength(3);
   expect(JSON.stringify(model.requests[2]?.messages)).toContain("docs/notes.md");

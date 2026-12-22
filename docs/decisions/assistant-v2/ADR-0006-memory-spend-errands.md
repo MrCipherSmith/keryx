@@ -269,6 +269,8 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - **Which turns end.** A turn about a session's reply makes no model call while its errand is stopped; the text stays in the
   chat's history. A turn the owner began goes on, only its sends for the errand are refused: it may be about
   anything else, and stopping it would stop the owner's own work.
+- **A stopped turn is said in Telegram.** With the done card on, the turn about a session's end is not mirrored. When the daily
+  limit or the errand's stops it, one note goes to the session's topic, once per stopped turn.
 - **What counts.** As in S4, plus the chat turn that sends for the errand (the first errand, when it sends for two). External
   runs that the errand's sessions start are in it by the session's id. Chat turns of the owner that only talk about the
   errand are not, and the guide and the card say what is counted.

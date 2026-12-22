@@ -41,6 +41,9 @@ export function turnLimit(mark: TurnLimitMark | undefined, deps: LimitDeps, erra
   };
 }
 
+/** What Telegram is told when a limit stops the turn about a session's end, whose own words the done card replaces there. */
+export const followUpStoppedNote = (stopText: string): string => `${stopText} What the session replied is kept in the assistant chat for its next turn.`;
+
 /** Tools that put work into a project session: its turns are the assistant's spend, and "Allow one turn" is not about them. */
 const REACHES_A_SESSION: ReadonlySet<string> = new Set(["project_session_send", "project_session_ask", "project_session_stop"]);
 

@@ -21,7 +21,7 @@ import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards } from "./assistant-done-cards";
-import { createLimitCards, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
+import { createLimitCards, followUpStoppedNote, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
 import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
@@ -4709,6 +4709,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     /** Whether the turn came back without an error: the chat mirror's status says failed otherwise. */
     let turnReturned = false;
+    /** What the chat said when a spend limit ended this turn. */
+    let limitStopText: string | undefined;
     try {
       // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
       // and in the Reviews list. Best effort; a round this session does not own is left as it is.
@@ -4858,7 +4860,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId });
       const turnErrand = turn.errandId;
       const limited = profile === "assistant" ? turnLimit(limitMark, limitDeps, turnErrand === undefined || errandLimit === undefined ? undefined : () => errandLimit.turn(turnErrand)) : undefined;
-      if (limited !== undefined) io.haltBeforeModelCall = limited;
+      if (limited !== undefined) io.haltBeforeModelCall = (first) => (limitStopText = limited(first));
       // Flow 387 review r1 F-001 / r2 F-021: `persistHistory` without an archive writes the
       // CONTEXT as the archive, so this host keeps the originals itself (`state.archive`). It is
       // synced on every history change (the shells' `onHistoryChange` contract) and its cursor is
@@ -4999,6 +5001,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         const errandFinished = projectReply.errand !== undefined && turn.finishedErrands?.has(projectReply.errand.id) === true;
         // The errand's report tells Telegram of this end: the turn's own words stay in the chat.
         if (errandFinished) chatTurn?.reported();
+        // Telegram has the session's done card only, which reads as if the chat went on from there.
+        else if (limitStopText !== undefined && doneCards?.carried(projectReply) === true) chatTurn?.note(followUpStoppedNote(limitStopText));
         doneCards?.followUpEnded(projectReply, errandFinished);
       }
       // A Continue whose turn ends with no send (held back by a waiting card, declined, never tried) is not "Continued".
