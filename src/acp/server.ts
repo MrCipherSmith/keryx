@@ -1732,6 +1732,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
       ...(bookDir !== undefined ? { bookDir } : {}),
       ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+      // Desktop's projects as this connection's client stated them, so `sessions_list` walks what `projects_list` offers.
+      desktop: () => desktopProjects,
       ...options.assistantSessionFeed,
     });
   };

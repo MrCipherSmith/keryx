@@ -93,6 +93,8 @@ Each project in the list says where it comes from (`registered`, `desktop`) and 
 
 Projects Desktop opens over SSH are not listed. Their keryx runs on the remote host, which a send from the chat cannot reach.
 
+`sessions_list` looks for live sessions in the same projects: the registered ones, the address book's and Desktop's. For a project Desktop knows that is not set up with keryx, it reads only the session leases keryx keeps in its own data folder (source `session-lease`), not bus presence, so it never opens that project's folder. Before Desktop states its list in a chat, the copy kept for the address book is used.
+
 ### Name a project with `@`
 
 Type `@` in the message field. The list shows your projects, the requests that wait for you and the running sessions; keep typing to filter by handle or name. Up and Down move, Enter, Tab or a click picks, Esc closes.

@@ -5,6 +5,11 @@
 //   session-lease    per project, sessions whose `active.lease` heartbeat is live (src/session/lease.ts)
 //   bus-presence     per project, bus presence records with a live heartbeat (src/bus)
 //
+// The per-project sources walk the registry's projects, the address book's and Keryx Desktop's local projects
+// (`feedProjects`), the same projects `projects_list` offers. A project Desktop knows but keryx neither registered nor
+// put in the book (a folder never set up with `keryx init`) is read by `session-lease` only: that source reads keryx's
+// own session store, never the project folder, so a folder on a hung mount cannot stall the feed.
+//
 // "Hub sessions" (src/acp/hub-sessions.ts) are sessions stored on the Team Hub, not live ones, and
 // are not used.
 //
@@ -28,7 +33,7 @@ import { resolveBusRoot } from "../bus/paths";
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { listProjects } from "../lib/project-registry";
 import { REGISTRY_FILE, remoteDirPath } from "../remote/paths";
-import { addressBookEnabled, readAddressBook } from "./address-book";
+import { addressBookEnabled, readAddressBook, readStoredDesktopProjects } from "./address-book";
 import { listSessions } from "../session/store";
 import { sessionLeaseState } from "../session/lease";
 import { pendingCountsBySession } from "./broker";
@@ -77,6 +82,12 @@ export interface SessionFeed {
 
 type Maybe<T> = T | Promise<T>;
 
+/** A project the per-project sources walk. `leasesOnly`: only `session-lease` reads it (see the file header). */
+export interface FeedProject {
+  path: string;
+  leasesOnly?: boolean;
+}
+
 /** Seams. Production passes none (or only `dir`); tests inject each source. */
 export interface SessionFeedDeps {
   /** The user-global keryx directory seam. */
@@ -87,7 +98,12 @@ export interface SessionFeedDeps {
   dataDir?: string;
   now?: () => number;
   /** Projects the per-project sources walk. Default: {@link feedProjects}. */
-  projects?: () => readonly { path: string }[];
+  projects?: () => readonly FeedProject[];
+  /**
+   * Keryx Desktop's local projects as the chat's client last stated them. Absent, or undefined because no client stated
+   * them yet: the copy stored for the address book (`readStoredDesktopProjects`), which may be empty.
+   */
+  desktop?: () => readonly { path: string }[] | undefined;
   remote?: () => Maybe<readonly FeedCandidate[]>;
   leases?: (projectPath: string) => Maybe<readonly FeedCandidate[]>;
   presence?: (projectPath: string) => Maybe<readonly FeedCandidate[]>;
@@ -143,18 +159,32 @@ async function defaultPresence(deps: SessionFeedDeps, projectPath: string): Prom
 }
 
 /**
- * The active projects of the registry and, with the address book on (ADR-0005), the stored book's projects: a project
+ * The active projects of the registry; with the address book on (ADR-0005), the stored book's projects: a project
  * Desktop or a configured root put in the book need not be registered. A stale entry's folder did not answer the last
  * refresh and is left out, so a hung mount is not touched. No book, or one that cannot be read: the registry alone.
+ * Then Keryx Desktop's local projects that neither list holds, marked `leasesOnly`: the book keeps only folders set up
+ * with keryx, while `projects_list` offers every project Desktop knows, so without them the live sessions of such a
+ * project would be invisible.
  */
-function feedProjects(dir: string | undefined, bookDir: string | undefined): readonly { path: string }[] {
-  const registered = listProjects(dir).filter((entry) => entry.state === "active");
-  if (!addressBookEnabled()) return registered;
-  const book = readAddressBook(bookDir);
-  if (!book.ok) return registered;
-  const seen = new Set(registered.map((entry) => path.resolve(entry.path)));
-  const added = book.book.projects.filter((entry) => entry.stale !== true && !seen.has(path.resolve(entry.path)));
-  return [...registered, ...added];
+function feedProjects(dir: string | undefined, bookDir: string | undefined, desktop: () => readonly { path: string }[] | undefined): readonly FeedProject[] {
+  const projects: FeedProject[] = listProjects(dir).filter((entry) => entry.state === "active").map((entry) => ({ path: entry.path }));
+  const seen = new Set(projects.map((entry) => path.resolve(entry.path)));
+  if (addressBookEnabled()) {
+    const book = readAddressBook(bookDir);
+    if (book.ok) {
+      for (const entry of book.book.projects) {
+        if (entry.stale === true || seen.has(path.resolve(entry.path))) continue;
+        seen.add(path.resolve(entry.path));
+        projects.push({ path: entry.path });
+      }
+    }
+  }
+  for (const entry of desktop() ?? readStoredDesktopProjects(bookDir).projects) {
+    if (seen.has(path.resolve(entry.path))) continue;
+    seen.add(path.resolve(entry.path));
+    projects.push({ path: entry.path, leasesOnly: true });
+  }
+  return projects;
 }
 
 interface SourceRun {
@@ -173,7 +203,7 @@ async function runGlobal(source: FeedSource, read: () => Maybe<readonly FeedCand
 
 async function runPerProject(
   source: FeedSource,
-  projects: readonly { path: string }[] | Error,
+  projects: readonly FeedProject[] | Error,
   read: (projectPath: string) => Maybe<readonly FeedCandidate[]>,
 ): Promise<SourceRun> {
   if (projects instanceof Error) {
@@ -197,17 +227,18 @@ async function runPerProject(
 
 /** The machine's live sessions. Never throws: a failing source is reported, not fatal. */
 export async function listLiveSessions(deps: SessionFeedDeps = {}): Promise<SessionFeed> {
-  let projects: readonly { path: string }[] | Error;
+  let projects: readonly FeedProject[] | Error;
   try {
-    projects = deps.projects?.() ?? feedProjects(deps.dir, deps.bookDir ?? deps.dir);
+    projects = deps.projects?.() ?? feedProjects(deps.dir, deps.bookDir ?? deps.dir, deps.desktop ?? (() => undefined));
   } catch (error) {
     projects = error instanceof Error ? error : new Error(String(error));
   }
+  const busProjects = projects instanceof Error ? projects : projects.filter((project) => project.leasesOnly !== true);
 
   const runs = new Map<FeedSource, SourceRun>();
   runs.set("remote-registry", await runGlobal("remote-registry", deps.remote ?? (() => defaultRemote(deps.dir))));
   runs.set("session-lease", await runPerProject("session-lease", projects, deps.leases ?? ((project) => defaultLeases(deps, project))));
-  runs.set("bus-presence", await runPerProject("bus-presence", projects, deps.presence ?? ((project) => defaultPresence(deps, project))));
+  runs.set("bus-presence", await runPerProject("bus-presence", busProjects, deps.presence ?? ((project) => defaultPresence(deps, project))));
 
   const merged = new Map<string, { candidate: FeedCandidate; seenBy: FeedSource[] }>();
   for (const source of PRIORITY) {
