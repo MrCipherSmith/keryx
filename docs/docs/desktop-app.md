@@ -239,6 +239,22 @@ changes. When the report gives you options for a finding, select the answer you
 want to include with that finding. Other questions let you keep or dismiss the
 finding and highlight the recommended action.
 
+The draft can also carry notes that keryx adds itself:
+
+- **Shortened to fit GitHub's review size limit.** A body over 60,000 characters
+  is shortened step by step until it fits. First, minor, pre-existing and scope
+  findings keep only their claim. Then blocker and major findings drop their
+  evidence but keep impact and fix. Last, minor findings are counted, not listed.
+  The full text stays in the review package. A body you edited is never
+  shortened: if it is too long, submitting is refused until you cut it.
+- **Not verified.** The pass over dependent files raised blocker or major
+  findings that the round did not check. The note names their files and lines.
+- **Accepted by Auto mode, no person confirmed it.** What Auto mode accepted for
+  you in this review; see [Permission modes](guides/permission-modes.md).
+
+If the draft is refused because it is not in English, the message quotes the
+first line that is not. Translate that line, or put a quotation in backticks.
+
 **Save locally** preserves the draft and its selected answers for the next time
 you open this review.
 Choose **Submit review** and confirm in the Desktop prompt to write to GitHub.
@@ -263,10 +279,12 @@ Publication sends the result of the round's last pass, and your answers to
 findings carry over between passes by finding id. An earlier pass cannot be
 published once a later one exists. A move of the base branch alone (same head)
 is not a move: publish as usual. If more commits arrive before you submit,
-refresh the preview. If the PR was closed, you can still save the draft
-locally. If a newer round of the same review exists, publish from the newer
-round once it finishes, or, if that round ended without a result, save this
-draft locally.
+refresh the preview. A merged PR takes a comment only, without inline comments
+when it was merged at another commit than the reviewed one. If the PR was closed
+without merging, you can still save the draft locally. If a newer round of the
+same review exists, publish from the newer round once it finishes, or, if that
+round ended without a result, save this draft locally. A review package imported
+as **Existing review** never counts as a newer round.
 
 Publishing or **Skip publication** closes the round: no further pass opens in
 it. A **new round** opens only after that and after the author answers, with a
@@ -628,6 +646,11 @@ The assistant chat shows its approvals in the same card, above its message box.
 A permission request that is not answered within 30 minutes is withdrawn: the
 card closes, the call is denied and the chat says why. Set
 `KERYX_ACP_PERMISSION_TIMEOUT_MS` to change the limit.
+
+When the model provider fails for a moment (an overload, a 5xx, a stream cut
+short), the session retries inside the same turn for about five minutes; you do
+not need to send "continue". **Stop** ends the wait. See
+[Interactive shell recovery](shell-recovery.md).
 
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch
