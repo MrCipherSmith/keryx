@@ -1,0 +1,46 @@
+{
+  "round": "r03",
+  "head": "f21e595f9",
+  "findings": [
+    {
+      "id": "review-frontend-w1:F-001",
+      "severity": "major",
+      "file": "apps/desktop/src/App.tsx",
+      "problem": "The PR actions take the PR's Flow as `prFlows(...)[0]`, the most recently updated Flow, without looking at its status. A closed Flow is therefore chosen as the Flow to work on. Closing stamps `updatedAt`, so a Flow that was just closed sorts ahead of the open Flow that replaced it on the same PR. The fix round removed this behaviour for issues (IssueWork.tsx) and hides 'Work on this flow' for a closed card, but the PR path was left as it was.",
+      "impact": "Trigger: an open PR of the viewer has review findings, and its newest Flow is closed (for example Flow A was closed as superseded by Flow B and both name the PR, or its only Flow was abandoned). The user presses 'Fix findings' in Reviews. Outcome: the composer is filled with 'Fix the findings ... as a fix round of Keryx Flow #A', and if no session is bound, a new session is linked to closed Flow A. The core refuses `flow task add/done/attempt` on that Flow, so the fix round cannot be recorded there; open Flow B is passed over. 'Open in session' and 'New session' on the PR row link a new session to the closed Flow in the same way.",
+      "evidence": "Read, not run. prWork.ts prFlowIndex returns `[...found].sort(byUpdatedDesc)` with no status check. App.tsx openPrSession uses `[0]` and calls `s.workOnFlow(flow.dir, \"new\")` for a new session; fixFindingsFromReviews uses `[0]` and calls `fixRoundPrompt(flow)`. reviews/model.ts fixFindingsPrompt words it as 'as a fix round of Keryx Flow #<id>'; fixFindingsTarget checks the PR and the Review, not the Flow. src/flow/service.ts refuses task verbs through closedTaskRefusal. These App.tsx and prWork.ts lines are not changed in this round; the wrong result becomes possible with the `closed` status this PR adds. A search of the r02 raw replies for prFlows and prWork found no finding on it.",
+      "quote": "    // openPrSession opens the bound session, else a new one working on this same Flow.\n    if (flow) void openPrSession(card, \"latest\", subject, fixRoundPrompt(flow), true);",
+      "suggested_fix": "Choose the Flow to work on from non-closed Flows only: in App.tsx use `prFlows(...).find(f => f.status !== \"closed\")` in both openPrSession and fixFindingsFromReviews, so 'Fix findings' falls back to the existing Create Flow path when every Flow is closed. In prFlowIndex, sort closed Flows after the others so the PR row and panel name the open one, and still show a closed Flow when it is the only one. In ReviewLaunchDialog, do not preselect a closed Flow. Add a case with a newer closed Flow and an older open Flow on one PR."
+    },
+    {
+      "id": "review-logic-w2:F-001",
+      "severity": "major",
+      "file": "apps/desktop/src/review/ReviewLaunchDialog.tsx",
+      "problem": "Both candidate sites can pick a closed flow. ReviewLaunchDialog preselects `prFlows(card, eligibleFlows, [])[0]`, where eligibleFlows filters only on idValid and prFlows sorts by updatedAt, which the close itself bumps. ReviewPanel takes the first flow whose prUrl is the PR, in list order (Rust sorts by package name), so the lowest-numbered flow wins, and passes it to ReviewWorkspace as the shown flow and as the launch form's `defaultFlow`, which takes precedence over the dialog's own pick.",
+      "impact": "Trigger: flow 010 names an open PR and was closed as superseded, flow 020 is open and names the same PR. ReviewPanel shows 'Flow #010' and its launch form preselects 010. The dialog without a defaultFlow preselects 010 when the close is the latest update. If the user does not change the select (its options show no status), the review starts with flowId 010: a session review gets 'Flow 010' in its launch settings and turn, and a desk run gets 010's documents as the selected flow's context. The live flow is not named. With only a closed flow on the PR, that closed flow is preselected instead of 'Standalone review'. Nothing refuses it and no flow state is changed.",
+      "evidence": "Read, not run. ReviewLaunchDialog.tsx:245-248 and :278 (flowId sent); prWork.ts:49-74 (no status check, byUpdatedDesc); src/flow/service.ts:484 (every save stamps updatedAt); ReviewPanel.tsx:160 and :270; ReviewWorkspace.tsx:165-166 and :302 (defaultFlow); mod.rs flow_dirs sorts by name; parse.rs:116 keeps pr.url for any status; reviewTurn.ts:108; src/review/pr-context.ts linkedFlows with selectedId checks only that exactly one flow matches; src/review/desk-run-service.ts:454.",
+      "quote": "const linked = card && prFlows(card, eligibleFlows, [])[0];",
+      "suggested_fix": "Keep closed flows out of the automatic pick at both sites: in the dialog use `prFlows(card, eligibleFlows.filter(f => f.status !== \"closed\"), [])[0]`; in ReviewPanel use the shared prFlows rule and prefer a non-closed flow. The panel may still show a closed flow as a link when it is the only one, but must not pass it as defaultFlow. Best fixed together with the App.tsx sites through one 'current flow of the PR' helper in prWork.ts. Keep closed flows selectable by hand if wanted, with their status in the option text. Add a test with a closed and an open flow on one PR."
+    },
+    {
+      "id": "review-testing-practices-w1:F-001",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/tests/fixtures/flows/project/.metaproject/flows/104-2026-01-05-closed-flow/flow.json",
+      "problem": "The fixture presents a flow closed from blocked with an open task, but its closure has an empty gate snapshot. `flow close` stores the full result of the completion check, which always holds at least the acceptance-criteria gate.",
+      "impact": "None today: the Desktop reader and parser use only kind, reason and closedAt. A later test that reads the snapshot from this fixture would exercise a record the CLI does not write.",
+      "evidence": "src/flow/service.ts close() sets `gates: check.gates`; evaluateCompletionGates pushes an acceptance-criteria outcome on both its try and catch arms. apps/desktop/src-tauri/src/flows/parse.rs reads only kind, reason and closedAt from closure. Read, not run.",
+      "quote": "    \"gates\": [],",
+      "suggested_fix": "Optional: put a realistic failing snapshot in the fixture, for example acceptance-criteria and tasks with status fail."
+    },
+    {
+      "id": "review-ui-ux-w1:UX-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/flows/FlowDetail.tsx",
+      "problem": "[State: disabled · Nielsen #5] The fix makes the core refuse every action when the flow status cannot be read, but the detail panel gates its controls on done/closed only. A card with an unreadable flow.json has status 'unknown', so its panel still offers Add task (Tasks), Check readiness (Gates), and enabled Block… and Next task (Actions menu). This does not question the refusal, which the operator settled; the UI was not brought in line with it.",
+      "impact": "Open an Unreadable card and use any of these controls: the action is always refused. For Block… and Add task the user first fills in a form. The refusal is accurate and the panel already shows a 'could not be read' banner, so nothing is lost beyond the wasted step; the refusal names no next step.",
+      "evidence": "Read, not run. parse.rs broken_card sets status 'unknown', blocked false and error Some. model.ts isTerminal is true only for done and closed; stateActions('unknown') leaves block and next enabled. FlowDetail.tsx gates Tasks and Gates on isTerminal and uses c.error only for the banner. mod.rs prepare_action calls refuse_if_closed(package_status(&dir).as_deref()), and None is an error; the test a_flow_whose_status_cannot_be_read_is_refused pins it for Next. The remote path does the same. Rated minor under the ui-anti-slop.mdc row for missing states on a secondary view. The controls were offered before this delta too; the unconditional refusal is new.",
+      "quote": "const terminal = isTerminal(d.card);",
+      "suggested_fix": "Treat an unreadable card as taking no action: in stateActions return the actions disabled with a hint such as 'flow.json could not be read. Repair it first.', and hide the Tasks and Gates controls when card.error is set or the status is 'unknown'. Keep isTerminal for counts, so an unreadable flow is not counted as finished. Add the case to closed.dom.test.tsx."
+    }
+  ]
+}

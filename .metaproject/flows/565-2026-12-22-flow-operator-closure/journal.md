@@ -71,3 +71,19 @@
 - 2026-12-22T11:51:22Z - Operator, after the AC8 runs: shorten the flow close question (T18). Gate names stay in the question, details are printed beside it, and a digest of the details keeps an old yes from covering changed gates.
 - 2026-12-22T11:56:28.766Z - task-done: T18: Shorten the flow close question: gate names in the question, details shown above it
 - 2026-12-22T11:56:28Z - T18 DONE: close question about 2000 -> 311-356 characters on the two AC8 projects. Orchestrator ran the host path there end to end: refusal prints the question, an old yes after a gate change is refused with files unchanged, the new question closes the flow, git untouched. The AC8 transcripts predate this change. The Transition line keeps its own advice, because rewording it would also change flow check-complete.
+- 2026-12-22T12:07:32Z - Review of the fix delta f0bcbdb2d..f21e595f9 (package r03). Operator chose the full keryx plan, 47 dispatches. keryx labels it round 1 because r02 was never ingested. Reviewers get one strict reply format; each wave is checked against the raw files.
+- 2026-12-22T12:28:55.802Z - task-added: T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)
+- 2026-12-22T12:28:56.058Z - task-added: T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)
+- 2026-12-22T12:28:56.322Z - task-added: T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)
+- 2026-12-22T12:29:30.053Z - task-added: T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)
+- 2026-12-22T12:31:29.997Z - task-attempt: T19: started (attempt 1)
+- 2026-12-22T12:31:30.248Z - task-attempt: T20: started (attempt 1)
+- 2026-12-22T12:31:30.510Z - task-attempt: T21: started (attempt 1)
+- 2026-12-22T12:39:43.554Z - task-done: T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)
+- 2026-12-22T12:41:58.496Z - task-done: T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)
+- 2026-12-22T12:42:22Z - Review r03 verdict: 0 blocker, 6 major (4 problems, all reproduced by execution), 34 minor, 17 info; the premise judge upheld all 40. Operator asked to fix everything and push; merge is not included.
+- 2026-12-22T12:42:22Z - Operator decision: `flow ac confirm`, `flow ac update` and `flow base set` also refuse a closed flow and point to `flow reopen`. Behaviour on `done` is unchanged. Added to T19 (code) and T22 (docs, spec).
+- 2026-12-22T12:48:32.558Z - task-done: T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)
+- 2026-12-22T12:48:32.819Z - task-attempt: T22: started (attempt 1)
+- 2026-12-22T12:49:42Z - Operator decision: `flow ac reseal` refuses a closed flow too, like `flow ac confirm`, `flow ac update` and `flow base set`. Added to code and docs in this round.
+- 2026-12-22T13:02:26.426Z - task-done: T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)

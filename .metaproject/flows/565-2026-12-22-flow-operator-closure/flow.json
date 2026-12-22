@@ -11,7 +11,7 @@
   "title": "Flow operator closure and local flow packages",
   "status": "in-progress",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T11:56:28.766Z",
+  "updatedAt": "2026-12-22T13:02:26.426Z",
   "source": {
     "type": "description",
     "ref": null
@@ -394,6 +394,86 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T19",
+      "title": "Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:31:29.997Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T20",
+      "title": "Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:31:30.248Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T21",
+      "title": "Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:31:30.509Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T22",
+      "title": "Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:48:32.819Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -634,6 +714,66 @@
       "at": "2026-12-22T11:56:28.766Z",
       "event": "task-done",
       "detail": "T18: Shorten the flow close question: gate names in the question, details shown above it"
+    },
+    {
+      "at": "2026-12-22T12:28:55.802Z",
+      "event": "task-added",
+      "detail": "T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)"
+    },
+    {
+      "at": "2026-12-22T12:28:56.058Z",
+      "event": "task-added",
+      "detail": "T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)"
+    },
+    {
+      "at": "2026-12-22T12:28:56.322Z",
+      "event": "task-added",
+      "detail": "T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)"
+    },
+    {
+      "at": "2026-12-22T12:29:30.053Z",
+      "event": "task-added",
+      "detail": "T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)"
+    },
+    {
+      "at": "2026-12-22T12:31:29.997Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T12:31:30.248Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T12:31:30.510Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T12:39:43.554Z",
+      "event": "task-done",
+      "detail": "T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)"
+    },
+    {
+      "at": "2026-12-22T12:41:58.496Z",
+      "event": "task-done",
+      "detail": "T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)"
+    },
+    {
+      "at": "2026-12-22T12:48:32.558Z",
+      "event": "task-done",
+      "detail": "T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)"
+    },
+    {
+      "at": "2026-12-22T12:48:32.819Z",
+      "event": "task-attempt",
+      "detail": "T22: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T13:02:26.426Z",
+      "event": "task-done",
+      "detail": "T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)"
     }
   ],
   "acKinds": {

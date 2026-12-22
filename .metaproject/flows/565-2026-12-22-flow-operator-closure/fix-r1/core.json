@@ -295,9 +295,19 @@
   }
  },
  {
-  "id": "review-logic-w5:F-001+F-002",
+  "id": "review-logic-w5:F-001",
   "severity": "minor",
   "file": "src/flow/service.ts",
-  "problem": "See the full text in .metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02/raw/review-logic-w5.txt (F-001 confirmation gate defeats the passes-its-gates refusal; F-002 reopen discards operator words/host question/identity)."
+  "problem": "Refusal 3 of `flow close` never fires for a confirmation-token flow, or for a direct-merged in-progress flow, that is ready to complete. `close()` runs `completionCheck(input.cwd, dir, flow, undefined, undefined)`, passing no confirm token and no merged commit.\n  - For a flow with `gates.confirmation: true`, `confirmationGate` (service.ts:2640-2650) always returns `fail` when the token is undefined. So \"all gates pass or are skipped\" can never be true, and a flow whose other gates all pass is closed rather than sent to `flow confirm` + `flow complete`.\n  - The governance modal already treats this case specially (`closeOffer`, governance-flows.ts: \"Without a token the confirmation gate always fails here; every OTHER gate decides\"). `close()` has no such exception.\n  - The same applies to an `in-progress` flow merged directly: `completionAdmitted` is false without `mergedCommit`, so it is always closable.",
+  "impact": "The intent is that a flow which can complete normally is completed, not closed (AC3; templates: \"A flow that passes its gates is completed, not closed\"). For these flows the check cannot tell them apart from flows that truly fail. The operator still confirms, so nothing is written without consent, but the pointer to `flow complete` is lost exactly where it applies. The spec text (step 3) follows the literal check, so this is a gap in intent, not in the spec's letter.",
+  "suggested_fix": "In refusal 3, ignore the `confirmation` gate when `flow.gates?.confirmation === true`, as `closeOffer` does. The refusal then reads `flow <id> passes its gates; run keryx flow confirm <id>, then keryx flow complete <id> --confirm-token <token>`. Optionally accept `--merged <sha>` on close, or note the direct-merge case in the question."
+ },
+ {
+  "id": "review-logic-w5:F-002",
+  "severity": "minor",
+  "file": "src/flow/service.ts",
+  "problem": "`flow reopen` validates the host-question record and then throws it away; the reopen leaves no operator words, host question or identity on the record. `confirmedHostQuestion(\"flow reopen\", answer)` is called only for its refusal, and its return value is dropped. The reopen writes only a history detail `as <status> via <channel>: <reason>`. `answer.operatorWords`, the host-question record (source/ref/questionText/answerText/time) and any identity are stored nowhere. `close()` stores all of these in `closure`.",
+  "impact": "Reopening undoes an operator-confirmed closure, and its own confirmation cannot be audited later. For a host-question reopen there is no way to see which question was answered or what the operator said. This differs from the wave-4 note (the reopen card is not bound to the closure, and closedBy is unknown on cards): that note is about the card's binding, while this one is about the service writing no confirmation record on any channel.",
+  "suggested_fix": "Append the confirmation to the history event or the journal (operator words, plus the host question when present). Or store a `reopenedBy`/`reopen` sub-record on the closure entry as it moves into `closureHistory`, e.g. `flow.closureHistory = [...prev, { ...closure, reopened: { at, reason, confirmedVia, operatorWords, hostQuestion } }]`."
  }
 ]
