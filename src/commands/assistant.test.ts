@@ -958,7 +958,7 @@ describe("config show", () => {
       config: {
         deadlineSeconds: 0,
         relayDesktopSessions: true,
-        switches: { addressBook: true, service: false, capabilities: false },
+        switches: { addressBook: true, service: true, capabilities: false },
         switchesFromEnv: {},
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
@@ -983,7 +983,7 @@ describe("config show", () => {
     expect(view.config).toEqual({
       deadlineSeconds: 300,
       relayDesktopSessions: true,
-      switches: { addressBook: true, service: false, capabilities: false },
+      switches: { addressBook: true, service: true, capabilities: false },
       switchesFromEnv: {},
       tiers: { triage: "standard", judgement: "standard" },
       breaker: { consecutive: 3, flood: 20 },
@@ -1004,7 +1004,7 @@ describe("config show", () => {
     expect(text).toContain("deadlineSeconds: 0 (no deadline)");
     expect(text).toContain("relayDesktopSessions: true");
     expect(text).toContain("switches.addressBook: true");
-    expect(text).toContain("switches.service: false");
+    expect(text).toContain("switches.service: true");
     expect(text).toContain("tiers.triage: light");
     expect(text).toContain("tiers.judgement: standard");
     expect(text).toContain("telegram.chatId: (not set)");

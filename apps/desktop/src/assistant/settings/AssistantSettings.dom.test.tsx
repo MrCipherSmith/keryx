@@ -88,6 +88,8 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     // Desktop's own launch switch (AutostartSection.dom.test.tsx tests it): not a keryx verb, so not in the call log.
     autostart: async () => false,
     setAutostart: async (on) => on,
+  loginStatus: async () => ({ backend: "launchd", file: "/home/LaunchAgents/com.keryx.assistant.plist", installed: false, loaded: false, programFound: false }),
+  setLogin: async () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }),
     configShow: () => verb("configShow", [], () => initial.configView ?? {
       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
     }),
