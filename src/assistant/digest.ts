@@ -70,7 +70,7 @@ export interface DigestProblem {
 export interface DigestSpend {
   /** The total in the words of `keryx assistant spend` (`spendWords`): unpriced calls and an incomplete ledger are said in it. */
   readonly words: string;
-  /** Nothing was spent and nothing is missing: no reason to send a digest. */
+  /** No call: no reason to send a digest. What is missing is in `problems`, which are news once. */
   readonly quiet: boolean;
 }
 
@@ -320,7 +320,7 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
   ];
   // A digest a project already sent, or a check that found nothing, is no news of its own.
   const undelivered = [...digests.values()].some(({ run }) => run.delivery === "failed" || run.delivery === "gave-up");
-  const spent = input.spend === "unreadable" || input.spend?.quiet === false;
+  const spent = input.spend !== "unreadable" && input.spend?.quiet === false;
   const news = input.problems.some((problem) => problem.known !== true);
   const quiet = waitingCount + failureCount + work.length + (hiddenSessions?.count ?? 0) === 0 && !news && !undelivered && !spent;
 

@@ -275,6 +275,18 @@ describe("readSpend", () => {
     expect((await read(DAY20)).problems.join("\n")).toContain("a session the assistant drove may be shown as your own");
   });
 
+  test("with that list damaged the assistant total is incomplete, unless no call could be a driven one", async () => {
+    mkdirSync(assistantDrivenPath(dir), { recursive: true });
+    recordSpend(call({ surface: "assistant-chat", sessionId: "chat" }), options(dec(20)));
+    expect(renderSpendText(await read(DAY20), "project")).toContain("Assistant total: $1.00 (1 call)\n");
+    recordSpend(call({ usage: usd(4) }), options(dec(20)));
+    const text = renderSpendText(await read(DAY20), "project");
+    expect(text).toContain("Assistant total: $1.00 (1 call), incomplete");
+    expect(text).toContain("sessions it drives: unknown");
+    expect(text).toContain("your own sessions: $4.00 (1 call), incomplete");
+    expect(text).toContain("assistant chat: $1.00 (1 call)\n");
+  });
+
   test("unattended runs are listed apart and are in no total", async () => {
     const project = path.join(dir, "gamma");
     mkdirSync(path.join(project, ".metaproject"), { recursive: true });

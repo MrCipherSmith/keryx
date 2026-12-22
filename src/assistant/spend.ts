@@ -78,8 +78,21 @@ export interface SpendReport {
   readonly unattended: readonly UnattendedSpend[];
   /** Part of the call ledger could not be read, so the totals are a lower bound: 0 calls is then not a real $0. */
   readonly incomplete: boolean;
+  /**
+   * What `assistantTotal` may miss, by file. Besides the call ledger that is a damaged list of driven sessions, once a
+   * session's call here could be one of theirs. Empty: the total is exact.
+   */
+  readonly assistantDamage: readonly SpendDamage[];
   /** What could not be read, by name: the figures above miss it. */
   readonly problems: readonly string[];
+}
+
+export interface SpendDamage {
+  /** The file, as the report names it. */
+  readonly where: string;
+  readonly reason: string;
+  /** Nothing in it could be read; else some lines are missing. */
+  readonly whole: boolean;
 }
 
 export interface SpendInput {
@@ -87,7 +100,9 @@ export interface SpendInput {
   readonly driven: readonly DrivenSessionLine[];
   readonly triggerRuns?: readonly { readonly projectRoot: string; readonly records: readonly TriggerRunRecord[] }[];
   readonly problems?: readonly string[];
-  readonly incomplete?: boolean;
+  /** What the call ledger could not give. */
+  readonly callDamage?: readonly SpendDamage[];
+  readonly drivenDamage?: SpendDamage | undefined;
 }
 
 export interface ReadSpendOptions {
@@ -175,6 +190,8 @@ export function summariseSpend(input: SpendInput, window: SpendWindow): SpendRep
     unattended.push({ projectRoot, runs: runs.length, usd: costs.length === 0 ? null : costs.reduce((a, b) => a + b, 0), runsWithoutCost: runs.length - costs.length });
   }
 
+  const callDamage = input.callDamage ?? [];
+  const maybeDriven = input.calls.some((call) => call.sessionId !== null && inWindow(call.at) && groupOf(call) === "own");
   return {
     since: window.since.toISOString(),
     until: window.until.toISOString(),
@@ -185,7 +202,8 @@ export function summariseSpend(input: SpendInput, window: SpendWindow): SpendRep
     projects: [...projects].map(([projectRoot, sum]) => ({ projectRoot, ...totalsOf(sum) })).sort(costliestFirst),
     days: [...days].map(([day, sum]) => ({ day, ...totalsOf(sum) })).sort((a, b) => (a.day < b.day ? -1 : 1)),
     unattended,
-    incomplete: input.incomplete ?? false,
+    incomplete: callDamage.length > 0,
+    assistantDamage: input.drivenDamage !== undefined && maybeDriven ? [...callDamage, input.drivenDamage] : callDamage,
     problems: input.problems ?? [],
   };
 }
@@ -215,10 +233,10 @@ function isDrivenLine(value: unknown): value is DrivenSessionLine {
   return isRecord(value) && value["v"] === SPEND_VERSION && isTime(value["at"]) && typeof value["sessionId"] === "string" && typeof value["project"] === "string";
 }
 
-/** The usable lines of one append-only file; `problem` says what is missing. No file: no lines and no problem. */
-function readLines<T>(file: string, name: string, usable: (value: unknown) => value is T): { lines: T[]; problem?: string } {
+/** The usable lines of one append-only file; `damage` says what is missing. No file: no lines and no problem. */
+function readLines<T>(file: string, name: string, usable: (value: unknown) => value is T): { lines: T[]; damage?: SpendDamage } {
   const read = readTurnFileFrom(file, 0);
-  if (!read.ok) return read.reason === "absent" ? { lines: [] } : { lines: [], problem: `${name} could not be read (${read.reason}); what it holds is missing here` };
+  if (!read.ok) return read.reason === "absent" ? { lines: [] } : { lines: [], damage: { where: name, reason: `could not be read (${read.reason}); what it holds is missing here`, whole: true } };
   const lines: T[] = [];
   let skipped = 0;
   for (const line of read.text.split("\n")) {
@@ -234,20 +252,20 @@ function readLines<T>(file: string, name: string, usable: (value: unknown) => va
   }
   // A line cut off at the end is one too: it is no complete line, so it is not among those above.
   if (read.unterminated) skipped += 1;
-  return skipped === 0 ? { lines } : { lines, problem: `${name}: ${skipped} line(s) could not be read and are missing here` };
+  return skipped === 0 ? { lines } : { lines, damage: { where: name, reason: `${skipped} line(s) could not be read and are missing here`, whole: false } };
 }
 
 /** The local date `days` days from `at`'s. */
 const dayFrom = (at: Date, days: number): string => localDay(new Date(at.getFullYear(), at.getMonth(), at.getDate() + days));
 
-function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: SpendLine[]; problems: string[] } {
+function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: SpendLine[]; damage: SpendDamage[] } {
   const dir = spendDirPath(dataDir);
   let names: string[];
   try {
     names = readdirSync(dir).sort();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return { calls: [], problems: code === "ENOENT" ? [] : [`the spend folder could not be read (${code ?? "unknown error"}); every call is missing here`] };
+    return { calls: [], damage: code === "ENOENT" ? [] : [{ where: "the spend folder", reason: `could not be read (${code ?? "unknown error"}); every call is missing here`, whole: true }] };
   }
   const first = localDay(window.since);
   const last = localDay(new Date(window.until.getTime() - 1));
@@ -255,24 +273,26 @@ function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: S
   const from = dayFrom(window.since, -1);
   const to = dayFrom(window.until, 1);
   const calls: SpendLine[] = [];
-  const problems: string[] = [];
+  const damage: SpendDamage[] = [];
   for (const name of names) {
     const day = dayOfSpendFile(name);
     if (day === undefined || day < from || day > to) continue;
-    const { lines, problem } = readLines(path.join(dir, name), `spend/${name}`, isSpendLine);
+    const { lines, damage: found } = readLines(path.join(dir, name), `spend/${name}`, isSpendLine);
     // One at a time: spreading a busy day's lines into `push` can pass the engine's argument limit.
     for (const line of lines) calls.push(line);
-    if (problem !== undefined && day >= first && day <= last) problems.push(problem);
+    if (found !== undefined && day >= first && day <= last) damage.push(found);
   }
-  return { calls, problems };
+  return { calls, damage };
 }
+
+const damageWords = ({ where, reason, whole }: SpendDamage): string => `${where}${whole ? " " : ": "}${reason}`;
 
 /** What was spent in `window`. Reads only; a file that cannot be read is named in `problems`, never counted as $0. */
 export async function readSpend(window: SpendWindow, options: ReadSpendOptions = {}): Promise<SpendReport> {
-  const { calls, problems } = readCalls(window, options.dataDir ?? options.dir);
-  const incomplete = problems.length > 0;
+  const { calls, damage: callDamage } = readCalls(window, options.dataDir ?? options.dir);
+  const problems = callDamage.map(damageWords);
   const driven = readLines(assistantDrivenPath(options.dir), "assistant/driven.jsonl", isDrivenLine);
-  if (driven.problem !== undefined) problems.push(`${driven.problem}: a session the assistant drove may be shown as your own`);
+  if (driven.damage !== undefined) problems.push(`${damageWords(driven.damage)}: a session the assistant drove may be shown as your own`);
 
   const triggerRuns: { projectRoot: string; records: readonly TriggerRunRecord[] }[] = [];
   const roots = options.unattended === false ? new Set<string>() : new Set([...listProjects(options.dir, (message) => problems.push(message)).map((project) => project.path), ...calls.map((call) => call.projectRoot)]);
@@ -281,7 +301,7 @@ export async function readSpend(window: SpendWindow, options: ReadSpendOptions =
     if (read.state === "present") triggerRuns.push({ projectRoot, records: read.records });
     else if (read.state === "unreadable") problems.push(`unattended runs of ${projectRoot} could not be read: ${read.reason}`);
   }
-  return summariseSpend({ calls, driven: driven.lines, triggerRuns, problems, incomplete }, window);
+  return summariseSpend({ calls, driven: driven.lines, triggerRuns, problems, callDamage, drivenDamage: driven.damage }, window);
 }
 
 /** The total of the calls in `window` that `belongs` picks (an errand's spend). Reads only the ledger. */
@@ -321,6 +341,9 @@ export function spendWords(totals: SpendTotals, incomplete = false): string {
   return `${dollars(usd)} (${plural(calls, "call")})${unpricedCalls === 0 ? "" : `, plus ${unpriced}`}`;
 }
 
+/** The assistant total, as `keryx assistant spend` and the digest say it. */
+export const assistantSpendWords = (report: SpendReport): string => spendWords(report.assistantTotal, report.assistantDamage.length > 0);
+
 export const SPEND_BY = ["project", "session", "day"] as const;
 export type SpendBy = (typeof SPEND_BY)[number];
 
@@ -338,10 +361,10 @@ const localTime = (iso: string): string => {
 
 /** The text `keryx assistant spend` prints. */
 export function renderSpendText(report: SpendReport, by: SpendBy): string {
-  const lines = [`Spend from ${localTime(report.since)} to ${localTime(report.until)}`, `Assistant total: ${spendWords(report.assistantTotal, report.incomplete)}`];
+  const lines = [`Spend from ${localTime(report.since)} to ${localTime(report.until)}`, `Assistant total: ${assistantSpendWords(report)}`];
   for (const group of SPEND_GROUPS) {
     if (group === "external" && report.groups.external.calls === 0) continue;
-    lines.push(`  ${GROUP_WORDS[group]}: ${spendWords(report.groups[group], report.incomplete)}`);
+    lines.push(`  ${GROUP_WORDS[group]}: ${spendWords(report.groups[group], group === "driven" || group === "own" ? report.assistantDamage.length > 0 : report.incomplete)}`);
   }
   const words = (row: SpendTotals): string => spendWords(row, report.incomplete);
   const rows =

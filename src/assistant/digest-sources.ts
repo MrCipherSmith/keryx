@@ -30,7 +30,7 @@ import { isDoneRecord } from "./done-card";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
 import { readSessionTopics } from "./session-topics";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
-import { readSpend, spendWords } from "./spend";
+import { assistantSpendWords, readSpend } from "./spend";
 import { spendLedgerOn } from "./spend-ledger";
 import { listRequestIds, readRequest } from "./store";
 import { processIsAlive } from "./telegram-runtime";
@@ -51,13 +51,15 @@ export interface DigestWindow {
 export type DigestSpendReader = (window: DigestWindow) => DigestSpend | undefined | Promise<DigestSpend | undefined>;
 
 /** What `keryx assistant spend` calls the assistant total; not tracked when nothing is recorded here and nothing was. */
-function ledgerSpend(options: DigestSourceOptions): DigestSpendReader {
+function ledgerSpend(options: DigestSourceOptions, problems: Problems): DigestSpendReader {
   return async ({ since, until }) => {
     // `readSpend` takes `[since, until)`, the digest `(since, until]`: a call on the edge of two digests is in one of them.
     const window = { since: new Date(since.getTime() + 1), until: new Date(until.getTime() + 1) };
-    const { assistantTotal, incomplete } = await readSpend(window, { dir: options.dir, dataDir: options.dataDir, unattended: false });
-    const quiet = assistantTotal.calls === 0 && !incomplete;
-    return quiet && !spendLedgerOn(options.env ?? process.env) ? undefined : { words: spendWords(assistantTotal, incomplete), quiet };
+    const report = await readSpend(window, { dir: options.dir, dataDir: options.dataDir, unattended: false });
+    const damage = report.assistantDamage;
+    for (const { where, reason, whole } of damage) problems[whole ? "missing" : "damage"](`spend:${where}`, reason, where.replace(".jsonl", ""), reason);
+    const quiet = report.assistantTotal.calls === 0;
+    return quiet && damage.length === 0 && !spendLedgerOn(options.env ?? process.env) ? undefined : { words: assistantSpendWords(report), quiet };
   };
 }
 
@@ -317,9 +319,10 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
   const commands = audit.records.filter((record) => inWindow(record.startedAt));
   let spend: DigestInput["spend"];
   try {
-    spend = await (options.spend ?? ledgerSpend(options))({ since, until });
+    spend = await (options.spend ?? ledgerSpend(options, problems))({ since, until });
   } catch {
     spend = "unreadable";
+    problems.missing("spend", "unreadable", "spend ledger", "it cannot be read");
   }
   return {
     since,
