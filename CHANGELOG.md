@@ -5,25 +5,38 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once.
+
 ### Fixed
 
-- A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
-- Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
 - A review that is still open no longer ends on a "paused" summary. A reply without tool calls is checked by the review gate first: if the review is not complete, it stays an interim message and keryx's reminder follows. A blocked plan item no longer stops the plan while the review is open.
 - A permission request in Keryx Desktop no longer waits forever: after 30 minutes it is withdrawn and the call denied (`KERYX_ACP_PERMISSION_TIMEOUT_MS`). The time a subagent's deadline is paused on your answers is capped at 60 minutes (`KERYX_SUBAGENT_MAX_PAUSED_MS`, `0` for no cap).
 - A review published from Desktop is now recorded in the pull request's `review.json`, once per round and head. A post that returned no URL counts as published on the Desktop board too.
+
+## [0.7.1] - 2026-12-22
+
+CLI 0.7.1 with Keryx Desktop 0.5.1.
+
+- **Desktop.** A reasoning selector next to the model lists only the levels the model accepts, and a pick is saved like `/reasoning`. Questions in a project session go through the recommendation journal. Two of your messages in a row stay two messages, and a message without an answer has **Retry**.
+- **Assistant.** A message the model never answered is no longer carried out with the next one, and `sessions_list` sees the sessions of every project Keryx Desktop knows.
+- **Schedules.** A digest that could not be queued keeps its changes for the next one, and run notifications defang more hidden links.
+
+Before you update:
+
+- A reasoning level picked in Keryx Desktop, or set with `/reasoning` there, is now saved and applies to new terminal and Desktop sessions too.
 
 ### Live check
 
 Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
 
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.7.1 and Keryx Desktop 0.5.1, both built locally from f670c8b9f for Apple Silicon
+- Result: pass, all five steps, plus the reasoning selector (only the model's levels; a pick holds after a restart and in a new session), a Desktop question recorded in the journal with channel `desktop`, and "No reply" with **Retry** on an unanswered message. Not checked: Linux, a real provider outage before a message gets an answer, the signed and x64 Desktop builds, install and upgrade from npm, schedule notifications in Telegram. Known: the Telegram header of an assistant chat card can still show the chat's earlier title
 
 ### Added
 
-- A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once.
 - Keryx Desktop: a reasoning-effort selector next to the model chip, in session and assistant-chat composers. It lists Off and only the levels the selected model and provider accept, from the model's capability profile, and a pick is the same as `/reasoning <level>` in the terminal: from the next turn, and remembered as keryx shell's `reasoningEffort`, so new sessions start with it (a model's own default effort still wins after a restart, as in the terminal; the assistant chat keeps its level to the session). A model keryx knows no levels for shows no selector. `keryx acp` publishes the levels as a session config option of the ACP category `thought_level`, so any ACP client gets the selector; `session/set_config_option` sets it, `/reasoning <level>` over ACP now saves the level as the terminal's does and also sends `config_option_update`, and a model switch rebuilds the list and clamps a stored level the new model does not accept.
 
 ### Changed
@@ -32,6 +45,8 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
+- Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
 - **Assistant chat: `sessions_list` sees the sessions of every project `projects_list` offers.** The session feed now walks Keryx Desktop's local projects as well as the registry and the address book, so a live session in a folder never set up with `keryx init` (no `.metaproject/index.md`) is no longer missing. Such a project is read from keryx's session store only (`session-lease`), never through its folder (#1719).
 - Keryx Desktop: a question with no journal flag (an older CLI, or no journal) opens with the recommended option checked and focused, like the TUI, except on an irreversible question; the 0.7.0 note and the Desktop docs wrongly said Desktop never pre-selects. The Undo toast now pauses while it is hovered or focused and resumes only when it is neither; Alt+Shift+T moves focus to the newest toast's button; the Blocked menu's Unblock reads the block reason and is disabled while another action runs on the flow.
 - **Digest delivery.** A digest whose message could not be queued (the delivery queue's lock stayed busy) no longer marks its changes as reported: the snapshot is kept, the run is recorded as failed with "NOT queued", and the next digest carries the changes. A delivery flush that cannot write back no longer turns a sent digest into a failed run, and a long backlog is claimed in batches of ten so a second flusher cannot send a message twice.
