@@ -1788,7 +1788,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       turnSlotFree(live.current.reg, sessionId) && sendPrompt(text, sessionId, undefined, false, undefined, { source: "assistant" }),
     /** `queuePrompt` of a text the assistant chat sent: it keeps the assistant's mark in the queue and when sent. */
     queueAssistantPrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId, "assistant"),
-    /** The assistant's stop with a text (Send now): the text goes first, marked the assistant's, and the queue is not paused. */
+    /** The assistant's stop with a text (Send now): the text goes first, marked the assistant's; a paused queue holds the rest. */
     queueAssistantFirst: (text: string, sessionId: string): boolean => {
       if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
       dispatch({ t: "queueAdd", sessionId, text, source: "assistant", front: true });

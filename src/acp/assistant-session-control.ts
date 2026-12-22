@@ -51,10 +51,10 @@ export interface AskProjectRequest {
   readonly question: string;
 }
 
-/** `project_session_stop`'s request: stop `projectSessionId` (the view's shown session when absent), then send `thenSend`. */
+/** `project_session_stop`'s request: stop `projectSessionId` (resolved before the card), then send `thenSend`. */
 export interface StopProjectRequest {
   readonly project: string;
-  readonly projectSessionId?: string;
+  readonly projectSessionId: string;
   readonly thenSend?: string;
 }
 
@@ -164,8 +164,9 @@ function askResult(outcome: AcpClientRequestOutcome, entry: AssistantProject, pe
   const sessionId = display(answer["sessionId"] as string);
   if (typeof ask["answer"] !== "string") {
     const why = typeof ask["error"] === "string" && ask["error"].length > 0 ? display(ask["error"]) : "the session gave no answer";
-    // The status is still worth having: the question was not answered, but nothing was touched.
-    return { output: JSON.stringify({ answered: false, project: entry.path, sessionId, reason: why, status }), isError: false };
+    // The status is still worth having: the question was not answered, but nothing was touched. Untrusted too: the
+    // reason and the last tool's title are the session's own text.
+    return { output: JSON.stringify({ answered: false, project: entry.path, sessionId, reason: why, status }), isError: false, untrusted: true };
   }
   const text = ask["answer"].length <= ASK_ANSWER_MAX ? ask["answer"] : `${ask["answer"].slice(0, ASK_ANSWER_MAX - 1)}…`;
   // Untrusted: the answer is a model's text written over the project session's own history (agent.ts latches it).
@@ -218,6 +219,12 @@ interface StopInput {
   readonly thenSend?: string;
 }
 
+/** A stop resolved before its card: always one named session, shown on the card and bound in its key. */
+interface ResolvedStop {
+  readonly sessionId: string;
+  readonly thenSend?: string;
+}
+
 function parseStop(input: Record<string, unknown>): Parsed<StopInput> {
   const { project, sessionId, thenSend } = input;
   if (typeof project !== "string" || project.trim().length === 0) {
@@ -235,20 +242,37 @@ function parseStop(input: Record<string, unknown>): Parsed<StopInput> {
   };
 }
 
-function prepareStop(deps: SessionControlInput, projects: readonly AssistantProject[], input: Record<string, unknown>): Parsed<{ entry: AssistantProject; stop: StopInput }> {
+/**
+ * The input, the project and the session to stop, resolved before the card (review r1 M2): the one named, else the
+ * only session of that project this chat sent work to. Never "whichever session the view shows when the stop runs".
+ */
+function prepareStop(deps: SessionControlInput, projects: readonly AssistantProject[], input: Record<string, unknown>): Parsed<{ entry: AssistantProject; stop: ResolvedStop }> {
   if (deps.stopProject === undefined) return { ok: false, error: noCapability("project_session_stop", deps.sendToProject !== undefined, "nothing was stopped") };
   const parsed = parseStop(input);
   if (!parsed.ok) return parsed;
   const resolved = resolveProject(projects, parsed.value.project, "project_session_stop", "nothing was stopped");
-  return resolved.ok ? { ok: true, value: { entry: resolved.value, stop: parsed.value } } : resolved;
+  if (!resolved.ok) return resolved;
+  const entry = resolved.value;
+  const { sessionId, thenSend } = parsed.value;
+  const withText = thenSend !== undefined ? { thenSend } : {};
+  if (sessionId !== undefined) return { ok: true, value: { entry, stop: { sessionId, ...withText } } };
+  const driven = deps.drivenSessionsOf?.(entry.path) ?? [];
+  if (driven.length === 1) return { ok: true, value: { entry, stop: { sessionId: driven[0] as string, ...withText } } };
+  return {
+    ok: false,
+    error:
+      driven.length === 0
+        ? `project_session_stop refused: pass \`sessionId\`: this chat sent no work to a session of ${display(entry.path)}, so keryx cannot tell which to stop (sessions_list shows its sessions); nothing was stopped`
+        : `project_session_stop refused: this chat sent work to ${driven.length} sessions of ${display(entry.path)} (${driven.map(display).join(", ")}); pass \`sessionId\`; nothing was stopped`,
+  };
 }
 
 /** The card's key: the folder, the session and the exact text the operator is shown. */
-function stopKey(entry: AssistantProject, stop: StopInput): string {
-  return JSON.stringify([path.resolve(entry.path), stop.sessionId ?? null, stop.thenSend ?? null]);
+function stopKey(entry: AssistantProject, stop: ResolvedStop): string {
+  return JSON.stringify([path.resolve(entry.path), stop.sessionId, stop.thenSend ?? null]);
 }
 
-function stopResult(outcome: AcpClientRequestOutcome, entry: AssistantProject, stop: StopInput, timedOut: boolean, waitMs: number, repliesFollow: boolean): InteractiveToolResult {
+function stopResult(outcome: AcpClientRequestOutcome, entry: AssistantProject, stop: ResolvedStop, timedOut: boolean, waitMs: number, repliesFollow: boolean): InteractiveToolResult {
   const where = display(entry.path);
   const refused = transportFailure("project_session_stop", outcome, where, timedOut, waitMs, "whether the turn stopped is unknown; check with project_session_ask before stopping again");
   if (refused !== undefined) return refused;
@@ -260,7 +284,9 @@ function stopResult(outcome: AcpClientRequestOutcome, entry: AssistantProject, s
   const sent = stop.thenSend === undefined ? {} : thenSendPart(answer, stopped);
   const note = stopped
     ? stop.thenSend !== undefined
-      ? "the running turn was stopped and the text goes first, as Send now does; the queue is not paused"
+      ? paused
+        ? "the running turn was stopped and the text goes first, as Send now does; the queue stays paused for the rest"
+        : "the running turn was stopped and the text goes first, as Send now does"
       : paused
         ? `the running turn was stopped and its queue (${queueLength} waiting) is paused, as Stop does; the operator resumes it`
         : "the running turn was stopped, as Stop does"
@@ -301,8 +327,9 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
         "Stop the running turn of a project's open keryx session, through Keryx Desktop: { project, sessionId?, thenSend? }. " +
         "Without thenSend it is Desktop's Stop: the turn ends and the session's queue is paused, so nothing queued goes out " +
         "until the operator resumes it. With thenSend it is Send now: the turn ends and thenSend is sent next, before " +
-        "anything else queued, and the queue is not paused. `sessionId` picks a session of that project (default: the one " +
-        "shown in its view). Every call shows the operator a card to confirm, in every permission mode; nothing is stopped " +
+        "anything else queued; a queue the operator paused stays paused. `sessionId` names the session to stop (from " +
+        "project_session_send's result or sessions_list); leave it out only when this chat sent work to exactly one session " +
+        "of that project. Every call shows the operator a card to confirm, in every permission mode; nothing is stopped " +
         "until they do. The result says whether a turn was stopped (`stopped`), the queue (queueLength, queuePaused) and, " +
         "with thenSend, whether it was sent. Only a project open in Keryx Desktop can be stopped. Ask first with " +
         "project_session_ask when you only need to know what the session is doing.",
@@ -310,7 +337,7 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
         type: "object",
         properties: {
           project: { type: "string", description: "The project's path, name or projectId, as projects_list shows it." },
-          sessionId: { type: "string", description: "The project session to stop; leave it out for the session its view shows." },
+          sessionId: { type: "string", description: "The project session to stop; optional only when this chat sent work to exactly one session of that project." },
           thenSend: { type: "string", description: "Optional: the text to send right after the turn stops (Send now)." },
         },
         required: ["project"],
@@ -337,9 +364,9 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
         card: [
           title,
           `Project: ${display(entry.path)}`,
-          ...(stop.sessionId !== undefined ? [`Session: ${display(stop.sessionId)}`] : []),
+          `Session: ${display(stop.sessionId)}`,
           ...(stop.thenSend !== undefined
-            ? [`Then send: ${cardText(stop.thenSend, DETAIL_SHOWN_MAX)}`, "Like Send now: the text goes before anything queued."]
+            ? [`Then send: ${cardText(stop.thenSend, DETAIL_SHOWN_MAX)}`, "Like Send now: the text goes before anything queued; a paused queue stays paused."]
             : ["Like Stop: the session's queue is paused until you resume it."]),
           "Nothing is stopped until you confirm.",
         ],
@@ -363,11 +390,7 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
       const stopProject = deps.stopProject as StopProjectFn;
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
-      const request: StopProjectRequest = {
-        project: entry.path,
-        ...(stop.sessionId !== undefined ? { projectSessionId: stop.sessionId } : {}),
-        ...(stop.thenSend !== undefined ? { thenSend: stop.thenSend } : {}),
-      };
+      const request: StopProjectRequest = { project: entry.path, projectSessionId: stop.sessionId, ...(stop.thenSend !== undefined ? { thenSend: stop.thenSend } : {}) };
       const outcome = await stopProject(request, signal);
       return stopResult(outcome, entry, stop, timeout.aborted, waitMs, deps.repliesFollow === true);
     },

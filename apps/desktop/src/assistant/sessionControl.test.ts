@@ -85,7 +85,7 @@ describe("an ask (project_session_ask)", () => {
     if (!("sessionId" in report) || !report.ask || !("answer" in report.ask)) throw new Error("expected an answer");
     expect(report.ask.answer).toBe("It runs the tests.");
     expect(report.ask.status).toMatchObject({ busy: true, queueLength: 1, queuePaused: false, waitingOnCard: false });
-    expect(report.ask.status.turnRunningMs).toBeGreaterThanOrEqual(5_000);
+    expect(report.ask.status.turnRunningMs).toBeGreaterThan(4_999);
   });
 
   test("a Side failure is reported with the status; a session not held is refused", async () => {
@@ -122,6 +122,33 @@ describe("a stop (project_session_stop)", () => {
     expect(p.queue()).toEqual(["lint only", "older"]);
     p.drain();
     expect(p.sent).toEqual(["lint only"]);
+  });
+
+  // Review r1 M1: the operator's pause holds what they queued; the confirmed text alone goes out.
+  test("with a text keeps a queue the operator paused: only the text is sent, the rest keeps waiting", async () => {
+    const p = projectWindow();
+    p.apply({ t: "busy", sessionId: "s1", busy: true });
+    p.apply({ t: "queueAdd", sessionId: "s1", text: "held by the operator" });
+    p.apply({ t: "queuePause", sessionId: "s1", paused: true });
+    const report = await deliverToSession({ id: 9, text: "lint only", newSession: false, stop: true }, p.surface);
+    expect(report).toEqual({ sessionId: "s1", queued: true, stop: { stopped: true, queueLength: 2, queuePaused: true } });
+    expect(p.paused()).toBe(true);
+    p.drain();
+    p.apply({ t: "busy", sessionId: "s1", busy: false });
+    p.drain();
+    p.drain();
+    expect(p.sent).toEqual(["lint only"]);
+    expect(p.queue()).toEqual(["held by the operator"]);
+    expect(p.paused()).toBe(true);
+  });
+
+  // Review r1 m2: a stop that cannot happen leaves no text behind to go out later, unwatched.
+  test("with a text, a session that cannot be stopped queues nothing", async () => {
+    const p = projectWindow();
+    p.apply({ t: "busy", sessionId: "s1", busy: true });
+    const report = await deliverToSession({ id: 10, text: "lint only", newSession: false, stop: true }, { ...p.surface, interrupt: () => false });
+    expect("error" in report && report.error.endsWith("nothing was stopped")).toBe(true);
+    expect(p.queue()).toEqual([]);
   });
 
   test("an idle session is not stopped; its text is sent as a send would be", async () => {

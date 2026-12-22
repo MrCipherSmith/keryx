@@ -1561,7 +1561,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const settleWait = (outcome: AcpClientRequestOutcome): void => {
       if (requestId === undefined) return;
       const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
-      if (outcome.kind === "error" || (outcome.kind === "result" && answer?.["opened"] !== true)) {
+      // `sent: false`: a stop's text that the session did not take (review r1 m1): nothing to wait on or to drive.
+      if (outcome.kind === "error" || (outcome.kind === "result" && (answer?.["opened"] !== true || answer?.["sent"] === false))) {
         if (repliesFollow) projectReplies.forget(requestId);
         return;
       }
@@ -1693,10 +1694,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const stopProjectFor = (sessionId: string): StopProjectFn => (request, signal) =>
     request.thenSend !== undefined
       ? sendToProjectFor(sessionId)(
-          { project: request.project, text: request.thenSend, newSession: false, stop: true, ...(request.projectSessionId !== undefined ? { projectSessionId: request.projectSessionId } : {}) },
+          { project: request.project, text: request.thenSend, newSession: false, stop: true, projectSessionId: request.projectSessionId },
           signal,
         )
-      : sessionControlFor(sessionId, "stop", { project: request.project, ...(request.projectSessionId !== undefined ? { projectSessionId: request.projectSessionId } : {}) }, signal);
+      : sessionControlFor(sessionId, "stop", { project: request.project, projectSessionId: request.projectSessionId }, signal);
 
   /**
    * Keryx Desktop's local projects, as the assistant chat's client last stated them (`_keryx/assistant/desktop_projects`):

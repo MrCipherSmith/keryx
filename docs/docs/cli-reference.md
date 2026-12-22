@@ -654,9 +654,11 @@ differences:
   too); `status` carries `busy`, `turnRunningMs`, `lastTool`, `queueLength`,
   `queuePaused` and `waitingOnCard`. It is `read`-risk and its result is
   untrusted. A stop is `write`-risk and always takes the operator's
-  confirmation card; it goes out marked `{stop: true, projectSessionId?}`
-  with no text, or, with `thenSend`, as a send of that text marked `stop`
-  (so its reply follows like a send's). The client answers `{opened: true,
+  confirmation card naming one session (`sessionId`, or the only session of
+  that project the chat sent work to; otherwise it is refused before the
+  card); it goes out marked `{stop: true, projectSessionId}` with no text, or, with `thenSend`, as a send of that text marked `stop`
+  (so its reply follows like a send's; a paused queue stays paused and
+  sends only that text). The client answers `{opened: true,
   sessionId, queued?, stop: {stopped, queueLength, queuePaused}, sent?:
   false, sendReason?}`. Keryx Desktop answers both only for a project one of
   its views already shows (`not-open` otherwise) and opens nothing for them.

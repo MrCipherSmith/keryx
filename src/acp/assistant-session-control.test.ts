@@ -97,7 +97,8 @@ describe("AC1 — project_session_ask", () => {
     const tool = projectSessionAskTool(deps({ askProject: async () => result({ opened: true, sessionId: "alpha-s1", ask: { error: "Side model failed", status: { busy: false, turnRunningMs: 4_000, queueLength: 0 } } }) }));
     const out = await tool.invoke({ project: "alpha", question: "Done?" });
     expect(out.isError).toBe(false);
-    expect(out.untrusted).toBeUndefined();
+    // Review r1 m3: the reason and the last tool are the session's own text.
+    expect(out.untrusted).toBe(true);
     expect(JSON.parse(out.output)).toEqual({ answered: false, project: "/work/alpha", sessionId: "alpha-s1", reason: "Side model failed", status: { busy: false, queueLength: 0, waitingOnCard: false } });
   });
 
@@ -105,7 +106,8 @@ describe("AC1 — project_session_ask", () => {
     const never = async (): Promise<AcpClientRequestOutcome> => {
       throw new Error("nothing should be asked");
     };
-    const noClient = await projectSessionAskTool({ ...deps(), sendToProject: undefined }).invoke({ project: "alpha", question: "Hi?" });
+    const { sendToProject: _sendToProject, ...withoutClient } = deps();
+    const noClient = await projectSessionAskTool(withoutClient).invoke({ project: "alpha", question: "Hi?" });
     expect(noClient.output).toContain(ASSISTANT_SESSION_CONTROL_CAPABILITY);
     const oldDesktop = await projectSessionAskTool(deps()).invoke({ project: "alpha", question: "Hi?" });
     expect(oldDesktop.output).toContain("too old");
@@ -126,7 +128,7 @@ describe("AC1 — project_session_ask", () => {
 describe("AC2 — project_session_stop", () => {
   function stopTool(answer: (request: StopProjectRequest) => unknown = () => ({ opened: true, sessionId: "alpha-s1", stop: { stopped: true, queueLength: 1, queuePaused: true } })) {
     const stops: StopProjectRequest[] = [];
-    const tool = projectSessionStopTool(deps({ stopProject: async (request) => (stops.push(request), result(answer(request))) }));
+    const tool = projectSessionStopTool(deps({ stopProject: async (request) => (stops.push(request), result(answer(request))), drivenSessionsOf: () => ["alpha-s1"] }));
     return { tool, stops };
   }
 
@@ -167,7 +169,7 @@ describe("AC2 — project_session_stop", () => {
     expect(card.title).toBe("Stop the running turn in alpha and send this now?");
     expect(card.card.join("\n")).toContain("Then send: Stop that and run only the lint.");
     const out = await tool.invoke(input, { confirmationToken: card.token, confirmationVia: "local" });
-    expect(stops).toEqual([{ project: "/work/alpha", thenSend: "Stop that and run only the lint." }]);
+    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1", thenSend: "Stop that and run only the lint." }]);
     expect(JSON.parse(out.output)).toMatchObject({ stopped: true, thenSend: "first-in-queue", queueLength: 1 });
     expect(JSON.parse(out.output).queuePaused).toBeUndefined();
   });
@@ -180,6 +182,30 @@ describe("AC2 — project_session_stop", () => {
     const out = JSON.parse((await tool.invoke(input, { confirmationToken: card.token, confirmationVia: "local" })).output);
     expect(out).toMatchObject({ stopped: false, thenSend: "sent" });
     expect(out.note).toContain("no turn was running");
+  });
+
+  // Review r1 M2: the card always names the session, the token binds it, and it is always sent: never "whichever
+  // session the view shows when the stop runs".
+  test("without sessionId the only session this chat drove is resolved before the card, shown, bound and sent", async () => {
+    const { tool, stops } = stopTool();
+    const card = await tool.confirmation?.({ project: "alpha" });
+    if (card === undefined || !("token" in card) || card.token === undefined) throw new Error("expected a card with a token");
+    expect(card.card).toContain("Session: alpha-s1");
+    // The same card does not stop another session named later.
+    expect((await tool.invoke({ project: "alpha", sessionId: "alpha-s2" }, { confirmationToken: card.token, confirmationVia: "local" })).isError).toBe(true);
+    const again = await tool.confirmation?.({ project: "alpha" });
+    if (again === undefined || !("token" in again) || again.token === undefined) throw new Error("expected a card with a token");
+    await tool.invoke({ project: "alpha" }, { confirmationToken: again.token, confirmationVia: "local" });
+    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1" }]);
+  });
+
+  test("without sessionId, none or several driven sessions are refused before the card", async () => {
+    for (const driven of [[], ["alpha-s1", "alpha-s2"]]) {
+      const tool = projectSessionStopTool(deps({ stopProject: async () => result({}), drivenSessionsOf: () => driven }));
+      expect(tool.refuseBeforeApproval?.({ project: "alpha" })?.output).toContain("pass `sessionId`");
+      expect(await tool.confirmation?.({ project: "alpha" })).toMatchObject({ error: expect.stringContaining("sessionId") });
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", sessionId: "alpha-s9" })).toBeUndefined();
+    }
   });
 
   test("a bad input or a project nobody knows is refused before the card", () => {
@@ -283,9 +309,9 @@ describe("wire: the assistant reaches Desktop through send_to_project marked ask
 
   test("stop takes the operator's card even in trust mode; a declined card stops nothing", async () => {
     const { h, alpha } = wire([
-      toolRound("c1", "project_session_stop", { project: "alpha" }),
+      toolRound("c1", "project_session_stop", { project: "alpha", sessionId: "alpha-s1" }),
       textRound("Not stopped."),
-      toolRound("c2", "project_session_stop", { project: "alpha" }),
+      toolRound("c2", "project_session_stop", { project: "alpha", sessionId: "alpha-s1" }),
       textRound("Stopped."),
     ]);
     try {
@@ -301,7 +327,7 @@ describe("wire: the assistant reaches Desktop through send_to_project marked ask
       const allowed = await drive(h, sessionId, "stop alpha", ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ opened: true, sessionId: "alpha-s1", stop: { stopped: true, queueLength: 0 } }));
       expect(allowed.asks).toHaveLength(1);
       expect(JSON.stringify(allowed.asks[0]?.params)).toContain("Stop the running turn in alpha?");
-      expect(allowed.sends[0]?.params).toMatchObject({ sessionId, project: alpha, text: "", stop: true });
+      expect(allowed.sends[0]?.params).toMatchObject({ sessionId, project: alpha, text: "", stop: true, projectSessionId: "alpha-s1" });
       expect(outputOf(h, "project_session_stop")).toContain('"stopped":true');
     } finally {
       await h.end();
@@ -309,13 +335,37 @@ describe("wire: the assistant reaches Desktop through send_to_project marked ask
   }, TIMEOUT_MS);
 
   test("stop with thenSend goes as a send carrying the text, marked stop", async () => {
-    const { h, alpha } = wire([toolRound("c1", "project_session_stop", { project: "alpha", thenSend: "run only lint" }), textRound("Done.")]);
+    const { h, alpha } = wire([toolRound("c1", "project_session_stop", { project: "alpha", sessionId: "alpha-s1", thenSend: "run only lint" }), textRound("Done.")]);
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
       const { sends } = await drive(h, sessionId, "stop alpha and lint", ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ opened: true, sessionId: "alpha-s1", queued: true, stop: { stopped: true, queueLength: 1 } }));
-      expect(sends[0]?.params).toMatchObject({ sessionId, project: alpha, text: "run only lint", newSession: false, stop: true });
+      expect(sends[0]?.params).toMatchObject({ sessionId, project: alpha, text: "run only lint", newSession: false, stop: true, projectSessionId: "alpha-s1" });
       expect(outputOf(h, "project_session_stop")).toContain('"thenSend":"first-in-queue"');
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  // Review r1 m1: a stop whose text the session did not take is not a send that went out: the chat neither waits on a
+  // reply for it nor counts the session as one it drives (so a stop naming no session still has none to pick).
+  test("a stop whose text was not sent leaves no driven session behind", async () => {
+    const { h } = wire([
+      toolRound("c1", "project_session_stop", { project: "alpha", sessionId: "alpha-s1", thenSend: "run only lint" }),
+      textRound("Stopped, text not sent."),
+      toolRound("c2", "project_session_stop", { project: "alpha" }),
+      textRound("Which session?"),
+    ]);
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await drive(h, sessionId, "stop alpha and lint", ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ opened: true, sessionId: "alpha-s1", sent: false, sendReason: "queue full", stop: { stopped: true, queueLength: 0 } }));
+      expect(outputOf(h, "project_session_stop")).toContain('"thenSend":"not-sent"');
+      const second = await drive(h, sessionId, "stop alpha again", ACP_PERMISSION_OPTION_IDS.allowOnce, () => {
+        throw new Error("nothing should reach Desktop");
+      });
+      expect(second.asks).toEqual([]);
+      expect(outputOf(h, "project_session_stop")).toContain("this chat sent no work to a session");
     } finally {
       await h.end();
     }

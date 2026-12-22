@@ -435,7 +435,8 @@ async function askSession(delivery: AssistantDelivery, surface: DeliverySurface)
 /**
  * `project_session_stop`, which the operator confirmed on its card: stop session `targetSession`'s (or the shown
  * session's) running turn. Without a text it is Stop: the turn ends and a non-empty queue is paused. With a text it is
- * Send now: the text goes first into the queue, which is not paused, and the turn ends, so the queue sends it next. A
+ * Send now: the turn ends and the text goes first into the queue, which sends it next; a queue the operator paused
+ * stays paused, so only that text goes out (`skipsPause`). A
  * session with no turn running is not stopped; its text, if any, is delivered as a send would be.
  */
 async function stopSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
@@ -457,10 +458,12 @@ async function stopSession(delivery: AssistantDelivery, surface: DeliverySurface
     return { sessionId, stop: idle, sent: false, sendReason: "the session cannot take or queue the text" };
   }
   if (text.trim()) {
-    // Send now: first in the queue, then the stop; the queue sends it once the turn has ended.
-    if (!surface.queueFirst?.(text, sessionId)) return { error: "not-ready: the session cannot queue the text; nothing was stopped" };
+    // Send now: the stop first (the turn ends only when keryx says so, so nothing drains in between), then the text
+    // goes first in the queue. A queue the operator paused stays paused: only this text goes out, the rest waits.
     if (!surface.interrupt(sessionId, false)) return { error: "not-ready: that session is not held by this window; nothing was stopped" };
-    return { sessionId, queued: true, stop: { stopped: true, queueLength: status.queueLength + 1, queuePaused: false } };
+    const stopped = { stopped: true, queueLength: status.queueLength, queuePaused: status.queuePaused };
+    if (!surface.queueFirst?.(text, sessionId)) return { sessionId, stop: stopped, sent: false, sendReason: "the session could not queue the text" };
+    return { sessionId, queued: true, stop: { ...stopped, queueLength: status.queueLength + 1 } };
   }
   if (!surface.interrupt(sessionId, true)) return { error: "not-ready: that session is not held by this window; nothing was stopped" };
   // Stop pauses a queue that holds anything (useAcpSession's `interruptSession`).
