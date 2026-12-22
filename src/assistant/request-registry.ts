@@ -7,11 +7,18 @@
 // (AV-2.4). `load` replays the journal, so open records survive a restart of the process that keeps the registry
 // (AV-2.5); the first `settle` line for an id wins, the way the first writer does when two processes race.
 //
+// Several processes share the journal (the daemon, each Desktop connection, the assistant service). `follow` tails it:
+// a line another process appends reaches this registry as the same `opened` / `settled` event its own writes give,
+// without polling the broker (AV-2.3). `settle` reads the journal's new lines first, so a copy that went stale in
+// memory cannot settle a record another process has already settled: it refuses with that record's state instead.
+//
 // The store is a seam: `fileRequestStore` is the real one (`<config dir>/assistant/journal/requests.jsonl`), tests
 // pass an in-memory pair. Nothing here knows ACP, Desktop or Telegram; adapters do (src/requests/acp-ask-user.ts).
 
 import { randomUUID } from "node:crypto";
-import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFile } from "../lib/config-dir";
+import { watch as watchDirectory } from "node:fs";
+import path from "node:path";
+import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFile, readTurnFileFrom } from "../lib/config-dir";
 import { assistantRequestsJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
 import { redactSensitiveText } from "../security/service";
 
@@ -96,10 +103,24 @@ export type RequestEvent =
 
 export type RequestListener = (event: RequestEvent) => void;
 
-/** Where the journal lives. `load` returns its lines, or why it could not be read; `append` writes one line. */
+/** What a store read: whole lines, and where the next read starts (`cursor`, for `readSince`). */
+export interface RequestStoreRead {
+  readonly lines: readonly string[];
+  readonly problem?: string;
+  /** Where the lines read end; a store that cannot be tailed leaves it out. */
+  readonly cursor?: number;
+}
+
+/**
+ * Where the journal lives. `load` returns its lines, or why it could not be read; `append` writes one line. A store
+ * other processes also write may be tailed: `readSince` returns the whole lines after `cursor` (from the start again,
+ * with `reset`, when the journal was replaced by a shorter one), `watch` calls back when it may have grown.
+ */
 export interface RequestStore {
-  load(): { readonly lines: readonly string[]; readonly problem?: string };
+  load(): RequestStoreRead;
   append(line: string): void;
+  readSince?(cursor: number): RequestStoreRead & { readonly cursor: number; readonly reset?: boolean };
+  watch?(onChange: () => void): () => void;
 }
 
 export interface RequestRegistryOptions {
@@ -177,6 +198,8 @@ export class RequestRegistry {
   private readonly records = new Map<string, RequestRecord>();
   private readonly listeners = new Set<RequestListener>();
   private readonly now: () => Date;
+  /** Where the next read of the journal starts; undefined for a store that cannot be tailed. */
+  private cursor: number | undefined;
   readonly owner: string;
 
   private constructor(private readonly store: RequestStore, private readonly options: RequestRegistryOptions) {
@@ -193,12 +216,55 @@ export class RequestRegistry {
     const problems: string[] = [];
     const read = store.load();
     if (read.problem !== undefined) problems.push(read.problem);
+    registry.cursor = read.cursor;
     read.lines.forEach((line, index) => {
       if (line.trim() === "") return;
-      const problem = registry.replay(line);
+      const { problem } = registry.replay(line);
       if (problem !== undefined) problems.push(`line ${index + 1}: ${problem}`);
     });
     return { registry, problems };
+  }
+
+  /**
+   * Reads the lines other processes appended since the last read and announces what they changed: a record this
+   * registry did not hold is `opened`, an open one they settled is `settled`. This process's own lines change nothing
+   * (already applied). Returns how many records changed. A store that cannot be tailed changes nothing.
+   */
+  refresh(): number {
+    const { store } = this;
+    if (store.readSince === undefined || this.cursor === undefined) return 0;
+    let read: ReturnType<NonNullable<RequestStore["readSince"]>>;
+    try {
+      read = store.readSince(this.cursor);
+    } catch (error) {
+      this.options.onJournalError?.(`request journal read failed: ${error instanceof Error ? error.message : String(error)}`);
+      return 0;
+    }
+    if (read.problem !== undefined) this.options.onJournalError?.(read.problem);
+    this.cursor = read.cursor;
+    let changed = 0;
+    for (const line of read.lines) {
+      if (line.trim() === "") continue;
+      const { problem, event } = this.replay(line);
+      if (problem !== undefined && !read.reset) this.options.onJournalError?.(`request journal: ${problem}`);
+      if (event === undefined) continue;
+      changed += 1;
+      this.emit(event);
+    }
+    return changed;
+  }
+
+  /**
+   * Tails the journal from now on: each time the store says it may have grown, `refresh` reads the new lines and the
+   * subscribers hear what another process did. Returns the stop. A store that cannot be watched follows nothing.
+   */
+  follow(): () => void {
+    const { store } = this;
+    if (store.watch === undefined || store.readSince === undefined) return () => undefined;
+    this.refresh();
+    return store.watch(() => {
+      this.refresh();
+    });
   }
 
   /** Opens a record, or returns the one already open under `input.id` (no second journal line, no second event). */
@@ -218,14 +284,17 @@ export class RequestRegistry {
       history: [entry],
     };
     const stored = { id: record.id, source: record.source, kind: record.kind, question: record.question, permission: record.permission, owner: record.owner };
-    this.write({ v: JOURNAL_VERSION, type: "open", record: stored, entry });
+    // In memory before the write: a follower of this same store that reads the line back finds it already applied.
     this.records.set(id, record);
+    this.write({ v: JOURNAL_VERSION, type: "open", record: stored, entry });
     this.emit({ type: "opened", record });
     return cloneRecord(record);
   }
 
   /** The one transition out of `open`. Refused, with the reason, for an unknown id or a record already settled. */
   settle(id: string, to: SettledState, actor: SettleActor): SettleResult {
+    // Fresh, not from memory: a transition another process wrote since the last read must refuse this one.
+    this.refresh();
     const record = this.records.get(id);
     if (record === undefined) return { ok: false, code: "unknown", duplicate: false, message: "That request is not known here; the answer was not delivered." };
     if (record.state !== "open") {
@@ -240,9 +309,9 @@ export class RequestRegistry {
       ...(actor.reason !== undefined ? { reason: clean(actor.reason, REASON_MAX) } : {}),
       ...(to === "answered" && actor.decision !== undefined ? { decision: actor.decision } : {}),
     };
-    this.write({ v: JOURNAL_VERSION, type: "settle", id, entry });
     const settled: RequestRecord = { ...record, state: to, history: [...record.history, entry] };
     this.records.set(id, settled);
+    this.write({ v: JOURNAL_VERSION, type: "settle", id, entry });
     this.emit({ type: "settled", record: settled });
     return { ok: true, record: cloneRecord(settled) };
   }
@@ -297,26 +366,29 @@ export class RequestRegistry {
     }
   }
 
-  /** Applies one journal line to memory, without writing or announcing it. Returns why it was skipped, if it was. */
-  private replay(line: string): string | undefined {
+  /**
+   * Applies one journal line to memory, without writing or announcing it. Returns why it was skipped, if it was, and
+   * the event the change would give, when it changed a record (a line already applied changes nothing).
+   */
+  private replay(line: string): { readonly problem?: string; readonly event?: RequestEvent } {
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
     } catch {
-      return "not JSON";
+      return { problem: "not JSON" };
     }
-    if (!isRecord(parsed) || parsed["v"] !== JOURNAL_VERSION) return "unknown version";
+    if (!isRecord(parsed) || parsed["v"] !== JOURNAL_VERSION) return { problem: "unknown version" };
     if (parsed["type"] === "open") {
       const value = parsed["record"];
       const entry = entryOf(parsed["entry"]);
-      if (!isRecord(value) || !isString(value["id"]) || !isString(value["owner"]) || entry === undefined || entry.to !== "open") return "malformed open";
+      if (!isRecord(value) || !isString(value["id"]) || !isString(value["owner"]) || entry === undefined || entry.to !== "open") return { problem: "malformed open" };
       const source = sourceOf(value["source"]);
       const kind = value["kind"];
-      if (source === undefined || (kind !== "question" && kind !== "permission")) return "malformed open";
-      if (this.records.has(value["id"])) return undefined;
+      if (source === undefined || (kind !== "question" && kind !== "permission")) return { problem: "malformed open" };
+      if (this.records.has(value["id"])) return {};
       const question = questionOf(value["question"]);
       const permission = isRecord(value["permission"]) && typeof value["permission"]["title"] === "string" ? { title: value["permission"]["title"] } : undefined;
-      this.records.set(value["id"], {
+      const record: RequestRecord = {
         id: value["id"],
         source,
         kind,
@@ -325,40 +397,99 @@ export class RequestRegistry {
         owner: value["owner"],
         state: "open",
         history: [entry],
-      });
-      return undefined;
+      };
+      this.records.set(record.id, record);
+      return { event: { type: "opened", record } };
     }
     if (parsed["type"] === "settle") {
       const id = parsed["id"];
       const entry = entryOf(parsed["entry"]);
-      if (!isString(id) || entry === undefined || entry.to === "open") return "malformed settle";
+      if (!isString(id) || entry === undefined || entry.to === "open") return { problem: "malformed settle" };
       const record = this.records.get(id);
-      if (record === undefined) return "settle of an unknown request";
-      if (record.state !== "open") return undefined;
-      this.records.set(id, { ...record, state: entry.to, history: [...record.history, entry] });
-      return undefined;
+      if (record === undefined) return { problem: "settle of an unknown request" };
+      if (record.state !== "open") return {};
+      const settled: RequestRecord = { ...record, state: entry.to, history: [...record.history, entry] };
+      this.records.set(id, settled);
+      return { event: { type: "settled", record: settled } };
     }
-    return "unknown line type";
+    return { problem: "unknown line type" };
   }
 }
 
 /** The journal at `<config dir>/assistant/journal/requests.jsonl` (`dir` is the `keryxConfigDir` seam). */
 export function fileRequestStore(dir?: string): RequestStore {
   const file = assistantRequestsJournalPath(dir);
+  const readSince = (cursor: number): RequestStoreRead & { readonly cursor: number; readonly reset?: boolean } => {
+    const read = readTurnFileFrom(file, cursor);
+    if (!read.ok) {
+      // No journal yet, or it went away: nothing new; the next line written starts it again from the top.
+      if (isDefiniteAbsence(read.reason)) return { lines: [], cursor: 0, ...(cursor > 0 ? { reset: true } : {}) };
+      return { lines: [], cursor, problem: `the request journal could not be read (${read.reason})` };
+    }
+    return { lines: read.text === "" ? [] : read.text.split("\n"), cursor: read.end, ...(read.reset ? { reset: true } : {}) };
+  };
   return {
     load: () => {
       const read = readTurnFile(file);
-      if (read.ok) return { lines: read.text.split("\n") };
-      return isDefiniteAbsence(read.reason) ? { lines: [] } : { lines: [], problem: `the request journal could not be read (${read.reason})` };
+      if (read.ok) return wholeLines(read.text, 0);
+      return isDefiniteAbsence(read.reason) ? { lines: [], cursor: 0 } : { lines: [], problem: `the request journal could not be read (${read.reason})` };
     },
     append: (line) => {
       ensureAssistantDir(dir, JOURNAL_DIRNAME);
       appendOwnerOnlyLine(file, line);
     },
+    readSince,
+    watch: (onChange) => {
+      // The directory, not the file: the journal may not exist yet, and a watch on a file is lost when it is replaced.
+      const folder = ensureAssistantDir(dir, JOURNAL_DIRNAME);
+      const name = path.basename(file);
+      let watcher: ReturnType<typeof watchDirectory> | undefined;
+      try {
+        watcher = watchDirectory(folder, { persistent: false }, (_event, changed) => {
+          if (changed === null || changed === name) onChange();
+        });
+        watcher.on("error", () => undefined);
+      } catch {
+        // No file events here (some network file systems): the timer below is then the only follower.
+      }
+      // File events can be missed or coalesced; a cheap size check now and then bounds the lag either way (AV-2.3: 2 s).
+      const timer = setInterval(onChange, FOLLOW_CHECK_MS);
+      timer.unref?.();
+      return () => {
+        clearInterval(timer);
+        watcher?.close();
+      };
+    },
   };
+}
+
+/** How often a followed journal is checked when no file event came: the upper bound of a follower's lag. */
+export const FOLLOW_CHECK_MS = 1_000;
+
+/** The complete lines of `text` read from byte `start`, and the byte where the next read starts (after the last newline). */
+function wholeLines(text: string, start: number): { lines: string[]; cursor: number } {
+  const end = text.lastIndexOf("\n");
+  if (end < 0) return { lines: [], cursor: start };
+  const complete = text.slice(0, end + 1);
+  return { lines: complete.split("\n"), cursor: start + Buffer.byteLength(complete) };
 }
 
 /** An in-memory store, for tests and for a process that must not write. */
 export function memoryRequestStore(lines: string[] = []): RequestStore & { readonly lines: string[] } {
-  return { lines, load: () => ({ lines: [...lines] }), append: (line) => { lines.push(line); } };
+  const watchers = new Set<() => void>();
+  return {
+    lines,
+    load: () => ({ lines: [...lines], cursor: lines.length }),
+    append: (line) => {
+      lines.push(line);
+      for (const watcher of [...watchers]) watcher();
+    },
+    readSince: (cursor) => (cursor > lines.length ? { lines: [...lines], cursor: lines.length, reset: true } : { lines: lines.slice(cursor), cursor: lines.length }),
+    watch: (onChange) => {
+      watchers.add(onChange);
+      return () => {
+        watchers.delete(onChange);
+      };
+    },
+  };
 }

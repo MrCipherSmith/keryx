@@ -41,6 +41,7 @@ import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelReso
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
 import { openAssistantLog } from "./log-file";
 import { dropOrphaned, isOrphaned } from "./stale";
+import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
 import {
@@ -66,6 +67,38 @@ export const DEFAULT_POLL_MS = 1_000;
 export const CONFLICT_RETRY_MS = 60_000;
 /** A lock file with no readable pid younger than this is somebody mid-write, not a corpse. */
 const EMPTY_LOCK_GRACE_MS = 5_000;
+
+/**
+ * The loop's pause between polls, cut short by `wake` (a request settled in another process): the Telegram card follows
+ * the record at once instead of at the next poll. A wake while the loop is busy makes the next pause zero.
+ */
+export function createWakeableSleep(): { sleep(ms: number, signal: AbortSignal | undefined): Promise<void>; wake(): void } {
+  let woken = false;
+  let endCurrent: (() => void) | undefined;
+  return {
+    sleep(ms, signal) {
+      if (woken || signal?.aborted === true) {
+        woken = false;
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        const finish = (): void => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", finish);
+          if (endCurrent === finish) endCurrent = undefined;
+          resolve();
+        };
+        const timer = setTimeout(finish, ms);
+        signal?.addEventListener("abort", finish, { once: true });
+        endCurrent = finish;
+      });
+    },
+    wake() {
+      if (endCurrent !== undefined) endCurrent();
+      else woken = true;
+    },
+  };
+}
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
@@ -244,12 +277,25 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   let reportedState: TelegramTick["state"] | undefined;
   let chat: { stop(): Promise<void> } | undefined;
   let addressBook: { stop(): Promise<void> } | undefined;
+  /** Pauses between polls; a request settled in another process ends the pause (AV-2.3). */
+  const pause = createWakeableSleep();
+  let stopFollowing: (() => void) | undefined;
   try {
     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
     chat = options.chatHost?.();
     addressBook =
       options.addressBook?.() ??
       (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
+
+    // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
+    // press reads the record fresh from it. This process never writes a record (ADR-0001, slice 3).
+    const requests = RequestRegistry.load(fileRequestStore(options.dir), {
+      onJournalError: (message) => options.onTelegramEvent?.("request-journal", message),
+    }).registry;
+    requests.subscribe((event) => {
+      if (event.type === "settled") pause.wake();
+    });
+    stopFollowing = requests.follow();
 
     // The chat and the allowlist are re-read from config.json on every press and every tick, never held
     // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a
@@ -282,6 +328,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
         ...(options.voice === undefined ? {} : { voice: options.voice }),
         ...(options.chatHost === undefined ? {} : { chatService: true }),
+        requests,
         // A conflict is published when the poller meets it, not when the tick that is running ends (review r2 F-022).
         // Nothing else is: whether Telegram is configured and readable is the tick's to say, and a `running` from the
         // poller (start, a failed cycle, a recovery) must not overwrite a tick that found nothing is posted.
@@ -434,10 +481,11 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? "not-configured") : "not-configured");
       ticks += 1;
       options.onTick?.(tick);
-      await sleep(pollMs, options.signal);
+      await pause.sleep(pollMs, options.signal);
     }
     return { ok: true, ticks };
   } finally {
+    stopFollowing?.();
     // The hosted chat first: a turn it ends may still mirror a line, which the next run posts.
     await chat?.stop().catch(() => undefined);
     await addressBook?.stop().catch(() => undefined);

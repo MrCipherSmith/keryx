@@ -549,8 +549,8 @@ const READ_EXEMPTIONS: ReadonlyArray<Exemption> = [
   {
     file: "lib/config-dir.ts",
     reason:
-      "defines the sanctioned bounded readers; it is the one place allowed to call readFileSync directly, and the stat-before-read that makes the bound work lives there",
-    calls: ["readFileSync("],
+      "defines the sanctioned bounded readers; it is the one place allowed to call readFileSync (and readTurnFileFrom's readSync of an append-only tail) directly, and the stat-before-read that makes the bound work lives there",
+    calls: ["readFileSync(", "readSync("],
   },
   {
     file: "session/store.ts",

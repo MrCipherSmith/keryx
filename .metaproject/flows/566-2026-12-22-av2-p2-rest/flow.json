@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "566",
+  "slug": "av2-p2-rest",
+  "title": "Assistant v2 P2 rest: cross-process request events, fresh settle, v1 close paths removed (AV-2.3, AV-2.6)",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T09:46:32.322Z",
+  "updatedAt": "2026-12-22T09:48:04.873Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:d9a06d33ce8e2372d49c60a5cf7e1eb9451cff4905ae592015123a08cc597b09",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "feat/assistant-v2-rest",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T09:46:32.322Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T09:48:04.519Z",
+      "event": "frozen",
+      "detail": "7 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T09:48:04.873Z",
+      "event": "started"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/request-registry.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/request-registry.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/process.test.ts src/assistant/callbacks.test.ts"
+    },
+    "AC4": {
+      "kind": "invariant",
+      "check": "! rg -n \"_keryx/telegram/decision|requestRegistryEnabled\" src/acp/server.ts src/acp/protocol.ts"
+    },
+    "AC5": {
+      "kind": "invariant",
+      "check": "! rg -n \"telegram/decision\" apps/desktop/src --glob '!*.test.*' --glob '!**/test/**'"
+    },
+    "AC6": {
+      "kind": "judged"
+    },
+    "AC7": {
+      "kind": "judged"
+    }
+  }
+}

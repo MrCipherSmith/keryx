@@ -1,6 +1,7 @@
 # ADR-0001: One request registry for owner-facing questions and approvals
 
-- **Status:** Accepted for slices 1 (2026-12-19), 2, 3 and 5 (2026-12-20); on by default since slice 4 (2026-12-20), `KERYX_REQUEST_REGISTRY=0` turns it off
+- **Status:** Accepted for slices 1 (2026-12-19), 2, 3 and 5 (2026-12-20); on by default since slice 4 (2026-12-20); slice 6
+  (2026-12-22) follows the journal across processes
 - **Scope:** `src/assistant/request-registry.ts`, `src/acp/request-registry.ts`, `src/acp/server.ts` (`askClientOnce`,
   `askVettedQuestion`, `askPermissionFor`, `cancelTurn`, `closeClientRequest`), `src/acp/telegram-approval.ts`,
   `apps/desktop/src/assistant/useAssistantChat.ts`, `apps/desktop/src/session/useAcpSession.ts`; slice 3: `src/acp/assistant-leg.ts`,
@@ -263,14 +264,43 @@ memory: a daemon restarted in that window leaves the card as the press wrote it.
 use (the turn ended between the answer and the claim) is `withdrawn` (keryx, session, "the Desktop answer came after the
 decision was settled; it was not used"), as `askVettedQuestion` does since slice 3.
 
+### Slice 6: one journal, followed by every process
+
+**Events across processes (decision): the journal is the bus.** Every process that keeps a registry (each Desktop
+`shell` connection, the assistant chat, the daemon, the P3 service) already appends to the same `requests.jsonl`, so the
+journal carries the events too; no second channel can disagree with it. `RequestRegistry.follow()` tails it: the store's
+`watch` (an `fs.watch` on the journal folder, plus a size check every `FOLLOW_CHECK_MS` = 1 s for file systems that drop
+events) calls `refresh()`, which reads the whole lines appended since the last read (`readSince`, byte cursor, a line
+still being written is left for the next read, a shorter file is read again from the top) and applies them. A record it
+did not hold is announced `opened`, an open one another process settled is announced `settled`: the same events a
+process's own writes give, so a subscriber cannot tell where the transition happened except from the record. A process
+reading its own lines back changes nothing (memory is updated before the write). Rejected: the agent bus. It is not
+running in every process that holds a record (the daemon, a headless chat), and a second channel next to the journal
+would need its own rule for which one is right after a restart.
+
+**A settle reads the journal first (decision).** `settle` calls `refresh()` before it looks at the record, so a copy
+that went stale in memory (a process that loaded the journal while the record was open and has not followed since)
+refuses a transition another process already wrote, with that record's state and place (AV-2.4), and writes nothing.
+The read is incremental (only the bytes after the cursor), so it costs one `fstat` and a short read per press. Two
+processes expiring the same dead owner's records at start (`expireOrphans`) now record one `expired`, not two.
+
+Wired:
+
+| Process | What follows the journal | What an event from another process does |
+|---|---|---|
+| ACP (`startClientRequestBridge`, every profile) | the bridge's registry, stopped on connection end | a record of this process settled elsewhere withdraws the client request it raised (`$/cancel_request`, a crossing answer refused with the record's words) and sends its `_keryx/request` update |
+| Daemon (`runAssistant`) | one read-only registry | a `settled` event ends the pause between polls (`createWakeableSleep`), so the sweep closes the card at once instead of on the next poll; `linkedRecord` reads from this registry after a `refresh()` instead of loading the whole journal on each press and closing pass |
+
+The grace (`REGISTRY_SETTLE_GRACE_MS`) and the press watch stay: they now end on the wake that follows the settle line,
+not on the next poll, and still bound the case where the record never settles.
+
 ### Next slices
 
 1. ~~Project-session `ask_user` and `session/request_permission`~~ (slice 2).
 2. ~~Broker adapter and the Telegram card from the record~~ (slice 3).
 3. Desktop card queue (`dialogQueue.ts`) renders from `_keryx/request`. ~~Reconnect catch-up~~ (slice 5, by query; a
    cross-process catch-up from the journal waits for P3).
-4. Cross-process events (daemon ↔ ACP ↔ Desktop) when P3 makes the assistant one service, replacing the journal reads
-   and the grace above.
+4. ~~Cross-process events (daemon ↔ ACP ↔ Desktop)~~ (slice 6, by following the journal).
 5. Remove the v1 paths (AV-2.6): `_keryx/telegram/decision {closed}`, per-surface close handling, the five close
    sites, and the row-only closing words in `escalation.ts`.
 
@@ -306,11 +336,13 @@ decision was settled; it was not used"), as `askVettedQuestion` does since slice
 - **Telegram's decision detail for questions.** An answered question records no `decision`; the card says "Answered in
   …" as before. Naming the option picked on the card would need the record to keep the answer text, which the journal
   deliberately does not (it keeps the question only, redacted).
-- **The daemon reads the journal per press and per closed row.** Fine at today's sizes; with the 64 MiB bound and no
-  compaction it is the next cost to watch (P3 replaces it with events).
+- **The daemon reads the journal per press and per closed row.** Since slice 6 it reads only the lines appended since
+  its last read (its registry follows the journal); the whole journal is loaded once, at start.
 - **Daemon-side flag.** The daemon follows the row: a row carries `registryId` only when its session ran with the flag,
   so the daemon needs no flag of its own. Should a daemon with the flag off ignore links? Kept simple: no.
 - **Many processes, one journal.** Desktop runs several `shell` connections and one assistant connection, all
-  appending to the same journal; each process holds only the records it loaded at start plus its own. That is enough
-  for exactly-once per request (only the owning process settles it) and for slice 5's in-process catch-up, not for a
-  cross-process one (P3).
+  appending to the same journal. Since slice 6 each follows it and holds every process's records. The catch-up query
+  still answers only this process's records: a client request id is per process. Two processes settling the same
+  record at the same instant both append; the first line wins on every other reader and on reload, while the second
+  process keeps its own transition in memory until it restarts (it announced a transition the journal does not keep). Only the owning process settles a
+  record today, so this needs a second writer (P3) to happen.

@@ -3,11 +3,11 @@
 // open records open across a restart (AV-2.5).
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistantRequestsJournalPath } from "./paths";
-import { fileRequestStore, memoryRequestStore, refusalMessage, RequestRegistry, type RequestEvent } from "./request-registry";
+import { FOLLOW_CHECK_MS, fileRequestStore, memoryRequestStore, refusalMessage, RequestRegistry, type RequestEvent } from "./request-registry";
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -221,5 +221,113 @@ describe("refusalMessage", () => {
     const settled = registry.settle(permission.id, "expired", { by: "keryx", where: "restart" });
     if (!settled.ok) throw new Error("unreachable");
     expect(refusalMessage(settled.record)).toBe('The request "Run bun test" is no longer open: it was expired in restart by keryx at 2026-12-19T10:00:02.000Z. The late answer was not delivered.');
+  });
+});
+
+// Several processes share one journal (the daemon, each Desktop connection, the assistant service): a transition one
+// writes reaches the others as an event (AV-2.3), and a settle reads the journal first, so a stale copy cannot settle a
+// record another process already settled (AV-2.4).
+describe("one journal, several processes", () => {
+  /** Resolves with the first event `registry` hears that `match` accepts, or rejects after `ms`. */
+  const heard = (registry: RequestRegistry, match: (event: RequestEvent) => boolean, ms = 2_000): Promise<RequestEvent> =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        stop();
+        reject(new Error(`no matching event within ${ms} ms`));
+      }, ms);
+      const stop = registry.subscribe((event) => {
+        if (!match(event)) return;
+        clearTimeout(timer);
+        stop();
+        resolve(event);
+      });
+    });
+
+  test("a follower hears another registry's open and settle as its own events, once each", () => {
+    const store = memoryRequestStore();
+    const writer = RequestRegistry.load(store, { now: clock(), owner: "100/a" }).registry;
+    const follower = RequestRegistry.load(store, { now: clock(), owner: "200/b" }).registry;
+    const events: RequestEvent[] = [];
+    follower.subscribe((event) => events.push(event));
+    const stop = follower.follow();
+    const { id } = writer.open({ source, kind: "question", question });
+    writer.settle(id, "answered", { by: "owner", where: "telegram" });
+    stop();
+    expect(events.map((event) => [event.type, event.record.state, event.record.owner])).toEqual([
+      ["opened", "open", "100/a"],
+      ["settled", "answered", "100/a"],
+    ]);
+    expect(follower.get(id)?.history.at(-1)).toMatchObject({ to: "answered", by: "owner", where: "telegram" });
+    // Its own writes, read back from the journal, are not announced a second time.
+    const own: RequestEvent[] = [];
+    writer.subscribe((event) => own.push(event));
+    const stopWriter = writer.follow();
+    const second = writer.open({ source, kind: "permission", permission: { title: "Run bun test" } });
+    stopWriter();
+    expect(own.map((event) => [event.type, event.record.id])).toEqual([["opened", second.id]]);
+  });
+
+  test("over the real journal file, another process's settle reaches a follower within 2 s", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-requests-"));
+    cleanup.push(dir);
+    const writer = RequestRegistry.load(fileRequestStore(dir), { owner: "100/a" }).registry;
+    const follower = RequestRegistry.load(fileRequestStore(dir), { owner: "200/b" }).registry;
+    const stop = follower.follow();
+    try {
+      const opened = heard(follower, (event) => event.type === "opened");
+      const { id } = writer.open({ source, kind: "question", question });
+      expect((await opened).record.id).toBe(id);
+      const started = Date.now();
+      const settled = heard(follower, (event) => event.type === "settled" && event.record.id === id);
+      writer.settle(id, "withdrawn", { by: "keryx", where: "deadline", reason: "the wait ran out" });
+      expect((await settled).record.state).toBe("withdrawn");
+      expect(Date.now() - started).toBeLessThan(2_000);
+    } finally {
+      stop();
+    }
+    expect(FOLLOW_CHECK_MS).toBeLessThanOrEqual(1_000);
+  });
+
+  test("a settle reads the journal first: a stale copy is refused with the state and place another process recorded", () => {
+    const store = memoryRequestStore();
+    const first = RequestRegistry.load(store, { now: clock(), owner: "100/a" }).registry;
+    const { id } = first.open({ source, kind: "question", question });
+    // Loaded while the record was open, and never following: its memory still says open.
+    const stale = RequestRegistry.load(store, { now: clock(), owner: "200/b" }).registry;
+    expect(stale.list({ state: "open" }).map((record) => record.id)).toEqual([id]);
+    expect(first.settle(id, "answered", { by: "owner", where: "telegram" }).ok).toBe(true);
+    const events: RequestEvent[] = [];
+    stale.subscribe((event) => events.push(event));
+    const late = stale.settle(id, "expired", { by: "keryx", where: "restart" });
+    expect(late.ok).toBe(false);
+    if (late.ok) throw new Error("unreachable");
+    expect(late.code).toBe("not-open");
+    expect(late.message).toContain("it was answered in telegram by owner");
+    // The other process's transition was announced here once; nothing was written for the refused one.
+    expect(events.map((event) => [event.type, event.record.state])).toEqual([["settled", "answered"]]);
+    expect(store.lines.filter((line) => line.includes('"settle"'))).toHaveLength(1);
+  });
+
+  test("the file store reads whole lines only, and from the top again when the journal was replaced", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-requests-"));
+    cleanup.push(dir);
+    const store = fileRequestStore(dir);
+    const writer = RequestRegistry.load(store, { owner: "100/a" }).registry;
+    const { id } = writer.open({ source, kind: "question", question });
+    const loaded = store.load();
+    const cursor = loaded.cursor ?? -1;
+    expect(cursor).toBe(statSync(assistantRequestsJournalPath(dir)).size);
+    // A line half written by another process is left for the next read.
+    const settleLine = JSON.stringify({ v: 1, type: "settle", id, entry: { to: "answered", by: "owner", where: "hub", at: "2026-12-19T10:00:09.000Z" } });
+    appendFileSync(assistantRequestsJournalPath(dir), settleLine.slice(0, 20));
+    expect(store.readSince?.(cursor)).toEqual({ lines: [], cursor });
+    appendFileSync(assistantRequestsJournalPath(dir), `${settleLine.slice(20)}\n`);
+    const next = store.readSince?.(cursor);
+    expect(next?.lines.filter((line) => line !== "")).toEqual([settleLine]);
+    expect(writer.settle(id, "withdrawn", { by: "keryx", where: "keryx" }).ok).toBe(false);
+    expect(writer.get(id)?.history.at(-1)?.where).toBe("hub");
+    // Replaced by a shorter file: read from the top, flagged as a reset.
+    writeFileSync(assistantRequestsJournalPath(dir), "");
+    expect(store.readSince?.(next?.cursor ?? 0)).toMatchObject({ lines: [], cursor: 0, reset: true });
   });
 });

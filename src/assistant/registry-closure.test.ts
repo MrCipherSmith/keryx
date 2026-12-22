@@ -8,7 +8,7 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { requestStatus, submitRequest } from "./broker";
 import { createCallbackHandler } from "./callbacks";
 import { sessionClosure } from "./escalation";
-import { lateAnswerNotice, linkedClosure, REGISTRY_SETTLE_GRACE_MS, registryClosure } from "./registry-closure";
+import { lateAnswerNotice, linkedClosure, linkedRecord, REGISTRY_SETTLE_GRACE_MS, registryClosure } from "./registry-closure";
 import { fileRequestStore, memoryRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
 import { requestProblems } from "./store";
 import { DEADLINE_MS, makeDir, post, press, request, T0, TELEGRAM } from "./telegram.test-helpers";
@@ -202,5 +202,19 @@ describe("slice 5: a press that wins the row while its record is still open", ()
     registry.settle(record.id, "answered", { by: "owner", where: "telegram", decision: "allow" });
     await handler.sweep();
     expect(api.message(messageId)?.text).toBe(before);
+  });
+});
+
+describe("a followed registry", () => {
+  test("a linked record is read from the registry after a refresh, so a settle written since the last read is seen", () => {
+    const store = memoryRequestStore();
+    const session = RequestRegistry.load(store, { owner: "1/session" }).registry;
+    const { id } = session.open({ source: { kind: "project-session", sessionId: "s", clientRequestId: "acp-agent-1" }, kind: "permission", permission: { title: "Run" } });
+    // The daemon's copy, loaded once; it is not following, so only the refresh on read can bring the settle in.
+    const daemon = RequestRegistry.load(store, { owner: "2/daemon" }).registry;
+    expect(linkedRecord({ registryId: id }, undefined, undefined, daemon)?.state).toBe("open");
+    session.settle(id, "answered", { by: "owner", where: "desktop", decision: "deny" });
+    expect(linkedRecord({ registryId: id }, undefined, undefined, daemon)?.history.at(-1)).toMatchObject({ to: "answered", where: "desktop", decision: "deny" });
+    expect(linkedRecord({}, undefined, undefined, daemon)).toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@
 // `_keryx/ask_user` and `session/request_permission`: the assistant chat's records are `assistant-chat`, every other
 // profile's (a project session in Keryx Desktop) are `project-session`. The server tells this bridge when it mints a
 // request id (`opened`, `openedPermission`), how the client request ended (`settleFromOutcome`), and when it closes the
-// request itself (`settle`, from `closeClientRequest`). Every one of those is one registry transition; the registry's
+// request itself (`close`). Every one of those is one registry transition; the registry's
 // `settled` event, not the call site, is what reaches the client: one `_keryx/request` session update the Desktop view
 // drops its card on. A Desktop answer that arrives after the close is offered to the registry, which refuses it with
 // the state and where it was settled; the bridge hands that text to `refused` and nothing else.
@@ -59,6 +59,11 @@ export interface ClientRequestBridgeOptions {
   readonly sendUpdate: (sessionId: string, update: AcpSessionUpdate) => void;
   /** A late answer was refused: `message` names the state and where it was settled. */
   readonly refused: (sessionId: string, message: string) => void;
+  /**
+   * Withdraws the client request still pending under `clientRequestId` (ACP's `$/cancel_request`, with `late` hearing an
+   * answer that crosses it). False when it is no longer pending. Absent: the bridge records closes and withdraws nothing.
+   */
+  readonly withdraw?: (clientRequestId: string, reason: string, late: LateAnswerListener | undefined) => boolean;
 }
 
 type Tracked =
@@ -112,6 +117,14 @@ export class ClientRequestBridge {
       const { record } = event;
       const clientRequestId = record.source.clientRequestId;
       if (event.type !== "settled" || record.source.kind !== sourceKind || record.owner !== registry.owner || clientRequestId === undefined) return;
+      // Still tracked: the record was settled by another process (read from the journal), not through this bridge. The
+      // client request it raised is withdrawn here, so the card and the tool both follow the record.
+      const tracked = this.tracked.get(clientRequestId);
+      if (tracked?.recordId === record.id) {
+        const late = this.lateAnswer(clientRequestId);
+        this.tracked.delete(clientRequestId);
+        options.withdraw?.(clientRequestId, record.history.at(-1)?.reason ?? `the request was ${record.state} elsewhere`, late);
+      }
       options.sendUpdate(record.source.sessionId, { sessionUpdate: KERYX_REQUEST_UPDATE, requestId: clientRequestId, request: registryState(record) });
     });
   }
@@ -173,6 +186,20 @@ export class ClientRequestBridge {
     if (tracked === undefined) return false;
     this.tracked.delete(clientRequestId);
     return this.options.registry.settle(tracked.recordId, to, this.recorded(tracked, to, actor)).ok;
+  }
+
+  /**
+   * keryx closes the client request `clientRequestId` itself (settled elsewhere, its wait ran out, the turn stopped):
+   * the client request is withdrawn first and the record then takes its one transition, whose event is the one word to
+   * the client. False, with nothing recorded, when nothing open is tracked under it or the client request is no longer
+   * pending (its answer is already on the way and is recorded from the outcome).
+   */
+  close(clientRequestId: string, to: SettledState, actor: BridgeSettleActor, withdrawReason: string): boolean {
+    if (!this.tracked.has(clientRequestId)) return false;
+    const { withdraw } = this.options;
+    if (withdraw !== undefined && !withdraw(clientRequestId, withdrawReason, this.lateAnswer(clientRequestId))) return false;
+    this.settle(clientRequestId, to, actor);
+    return true;
   }
 
   /** `actor` as the registry records it: the option id becomes a decision, on an answered permission only. */
@@ -241,8 +268,12 @@ export class ClientRequestBridge {
 
   dispose(): void {
     this.unsubscribe();
+    this.stopFollowing?.();
     this.tracked.clear();
   }
+
+  /** Stops tailing the journal (set by `startClientRequestBridge`). */
+  stopFollowing: (() => void) | undefined;
 }
 
 /**
@@ -256,16 +287,21 @@ export function startClientRequestBridge(input: {
   readonly sourceKind?: ClientRequestSourceKind;
   readonly sendUpdate: ClientRequestBridgeOptions["sendUpdate"];
   readonly refused: ClientRequestBridgeOptions["refused"];
+  readonly withdraw?: ClientRequestBridgeOptions["withdraw"];
   readonly logError: (message: string) => void;
   readonly isLive?: (owner: string) => boolean;
 }): ClientRequestBridge {
   const { registry, problems } = RequestRegistry.load(input.store ?? fileRequestStore(input.dir), { onJournalError: input.logError });
   for (const problem of problems) input.logError(`request registry: ${problem}`);
   registry.expireOrphans(IN_PROCESS_SOURCE_KINDS, input.isLive ?? ownerProcessAlive);
-  return new ClientRequestBridge({
+  const bridge = new ClientRequestBridge({
     registry,
     ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
     sendUpdate: input.sendUpdate,
     refused: input.refused,
+    ...(input.withdraw !== undefined ? { withdraw: input.withdraw } : {}),
   });
+  // Other processes' transitions reach this one as they are written (AV-2.3), not at the next restart.
+  bridge.stopFollowing = registry.follow();
+  return bridge;
 }

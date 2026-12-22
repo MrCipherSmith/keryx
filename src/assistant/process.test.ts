@@ -12,7 +12,8 @@ import { loadAssistantConfig } from "./config";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantInboxDir, assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
-import { assistantStatus, runAssistant, startAssistant, stopAssistant, type AssistantTick } from "./process";
+import { assistantStatus, createWakeableSleep, runAssistant, startAssistant, stopAssistant, type AssistantTick } from "./process";
+import { fileRequestStore, RequestRegistry } from "./request-registry";
 import type { AssistantRequest } from "./types";
 
 let dir: string;
@@ -57,6 +58,28 @@ function resolutionFiles(): string[] {
 }
 
 describe("runAssistant", () => {
+  test("a request settled by another process ends the pause between polls (AV-2.3), so the cards follow at once", async () => {
+    const ticks: AssistantTick[] = [];
+    const controller = new AbortController();
+    // A minute between polls: only the wake can bring the next tick within the test's bound.
+    const running = runAssistant({ dir, pid: 4242, isAlive: () => true, pollMs: 60_000, signal: controller.signal, onTick: (tick) => ticks.push(tick) });
+    try {
+      await until(() => ticks.length >= 1);
+      // A session's process (here: another registry on the same journal) opens and settles a record.
+      const session = RequestRegistry.load(fileRequestStore(dir), { owner: "77/session" }).registry;
+      const { id } = session.open({ source: { kind: "project-session", sessionId: "s1", clientRequestId: "acp-agent-1" }, kind: "permission", permission: { title: "Run bun test" } });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const before = ticks.length;
+      const settledAt = Date.now();
+      session.settle(id, "answered", { by: "owner", where: "desktop", decision: "allow" });
+      await until(() => ticks.length > before, 2_000);
+      expect(Date.now() - settledAt).toBeLessThan(2_000);
+    } finally {
+      controller.abort();
+      await running;
+    }
+  });
+
   test("writes the pid and lock, ticks over pending rows, and removes both on a clean exit", async () => {
     submitRequest(request("r1"), dir);
     const ticks: AssistantTick[] = [];
@@ -388,5 +411,33 @@ describe("the address book (ADR-0005)", () => {
     });
     const book = readAddressBook(dir);
     expect(book.ok && book.book.schemaVersion).toBe(1);
+  });
+});
+
+describe("createWakeableSleep", () => {
+  test("a wake ends the pause in progress; a wake while busy makes the next pause zero, once", async () => {
+    const pause = createWakeableSleep();
+    let started = Date.now();
+    const sleeping = pause.sleep(60_000, undefined);
+    pause.wake();
+    await sleeping;
+    expect(Date.now() - started).toBeLessThan(1_000);
+    pause.wake();
+    started = Date.now();
+    await pause.sleep(60_000, undefined);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    // The wake was used up: the next pause runs its course.
+    started = Date.now();
+    await pause.sleep(30, undefined);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+  });
+
+  test("an abort ends the pause", async () => {
+    const pause = createWakeableSleep();
+    const controller = new AbortController();
+    const sleeping = pause.sleep(60_000, controller.signal);
+    controller.abort();
+    await sleeping;
+    expect(controller.signal.aborted).toBe(true);
   });
 });

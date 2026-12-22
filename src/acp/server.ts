@@ -787,6 +787,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META });
           options.logError(`acp: session ${sessionId}: ${message}`);
         },
+        // A record settled by another process withdraws the client request it raised here (ACP's `$/cancel_request`).
+        withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
         logError: (message) => options.logError(`acp: ${message}`),
       })
     : undefined;
@@ -1258,11 +1260,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    */
   function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string; optionId?: string }): boolean {
     // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
-    if (requestBridge?.tracks(requestId) === true) {
-      if (!clientRequests.withdraw(requestId, reason, requestBridge.lateAnswer(requestId))) return false;
-      requestBridge.settle(requestId, settledAs?.to ?? "withdrawn", settledAs ?? { by: "keryx", where: "keryx", reason });
-      return true;
-    }
+    if (requestBridge?.tracks(requestId) === true) return requestBridge.close(requestId, settledAs?.to ?? "withdrawn", settledAs ?? { by: "keryx", where: "keryx", reason }, reason);
     if (!clientRequests.withdraw(requestId, reason)) return false;
     sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
     return true;
@@ -5635,6 +5633,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     sideQuestions.close();
     providers?.close();
     chatBridge?.close();
+    // Stops tailing the request journal; the records stay in the journal for the next process.
+    requestBridge?.dispose();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only
     // boundary every session this process created actually has. The same
