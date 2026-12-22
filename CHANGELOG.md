@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `keryx skills cost <skill>` shows what the runs of a bundled skill spend, step by step, from this project's Claude Code transcripts: turns, share of spend, which steps code or batching could take over, and with `--subagents` the same per subagent role. It is read-only and prints no text from a transcript.
+
 ### Fixed
 
 - Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once. A claim with a bare id such as `F-001` is still refused, because every wave numbers its findings from one, but the refusal now lists the full ids it could mean. The review skills now give the verifier that full id: it often starts before the findings are gathered, when the id they asked for did not exist yet. Run `keryx skills install` in a project to get them.
