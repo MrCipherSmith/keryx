@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ADDRESS_BOOK_ENV, addressBookPath, writeAddressBook, type AddressBookEntry } from "./address-book";
+import { ADDRESS_BOOK_ENV, addressBookPath, storeDesktopProjects, writeAddressBook, type AddressBookEntry } from "./address-book";
 import { submitRequest } from "./broker";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { listProjects, registerProject } from "../lib/project-registry";
@@ -98,6 +98,52 @@ describe("the projects the feed walks (ADR-0005)", () => {
     process.env[ADDRESS_BOOK_ENV] = "1";
     writeOwnerOnlyFileAtomic(addressBookPath(dir), "not json");
     expect((await walked()).walked).toEqual(["registered"]);
+  });
+
+  /** The lease and bus walks over the default project list, with Desktop's list as the client stated it. */
+  async function walkedWithDesktop(desktop: (() => readonly { path: string }[] | undefined) | undefined): Promise<{ leases: string[]; bus: string[]; sessions: string[] }> {
+    const leases: string[] = [];
+    const bus: string[] = [];
+    const feed = await listLiveSessions({
+      dir,
+      remote: () => [],
+      presence: (project) => {
+        bus.push(path.basename(project));
+        return [];
+      },
+      leases: (project) => {
+        leases.push(path.basename(project));
+        return [candidate(`lease-${path.basename(project)}`, "x", project)];
+      },
+      ...(desktop !== undefined ? { desktop } : {}),
+    });
+    return { leases, bus, sessions: feed.sessions.map((row) => row.sessionId) };
+  }
+
+  test("a project only Desktop knows (never set up with keryx) is walked for leases, not for bus presence; a known one once", async () => {
+    machine();
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    const result = await walkedWithDesktop(() => [{ path: "/work/plain-folder" }, { path: "/work/from-desktop/" }, { path: listProjects(dir)[0]?.path ?? "" }]);
+    expect(result.leases).toEqual(["registered", "from-desktop", "plain-folder"]);
+    expect(result.bus).toEqual(["registered", "from-desktop"]);
+    expect(result.sessions).toContain("lease-plain-folder");
+  });
+
+  test("Desktop's projects are walked with the address book off too", async () => {
+    machine();
+    process.env[ADDRESS_BOOK_ENV] = "0";
+    const result = await walkedWithDesktop(() => [{ path: "/work/plain-folder" }]);
+    expect(result.leases).toEqual(["registered", "plain-folder"]);
+    expect(result.bus).toEqual(["registered"]);
+  });
+
+  test("before a client states Desktop's list, the stored copy is used; a stated empty list replaces it", async () => {
+    machine();
+    process.env[ADDRESS_BOOK_ENV] = "0";
+    storeDesktopProjects(dir, [{ path: "/work/stored-folder" }]);
+    expect((await walkedWithDesktop(undefined)).leases).toEqual(["registered", "stored-folder"]);
+    expect((await walkedWithDesktop(() => undefined)).leases).toEqual(["registered", "stored-folder"]);
+    expect((await walkedWithDesktop(() => [])).leases).toEqual(["registered"]);
   });
 });
 
