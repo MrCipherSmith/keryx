@@ -15,6 +15,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { sanitizeForDisplay } from "../lib/project-registry";
+import { fromOutside, isPlainId } from "./assistant-outside-text";
 import type { AssistantProject } from "./assistant-project-refresh";
 import {
   cardText,
@@ -85,9 +86,9 @@ function noCapability(tool: string, sends: boolean, nothing: string): string {
 
 const asRecord = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
-/** The client's refusal or silence, as the tool's error; undefined for an answer that names a session. */
+/** The client's refusal (marked untrusted: the reason is its own text, or the project's) or silence, as the tool's error; undefined for an answer that names a session. */
 function transportFailure(tool: string, outcome: AcpClientRequestOutcome, where: string, timedOut: boolean, waitMs: number, unknown: string): InteractiveToolResult | undefined {
-  if (outcome.kind === "error") return failure(`${tool} failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
+  if (outcome.kind === "error") return fromOutside(failure(`${tool} failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`));
   if (outcome.kind === "closed") {
     return failure(
       timedOut
@@ -98,7 +99,7 @@ function transportFailure(tool: string, outcome: AcpClientRequestOutcome, where:
   const answer = asRecord(outcome.result);
   if (answer["opened"] === false) {
     const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? display(answer["reason"]) : "no reason given";
-    return failure(`${tool} failed: ${reason}`);
+    return fromOutside(failure(`${tool} failed: ${reason}`));
   }
   if (answer["opened"] !== true || typeof answer["sessionId"] !== "string") {
     return failure(`${tool} failed: the client's answer for ${where} was not understood (a Keryx Desktop older than this tool?); ${unknown}`);
@@ -291,11 +292,12 @@ function stopResult(outcome: AcpClientRequestOutcome, entry: AssistantProject, s
         ? `the running turn was stopped and its queue (${queueLength} waiting) is paused, as Stop does; the operator resumes it`
         : "the running turn was stopped, as Stop does"
     : "no turn was running, so nothing was stopped";
-  return {
+  const sessionId = display(answer["sessionId"] as string);
+  const shown: InteractiveToolResult = {
     output: JSON.stringify({
       stopped,
       project: entry.path,
-      sessionId: display(answer["sessionId"] as string),
+      sessionId,
       queueLength,
       ...(paused ? { queuePaused: true } : {}),
       ...sent,
@@ -304,6 +306,8 @@ function stopResult(outcome: AcpClientRequestOutcome, entry: AssistantProject, s
     }),
     isError: false,
   };
+  // The reason a text was not sent is the client's or the session's own text.
+  return sent["thenSendReason"] !== undefined || !isPlainId(sessionId) ? fromOutside(shown) : shown;
 }
 
 /** What happened to `thenSend`: sent now, first in the queue, or not sent (with why). */
