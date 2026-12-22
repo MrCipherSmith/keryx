@@ -31,13 +31,17 @@ The service is shared across projects in the same Keryx configuration profile. C
 3. Scan the QR code with your phone or choose **Open in Telegram**. Tap **Start** in the private bot chat if Telegram prompts you. For the manual path, select **Copy code** and send the code to the bot in that private chat. The initial code is single-use and expires after ten minutes.
 4. Back in Desktop, verify the displayed Telegram account ID and select **This is my account**.
 5. Add the bot as an administrator in the forum with **Manage Topics** permission. Use the same Telegram account that claimed the code. If the bot is already an administrator and Keryx is still waiting for the group, send the one-time `/keryx_pair_forum` command displayed in Desktop in that forum from the confirmed account.
-6. Verify the displayed forum and select **Confirm connection**. Once connected, select **Test connection** and look for the test message in **General**.
+6. Verify the displayed forum and select **Confirm connection**. Once connected, select **Test connection**. The result appears beside the button and names the group; the test message is in **General**.
 
 ![Telegram pairing showing the demonstration QR code, Open in Telegram, and Copy code](assets/desktop-telegram/pair-bot.png)
 
 ![Telegram pairing showing the verified forum and the Confirm connection button](assets/desktop-telegram/confirm-forum.png)
 
-![Connected bot settings with Change bot token, Test connection, and Disconnect](assets/desktop-telegram/connected-bot.png)
+![Connected bot card with the bot name, the group, Open group, Test connection, Change bot token, and Disconnect](assets/desktop-telegram/connected-bot.png)
+
+The card at the top of **Bot connection** shows which bot is connected and to which group, how many Telegram accounts may write to it, and the permission mode. **Open group** opens the group in Telegram. The mode applies to sessions shared from a terminal: in **Trust mode** ordinary commands in the project run without a question and dangerous ones still ask, see [Permissions in a topic](drive-keryx-remotely.md#permissions-in-a-topic). A turn that starts in Telegram in a Desktop session always asks.
+
+The local service checks the bot in the background, about once a minute while Settings is open. **Connected** means that Telegram answered, the bot is an administrator with **Manage Topics**, and Topics are on. Otherwise the card says **Not working** and why. A bot you paired earlier shows its group too; you do not need to pair it again.
 
 You can reopen Integrations to resume a pending pairing. **Check pairing** reloads its status. If the code expired or the account is wrong, select **Cancel pairing** and start again. When changing or storing a token, use the masked field and keep both the token and live pairing code out of screenshots and support messages. [Telegram bot creation and deep links](https://core.telegram.org/bots/features#botfather)
 
@@ -72,7 +76,7 @@ The integration sends final answers and limited progress messages. Tool inputs, 
 
 | Action | What to expect |
 | --- | --- |
-| **Change bot token** for the same bot | Keryx checks the new token and the bot's forum rights. Confirm the replacement. A successful same-bot switch keeps the forum and existing session bindings. |
+| **Change bot token** for the same bot | The token field opens; **Cancel** closes it. After **Check new token**, Keryx checks the new token and the bot's forum rights. Confirm the replacement. A successful same-bot switch keeps the forum and existing session bindings. |
 | **Change bot token** for a different bot | Pair the account and forum for the candidate bot. Confirm the switch. Old topics are retired. Reattach the sessions you want to share to create fresh topics. |
 | **Disconnect → Disconnect bot** | Remove the machine-wide bot connection and attempt to delete its managed topics. Check the result for topics Telegram did not delete. |
 | **Stop** or **Restart** under **Local service** | Change the service state while preserving the bot pairing. |
@@ -86,6 +90,8 @@ Keryx checks that Telegram accepts the new token's polling connection before act
 | **Telegram pairing is unavailable** | Start a compatible listener. In the preview, check that both Desktop's CLI and the service have the preview enabled and use the same profile. An older listener cannot provide the required capability. |
 | **Unavailable** or an occupied port | Read the message under **Local service**. If the process is external, stop or restart it from its owning terminal. A second service using the same bot token can conflict with Telegram polling. |
 | The pairing is waiting for the forum | Use the confirmed Telegram account, enable Topics in the group, and give the bot **Manage Topics**. If the bot is already an administrator, send the displayed command, including the bot username when shown, then choose **Check pairing**. |
+| **Not working** on the bot card | Read the line in the card. It names the cause: Telegram does not answer, the token is no longer accepted, the bot is not in the group, **Manage Topics** or Topics are off, or another program uses the same bot token. After you fix the group, the card changes within a minute. After a token conflict, stop the other program and restart the local service. |
+| **Bot name unknown** on the bot card | The local service is older than Desktop and does not report the bot. Update Keryx and restart the service. |
 | **Last connection attempt failed** | Read the reason under **Bot connection**. The local service keeps the latest activation failure after closing the pairing. The message clears after a successful activation or a service restart. |
 | A revision conflict or uncertain outcome | Refresh the status first. Another Settings window or `/channels` may have changed the connection while you were looking at it. |
 | **Test connection** works, but the bot ignores a session prompt | **General** is used for the connection test. Send the prompt to the session's own topic from the paired account. Check the session is still attached and Desktop is running. |

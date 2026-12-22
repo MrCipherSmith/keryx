@@ -106,6 +106,39 @@ export interface ChannelsRendering {
   richPausedUntil?: number;
 }
 
+/** Whether the connected bot can work, as last checked. Only `ok` is a working connection. */
+export type TelegramConnectionHealth =
+  | "ok"
+  /** No recent answer yet; a check is running. */
+  | "checking"
+  /** Telegram does not answer. */
+  | "unreachable"
+  | "token-rejected"
+  /** The bot is no longer in the group. */
+  | "bot-removed"
+  /** The bot is not an administrator with Manage Topics. */
+  | "no-manage-topics"
+  | "topics-off"
+  /** Another poller holds the token. */
+  | "conflict"
+  /** The hub is not running for another reason; `telegram.reason` says why. */
+  | "not-running";
+
+/**
+ * The bot this machine is connected to, for a settings card. No token, chat id or user id: this response may be logged.
+ * The names come from Telegram as plain text of bounded length, and are absent until Telegram has told them.
+ */
+export interface TelegramConnection {
+  health: TelegramConnectionHealth;
+  botUsername?: string;
+  groupTitle?: string;
+  /** The `group-link` action can build a link to this group. */
+  groupLink: boolean;
+  /** How many Telegram accounts may write. */
+  allowedUsers: number;
+  permissionMode: "ask" | "trust";
+}
+
 export interface ChannelsStatusResponse {
   schemaVersion: string;
   /** This machine's name (the hostname), as it appears in the Test message and in topic names. */
@@ -122,6 +155,8 @@ export interface ChannelsStatusResponse {
     sessions: number;
     /** Absent when nothing is configured on this machine. */
     rendering?: ChannelsRendering;
+    /** Present on the revisioned controller while a bot is connected. An older serve does not send it. */
+    connection?: TelegramConnection;
   };
 }
 

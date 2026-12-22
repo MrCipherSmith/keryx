@@ -5,7 +5,7 @@ export type DesktopChannelRequest =
   | { action: "status" }
   | { action: "begin"; token: string; expectedRevision: number | null }
   | { action: "operation-status" | "cancel" | "confirm" | "confirm-account"; operationId: string; expectedRevision: number | null }
-  | { action: "test" | "disconnect"; expectedRevision: number | null };
+  | { action: "test" | "disconnect" | "group-link"; expectedRevision: number | null };
 
 export async function desktopTelegramChannel(value: unknown, client = new ChannelsClient()): Promise<unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { ok: false, code: "invalid" };
@@ -22,8 +22,9 @@ export async function desktopTelegramChannel(value: unknown, client = new Channe
     const result = await client.revisionedOperation(request.action === "operation-status" ? "status" : request.action, request.operationId, revision);
     return result.ok ? result : { ok: false, code: result.code };
   }
-  if ((request.action === "test" || request.action === "disconnect") && keys.length === 2) {
-    const result = await (request.action === "test" ? client.testRevisioned(revision) : client.disconnectRevisioned(revision));
+  if ((request.action === "test" || request.action === "disconnect" || request.action === "group-link") && keys.length === 2) {
+    const result = await (request.action === "test" ? client.testRevisioned(revision)
+      : request.action === "group-link" ? client.groupLinkRevisioned(revision) : client.disconnectRevisioned(revision));
     return result.ok ? result : { ok: false, code: result.code };
   }
   return { ok: false, code: "invalid" };
