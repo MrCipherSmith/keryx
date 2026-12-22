@@ -127,7 +127,9 @@ describe("managed start (§5.1)", () => {
     const h = harness(root, { spawn }, { onTurnCost: (turn) => turns.push(turn) });
     expect((await start(h)).ok).toBe(true);
     await h.channel.settled();
-    expect(turns).toEqual([{ agent: "claude", model: undefined, costUsd: 0.01 }, { agent: "claude", model: undefined, costUsd: 0.01 }]);
+    // The canonical id, whatever alias started it: the ledger has one name per agent.
+    const turn = { agent: "claude-cli", model: undefined, costUsd: 0.01 };
+    expect(turns).toEqual([turn, turn]);
   }, T);
 
   test("AC2 three managed starts in one parent turn yield three children with distinct names, each with a turn running", async () => {
