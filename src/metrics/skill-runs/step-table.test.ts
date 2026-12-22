@@ -186,6 +186,7 @@ describe("step names and verdicts", () => {
     ["command -v rg && git status", "git status", "code"],
     // Verdicts: `ai` when the model or an agent is what the command is for.
     ["keryx review advance --json", "keryx review advance", "ai"],
+    ["keryx review catch-up --json", "keryx review catch-up", "ai"],
     ["keryx review next --package p --run", "keryx review next --run", "ai"],
     ["keryx review next --package p", "keryx review next", "code"],
     ["keryx review tier --json", "keryx review tier", "code"],

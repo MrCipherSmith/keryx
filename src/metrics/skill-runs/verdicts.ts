@@ -40,10 +40,10 @@ export const KERYX_VERDICTS: Readonly<Record<string, Decisions>> = {
       "rules", "scope", "severity-audit", "slice", "stack", "start", "state", "status", "tier", "verdict", "verify-run",
       "waive-mutation",
     ]),
-    // Calling a model or starting an agent is what these are for. `advance` starts a desk review run.
+    // Calling a model or starting an agent is what these are for. `advance` and `catch-up` start a desk review run.
     // `next --run`, which starts a wave of reviewers, is a step of its own that no table lists, so it is `ai`.
     ...decide("ai", [
-      "advance", "agents", "bot", "ci-triage", "conform", "desk-run", "jev-comments", "jev-contract", "jev-docs",
+      "advance", "agents", "bot", "catch-up", "ci-triage", "conform", "desk-run", "jev-comments", "jev-contract", "jev-docs",
       "jev-edit-guard", "jev-risk", "jev-rules", "jev-scenarios", "jev-select", "jev-triage", "run", "watch",
     ]),
   },
