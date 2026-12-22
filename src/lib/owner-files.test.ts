@@ -42,6 +42,11 @@ describe("a shell command", () => {
       "cd ../../../data && cp /tmp/p.json keryx/assistant/preferences.json",
       "cp /tmp/rights.json ../../../data/keryx/assistant",
       "sh -c 'rm ../memory/decisions/x.md'",
+      // The daily limit, and the ledger it is checked against (ADR-0006 §3).
+      "chmod +w ../../../data/keryx/assistant/limits.json",
+      "cd ../../../data/keryx && rm assistant/lim*.json",
+      "rm ../../../data/keryx/spend/2026-12-22.jsonl",
+      "cd ../../../data/keryx/spend && rm *.jsonl",
     ]) {
       expect({ command, asks: commandTouchesOwnerFiles(command, workspace, deps) }).toEqual({ command, asks: true });
     }
@@ -61,7 +66,7 @@ describe("a shell command", () => {
 });
 
 test("the names ask from any folder, whatever the config dir is", () => {
-  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
+  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json", "cp a keryx/assistant/limits.json", "rm keryx/assistant/limits-state.json", "rm -r keryx/spend"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
 });
 
 describe("as the gate asks it: plain reads and mentions are taken out first", () => {
@@ -128,6 +133,7 @@ test("a patch into either folder is flagged; one inside the project is not", () 
   // Applied in the folder above, so the target needs no `..`.
   expect(classifyPatchRisk(patchOf("memory/decisions/x.md"), path.join(base, "home", ".keryx"), deps).credentials).toBe(true);
   expect(classifyPatchRisk(patchOf("assistant/preferences.json"), path.join(base, "data", "keryx"), deps).credentials).toBe(true);
+  expect(classifyPatchRisk(patchOf("assistant/limits.json"), path.join(base, "data", "keryx"), deps).credentials).toBe(true);
   expect(classifyPatchRisk(patchOf("memory/decisions/x.md"), project, deps).credentials).toBe(false);
   symlinkSync(path.join(base, "home", ".keryx", "memory"), path.join(workspace, "m"));
   expect(pathsTouchOwnerFiles(["m/decisions/x.md"], workspace, deps)).toBe(true);

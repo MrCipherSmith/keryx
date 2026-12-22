@@ -16,6 +16,7 @@
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
 //   spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
 //         (what the assistant, the sessions it drives and the operator's own sessions spent, ADR-0006)
+//   limits show [--json] | limits set --daily <usd> | limits clear (the daily spend limit, ADR-0006 §3)
 //   digest [--now] [--send] (the daily digest of the last 24 hours, AV-5.3)
 //   run (hidden, foreground loop the detached child executes)
 //
@@ -36,12 +37,14 @@ import { buildPendingView, buildStatusView, renderPendingText, renderStatusText 
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
 import { dayWindow, lastDaysWindow, readSpend, renderSpendText, SPEND_BY, type SpendBy } from "../assistant/spend";
-import { pruneSpendLedger, SPEND_KEEP_DAYS, SPEND_LEDGER_ENV, spendLedgerOn } from "../assistant/spend-ledger";
+import { isLimitUsd, LIMIT_COUNTS, LIMITS_ENV, limitsOn, limitVerdict, loadLimits, usd } from "../assistant/limits";
+import { clearDailyLimit, setDailyLimit } from "../assistant/limits-write";
+import { localDay, pruneSpendLedger, SPEND_KEEP_DAYS, SPEND_LEDGER_ENV, spendLedgerOn } from "../assistant/spend-ledger";
 import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
 import { revokeDecision } from "../assistant/journal";
 import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
-import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
+import { assistantConfigPath, assistantLimitsPath, assistantRightsPath } from "../assistant/paths";
 import { preferencesEnabled, PREFERENCES_ENV, readPreferences, removePreference, type PreferenceDeps } from "../assistant/preferences";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
@@ -376,6 +379,60 @@ async function runSpend(args: string[], deps: AssistantCommandDeps): Promise<voi
   }
   console.log(renderSpendText(report, by as SpendBy).trimEnd());
   if (!recording) console.log(`note: the spend ledger is off in this shell. Only a keryx started with ${SPEND_LEDGER_ENV}=1 records what it spends.`);
+}
+
+/** `limits`: the owner's daily spend limit (ADR-0006 §3). */
+function runLimits(args: string[], deps: AssistantCommandDeps): void {
+  const [verb, ...rest] = args;
+  const dir = dirOf(rest);
+  const env = deps.env ?? process.env;
+  if (verb === "show") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant limits show", { valueFlags: [HIDDEN_DIR_FLAG] });
+    return showLimits(rest.includes("--json"), dir, env);
+  }
+  if (verb === "set") {
+    rejectUnknownFlags(rest, ["--daily", HIDDEN_DIR_FLAG], "assistant limits set", { valueFlags: ["--daily", HIDDEN_DIR_FLAG] });
+    const text = optionValue(rest, "--daily") ?? "";
+    const daily = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0;
+    if (!isLimitUsd(daily)) return fail(`--daily takes a number of dollars above 0, not "${text}". To have no limit, run keryx assistant limits clear.`);
+    const written = setDailyLimit(daily, dir);
+    if (!written.ok) return fail(`The limit was not saved: ${written.detail}.`);
+    console.log(`Daily limit: ${usd(daily)}. ${LIMIT_COUNTS}`);
+    return noteLimitsOff(env);
+  }
+  if (verb === "clear") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant limits clear", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const written = clearDailyLimit(dir);
+    if (!written.ok) return fail(`The limit was not removed: ${written.detail}.`);
+    console.log("No daily limit is set.");
+    return;
+  }
+  fail("Usage: keryx assistant limits show [--json] | set --daily <usd> | clear");
+}
+
+function showLimits(json: boolean, dir: string | undefined, env: Readonly<Record<string, string | undefined>>): void {
+  const file = loadLimits(dir);
+  const today = limitVerdict({ dir, env });
+  if (file.kind === "refused") process.exitCode = 1;
+  if (json) {
+    console.log(JSON.stringify({ schemaVersion: 1, enabled: limitsOn(env), path: assistantLimitsPath(dir), file, today }));
+    return;
+  }
+  if (file.kind === "refused") {
+    console.error(`The limit file cannot be used, so the assistant's work waits: ${file.why}`);
+    return;
+  }
+  const limits = file.kind === "ok" ? file.limits : undefined;
+  if (limits?.dailyUsd === undefined) console.log("No daily limit is set. Set one with keryx assistant limits set --daily <usd>.");
+  else console.log(`Daily limit: ${usd(limits.dailyUsd)}, with a warning at ${Math.round(limits.warnAt * 100)} %. ${LIMIT_COUNTS}`);
+  if (limits?.today?.day === localDay(new Date())) console.log(`Raised for today: ${usd(limits.today.usd)}`);
+  if (today.kind === "unknown") console.log(`Today's spend is unknown: ${today.why}`);
+  if (today.kind === "under" || today.kind === "over") console.log(`Spent today: ${usd(today.spentUsd)}${today.unpriced === 0 ? "" : `, and ${today.unpriced} call(s) without a known price`}`);
+  noteLimitsOff(env);
+}
+
+function noteLimitsOff(env: Readonly<Record<string, string | undefined>>): void {
+  if (!limitsOn(env)) console.log(`note: limits are off in this shell. Only an assistant started with ${LIMITS_ENV}=1 and ${SPEND_LEDGER_ENV}=1 keeps to them.`);
 }
 
 /**
@@ -1010,8 +1067,9 @@ export function assistantServiceHost(
     childEnv["XDG_DATA_HOME"] = path.dirname(dir);
   }
   const argv = [process.execPath, ...selfEntryArgs(process.argv[1], SAFE_BUN_SPAWN_ARGS), "acp", "--profile", "assistant"];
-  return () =>
+  return (limits) =>
     startAssistantService({
+      limits,
       ...(dir === undefined ? {} : { dir }),
       cwd: assistantWorkspaceDir(),
       // Slice 2: apps attach here (`keryx assistant attach`).
@@ -1118,6 +1176,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "revoke") return runRevoke(rest);
   if (command === "audit") return runAudit(rest);
   if (command === "spend") return runSpend(rest, deps);
+  if (command === "limits") return runLimits(rest, deps);
   if (command === "capabilities") return runCapabilities(rest);
   if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
@@ -1151,6 +1210,9 @@ Usage:
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
   keryx assistant spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
+  keryx assistant limits show [--json]
+  keryx assistant limits set --daily <usd>
+  keryx assistant limits clear
   keryx assistant capabilities [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
@@ -1219,6 +1281,15 @@ ledger file that cannot be read is named. Not in it: external agents you run in 
 wiki workers, digests, the model router and one-off keryx commands. Unattended runs keep their own ledger
 and are listed apart. A keryx records only when it was started with ${SPEND_LEDGER_ENV}=1; the files are
 <data dir>/spend/<date>.jsonl, kept ${SPEND_KEEP_DAYS} days, with no prompt, reply or key in them.
+
+limits set puts a daily limit in dollars on what the assistant chat and the project sessions it drives
+spend (the assistant's part of keryx assistant spend); limits clear removes it, and with no limit nothing
+is checked. At 80 % the chat warns once a day. At the limit the next message waits in the queue and a card
+offers to allow one turn, to raise the limit for today or to stop for today; a turn that is running ends
+before its next model call, and the chat sends nothing to project sessions. When today's spend cannot be
+read, the card says so and work waits the same way. It works only in an assistant started with
+${LIMITS_ENV}=1 and ${SPEND_LEDGER_ENV}=1 (both off by default). An agent's shell_exec of limits set or
+clear always asks you. The file is <config dir>/assistant/limits.json.
 
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves

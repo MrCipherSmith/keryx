@@ -364,6 +364,7 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | Topic name | `keryx assistant telegram set-topic "<name>"` |
 | Show rights | `keryx assistant rights show [--json]` |
 | Replace rights | `keryx assistant rights set < rights.json` |
+| Daily spend limit | `keryx assistant limits show [--json]`, `keryx assistant limits set --daily <usd>`, `keryx assistant limits clear` |
 | Your preferences | `keryx assistant preferences list [--json]`, `keryx assistant preferences remove <id>` |
 | Start, stop, status | `keryx assistant start`, `stop`, `status` |
 | Answer a pending request | `keryx assistant answer <request-id> allow\|deny\|answer` (answer text on standard input) |
@@ -381,6 +382,24 @@ Tell the chat how you want it to work ("answer in short messages", "always ask m
 - **Where it is kept.** The text is an ordinary decision in your own memory (`~/.keryx/memory/decisions/`), tagged `assistant-preference`. `assistant/preferences.json` in the keryx config folder records what you confirmed. The chat uses a text only while it is the one you confirmed: an entry added or changed any other way is not read. To change a preference, remove it and confirm a new one.
 - **What asks you.** An agent's `keryx assistant rights set` or `preferences remove`, and any shell command or patch that reaches your memory folder or the assistant's config folder (relative paths, `cd`, globs and existing links included), asks in every permission mode. A plain read or search (`cat`, `ls`, `rg`, `find` without actions, `keryx ctx rg`) and a `git commit -m` message do not ask. They still do when the command also redirects to a file, substitutes, uses a variable or braces, or pipes into something that is not a read, and any other command that only mentions the folder asks too. Reading a file in keryx's config folder asks as before when the command names `~/.config/keryx` or `~/.local/share/keryx`. This is not a barrier against a program working around it. Not seen: a shell alias or variable, a link made by an earlier command, a script file, a copied or renamed `keryx` (`./k`), a tree copied or extracted from higher up (`cp -r tree ~`, `tar -C ~`, `rsync t/ ~/.config/`), a search from higher up that deletes (`find ~ -name 'assistant-preference*' -delete`), a brace list (`mem{ory,}`), and interpreter code that builds the path.
 - **Remove one** by asking the chat (it shows a card) or with `keryx assistant preferences remove <id>`.
+
+## A daily limit
+
+Off by default; set `KERYX_ASSISTANT_LIMITS=1` and `KERYX_SPEND_LEDGER=1` where the assistant and Keryx Desktop start (run `keryx assistant autostart on` again if the system starts it), then `keryx assistant limits set --daily 5`. With no limit set nothing is checked.
+
+What counts is the assistant total of `keryx assistant spend`: the chat, its subagents and the project sessions it drives. Your own sessions do not count.
+
+- **At 80 %** you are told once a day, in the general Telegram topic and in a Keryx Desktop attached to the background assistant.
+- **At the limit** the next message waits in the queue, across restarts too, and a card in Telegram and Desktop asks:
+  - **Allow one turn** runs one waiting message to its end. The next one asks again.
+  - **Raise today's limit to …** is for today; tomorrow your daily limit holds again.
+  - **Stop for today** runs nothing more until tomorrow or a higher limit, and does not ask again.
+- **A turn that is running** ends before its next model call and says so. A tool that has started always finishes.
+- **Project sessions.** `project_session_send`, `project_session_ask` and a stop that also sends are refused with the limit named, in an allowed turn too. A turn a project session is already in goes on to its end, so a day can end somewhat over the limit.
+- **When the spend is unknown** (the ledger is damaged or off, or the limit file cannot be used) work waits as at the limit, and the card says why. Calls with no known price are not in the dollars: you get one card a day about them, and work goes on unless you choose **Stop for today**.
+- **What asks you.** An agent's `limits set` or `limits clear`, any command or patch that reaches the limit file or the spend ledger, and a command that turns either variable off ask in every permission mode, with the same gaps as for [preferences](#preferences).
+
+The queue, its card and the kept messages need the background chat (`switches.service`, on by default). In a chat Keryx Desktop runs itself there is no card: a turn at the limit ends at once with the reason. A message typed in Desktop that waits over a restart keeps its text, not its pictures.
 
 ## Run it day to day
 

@@ -287,11 +287,20 @@ function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: S
 
 const damageWords = ({ where, reason, whole }: SpendDamage): string => `${where}${whole ? " " : ": "}${reason}`;
 
+const readDriven = (dir: string | undefined) => readLines(assistantDrivenPath(dir), "assistant/driven.jsonl", isDrivenLine);
+
+/** What the assistant spent in `window`, read at once: the daily limit is checked with it between two steps. */
+export function readAssistantSpend(window: SpendWindow, options: Pick<ReadSpendOptions, "dir" | "dataDir"> = {}): Pick<SpendReport, "assistantTotal" | "assistantDamage"> {
+  const { calls, damage: callDamage } = readCalls(window, options.dataDir ?? options.dir);
+  const driven = readDriven(options.dir);
+  return summariseSpend({ calls, driven: driven.lines, callDamage, drivenDamage: driven.damage }, window);
+}
+
 /** What was spent in `window`. Reads only; a file that cannot be read is named in `problems`, never counted as $0. */
 export async function readSpend(window: SpendWindow, options: ReadSpendOptions = {}): Promise<SpendReport> {
   const { calls, damage: callDamage } = readCalls(window, options.dataDir ?? options.dir);
   const problems = callDamage.map(damageWords);
-  const driven = readLines(assistantDrivenPath(options.dir), "assistant/driven.jsonl", isDrivenLine);
+  const driven = readDriven(options.dir);
   if (driven.damage !== undefined) problems.push(`${damageWords(driven.damage)}: a session the assistant drove may be shown as your own`);
 
   const triggerRuns: { projectRoot: string; records: readonly TriggerRunRecord[] }[] = [];

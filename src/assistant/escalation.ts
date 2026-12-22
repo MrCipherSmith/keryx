@@ -73,6 +73,7 @@ import { dropOrphaned, isOrphaned } from "./stale";
 import { processIsAlive } from "./telegram-runtime";
 import { journalDropped, journalEscalation, journalUndelivered, type DecisionBase } from "./journal";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
+import type { LimitChoice } from "./limit-card";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToTopics } from "./telegram-topic";
@@ -89,8 +90,8 @@ export type TelegramEventSink = (kind: string, detail: string) => void;
  * option the button showed or nothing. `alt` is a card's second yes (`AssistantRequest.cardChoice`).
  */
 export type CallbackVerb = "allow" | "deny" | "other" | "opt" | "alt";
-/** The buttons of a card that is a registry request of its own (done-card.ts): their id is the record's, not an inbox row's. */
-export type CardVerb = "continue" | "dismiss";
+/** The buttons of a card that is a registry request of its own (done-card.ts, and the last four limit-card.ts): their id is the record's, not an inbox row's. */
+export type CardVerb = "continue" | "dismiss" | LimitChoice;
 export const CALLBACK_PREFIX = "ast";
 /** Telegram's limit for `callback_data`. */
 export const CALLBACK_DATA_MAX_BYTES = 64;
@@ -106,7 +107,7 @@ export function callbackData(verb: CallbackVerb | CardVerb, requestId: string, i
 }
 
 const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other", "opt", "alt"];
-const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|alt|continue|dismiss)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|alt|continue|dismiss|once|raise|stop|goon)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
 
 
 // ---------------------------------------------------------------------------------------------

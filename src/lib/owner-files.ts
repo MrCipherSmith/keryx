@@ -1,6 +1,7 @@
 // Which calls reach the files that hold the owner's own decisions (ADR-0006): their memory (`~/.keryx/memory`, where the
-// assistant's preferences are kept) and the assistant's config folder (`<config dir>/assistant`: rights.json,
-// preferences.json, config.json). Such a call asks in every permission mode, like one that names keryx's credentials.
+// assistant's preferences are kept), the assistant's config folder (`<config dir>/assistant`: rights.json,
+// preferences.json, limits.json, config.json) and the spend ledger the daily limit is checked against (`<data dir>/spend`).
+// Such a call asks in every permission mode, like one that names keryx's credentials.
 //
 // A command is judged by the names in its text and by where each word lands on disk: a relative path
 // (`../memory/decisions/x.md` from the assistant's workspace, which sits right beside the memory), a path after `cd`, a
@@ -13,16 +14,18 @@
 
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { keryxConfigDir } from "./config-dir";
+import { keryxConfigDir, keryxDataDir } from "./config-dir";
 import { resolveKeryxHomeDir, userStorePaths } from "./keryx-home";
 
 /** The folders and files by name, wherever the config dir is. */
-const OWNER_NAMES: readonly string[] = [".keryx/memory", "keryx/assistant/rights.json", "keryx/assistant/preferences.json", "keryx/assistant/config.json"];
+const OWNER_NAMES: readonly string[] = [".keryx/memory", "keryx/assistant/rights.json", "keryx/assistant/preferences.json", "keryx/assistant/limits", "keryx/assistant/config.json", "keryx/spend"];
 
 export interface OwnerFilesDeps {
   readonly env?: NodeJS.ProcessEnv;
   /** Test seam: the keryx config dir. */
   readonly configDir?: string;
+  /** Test seam: the keryx data dir. Default: `configDir`. */
+  readonly dataDir?: string;
 }
 
 /** `target` with the links of its deepest existing folder resolved. */
@@ -62,7 +65,7 @@ function reaches(target: string, root: string): boolean {
 
 function ownerRoots(deps: OwnerFilesDeps): string[] {
   const env = deps.env ?? process.env;
-  const roots = [path.resolve(userStorePaths(env).memory), path.resolve(keryxConfigDir(deps.configDir), "assistant")];
+  const roots = [path.resolve(userStorePaths(env).memory), path.resolve(keryxConfigDir(deps.configDir), "assistant"), path.resolve(keryxDataDir(deps.dataDir ?? deps.configDir), "spend")];
   return [...new Set([...roots, ...roots.map(withLinksResolved)])];
 }
 
