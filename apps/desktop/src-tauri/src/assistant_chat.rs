@@ -74,7 +74,7 @@ use crate::bridge::{self, AppState, EventSink, ExitPayload, StartInfo};
 use crate::locator;
 use crate::process::{AcpProcess, SpawnConfig};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -257,6 +257,10 @@ pub(crate) enum DeliveryReport {
     /// text waits until the operator resumes it.
     /// `model`: the model a new session was asked to run on, and whether it does.
     Delivered { session_id: String, queued: bool, paused: bool, model: Option<ModelOutcome> },
+    /// An ask or a stop the view answered (`project_session_ask` / `project_session_stop`): `control` is what keryx is
+    /// told beside `opened: true` (bounded, see [`control_fields`]). `awaits_reply`: a stop's text was taken, so the turn
+    /// it starts is watched like a send's.
+    Controlled { session_id: String, queued: bool, paused: bool, control: Map<String, Value>, awaits_reply: bool },
     /// Nothing was sent.
     Failed { reason: String },
     /// The view took the text and nobody can say whether it went out.
@@ -284,6 +288,16 @@ pub struct DeliveryRequest {
     pub set_model: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_session: Option<String>,
+    /// An ask, not a text (`project_session_ask`): the shown session answers `question` on its Side path. Nothing is
+    /// sent, queued or watched.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    /// A stop (`project_session_stop`, which the operator confirmed): `target_session`'s (or the shown session's) running
+    /// turn ends; `text`, when not empty, goes next (Send now).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stop: bool,
 }
 
 /// The model a new session the assistant opened was asked to run on, and whether it does: `applied: false` with
@@ -328,6 +342,45 @@ pub(crate) fn check_switch(project: &str, target_session: Option<&str>, model: O
         return Err(SendOutcome::refused(format!("path-missing: {project} is not a folder on this machine")));
     }
     Ok((session.to_string(), model.to_string()))
+}
+
+/// The most characters a question for a session's Side path may have; keryx's own bound.
+const QUESTION_MAX: usize = 4_000;
+
+/// An ask or a stop: a send that controls a project session instead of giving it a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Control {
+    Ask { question: String },
+    Stop { session: Option<String> },
+}
+
+/// A view's report on an ask or a stop, as the host keeps it. `stop_text`: a stop that carried a text, whose turn is
+/// watched unless the text was not sent. A report without its fields (or too large) cannot be passed on: unknown.
+pub(crate) fn controlled_report(stop_text: bool, session_id: String, queued: bool, paused: bool, fields: Option<Map<String, Value>>) -> DeliveryReport {
+    match fields {
+        Some(control) => DeliveryReport::Controlled { awaits_reply: stop_text && !control.contains_key("sent"), session_id, queued, paused, control },
+        None => DeliveryReport::Unknown { reason: "not-ready: the project's session gave an answer Desktop could not pass on".into() },
+    }
+}
+
+/// An ask's or a stop's checked control, or why it is refused (nothing is queued then).
+pub(crate) fn check_control(project: &str, ask: bool, question: Option<&str>, stop: bool, target_session: Option<&str>) -> Result<Control, SendOutcome> {
+    if project.trim().is_empty() || !Path::new(project).is_absolute() {
+        return Err(SendOutcome::refused("invalid: the project must be an absolute path"));
+    }
+    if ask {
+        let question = question.map(str::trim).unwrap_or_default();
+        if question.is_empty() || question.chars().count() > QUESTION_MAX {
+            return Err(SendOutcome::refused(format!("invalid: an ask needs a question of 1–{QUESTION_MAX} characters; nothing was asked")));
+        }
+        return Ok(Control::Ask { question: question.to_string() });
+    }
+    debug_assert!(stop);
+    match target_session.map(str::trim) {
+        None => Ok(Control::Stop { session: None }),
+        Some(session) if plain(session, SESSION_ID_MAX) => Ok(Control::Stop { session: Some(session.to_string()) }),
+        Some(_) => Err(SendOutcome::refused("invalid: the session to stop is not a session id; nothing was stopped")),
+    }
 }
 
 /// A view's model report as keryx is told it: a value outside the bounds is dropped, an over-long reason cut short.
@@ -382,6 +435,9 @@ pub struct SendOutcome {
     pub model: Option<ModelOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// An ask's or a stop's own fields (`ask`, `stop`, `sent`, `sendReason`), beside the rest.
+    #[serde(flatten)]
+    pub control: Option<Box<Map<String, Value>>>,
 }
 
 impl SendOutcome {
@@ -393,12 +449,37 @@ impl SendOutcome {
             paused: (queued && paused).then_some(true),
             model,
             reason: None,
+            control: None,
         }
     }
 
     pub(crate) fn refused(reason: impl Into<String>) -> Self {
-        Self { opened: false, session_id: None, queued: None, paused: None, model: None, reason: Some(reason.into()) }
+        Self { opened: false, session_id: None, queued: None, paused: None, model: None, reason: Some(reason.into()), control: None }
     }
+}
+
+/// The most bytes an ask's or a stop's fields may take, serialized; a larger report is refused, never passed on.
+const CONTROL_MAX_BYTES: usize = 16 * 1024;
+
+/// The fields of an ask's or a stop's report keryx is told: `ask`, `stop` (objects), and a stop's `sent: false` with its
+/// `sendReason`. None when the report carries none of them or is too large.
+pub(crate) fn control_fields(ask: Option<Value>, stop: Option<Value>, sent: Option<bool>, send_reason: Option<String>) -> Option<Map<String, Value>> {
+    let mut fields = Map::new();
+    if let Some(ask) = ask.filter(Value::is_object) {
+        fields.insert("ask".into(), ask);
+    }
+    if let Some(stop) = stop.filter(Value::is_object) {
+        fields.insert("stop".into(), stop);
+    }
+    if fields.is_empty() {
+        return None;
+    }
+    if sent == Some(false) {
+        fields.insert("sent".into(), Value::Bool(false));
+        let reason: String = send_reason.unwrap_or_default().chars().filter(|c| !c.is_control()).take(MODEL_REASON_MAX).collect();
+        fields.insert("sendReason".into(), Value::String(if reason.is_empty() { "the session did not take the text".into() } else { reason }));
+    }
+    (Value::Object(fields.clone()).to_string().len() <= CONTROL_MAX_BYTES).then_some(fields)
 }
 
 /// What keryx is told about one `send_to_project`.
@@ -426,6 +507,7 @@ impl SendAnswer {
 pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendAnswer {
     SendAnswer::Outcome(match waited {
         Ok(DeliveryReport::Delivered { session_id, queued, paused, model }) => SendOutcome::opened(session_id, queued, paused, model),
+        Ok(DeliveryReport::Controlled { session_id, queued, paused, control, .. }) => SendOutcome { control: Some(Box::new(control)), ..SendOutcome::opened(session_id, queued, paused, None) },
         Ok(DeliveryReport::Failed { reason }) => SendOutcome::refused(reason),
         Ok(DeliveryReport::Unknown { reason }) => return SendAnswer::Unknown(reason),
         Err(RecvTimeoutError::Timeout) => SendOutcome::refused(format!(
@@ -730,7 +812,7 @@ impl ChatInner {
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
         waiting.push_back(Delivery {
-            request: DeliveryRequest { id, text, new_session, mode: None, model: None, set_model: false, target_session: None },
+            request: DeliveryRequest { id, text, new_session, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false },
             reply,
             taken_by: None,
         });
@@ -754,6 +836,23 @@ impl ChatInner {
             delivery.request.set_model = true;
             delivery.request.target_session = Some(session);
             delivery.request.model = Some(model);
+        }
+    }
+
+    /// Delivery `id` to `target` is an ask or a stop (`project_session_ask` / `project_session_stop`), not a plain text.
+    fn set_delivery_control(&mut self, target: &str, id: u64, control: &Control) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            match control {
+                Control::Ask { question } => {
+                    delivery.request.ask = true;
+                    delivery.request.question = Some(question.clone());
+                }
+                Control::Stop { session } => {
+                    delivery.request.stop = true;
+                    delivery.request.target_session = session.clone();
+                }
+            }
         }
     }
 
@@ -786,6 +885,14 @@ impl ChatInner {
         self.deliveries.get(label).is_some_and(|waiting| waiting.iter().any(|d| d.request.id == id))
     }
 
+    /// Whether delivery `id` waiting for `label` is an ask or a stop: None for a plain text or a model switch (or an
+    /// unknown id); Some(true) for a stop carrying a text, whose turn is watched; Some(false) otherwise.
+    fn delivery_control(&self, label: &str, id: u64) -> Option<bool> {
+        let delivery = self.deliveries.get(label)?.iter().find(|d| d.request.id == id)?;
+        let request = &delivery.request;
+        (request.ask || request.stop).then(|| request.stop && !request.text.trim().is_empty())
+    }
+
     /// The view reported on delivery `id`; false when it is not the oldest one waiting (or was answered already).
     fn finish_delivery(&mut self, label: &str, id: u64, report: DeliveryReport) -> bool {
         let Some(waiting) = self.deliveries.get_mut(label) else { return false };
@@ -798,7 +905,8 @@ impl ChatInner {
         }
         if let Some(delivery) = delivery {
             // A text the session took: the turn it starts is watched, and its reply goes back to keryx.
-            if let (DeliveryReport::Delivered { .. }, Some(mount)) = (&report, delivery.taken_by.as_deref()) {
+            let watched = matches!(report, DeliveryReport::Delivered { .. } | DeliveryReport::Controlled { awaits_reply: true, .. });
+            if let (true, Some(mount)) = (watched, delivery.taken_by.as_deref()) {
                 self.await_reply(label, id, mount);
             }
             let _ = delivery.reply.try_send(report);
@@ -1305,6 +1413,9 @@ pub async fn assistant_send_to_project(
     model: Option<String>,
     set_model: Option<bool>,
     target_session: Option<String>,
+    ask: Option<bool>,
+    question: Option<String>,
+    stop: Option<bool>,
     request_id: Value,
 ) -> Result<bool, String> {
     let key = request_id.to_string();
@@ -1317,8 +1428,13 @@ pub async fn assistant_send_to_project(
         inner.claim_send(&key, request_id)
     };
     let Some(generation) = claimed else { return Ok(false) };
-    let switch = set_model.unwrap_or(false).then_some(target_session);
-    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch).await;
+    let (ask, stop) = (ask.unwrap_or(false), stop.unwrap_or(false));
+    let answer = if ask || stop {
+        control_claimed(&app, &key, project, text, ask, question, stop, target_session).await
+    } else {
+        let switch = set_model.unwrap_or(false).then_some(target_session);
+        send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch).await
+    };
     answer_keryx(&app, &key, generation, &answer).await;
     Ok(true)
 }
@@ -1409,6 +1525,53 @@ async fn send_claimed(
     outcome_of(waited, DELIVERY_TIMEOUT)
 }
 
+/// An ask or a stop: only a project a view already shows is reached, and nothing is opened or brought forward for it
+/// (the operator's screen does not change). The view answers from its session and the host passes that on.
+#[allow(clippy::too_many_arguments)]
+async fn control_claimed(
+    app: &AppHandle,
+    key: &str,
+    project: String,
+    text: String,
+    ask: bool,
+    question: Option<String>,
+    stop: bool,
+    target_session: Option<String>,
+) -> SendAnswer {
+    let control = match check_control(&project, ask, question.as_deref(), stop, target_session.as_deref()) {
+        Ok(control) => control,
+        Err(refused) => return SendAnswer::Outcome(refused),
+    };
+    let nothing = if ask { "nothing was asked" } else { "nothing was stopped" };
+    let Some(target) = crate::projects::open_view_for_assistant(app, &project) else {
+        return SendAnswer::Outcome(SendOutcome::refused(format!(
+            "not-open: {project} is not open in Keryx Desktop, so no session of it runs; {nothing}"
+        )));
+    };
+    let text = if stop { text } else { String::new() };
+    let queued = {
+        let chat = app.state::<AssistantChat>();
+        let mut inner = chat.inner.lock().unwrap();
+        let queued = inner.queue_send(key, &target, text, false);
+        if let Ok((id, _)) = &queued {
+            inner.set_delivery_control(&target, *id, &control);
+        }
+        queued
+    };
+    let (id, waiter) = match queued {
+        Ok(queued) => queued,
+        Err(refused) => return SendAnswer::Outcome(refused),
+    };
+    let _ = app.emit_to(target.as_str(), DELIVERY_EVENT, ());
+    let waiting = app.clone();
+    let waited = tauri::async_runtime::spawn_blocking(move || {
+        await_report(&waiting.state::<AssistantChat>().inner, &target, id, waiter, DELIVERY_TIMEOUT, TAKEN_REPORT_TIMEOUT)
+    })
+    .await
+    .unwrap_or(Err(RecvTimeoutError::Disconnected));
+    outcome_of(waited, DELIVERY_TIMEOUT)
+}
+
 /// Write keryx's answer to the claimed request `key`, unless the process it came from no longer runs.
 async fn answer_keryx(app: &AppHandle, key: &str, generation: u64, answer: &SendAnswer) {
     let target = app.state::<AssistantChat>().inner.lock().unwrap().answer_to(key, generation, || app.state::<AppState>().session(CHANNEL));
@@ -1470,9 +1633,22 @@ pub fn assistant_delivery_result(
     queued: Option<bool>,
     paused: Option<bool>,
     model: Option<ModelOutcome>,
+    ask: Option<Value>,
+    stop: Option<Value>,
+    sent: Option<bool>,
+    send_reason: Option<String>,
     error: Option<String>,
 ) -> bool {
+    let mut inner = chat.inner.lock().unwrap();
+    let control = inner.delivery_control(webview.label(), id);
     let report = match (session_id, error) {
+        (Some(session_id), None) if !session_id.is_empty() && control.is_some() => controlled_report(
+            control == Some(true),
+            session_id,
+            queued.unwrap_or(false),
+            paused.unwrap_or(false),
+            control_fields(ask, stop, sent, send_reason),
+        ),
         (Some(session_id), None) if !session_id.is_empty() => DeliveryReport::Delivered {
             session_id,
             queued: queued.unwrap_or(false),
@@ -1482,7 +1658,7 @@ pub fn assistant_delivery_result(
         (_, Some(reason)) if !reason.is_empty() => DeliveryReport::Failed { reason },
         _ => DeliveryReport::Failed { reason: "not-ready: the project's session gave no answer; nothing was sent".into() },
     };
-    chat.inner.lock().unwrap().finish_delivery(webview.label(), id, report)
+    inner.finish_delivery(webview.label(), id, report)
 }
 
 #[cfg(test)]
@@ -1761,14 +1937,14 @@ mod tests {
         assert_eq!(inner.take_delivery("project-4", PAGE), None, "another view gets nothing");
         assert_eq!(
             inner.take_delivery("project-3", PAGE),
-            Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None, set_model: false, target_session: None })
+            Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false })
         );
         let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false, model: None };
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
         assert!(inner.finish_delivery("project-3", id, sent()));
         assert!(!inner.finish_delivery("project-3", id, sent()), "answered once");
         let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
-        assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, paused: None, model: None, reason: None });
+        assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, paused: None, model: None, reason: None, control: None });
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-9" }));
     }
 
@@ -1921,7 +2097,7 @@ mod tests {
         assert!(chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-2".into(), queued: false, paused: false, model: None }),
             "the late report is accepted");
         let answer = outcome_of(sender.join().unwrap(), DELIVERY_TIMEOUT);
-        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, paused: None, model: None, reason: None }));
+        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, paused: None, model: None, reason: None, control: None }));
     }
 
     /// F-018: a taken text whose report never comes, or whose view closes, is answered as unknown: a JSON-RPC error
@@ -2293,6 +2469,64 @@ mod tests {
     }
 
     /// A send `key` keryx made (request id `id`), delivered to `label` and taken by page `PAGE`: its delivery id.
+    /// An ask is checked, carried to the view as `ask` with its question and no text, and the view's answer reaches
+    /// keryx beside `opened: true`; nothing is watched for a reply.
+    #[test]
+    fn assistant_ask_is_carried_to_the_view_and_its_answer_passed_on_unwatched() {
+        let project = std::env::temp_dir().to_string_lossy().to_string();
+        assert_eq!(check_control(&project, true, Some("  what now?  "), false, None), Ok(Control::Ask { question: "what now?".into() }));
+        assert!(check_control(&project, true, Some(" "), false, None).is_err());
+        assert!(check_control(&project, true, Some(&"x".repeat(QUESTION_MAX + 1)), false, None).is_err());
+        assert!(check_control("relative", true, Some("hi"), false, None).is_err());
+        let mut inner = ChatInner::default();
+        inner.claim_send("1", json!(1)).unwrap();
+        let (id, waiter) = inner.queue_send("1", "project-3", String::new(), false).unwrap();
+        inner.set_delivery_control("project-3", id, &Control::Ask { question: "what now?".into() });
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
+        assert!(taken.ask && !taken.stop);
+        assert_eq!(serde_json::to_value(&taken).unwrap(), json!({ "id": id, "text": "", "newSession": false, "ask": true, "question": "what now?" }));
+        assert_eq!(inner.delivery_control("project-3", id), Some(false));
+        let fields = control_fields(Some(json!({ "answer": "tests", "status": { "busy": true } })), None, None, None);
+        let report = controlled_report(false, "s-1".into(), false, false, fields);
+        assert!(inner.finish_delivery("project-3", id, report));
+        assert!(inner.awaited.is_empty(), "an ask starts no turn");
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-1", "ask": { "answer": "tests", "status": { "busy": true } } }));
+    }
+
+    /// A stop names its session or none; with a text that went out, the turn it starts is watched for its reply, and
+    /// one whose text was not sent is not.
+    #[test]
+    fn assistant_stop_with_a_text_is_watched_for_its_reply_but_not_when_the_text_was_not_sent() {
+        let project = std::env::temp_dir().to_string_lossy().to_string();
+        assert_eq!(check_control(&project, false, None, true, None), Ok(Control::Stop { session: None }));
+        assert_eq!(check_control(&project, false, None, true, Some(" s-1 ")), Ok(Control::Stop { session: Some("s-1".into()) }));
+        assert!(check_control(&project, false, None, true, Some("a\u{7}b")).is_err());
+        let mut inner = ChatInner::default();
+        inner.claim_send("1", json!(1)).unwrap();
+        let (id, waiter) = inner.queue_send("1", "project-3", "run only lint".into(), false).unwrap();
+        inner.set_delivery_control("project-3", id, &Control::Stop { session: Some("s-1".into()) });
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
+        assert!(taken.stop && taken.target_session.as_deref() == Some("s-1"));
+        assert_eq!(inner.delivery_control("project-3", id), Some(true));
+        let fields = control_fields(None, Some(json!({ "stopped": true, "queueLength": 1, "queuePaused": false })), None, None);
+        assert!(inner.finish_delivery("project-3", id, controlled_report(true, "s-1".into(), true, false, fields)));
+        assert!(inner.awaited.contains_key(&id), "the text's turn is watched");
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(
+            serde_json::to_value(&outcome).unwrap(),
+            json!({ "opened": true, "sessionId": "s-1", "queued": true, "stop": { "stopped": true, "queueLength": 1, "queuePaused": false } })
+        );
+        // Not sent: no watch, and keryx hears why.
+        let unsent = control_fields(None, Some(json!({ "stopped": false })), Some(false), Some("full\u{7}".into())).unwrap();
+        assert_eq!(unsent.get("sendReason"), Some(&json!("full")));
+        assert!(matches!(controlled_report(true, "s-1".into(), false, false, Some(unsent)), DeliveryReport::Controlled { awaits_reply: false, .. }));
+        // A plain text is not a control; a report without its fields, or too large, is not passed on.
+        assert_eq!(control_fields(None, None, None, None), None);
+        assert_eq!(control_fields(Some(json!({ "answer": "x".repeat(CONTROL_MAX_BYTES) })), None, None, None), None);
+        assert!(matches!(controlled_report(false, "s-1".into(), false, false, None), DeliveryReport::Unknown { .. }));
+    }
+
     fn delivered(inner: &mut ChatInner, key: &str, id: Value, label: &str, queued: bool) -> u64 {
         inner.claim_send(key, id).unwrap();
         let (delivery, _waiter) = inner.queue_send(key, label, "how is it?".into(), false).unwrap();

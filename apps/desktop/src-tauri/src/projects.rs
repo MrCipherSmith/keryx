@@ -1393,6 +1393,15 @@ pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, p
     Ok(label)
 }
 
+/// The assistant chat's ask or stop (see `assistant_chat`): the label of the local project view that already shows
+/// `project`, or None when no view shows it. Nothing is opened, switched or brought forward: an ask or a stop reaches
+/// only a session that runs, and the operator's screen does not change.
+pub(crate) fn open_view_for_assistant(app: &AppHandle, project: &str) -> Option<String> {
+    let identity = open_identity(app, project);
+    let label = app.state::<ProjectWindows>().inner.lock().unwrap().label_of(&identity, "")?;
+    app.get_webview(&label).map(|_| label)
+}
+
 /// The identity a project path is open under, when a local view shows the same folder under another
 /// spelling (a symlink, a trailing slash); else the folder's canonical path.
 fn open_identity(app: &AppHandle, project: &str) -> String {

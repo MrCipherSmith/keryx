@@ -135,7 +135,9 @@ export async function listenAssistantChat(l: AssistantChatListeners): Promise<Un
  * resumes it. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`,
  * `cancelled`, `closed` or `timeout`.
  */
-export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true; paused?: true; model?: ModelOutcome } | { opened: false; reason: string };
+export type SendToProjectAnswer =
+  | { opened: true; sessionId?: string; queued?: true; paused?: true; model?: ModelOutcome; ask?: AskReport; stop?: StopReport; sent?: false; sendReason?: string }
+  | { opened: false; reason: string };
 
 /**
  * The model a new session the assistant opened was asked to run on (`value`, `provider/model`), and whether it does:
@@ -163,6 +165,7 @@ export const assistantSendToProject = (
   mode?: string,
   model?: string,
   switchModel?: ModelSwitch,
+  control?: SessionControl,
 ) =>
   invoke<boolean>("assistant_send_to_project", {
     project,
@@ -172,7 +175,19 @@ export const assistantSendToProject = (
     ...(mode !== undefined ? { mode } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(switchModel !== undefined ? { setModel: true, targetSession: switchModel.projectSessionId } : {}),
+    ...(control?.ask !== undefined ? { ask: true, question: control.ask } : {}),
+    ...(control?.stop === true ? { stop: true, ...(control.projectSessionId !== undefined ? { targetSession: control.projectSessionId } : {}) } : {}),
   });
+
+/**
+ * A send that controls a session instead: `ask` (a question for its Side path) or `stop` (its running turn; the send's
+ * text, when there is one, goes next). The host answers these only from a view that already shows the project.
+ */
+export interface SessionControl {
+  ask?: string;
+  stop?: true;
+  projectSessionId?: string;
+}
 
 /** A send that carries no text: it switches held project session `projectSessionId` to the send's model (`project_session_set_model`). */
 export interface ModelSwitch {
@@ -207,13 +222,58 @@ export interface AssistantDelivery {
    */
   setModel?: true;
   targetSession?: string;
+  /**
+   * No text: ask the shown session `question` on its Side path (`project_session_ask`). The report carries the answer
+   * and the session's status; nothing is sent, queued or watched.
+   */
+  ask?: true;
+  question?: string;
+  /**
+   * Stop the running turn of `targetSession` (the shown session when absent) as Stop does, or, with `text`, as Send now
+   * does: the text goes first (`project_session_stop`). Only a stop with a text that was taken is watched for a reply.
+   */
+  stop?: true;
+}
+
+/** The session's state as the assistant hears it with an ask or a stop. */
+export interface SessionStatusReport {
+  busy: boolean;
+  /** How long the running turn has run, ms; only while busy and known. */
+  turnRunningMs?: number;
+  /** The title of the last tool the running turn called. */
+  lastTool?: string;
+  queueLength: number;
+  queuePaused: boolean;
+  waitingOnCard: boolean;
+}
+
+/** An ask's outcome: the Side answer, or why there is none; with the session's status either way. */
+export type AskReport = { answer: string; status: SessionStatusReport } | { error: string; status: SessionStatusReport };
+
+/** A stop's outcome: whether a turn was running and was stopped, and the queue as it is left. */
+export interface StopReport {
+  stopped: boolean;
+  queueLength: number;
+  queuePaused: boolean;
 }
 
 /**
  * The session took the text (`queued`: into its queue, behind the running turn; `paused`: that queue is paused, so it
  * waits until the operator resumes it), or why nothing was sent.
  */
-export type AssistantDeliveryReport = { sessionId: string; queued?: true; paused?: true; model?: ModelOutcome } | { error: string };
+export type AssistantDeliveryReport =
+  | {
+      sessionId: string;
+      queued?: true;
+      paused?: true;
+      model?: ModelOutcome;
+      ask?: AskReport;
+      stop?: StopReport;
+      /** A stop's text was not sent (`sendReason` says why); the stop itself still happened as `stop` says. */
+      sent?: false;
+      sendReason?: string;
+    }
+  | { error: string };
 
 /**
  * The oldest delivery waiting for this view, if any, taken by page `mount`. It stays until `assistantDeliveryResult`
@@ -234,6 +294,9 @@ export const assistantDeliveryResult = (id: number, report: AssistantDeliveryRep
         ...(report.queued ? { queued: true } : {}),
         ...(report.paused ? { paused: true } : {}),
         ...(report.model ? { model: report.model } : {}),
+        ...(report.ask ? { ask: report.ask } : {}),
+        ...(report.stop ? { stop: report.stop } : {}),
+        ...(report.sent === false ? { sent: false, sendReason: report.sendReason ?? "the session did not take the text" } : {}),
       }
     : { id, error: report.error });
 /**
