@@ -9,7 +9,7 @@ import { DeskRunStore, deskRunRoot } from "./desk-run-store";
 import type { DeskRevision, DeskRun, DeskRunKey } from "./desk-run-types";
 import type { OnHeadMove } from "./head-move";
 import { applyReviewRuleAction } from "./review-rules";
-import type { AuthorEvent } from "./round-continuation";
+import { roundStatus, type AuthorEvent } from "./round-continuation";
 import { configureWatcher, pollWatcher } from "./watcher";
 import { authorEvents, followMode, followTarget, followWatchedPullRequests, type FollowRequest, type FollowReviews } from "./watcher-follow";
 
@@ -134,6 +134,18 @@ describe("AC11: watcher routing by publication state", () => {
 });
 
 describe("AC10: on_head_move decides what the watcher queues", () => {
+  test("a pass waiting on the operator's answer is in flight: no second pass until it ends", () => {
+    // An attempt waiting on a question stays `running`; the pending question is only a flag on the run list.
+    const waiting = run({ id: "2", pass: 2, state: "running", headSha: sha("2"), createdAt: "2026-12-01T01:00:00.000Z" });
+    const moved = card({ headSha: sha("3") });
+    expect(roundStatus([run(), waiting])!.lastPass.inProgress).toBe(true);
+    expect(followTarget([run(), waiting], moved)).toBeNull();
+    // Ended without an answer (partial): same head queues nothing, a moved head is caught up (R1.6).
+    const partial = { ...waiting, state: "partial" } as DeskRun;
+    expect(followTarget([run(), partial], card())).toBeNull();
+    expect(followTarget([run(), partial], moved)).toMatchObject({ step: "catch-up", round: 1 });
+  });
+
   test("follow queues a pass only after the current pass finishes, and a new round after an author response", async () => {
     configureWatcher(cwd, key, 1);
     const { calls, advance } = recorder();

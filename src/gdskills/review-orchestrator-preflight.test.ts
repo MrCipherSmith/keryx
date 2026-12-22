@@ -573,7 +573,7 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(fixed).not.toContain("advance");
     expect(fixed).not.toContain("New commits belong to a separate request");
     expect(bullet("**Unattended**")).toContain("its catch-up is `keryx review catch-up`, sent from Desktop, never by the run itself");
-    expect(open).toContain("Catch the round up only if the head moved while you worked: review the new head as one more pass of the same round (keryx review plan --head <new sha> --pass), never as a new round.");
+    expect(open).toContain("Catch the round up only if the head moved while you worked: review the new head as one more pass of the same round (keryx review plan for the new head, with --pass), never as a new round.");
     expect(open).not.toContain("advance");
     expect(open).not.toContain("Keep this range throughout the review.");
     const unattended = bullet("**Unattended**");
