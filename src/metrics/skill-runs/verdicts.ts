@@ -37,7 +37,7 @@ export const KERYX_VERDICTS: Readonly<Record<string, Decisions>> = {
       "desk-publish", "dispatch-check", "doctor", "estimate", "floor", "import", "ingest", "jev-profile", "layers",
       "learn", "ledger", "lightweight", "loop", "metrics", "mutate", "next", "override-reviewers", "plan", "plan-eval",
       "pr-context", "publish", "readiness", "release", "report-parity", "required", "retry-plan", "reviewers", "reviews",
-      "rules", "scope", "severity-audit", "slice", "stack", "start", "state", "status", "tier", "verdict", "verify-run",
+      "rules", "scope", "session-context", "severity-audit", "slice", "stack", "start", "state", "status", "tier", "verdict", "verify-run",
       "waive-mutation",
     ]),
     // Calling a model or starting an agent is what these are for. `advance` and `catch-up` start a desk review run.

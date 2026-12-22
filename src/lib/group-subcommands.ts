@@ -164,6 +164,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "reviews",
       "advance",
       "catch-up",
+      "session-context",
       "state",
       "doctor",
       "rules",
