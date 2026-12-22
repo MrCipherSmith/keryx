@@ -1,0 +1,182 @@
+// Flow 565: the pure parts of `flow close` and `flow reopen` — argument
+// validation, the operator question, and the two outside readings a closure
+// records (the PR state and the working tree's HEAD). The service owns the
+// lock, the order of refusals and the write.
+import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
+import { isHostQuestion, type HostQuestion } from "../review/types";
+import type { FlowClosure, FlowClosureKind, FlowStatus, GateOutcome, OperatorConfirmation, TrackerAdapter } from "./types";
+
+export const FLOW_CLOSURE_KINDS: readonly FlowClosureKind[] = ["landed", "abandoned", "superseded"];
+
+export type CloseArguments = {
+  kind: FlowClosureKind;
+  reason: string;
+  pr?: string | undefined;
+  supersededBy?: string | undefined;
+};
+
+function isClosureKind(value: string): value is FlowClosureKind {
+  return (FLOW_CLOSURE_KINDS as readonly string[]).includes(value);
+}
+
+/** One line, non-empty, nothing a card or a terminal would hide or rewrite. Returns the trimmed value. */
+function singleLine(verb: string, flag: string, value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`${verb}: ${flag} must not be empty.`);
+  }
+  if (/[\r\n]/.test(value)) {
+    throw new Error(`${verb}: ${flag} must fit on one line (no line breaks) — it is written as a single \`journal.md\` bullet.`);
+  }
+  if (hiddenInCard(trimmed)) {
+    throw new Error(`${verb}: ${flag} ${HIDDEN_IN_CARD}.`);
+  }
+  return trimmed;
+}
+
+/**
+ * Refusal 1 of `flow close`: the arguments alone. Runs before the flow is read,
+ * so a malformed request never reaches the operator's question.
+ */
+export function parseCloseArguments(input: {
+  kind?: string | undefined;
+  reason?: string | undefined;
+  pr?: string | undefined;
+  supersededBy?: string | undefined;
+}): CloseArguments {
+  const verb = "flow close";
+  if (input.kind === undefined || !input.kind.trim()) {
+    throw new Error(`${verb} requires --kind <${FLOW_CLOSURE_KINDS.join("|")}>.`);
+  }
+  const kind = input.kind.trim();
+  if (!isClosureKind(kind)) {
+    throw new Error(`${verb}: unknown --kind "${kind}"; expected one of ${FLOW_CLOSURE_KINDS.join(", ")}.`);
+  }
+  if (input.reason === undefined) {
+    throw new Error(`${verb} requires --reason "<why>".`);
+  }
+  const reason = singleLine(verb, "--reason", input.reason);
+  if (kind === "superseded" && input.supersededBy === undefined) {
+    throw new Error(`${verb}: --kind superseded requires --superseded-by <flow-id|url>.`);
+  }
+  if (kind !== "superseded" && input.supersededBy !== undefined) {
+    throw new Error(`${verb}: --superseded-by is only valid with --kind superseded.`);
+  }
+  const supersededBy = input.supersededBy === undefined ? undefined : singleLine(verb, "--superseded-by", input.supersededBy);
+  const pr = input.pr === undefined ? undefined : singleLine(verb, "--pr", input.pr);
+  return { kind, reason, ...(pr !== undefined ? { pr } : {}), ...(supersededBy !== undefined ? { supersededBy } : {}) };
+}
+
+/** Refusal 1 of `flow reopen`. Returns the trimmed reason. */
+export function parseReopenReason(reason: string | undefined): string {
+  if (reason === undefined) {
+    throw new Error('flow reopen requires --reason "<why>".');
+  }
+  return singleLine("flow reopen", "--reason", reason);
+}
+
+/**
+ * The host question a `host-question` yes must carry, narrowed for storage.
+ * Refuses a host-question yes without a complete record: the record is what
+ * makes that channel auditable. Other channels carry none.
+ */
+export function confirmedHostQuestion(verb: string, answer: OperatorConfirmation): HostQuestion | undefined {
+  if (answer.confirmedVia !== "host-question") return undefined;
+  if (!isHostQuestion(answer.hostQuestion)) {
+    throw new Error(`${verb}: a host-question confirmation must carry the complete host question record; nothing was written.`);
+  }
+  return answer.hostQuestion;
+}
+
+/** `name: detail; …` over the failing gates, or `none`. */
+export function failingGatesText(gates: readonly GateOutcome[]): string {
+  const failing = gates.filter((gate) => gate.status === "fail").map((gate) => `${gate.name}: ${gate.detail}`);
+  return failing.length > 0 ? failing.join("; ") : "none";
+}
+
+/**
+ * The one question the operator answers on every channel (terminal, host
+ * question, card). The host channel compares it verbatim, so it is built from
+ * the same reading the closure records.
+ */
+export function closeQuestion(input: {
+  id: string;
+  kind: FlowClosureKind;
+  reason: string;
+  gates: readonly GateOutcome[];
+  transition: { detail: string };
+  head: string | null;
+  pr: string | null;
+}): string {
+  return (
+    `Close flow ${input.id} as ${input.kind} without completing it? ` +
+    `Failing gates: ${failingGatesText(input.gates)}. ` +
+    `Transition: ${input.transition.detail}. ` +
+    `Reason: ${input.reason}. ` +
+    `Context: ${JSON.stringify({ head: input.head, pr: input.pr })}`
+  );
+}
+
+/** The `flow reopen` question: what comes back, what is undone, and why. */
+export function reopenQuestion(input: { id: string; closure: FlowClosure; reason: string; head: string | null }): string {
+  return (
+    `Reopen flow ${input.id} as ${reopenStatus(input.closure)}? ` +
+    `Closed as ${input.closure.kind}: ${input.closure.reason}. ` +
+    `Reason: ${input.reason}. ` +
+    `Context: ${JSON.stringify({ head: input.head })}`
+  );
+}
+
+/** The status `flow reopen` restores: the one the flow was closed from. */
+export function reopenStatus(closure: FlowClosure): FlowStatus {
+  return closure.fromStatus;
+}
+
+/**
+ * The PR's state for the closure record. Never a refusal: a tracker that is
+ * absent, cannot answer, or does not say leaves the PR `unverified`.
+ */
+export async function readClosurePr(
+  tracker: TrackerAdapter | null,
+  url: string,
+): Promise<NonNullable<FlowClosure["pr"]>> {
+  const unverified = { url, state: "unverified" as const };
+  try {
+    if (!tracker || !(await tracker.detect())) return unverified;
+    const status = await tracker.prStatus(url);
+    if (!status.exists) return unverified;
+    switch (status.state?.toUpperCase()) {
+      case "MERGED":
+        return { url, state: "merged" };
+      case "OPEN":
+        return { url, state: "open" };
+      case "CLOSED":
+        return { url, state: "closed" };
+      default:
+        return unverified;
+    }
+  } catch {
+    // Spec: an unreachable tracker records `unverified` and is not a refusal.
+    return unverified;
+  }
+}
+
+const HEAD_TIMEOUT_MS = 3000;
+
+/** The working tree's HEAD commit, or null when there is none to read (not a git checkout, no commits, no git). */
+export async function workingTreeHead(cwd: string): Promise<string | null> {
+  try {
+    const proc = Bun.spawn(["git", "rev-parse", "--verify", "HEAD^{commit}"], {
+      cwd,
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: HEAD_TIMEOUT_MS,
+    });
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    const sha = out.trim();
+    return code === 0 && /^[0-9a-f]{7,64}$/i.test(sha) ? sha : null;
+  } catch {
+    // No git on PATH, or the directory vanished: the closure records an unknown head.
+    return null;
+  }
+}

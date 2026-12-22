@@ -10,11 +10,19 @@ const TRANSITIONS: Record<FlowStatus, FlowStatus[]> = {
   completing: ["done", "in-progress", "blocked"],
   blocked: [], // unblock restores previousStatus explicitly
   done: [],
+  // Flow 565: terminal. No list here names `closed` either, so `transition()`
+  // can neither enter nor leave it: only `close()` and `reopen()` do, directly.
+  closed: [],
 };
+
+/** `blocked` is reachable from every status except the terminal ones and itself. */
+function canBlockFrom(from: FlowStatus): boolean {
+  return from !== "done" && from !== "blocked" && from !== "closed";
+}
 
 export function canTransition(from: FlowStatus, to: FlowStatus): boolean {
   if (to === "blocked") {
-    return from !== "done" && from !== "blocked";
+    return canBlockFrom(from);
   }
   return TRANSITIONS[from]?.includes(to) ?? false;
 }
@@ -24,7 +32,7 @@ export function assertTransition(from: FlowStatus, to: FlowStatus): void {
     throw new Error(
       `Invalid flow transition: ${from} -> ${to}. Allowed from ${from}: ${[
         ...(TRANSITIONS[from] ?? []),
-        ...(from !== "done" && from !== "blocked" ? ["blocked"] : []),
+        ...(canBlockFrom(from) ? ["blocked"] : []),
       ].join(", ") || "(none)"}`,
     );
   }

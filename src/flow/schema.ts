@@ -30,6 +30,7 @@ const FLOW_STATUSES = [
   "completing",
   "done",
   "blocked",
+  "closed",
 ] as const;
 
 /**
@@ -145,6 +146,15 @@ export function flowStateSchema(): Record<string, unknown> {
         description:
           "flow 291: append-only record of every `flow complete` attempt's gate outcomes — every gate evaluated, passing, failing and skipped alike — written on every attempt from now on, pass or fail. Absent means no attempt has been recorded under this field's existence (including every flow.json written before it existed).",
         items: { $ref: "#/definitions/completionAttempt" },
+      },
+      closure: {
+        $ref: "#/definitions/flowClosure",
+        description: "flow 565: the current closure, written by `flow close`; present only while status is `closed`.",
+      },
+      closureHistory: {
+        type: "array",
+        description: "flow 565: closures undone by `flow reopen`, oldest first. Append-only.",
+        items: { $ref: "#/definitions/flowClosure" },
       },
       acConfirmed: {
         type: "object",
@@ -354,6 +364,46 @@ export function flowStateSchema(): Record<string, unknown> {
           acChecksum: {
             type: ["string", "null"],
             description: "The acceptance-criteria checksum in force when this attempt ran.",
+          },
+        },
+      },
+      flowClosure: {
+        type: "object",
+        description:
+          "flow 565: a flow closed by the operator without completing — why, who confirmed it and through which channel, the status it left, and the full completion-gate snapshot at that moment. No `complete` signature is written.",
+        additionalProperties: true,
+        required: ["kind", "reason", "closedAt", "closedBy", "confirmedVia", "operatorWords", "fromStatus", "head", "gates", "transition"],
+        properties: {
+          kind: { type: "string", enum: ["landed", "abandoned", "superseded"] },
+          reason: { type: "string", minLength: 1, description: "One line, no control characters." },
+          closedAt: { type: "string", description: "ISO 8601." },
+          closedBy: { $ref: "#/definitions/identity" },
+          confirmedVia: { type: "string", enum: ["terminal", "host-question", "shell-card", "desktop-card"] },
+          operatorWords: { type: "string", description: "The operator's answer, verbatim." },
+          hostQuestion: { type: "object", additionalProperties: true, description: "Only with confirmedVia host-question." },
+          fromStatus: { type: "string", enum: [...FLOW_STATUSES] },
+          fromPreviousStatus: {
+            type: "string",
+            enum: [...FLOW_STATUSES],
+            description: "The top-level previousStatus, moved here when fromStatus is blocked.",
+          },
+          head: { type: ["string", "null"], description: "The working tree's HEAD at closing, or null when unreadable." },
+          pr: {
+            type: "object",
+            additionalProperties: false,
+            required: ["url", "state"],
+            properties: {
+              url: { type: "string" },
+              state: { type: "string", enum: ["merged", "open", "closed", "unverified"] },
+            },
+          },
+          supersededBy: { type: "string", description: "A flow id or URL; only for kind superseded." },
+          gates: { type: "array", items: { $ref: "#/definitions/gateOutcome" } },
+          transition: {
+            type: "object",
+            additionalProperties: false,
+            required: ["allowed", "detail"],
+            properties: { allowed: { type: "boolean" }, detail: { type: "string" } },
           },
         },
       },

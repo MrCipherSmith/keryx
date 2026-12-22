@@ -187,9 +187,23 @@ import {
   renderTasksDoc,
 } from "./templates";
 import type { NextTaskDecision } from "./machine";
+import {
+  closeQuestion,
+  confirmedHostQuestion,
+  failingGatesText,
+  parseCloseArguments,
+  parseReopenReason,
+  readClosurePr,
+  reopenQuestion,
+  reopenStatus,
+  workingTreeHead,
+} from "./closure";
 import { checkTaskProjectContext } from "./task-project-context";
 import type {
   FlowCheckResult,
+  FlowCloseInput,
+  FlowClosure,
+  FlowReopenInput,
   FlowCompleteResult,
   FlowCompletionCheck,
   PrMergeReading,
@@ -733,6 +747,47 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     return save(cwd, dir, flow, event, detail);
   }
 
+  /**
+   * The read-only completion check (flow 364, AC4) over an already-loaded flow:
+   * `checkComplete()` calls it without a lock, `close()` under the flow lock
+   * (flow 565), so both report one answer.
+   */
+  async function completionCheck(
+    cwd: string,
+    dir: string,
+    flow: FlowState,
+    mergedCommit: string | undefined,
+    confirmToken: string | undefined,
+  ): Promise<FlowCompletionCheck> {
+    const merged = Boolean(mergedCommit);
+    const allowed = completionAdmitted(flow.status, merged);
+    const transition = allowed
+      ? { allowed, detail: `${flow.status} → completing` }
+      : {
+          allowed,
+          detail:
+            flow.status === "done"
+              ? "already done"
+              : flow.status === "in-progress"
+                ? `in-progress: record the PR first (\`keryx flow implemented ${flow.id} --pr <url>\`), or pass a merged commit`
+                : `"${flow.status}" cannot move to completing; complete runs from "implemented" (or "in-progress" with a merged commit)`,
+        };
+    const evaluation = await evaluateCompletionGates(cwd, dir, flow, mergedCommit ?? undefined, confirmToken);
+    return {
+      id: flow.id,
+      status: flow.status,
+      updatedAt: flow.updatedAt,
+      checkedAt: now(),
+      transition,
+      merge: prMergeState(evaluation.pr, evaluation.gates),
+      gates: evaluation.gates,
+      passed: allowed && evaluation.gates.every((gate) => gate.status !== "fail"),
+      confirmationRequired: flow.gates?.confirmation === true,
+      exceptionContext: { head: evaluation.evaluatedHeadCommit ?? null, acChecksum: flow.acChecksum,
+        prUrl: flow.pr.url, baseBranch: flow.baseBranch ?? null, mergedCommit: mergedCommit ?? null },
+    };
+  }
+
   return {
     async init(input: FlowInitInput): Promise<FlowInitResult> {
       if (!input.title && !input.issue) {
@@ -931,6 +986,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
             tasksTotal: flow.tasks.length,
             ...(flow.status === "done" && completion?.cleanCompletion !== undefined ? { cleanCompletion: completion.cleanCompletion } : {}),
             ...(flow.status === "done" && completion?.exceptions ? { exceptions: completion.exceptions } : {}),
+            ...(flow.status === "closed" && flow.closure ? { closure: flow.closure } : {}),
           });
         } catch {
           // surfaced by `flow check`
@@ -965,7 +1021,10 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
      * rather than re-derived by a model from prose.
      */
     async next({ cwd, id }): Promise<NextTaskDecision> {
-      return nextTask((await load(cwd, id)).flow.tasks);
+      const { flow } = await load(cwd, id);
+      // Flow 565: a closed flow hands out no work, whatever its tasks say.
+      if (flow.status === "closed") return { kind: "none", unresolved: [] };
+      return nextTask(flow.tasks);
     },
 
     /**
@@ -1492,33 +1551,88 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       // running at the same moment can make this read stale, which is what
       // `updatedAt` on the result is for.
       const { dir, flow } = await load(cwd, id);
-      const merged = Boolean(mergedCommit);
-      const allowed = completionAdmitted(flow.status, merged);
-      const transition = allowed
-        ? { allowed, detail: `${flow.status} → completing` }
-        : {
-            allowed,
-            detail:
-              flow.status === "done"
-                ? "already done"
-                : flow.status === "in-progress"
-                  ? `in-progress: record the PR first (\`keryx flow implemented ${flow.id} --pr <url>\`), or pass a merged commit`
-                  : `"${flow.status}" cannot move to completing; complete runs from "implemented" (or "in-progress" with a merged commit)`,
-          };
-      const evaluation = await evaluateCompletionGates(cwd, dir, flow, mergedCommit ?? undefined, confirmToken);
-      return {
-        id: flow.id,
-        status: flow.status,
-        updatedAt: flow.updatedAt,
-        checkedAt: now(),
-        transition,
-        merge: prMergeState(evaluation.pr, evaluation.gates),
-        gates: evaluation.gates,
-        passed: allowed && evaluation.gates.every((gate) => gate.status !== "fail"),
-        confirmationRequired: flow.gates?.confirmation === true,
-        exceptionContext: { head: evaluation.evaluatedHeadCommit ?? null, acChecksum: flow.acChecksum,
-          prUrl: flow.pr.url, baseBranch: flow.baseBranch ?? null, mergedCommit: mergedCommit ?? null },
-      };
+      return completionCheck(cwd, dir, flow, mergedCommit ?? undefined, confirmToken);
+    },
+
+    async close(input: FlowCloseInput): Promise<FlowState> {
+      // Refusal 1: the arguments, before the flow is read or the operator asked.
+      const args = parseCloseArguments(input);
+      return mutate(input.cwd, input.id, async ({ dir, flow }) => {
+        // Refusal 2: terminal statuses.
+        if (flow.status === "done" || flow.status === "closed") {
+          throw new Error(`flow close: flow ${flow.id} is already "${flow.status}"; there is nothing to close.`);
+        }
+        // Refusal 3: a flow that can complete normally is completed, not closed.
+        // A `blocked` flow never trips this: its transition is not allowed.
+        const check = await completionCheck(input.cwd, dir, flow, undefined, undefined);
+        if (check.transition.allowed && check.gates.every((gate) => gate.status === "pass" || gate.status === "skipped")) {
+          throw new Error(`flow ${flow.id} passes its gates; run keryx flow complete ${flow.id}`);
+        }
+        const [head, pr] = await Promise.all([
+          workingTreeHead(input.cwd),
+          args.pr === undefined ? Promise.resolve(undefined) : readClosurePr(deps.tracker, args.pr),
+        ]);
+        // Refusal 4: no operator yes. A throwing callback (no operator to ask) propagates as is.
+        const question = closeQuestion({
+          id: flow.id, kind: args.kind, reason: args.reason, gates: check.gates, transition: check.transition,
+          head, pr: args.pr ?? null,
+        });
+        const answer = await input.confirm(question);
+        if (!answer) {
+          throw new Error(`flow close: the operator did not confirm closing flow ${flow.id}; nothing was written.`);
+        }
+        const hostQuestion = confirmedHostQuestion("flow close", answer);
+        const fromStatus = flow.status;
+        const closure: FlowClosure = {
+          kind: args.kind,
+          reason: args.reason,
+          closedAt: now(),
+          closedBy: resolveSignerIdentity({ stated: input.signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity }),
+          confirmedVia: answer.confirmedVia,
+          operatorWords: answer.operatorWords,
+          ...(hostQuestion ? { hostQuestion } : {}),
+          fromStatus,
+          ...(fromStatus === "blocked" && flow.previousStatus ? { fromPreviousStatus: flow.previousStatus } : {}),
+          head,
+          ...(pr ? { pr } : {}),
+          ...(args.supersededBy !== undefined ? { supersededBy: args.supersededBy } : {}),
+          gates: check.gates,
+          transition: { allowed: check.transition.allowed, detail: check.transition.detail },
+        };
+        // Set directly, like `unblock`: no machine edge leads to `closed`.
+        flow.status = "closed";
+        flow.closure = closure;
+        // Desktop reads the top-level field, so a closed flow must not carry it.
+        delete flow.previousStatus;
+        const detail =
+          `${closure.kind} via ${closure.confirmedVia}: ${closure.reason} ` +
+          `(from ${fromStatus}; failing gates: ${failingGatesText(closure.gates)}; transition: ${closure.transition.detail})`;
+        return save(input.cwd, dir, flow, "closed", detail);
+      });
+    },
+
+    async reopen(input: FlowReopenInput): Promise<FlowState> {
+      const reason = parseReopenReason(input.reason);
+      return mutate(input.cwd, input.id, async ({ dir, flow }) => {
+        const closure = flow.closure;
+        if (flow.status !== "closed" || !closure) {
+          throw new Error(`flow reopen: flow ${flow.id} is "${flow.status}", not "closed"; only a closed flow reopens.`);
+        }
+        const head = await workingTreeHead(input.cwd);
+        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head }));
+        if (!answer) {
+          throw new Error(`flow reopen: the operator did not confirm reopening flow ${flow.id}; nothing was written.`);
+        }
+        confirmedHostQuestion("flow reopen", answer);
+        const restored = reopenStatus(closure);
+        flow.closureHistory = [...(flow.closureHistory ?? []), closure];
+        delete flow.closure;
+        flow.status = restored;
+        if (restored === "blocked" && closure.fromPreviousStatus) {
+          flow.previousStatus = closure.fromPreviousStatus;
+        }
+        return save(input.cwd, dir, flow, "reopened", `as ${restored} via ${answer.confirmedVia}: ${reason}`);
+      });
     },
 
     async complete({
