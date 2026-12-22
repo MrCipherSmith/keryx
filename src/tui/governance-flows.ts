@@ -6,6 +6,7 @@
 import path from "node:path";
 import { completionFixHint } from "../flow/service";
 import type { FlowCompleteResult, FlowCompletionCheck, GateOutcome } from "../flow/types";
+import { closedCountsByKind } from "../governance/report";
 import { renderEffectLine, renderSummaryLine, type FlowGovernance, type GovernanceReport } from "../governance/service";
 import { formatHygieneTags, type FlowHygiene } from "./flow-hygiene";
 
@@ -21,10 +22,12 @@ export function flowEntriesFrom(report: GovernanceReport, cwd: string): FlowEntr
   const project = report.projects.find((candidate) => path.resolve(candidate.root) === path.resolve(cwd));
   if (project === undefined) return { flows: [], note: "This report does not cover the current project. Press r to run one for it." };
   if (project.state === "skipped") return { flows: [], note: `The current project was skipped: ${project.reason ?? "unknown reason"}.` };
-  const open = project.flows.filter((flow) => flow.status !== "done");
+  // Flow 565: `closed` is its own group between open and done — never folded into either.
+  const open = project.flows.filter((flow) => flow.status !== "done" && flow.status !== "closed");
+  const closed = project.flows.filter((flow) => flow.status === "closed");
   const done = project.flows.filter((flow) => flow.status === "done");
   const newestFirst = (a: FlowGovernance, b: FlowGovernance): number => b.id.localeCompare(a.id, "en", { numeric: true });
-  const flows = [...open.sort(newestFirst), ...done.sort(newestFirst)];
+  const flows = [...open.sort(newestFirst), ...closed.sort(newestFirst), ...done.sort(newestFirst)];
   return { flows, note: flows.length === 0 ? "No flows in this project yet." : undefined };
 }
 
@@ -39,6 +42,7 @@ export type CloseOffer = { kind: "close" } | { kind: "confirm-in-terminal" } | {
  */
 export function closeOffer(flow: Pick<FlowGovernance, "id" | "status" | "updatedAt">, check: FlowCompletionCheck | undefined): CloseOffer {
   if (flow.status === "done") return { kind: "none", reason: "already done" };
+  if (flow.status === "closed") return { kind: "none", reason: "closed by an operator — reopen it from a terminal first" };
   if (check === undefined) return { kind: "none", reason: "press c to check first" };
   if (check.updatedAt < flow.updatedAt) return { kind: "none", reason: "the flow changed since the check — press c again" };
   // Review L-005: a direct merge has no PR to read, and the modal never names a commit.
@@ -99,10 +103,11 @@ export function formatFlowEntryLines(flow: FlowGovernance, state: FlowEntryState
   const marker = state.selected ? "▸" : " ";
   const verdict = state.check === undefined ? "" : state.check.passed ? "  [check: would pass]" : "  [check: would not pass]";
   const lines = [
-    `${marker} ${flow.id} ${flow.status}  ${flow.title}${formatHygieneTags(state.hygiene)}${verdict}`,
+    `${marker} ${flow.id} ${flowStatusLabel(flow)}  ${flow.title}${formatHygieneTags(state.hygiene)}${verdict}`,
     `    ${renderSummaryLine(flow.summary)}`,
     `    ${renderEffectLine(flow.effect)}`,
   ];
+  if (flow.status === "closed" && flow.closure !== undefined) lines.push(`    closed ${flow.closure.kind}: ${flow.closure.reason}`);
   if (!state.selected) return lines;
   for (const note of state.hygiene?.notes ?? []) lines.push(`    ${note}`);
   if (state.checking) lines.push("    Checking… (every completion gate, read-only)");
@@ -148,6 +153,18 @@ export function wrapHanging(line: string, width: number | undefined): string[] {
   return rows;
 }
 
+/** Flow 565: `closed:<kind>` for a closed flow, the plain status otherwise. */
+export function flowStatusLabel(flow: Pick<FlowGovernance, "status" | "closure">): string {
+  return flow.status === "closed" ? `closed:${flow.closure?.kind ?? "unknown"}` : flow.status;
+}
+
+/** Flow 565: closed flows counted per kind, for the list header. */
+export function closedSummaryLine(flows: readonly FlowGovernance[]): string | undefined {
+  const counts = closedCountsByKind(flows);
+  const parts = Object.entries(counts).map(([kind, count]) => `${kind} ${count}`);
+  return parts.length === 0 ? undefined : `closed (not done): ${parts.join(", ")}`;
+}
+
 /** The actions row under the list, for the selected flow. */
 export function formatActionLine(
   flow: FlowGovernance | undefined,
@@ -160,6 +177,7 @@ export function formatActionLine(
   }
   if (flow === undefined) return "";
   if (flow.status === "done") return `${flow.id} is done — nothing to check or close`;
+  if (flow.status === "closed") return `${flow.id} is closed (${flow.closure?.kind ?? "unknown"}) — nothing to check or complete; reopen it with \`keryx flow reopen ${flow.id}\` in a terminal`;
   const close =
     offer === undefined || offer.kind === "none"
       ? `close: ${offer?.reason ?? "press c to check first"}`

@@ -68,7 +68,9 @@ function load() {
         const keys = value => Object.fromEntries(Object.keys(value ?? {}).map(key => [key, null]));
         const exceptions = rows => Array.isArray(rows) && rows.some(row => row?.exceptions?.length)
           ? [{exceptions:[true]}] : [];
-        summary = {id, title, status, previousStatus, owner, source, pr, baseBranch, updatedAt,
+        const closure = flow.status === 'closed' && flow.closure && typeof flow.closure === 'object'
+          ? {kind: flow.closure.kind, reason: flow.closure.reason, closedAt: flow.closure.closedAt} : undefined;
+        summary = {id, title, status, previousStatus, owner, source, pr, baseBranch, updatedAt, closure,
           tasks: Array.isArray(flow.tasks) ? flow.tasks.map(task => ({status:task?.status})) : [],
           acKinds:keys(flow.acKinds), acConfirmed:keys(flow.acConfirmed),
           signatures:exceptions(flow.signatures), completionAttempts:exceptions(flow.completionAttempts)};

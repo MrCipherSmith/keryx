@@ -9,7 +9,7 @@ export type FlowNeed = "blocked" | "next";
  * flow waits for an unblock; any other flow waits when `stateActions` marks one of its buttons primary (freeze or start).
  */
 export function flowNeed(card: FlowCard): FlowNeed | null {
-  if (card.error || card.status === "done") return null;
+  if (card.error || card.status === "done" || card.status === "closed") return null;
   if (card.blocked || card.status === "blocked") return "blocked";
   return stateActions(card, criteriaCountOf(card)).some(action => action.primary) ? "next" : null;
 }

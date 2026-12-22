@@ -9,7 +9,7 @@ import { EmptyState, Kbd, overlayOpen, Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
 import { FlowDetailPanel, TextFormDialog, type LinkedSession } from "./FlowDetail";
 import { Menu } from "../components/Menu";
-import { LANES, STATUS_LABEL, blockReason, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
+import { LANES, STATUS_LABEL, blockReason, closureLine, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
 import { NeedsYou } from "./NeedsYou";
 import { flowNeed, type FlowNeed } from "./needsYouFlows";
 import { useFlowAction } from "./useFlowAction";
@@ -122,7 +122,9 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
 
   const broken = useMemo(() => visible.filter((c) => c.error), [visible]);
   const openCard = openDir ? flows.cards.find((c) => c.dir === openDir) ?? null : null;
-  const activeCount = visible.filter((c) => laneOf(c) !== "done").length;
+  const closedCount = visible.filter((c) => laneOf(c) === "closed").length;
+  const doneCount = visible.filter((c) => laneOf(c) === "done").length;
+  const activeCount = visible.length - closedCount - doneCount;
   const boardReady = !flows.loading && !flows.error && flows.refreshedAt !== null;
 
   useEffect(() => {
@@ -162,7 +164,7 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
         <div className="flows-heading">
           <h1 className="sr-only">Flows</h1>
           <span className="count-label">
-            {activeCount} active · {visible.length - activeCount} done
+            {activeCount} active · {doneCount} done{closedCount > 0 ? ` · ${closedCount} closed` : ""}
           </span>
         </div>
         <div className="search-field">
@@ -333,7 +335,7 @@ function Lane({
   openDir: string | null;
   loading: boolean;
 }) {
-  const isDone = id === "done";
+  const isDone = id === "done" || id === "closed";
   const [collapsed, setCollapsed] = useState(isDone);
   const [limit, setLimit] = useState(isDone ? DONE_CAP : LANE_CAP);
   const shown = cards.slice(0, limit);
@@ -358,7 +360,7 @@ function Lane({
         <span className="lane-count">{cards.length}</span>
         <div className="grow" />
         {isDone ? (
-          <IconButton size="sm" onClick={() => setCollapsed(true)} label="Collapse Done" title="Collapse">
+          <IconButton size="sm" onClick={() => setCollapsed(true)} label={`Collapse ${label}`} title="Collapse">
             <Icon name="chevronRight" size={14} />
           </IconButton>
         ) : null}
@@ -408,6 +410,7 @@ const FlowCardView = memo(function FlowCardView({
         <span className="flow-id">#{card.id}</span>
         {card.error ? <Badge tone="danger">Unreadable</Badge> : null}
         {card.completionExceptions ? <Badge tone="warn" title="Completed with recorded exceptions">Exceptions</Badge> : null}
+        {card.status === "closed" ? <Badge tone="neutral" title={closureLine(card) ?? undefined}>{`Closed · ${card.closureKind ?? "unknown"}`}</Badge> : null}
         <span className="grow" />
         <time className="flow-time" dateTime={card.updatedAt ?? undefined} title={absoluteTime(card.updatedAt)}>
           {relativeTime(card.updatedAt)}
@@ -448,7 +451,7 @@ const FlowCardView = memo(function FlowCardView({
     </button>
     <div className="card-actions">
       {card.blocked ? <BlockedBadge cwd={cwd} card={card} onChanged={onChanged} /> : null}
-      <FlowSessionButton card={card} onOpenSession={onOpenSession} />
+      {card.status === "closed" ? null : <FlowSessionButton card={card} onOpenSession={onOpenSession} />}
     </div>
     </article>
   );
@@ -563,7 +566,7 @@ function ListView({ cards, onOpen, openDir, onOpenSession }: { cards: FlowCard[]
               <td className="col-time" title={absoluteTime(c.updatedAt)}>
                 {relativeTime(c.updatedAt)}
               </td>
-              <td className="col-actions"><FlowSessionButton card={c} onOpenSession={onOpenSession} /></td>
+              <td className="col-actions">{c.status === "closed" ? null : <FlowSessionButton card={c} onOpenSession={onOpenSession} />}</td>
             </tr>
           ))}
         </tbody>
@@ -578,6 +581,7 @@ function ListView({ cards, onOpen, openDir, onOpenSession }: { cards: FlowCard[]
 }
 
 export function StatusPill({ card }: { card: FlowCard }) {
+  if (card.status === "closed") return <span className="pill pill-closed" title={closureLine(card) ?? undefined}>{`Closed · ${card.closureKind ?? "unknown"}`}</span>;
   if (card.blocked) return <span className="pill pill-blocked">Blocked</span>;
   return <span className={`pill pill-${card.status}`}>{STATUS_LABEL[card.status] ?? card.status}</span>;
 }

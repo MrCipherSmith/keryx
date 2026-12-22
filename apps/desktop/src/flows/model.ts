@@ -46,6 +46,7 @@ export const LANES = [
   { id: "implemented", label: "Implemented" },
   { id: "completing", label: "Completing" },
   { id: "done", label: "Done" },
+  { id: "closed", label: "Closed" },
 ] as const;
 
 export type LaneId = (typeof LANES)[number]["id"] | "other";
@@ -57,6 +58,7 @@ export const STATUS_LABEL: Record<string, string> = {
   implemented: "Implemented",
   completing: "Completing",
   done: "Done",
+  closed: "Closed",
   blocked: "Blocked",
 };
 
@@ -64,6 +66,7 @@ const LANE_IDS = new Set<string>(LANES.map((l) => l.id));
 
 /** Blocked flows sit in the lane they were blocked from. */
 export function laneOf(card: FlowCard): LaneId {
+  if (card.status === "closed") return "closed";
   const status = card.blocked || card.status === "blocked" ? (card.previousStatus ?? "in-progress") : card.status;
   return LANE_IDS.has(status) ? (status as LaneId) : "other";
 }
@@ -98,6 +101,16 @@ export interface StateAction {
  * would refuse are off and say why, so the next step is visible.
  */
 export function stateActions(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): StateAction[] {
+  // Flow 565: a closed flow takes no action. Reopening needs the operator's confirmation in a terminal or an agent session.
+  if (card.status === "closed") {
+    const hint = "The flow is closed. Reopen it in a terminal or an agent session first.";
+    return [
+      { id: "freeze", label: "Freeze criteria…", enabled: false, hint, primary: false },
+      { id: "start", label: "Start", enabled: false, hint, primary: false },
+      { id: "block", label: "Block…", enabled: false, hint, primary: false },
+      { id: "next", label: "Next task", enabled: false, hint, primary: false },
+    ];
+  }
   const blocked = card.blocked || card.status === "blocked";
   const done = card.status === "done";
   const initializing = card.status === "initializing";
@@ -150,6 +163,7 @@ export function blockReason(entries: readonly FlowJournalEntry[]): string | null
  * ready → start; initializing without criteria waits on the criteria being written (no action of ours); else nothing.
  */
 export function nextStep(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): { id: StateActionId | null; hint: string } | null {
+  if (card.status === "closed") return null;
   if (card.blocked || card.status === "blocked") return { id: "unblock", hint: "Blocked: unblock the flow to continue." };
   if (card.status === "initializing") {
     return criteriaCount === 0
@@ -171,6 +185,13 @@ export function nextStepHint(card: Pick<FlowCard, "status" | "blocked">, criteri
  */
 export function criteriaCountOf(card: Pick<FlowCard, "acTotal">): number {
   return card.acTotal;
+}
+
+/** Flow 565: how a closed card reads: the kind and the reason, or null for any other card. */
+export function closureLine(card: Pick<FlowCard, "status" | "closureKind" | "closureReason">): string | null {
+  if (card.status !== "closed") return null;
+  const kind = card.closureKind ?? "unknown";
+  return card.closureReason ? `Closed (${kind}): ${card.closureReason}` : `Closed (${kind})`;
 }
 
 /** Free-text CLI argument rules (the Rust core refuses the same). */
@@ -203,6 +224,8 @@ export function flowRef(card: FlowCard): string | null {
 export function terminalCommands(card: FlowCard): Array<{ label: string; command: string }> {
   const ref = flowRef(card);
   if (ref === null) return [];
+  // Flow 565: the one thing a closed flow takes is a reopen, which the operator confirms in a terminal.
+  if (card.status === "closed") return [{ label: "Reopen", command: `keryx flow reopen ${ref} --reason <why>` }];
   return [
     { label: "Mark implemented", command: `keryx flow implemented ${ref} --pr <draft-PR-url>` },
     { label: "Confirm a criterion", command: `keryx flow ac confirm ${ref} <ACn> --note <evidence>` },

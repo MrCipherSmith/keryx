@@ -49,6 +49,10 @@ pub struct FlowCard {
     pub ac_confirmed: usize,
     pub updated_at: Option<String>,
     pub completion_exceptions: bool,
+    /// Flow 565: the closure record, present only while `status` is `closed`.
+    pub closure_kind: Option<String>,
+    pub closure_reason: Option<String>,
+    pub closed_at: Option<String>,
     pub error: Option<String>,
 }
 
@@ -229,6 +233,17 @@ pub(super) fn detail_from_files(name: &str, mut read: impl FnMut(&str) -> Option
     }
 }
 
+/// The `status` of the flow package `package` under `cwd`, read from its
+/// `flow.json`; `None` when the package cannot be read (a broken card is not a
+/// closed one, and `keryx` itself refuses what it cannot read).
+fn package_status(cwd: &Path, package: &str) -> Result<Option<String>, String> {
+    let root = flows_root(cwd)?.ok_or_else(|| format!("This project has no {FLOWS_SUBDIR} folder"))?;
+    Ok(flow_dirs(&root).iter().find(|(name, _)| name == package).and_then(|(name, dir)| {
+        let (card, flow) = card_from_files(name, |file| read_inside(dir, file));
+        flow.map(|_| card.status)
+    }))
+}
+
 /// Refuse unless `package` is one existing flow package under `cwd`.
 pub fn require_flow_dir(cwd: &Path, package: &str) -> Result<(), String> {
     actions::validate_flow_dir(package)?;
@@ -283,6 +298,10 @@ pub async fn flows_get(view: Webview, cwd: String, dir: String) -> Result<FlowDe
 pub fn prepare_action(cwd: &Path, package: &str, action: &actions::FlowAction) -> Result<Vec<String>, String> {
     let argv = actions::build_argv(package, action)?;
     require_flow_dir(cwd, package)?;
+    // Flow 565: a closed flow takes no action from the board, not even a read-only one.
+    if let Some(status) = package_status(cwd, package)? {
+        actions::refuse_if_closed(&status)?;
+    }
     Ok(argv)
 }
 
@@ -499,6 +518,45 @@ mod tests {
         }
         // A well-formed name that is not on disk is refused too.
         assert!(prepare_action(tmp.path(), "497-2026-11-15-gone", &block).unwrap_err().contains("not found"));
+    }
+
+    #[test]
+    fn a_closed_flow_reads_its_closure_and_is_refused_every_action() {
+        let tmp = tempfile::tempdir().unwrap();
+        let flows = tmp.path().join(".metaproject/flows");
+        let closed = flows.join("565-2026-12-22-closed");
+        std::fs::create_dir_all(&closed).unwrap();
+        std::fs::write(
+            closed.join("flow.json"),
+            r#"{"id":"565","title":"closed","status":"closed","tasks":[],"closure":{"kind":"abandoned","reason":"no longer needed","closedAt":"2026-12-22T10:00:00.000Z"}}"#,
+        )
+        .unwrap();
+        let open = flows.join("566-2026-12-22-open");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::write(open.join("flow.json"), r#"{"id":"566","title":"open","status":"ready","tasks":[]}"#).unwrap();
+
+        let cards = list_flows(tmp.path()).unwrap();
+        assert_eq!(cards[0].status, "closed");
+        assert!(!cards[0].blocked);
+        assert_eq!(cards[0].closure_kind.as_deref(), Some("abandoned"));
+        assert_eq!(cards[0].closure_reason.as_deref(), Some("no longer needed"));
+        assert_eq!(cards[0].closed_at.as_deref(), Some("2026-12-22T10:00:00.000Z"));
+        assert!(cards[1].closure_kind.is_none() && cards[1].closed_at.is_none());
+
+        let block = actions::FlowAction::Block { reason: "waiting".into() };
+        for action in [
+            actions::FlowAction::Start,
+            actions::FlowAction::Unblock,
+            actions::FlowAction::Freeze,
+            actions::FlowAction::Next,
+            actions::FlowAction::CheckComplete,
+            block.clone(),
+            actions::FlowAction::TaskDone { task_id: "T1".into() },
+        ] {
+            let refusal = prepare_action(tmp.path(), "565-2026-12-22-closed", &action).unwrap_err();
+            assert!(refusal.contains("closed"), "{action:?}: {refusal}");
+        }
+        assert!(prepare_action(tmp.path(), "566-2026-12-22-open", &block).is_ok());
     }
 
     #[test]

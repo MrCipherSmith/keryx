@@ -19,7 +19,7 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { useToast } from "../components/Toasts";
 import { StatusPill } from "./FlowsBoard";
 import { useFlowAction } from "./useFlowAction";
-import { criteriaCountOf, flowRef, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
+import { closureLine, criteriaCountOf, flowRef, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
 
 const ACTION_ICON: Record<StateActionId, IconName> = {
   freeze: "snowflake",
@@ -190,7 +190,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
               <Icon name={ACTION_ICON[primary.id]} size={14} /> {primary.label.replace(/…$/, "")}
             </Button>
           ) : null}
-          <Button
+          {c.status === "closed" ? null : <Button
             ref={workBtn} variant={primary ? undefined : "primary"} onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
             aria-haspopup={linked.length > 0 ? "menu" : undefined}
             aria-expanded={linked.length > 0 ? workMenu : undefined}
@@ -198,7 +198,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
 >
             <Icon name="chat" size={14} /> Work on this flow
             {linked.length > 0 ? <Icon name="chevronDown" size={12} /> : null}
-          </Button>
+          </Button>}
           {workMenu ? (
             <Menu
               anchor={workBtn.current}
@@ -245,6 +245,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
             />
           ) : null}
         </div>
+        {closureLine(c) ? <p className="flow-next-step" role="status">{closureLine(c)}{c.closedAt ? ` · ${absoluteTime(c.closedAt)}` : ""}</p> : null}
         {step ? <p className="flow-next-step">{step}</p> : null}
       </header>
 

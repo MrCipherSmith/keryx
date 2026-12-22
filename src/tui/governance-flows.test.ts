@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import type { FlowCompletionCheck } from "../flow/types";
 import type { FlowGovernance, GovernanceReport } from "../governance/service";
-import { closeOffer, flowEntriesFrom, formatActionLine, formatCheckLines, formatFlowEntryLines, wrapHanging } from "./governance-flows";
+import { closeOffer, closedSummaryLine, flowEntriesFrom, flowStatusLabel, formatActionLine, formatCheckLines, formatFlowEntryLines, wrapHanging } from "./governance-flows";
 
 function flow(id: string, status: string, updatedAt = "2026-10-01T10:00:00.000Z"): FlowGovernance {
   return {
@@ -151,5 +151,33 @@ describe("lines", () => {
     expect(formatActionLine(open, { kind: "close" }, { id: "364", typed: "36", branch: "main" })).toBe(
       "Close flow 364 on branch main: type 364 and press Enter — 36 (any other key cancels)",
     );
+  });
+});
+
+describe("closed flows (flow 565)", () => {
+  const closed = (id: string, kind: string, reason: string): FlowGovernance => ({
+    ...flow(id, "closed"),
+    closure: { kind, reason, closedAt: "2026-10-02T10:00:00.000Z" },
+  });
+
+  test("closed is its own group between open and done, never folded into either", () => {
+    const entries = flowEntriesFrom(report("/repo", [flow("001", "done"), closed("050", "abandoned", "no longer needed"), flow("010", "in-progress")]), "/repo");
+    expect(entries.flows.map((f) => f.id)).toEqual(["010", "050", "001"]);
+  });
+
+  test("the row shows the kind and the reason, and the counter splits by kind", () => {
+    const abandoned = closed("050", "abandoned", "no longer needed");
+    expect(flowStatusLabel(abandoned)).toBe("closed:abandoned");
+    expect(formatFlowEntryLines(abandoned, { selected: false, check: undefined, checking: false, closing: false, closeResult: undefined, error: undefined }).join("\n")).toContain(
+      "closed abandoned: no longer needed",
+    );
+    expect(closedSummaryLine([abandoned, closed("051", "landed", "x"), closed("052", "landed", "y"), flow("001", "done")])).toBe("closed (not done): abandoned 1, landed 2");
+    expect(closedSummaryLine([flow("001", "done")])).toBeUndefined();
+  });
+
+  test("no close or check is offered, and the action line says to reopen from a terminal", () => {
+    const f = closed("050", "landed", "merged elsewhere");
+    expect(closeOffer(f, check()).kind).toBe("none");
+    expect(formatActionLine(f, undefined, undefined)).toContain("keryx flow reopen 050");
   });
 });

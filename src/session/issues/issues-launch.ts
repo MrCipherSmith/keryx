@@ -146,7 +146,11 @@ export async function issueWorkspaceStages(cwd: string, viewer: IssueViewer, ref
         if (stage === "awaiting_answer" || stage === "resume_required" || stage === "launch_outcome_unknown" || matches.some(f => f.flow.status === "blocked"))
           stages[issueKey(ref)] = { stage: "needs_answer", reason: reason ?? (workspace?.question ? "Answer the coordinator in Sessions." : "Inspect the blocked Flow.") };
         else if (!existing || existing.stage === "none") {
-          const status = workspace?.launch?.flow?.status ?? matches.find(f => f.flow.status !== "done")?.flow.status ?? matches[0]?.flow.status;
+          // Flow 565: a closed flow keeps its number but is not active; it never makes the issue read as in progress.
+          const launched = workspace?.launch?.flow?.status;
+          const status = (launched === "closed" ? undefined : launched)
+            ?? matches.find(f => f.flow.status !== "done" && f.flow.status !== "closed")?.flow.status
+            ?? matches.find(f => f.flow.status === "done")?.flow.status;
           stages[issueKey(ref)] = {
             stage: status === "done" ? "done" : status === "initializing" || stage === "preparing" ? "preparing" : status ? "active" : "none",
             ...(workspace?.initialTurn ? { canResumePreparation: true } : {}),

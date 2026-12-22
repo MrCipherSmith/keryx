@@ -53,6 +53,10 @@ impl RemoteProject {
     pub fn flow_action(&self, name: &str, action: &FlowAction) -> Result<ActionResult, String> {
         let args = actions::build_argv(name, action)?;
         self.read_flow("exists", Some(name))?;
+        // Flow 565: a closed flow takes no action, here as on a local project.
+        if let Some(status) = self.get_flow(name).ok().filter(|d| d.card.error.is_none()).map(|d| d.card.status) {
+            actions::refuse_if_closed(&status)?;
+        }
         if *action == FlowAction::CheckComplete {
             // A failed gate (1) and a CLI diagnostic (2) both carry JSON on stdout.
             let output = self.run_with_exit_codes("keryx", &args, actions::ACTION_TIMEOUT, &[], &[1, 2])?;

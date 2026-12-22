@@ -270,6 +270,21 @@ test("AC11 concurrent callers and lost package/turn replies recover the same rea
   expect((await run("prepare-flow")).initialTurn).toBeUndefined();
 });
 
+test("flow 565: a closed Flow keeps its number but does not make the issue active", async () => {
+  const work = await run("prepare-flow");
+  const flow = work.launch!.flow!;
+  const file = path.join(flowsRoot(flow.cwd), flow.flowDir, "flow.json");
+  const stage = async () => (await issueWorkspaceStages(project.cwd, viewer, [issue.ref], {
+    catalog: async () => new Map([[issue.ref.repositoryId, [project]]]), authorized: async () => true, dataDir,
+  }))[issueKey(issue.ref)]?.stage;
+  expect(await stage()).not.toBe("none");
+  const record = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+  await writeFile(file, JSON.stringify({ ...record, status: "closed" }));
+  expect(await stage()).toBe("none");
+  // The package still occupies its number: it is still listed for the issue.
+  expect((await run("workspace")).flows.map(f => f.id)).toContain(flow.id);
+});
+
 test("AC11 Shell and Desktop race to initialize an issue in separate worktrees of one clone", async () => {
   const git = (args: string[]) => execFileSync("git", args, { cwd:project.cwd, stdio:"pipe" });
   git(["-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","-q","--allow-empty","-m","fixture"]);

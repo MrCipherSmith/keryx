@@ -28,7 +28,7 @@ import {
 import { clampScroll, windowLines, wrapLines } from "./flow-inspector";
 import type { FlowHygieneMap } from "./flow-hygiene";
 import { createGovernanceFlowActions, type GovernanceFlowActions } from "./governance-flow-actions";
-import { closeOffer, flowEntriesFrom, formatActionLine, formatFlowEntryLines, wrapHanging, type CloseOffer } from "./governance-flows";
+import { closeOffer, closedSummaryLine, flowEntriesFrom, formatActionLine, formatFlowEntryLines, wrapHanging, type CloseOffer } from "./governance-flows";
 import { formatReportDate, type GovernanceRunner } from "./governance-panel";
 import { modalBodyRows, openModal, resolveModalPanelSize, type ModalHandle } from "./modal-host";
 import { onThemeChange } from "./theme";
@@ -207,6 +207,9 @@ export function openGovernanceReport(
     if (note !== undefined) return { lines: [note], start: 0, end: 0 };
     const chosen = selectedIndex();
     const lines: string[] = [];
+    // Flow 565: closed flows are counted per kind, apart from done.
+    const closedLine = closedSummaryLine(list);
+    if (closedLine !== undefined) lines.push(closedLine);
     let start = 0;
     let end = 0;
     list.forEach((flow, index) => {
@@ -289,7 +292,7 @@ export function openGovernanceReport(
 
   const runCheck = (): void => {
     const flow = selectedFlow();
-    if (flow === undefined || flow.status === "done" || checkingId !== undefined || closingId !== undefined) return;
+    if (flow === undefined || flow.status === "done" || flow.status === "closed" || checkingId !== undefined || closingId !== undefined) return;
     const id = flow.id;
     checkingId = id;
     errors.delete(id);

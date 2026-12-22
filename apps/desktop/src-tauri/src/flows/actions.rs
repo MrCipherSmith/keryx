@@ -62,6 +62,17 @@ pub fn validate_flow_dir(package: &str) -> Result<(), String> {
     }
 }
 
+/// Flow 565: a closed flow takes no action from the board. Closing and
+/// reopening need the operator's confirmation, which a subprocess without a
+/// terminal cannot ask for, so they are not offered here either.
+pub fn refuse_if_closed(status: &str) -> Result<(), String> {
+    if status == "closed" {
+        Err("This flow is closed. Reopen it with `keryx flow reopen` in a terminal or an agent session first.".to_string())
+    } else {
+        Ok(())
+    }
+}
+
 fn validate_task_id(id: &str) -> Result<(), String> {
     let digits = id.strip_prefix('T').unwrap_or("");
     if !digits.is_empty() && digits.len() <= 6 && digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -316,6 +327,14 @@ mod tests {
         ];
         for v in bad {
             assert!(build_argv(DIR, &act(v.clone())).is_err(), "{v}");
+        }
+    }
+
+    #[test]
+    fn a_closed_flow_is_refused_and_every_other_status_passes() {
+        assert!(refuse_if_closed("closed").unwrap_err().contains("closed"));
+        for status in ["initializing", "ready", "in-progress", "implemented", "completing", "done", "blocked", "unknown"] {
+            assert!(refuse_if_closed(status).is_ok(), "{status}");
         }
     }
 
