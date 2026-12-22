@@ -15,3 +15,26 @@
 - 2026-12-22T07:33:34.406Z - task-done: T4: Self-review and prepare draft PR
 - 2026-12-22T07:39:59.682Z - frozen: 9 criteria; checksum recorded
 - 2026-12-22T07:40:03.271Z - started
+- 2026-12-22T07:41:44.920Z - task-attempt: T5: started (attempt 1) — 565-T5
+- 2026-12-22T07:41:45.186Z - task-attempt: T7: started (attempt 1) — 565-T7
+
+- 2026-12-22T07:45:22Z - T5 (565-T5) DONE_WITH_CONCERNS: tests not run locally (CI rule); worker followed folder-hygiene.test.ts conventions instead of citing the must_read rules from resolved/T5.test.json (only rules/activity/test.mdc read). Detail-text assertions are exact per spec.
+- 2026-12-22T07:45:26.168Z - task-done: T5: Write failing package-storage tests (AC1, AC2)
+- 2026-12-22T07:45:36.602Z - task-attempt: T6: started (attempt 1) — 565-T6
+- 2026-12-22T07:47:11Z - T7 (565-T7) DONE_WITH_CONCERNS: tests not run (CI rule). Follow-ups routed: operator-confirm-rosters.test.ts card count (20→22) and other card-name enumerations go to T10; a closed case in src/tui/governance-flows.test.ts goes to T9. Test-assumed shapes (confirm(question) callback, confirmOperatorAction seams, src/commands/operator-confirm-flow-close.ts, --json closure locations) are binding for T8/T10 unless both sides change. Fixtures are non-git tmp projects, so folder-committed is skipped there.
+- 2026-12-22T07:47:12.357Z - task-done: T7: Write failing close/reopen/confirm tests (AC3, AC4, AC5)
+- 2026-12-22T07:51:03Z - T6 (565-T6) DONE: package-storage.test.ts 27 pass (worker run). Operator chose the bare `storage: local` line over the worker's suffix (behavior_changes question). Gap: worker did not read resolved must_read rules, followed module conventions instead.
+- 2026-12-22T07:51:07.137Z - task-done: T6: Implement local package storage and folder-committed decision order
+- 2026-12-22T07:51:21.487Z - task-attempt: T8: started (attempt 1) — 565-T8
+- 2026-12-22T08:02:43Z - T8 (565-T8) DONE_WITH_CONCERNS: close/machine service tests green (worker run), 2 CLI tests red for T9/T10. Operator: reopen question uses close form with Context head; refusal texts kept. Routed: IssueFlowRef.status lacks closed (issues-launch, issue-workspace) -> T9; card "Gates changed" head choice (exceptionContext.head vs working-tree HEAD) -> T10; confirm runs under the flow lock (other writers time out after 5s while the question is open) -> noted risk.
+- 2026-12-22T08:02:48.924Z - task-done: T8: Add closed status, FlowClosure, service close/reopen
+- 2026-12-22T08:03:18.778Z - task-attempt: T9: started (attempt 1) — 565-T9
+- 2026-12-22T08:03:19.122Z - task-attempt: T10: started (attempt 1) — 565-T10
+- 2026-12-22T08:13:40Z - T10 (565-T10) DONE_WITH_CONCERNS: 90 pass on its named files (worker run), root tsc clean; shell.test.ts edited but not run (CI). Operator: status --json prints the full FlowState. Orchestrator accepted the T7 test fix close-confirm.test.ts:115 slice(5)->slice(7) (slice(5) left a valid host answer, contradicting the test name). Card compares both exceptionContext.head and working-tree HEAD; one extra checkComplete runs under the flow lock. A gate detail with control chars makes close refuse (hiddenInCard over the question).
+- 2026-12-22T08:13:46.117Z - task-done: T10: CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors
+- 2026-12-22T08:13:53.954Z - task-attempt: T11: started (attempt 1) — 565-T11
+- 2026-12-22T08:14:05Z - T9 (565-T9) DONE_WITH_CONCERNS: governance/issues 74 pass, Desktop TS 29 pass (worker run), root tsc clean. Unverified locally: all Desktop Rust (parse.rs, actions.rs, mod.rs, ssh_workspace/flows.rs), read-flows.cjs, Desktop .tsx typecheck (no desktop node_modules) -> CI. Choices (no operator needed): Closed lane collapsed after Done; closed cards hide session actions and only offer a copyable reopen command; issue stage none when only closed flows; localStorage counted only for folderCommitted===false. activity.ts and remote/progress-notes.ts left unchanged (no flow status there). Remote flow_action now reads get_flow for the closed guard.
+- 2026-12-22T08:14:10.550Z - task-done: T9: Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)
+- 2026-12-22T08:17:10.912Z - owner-set: not set -> MrCipherSmith (Operator explicitly designated themselves as flow owner)
+- 2026-12-22T08:19:13Z - T11 (565-T11) DONE_WITH_CONCERNS: docs/agent rules done; closure-docs and related docs tests 115 pass; 1 fail in src/gdskills/install.test.ts (read-only retired rule in rules/core) not related to edited files, unverified on a clean tree -> CI. Description template Statuses line not changed (snapshot risk). Owner set to MrCipherSmith by operator request.
+- 2026-12-22T08:19:19.166Z - task-done: T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)

@@ -11,7 +11,7 @@
   "title": "Flow operator closure and local flow packages",
   "status": "in-progress",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T07:40:03.271Z",
+  "updatedAt": "2026-12-22T08:19:19.166Z",
   "source": {
     "type": "description",
     "ref": null
@@ -96,110 +96,159 @@
       "id": "T5",
       "title": "Write failing package-storage tests (AC1, AC2)",
       "kind": "test",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:41:44.920Z",
+            "outcome": "started",
+            "detail": "565-T5"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Implement local package storage and folder-committed decision order",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:45:36.602Z",
+            "outcome": "started",
+            "detail": "565-T6"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
       "title": "Write failing close/reopen/confirm tests (AC3, AC4, AC5)",
       "kind": "test",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:41:45.186Z",
+            "outcome": "started",
+            "detail": "565-T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T8",
       "title": "Add closed status, FlowClosure, service close/reopen",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T7"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:51:21.487Z",
+            "outcome": "started",
+            "detail": "565-T8"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T9",
       "title": "Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T8"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T08:03:18.778Z",
+            "outcome": "started",
+            "detail": "565-T9"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T10",
       "title": "CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T8"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T08:03:19.122Z",
+            "outcome": "started",
+            "detail": "565-T10"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T11",
       "title": "Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)",
       "kind": "docs",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T10"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T08:13:53.954Z",
+            "outcome": "started",
+            "detail": "565-T11"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T12",
@@ -294,6 +343,81 @@
     {
       "at": "2026-12-22T07:40:03.271Z",
       "event": "started"
+    },
+    {
+      "at": "2026-12-22T07:41:44.920Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 565-T5"
+    },
+    {
+      "at": "2026-12-22T07:41:45.186Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 565-T7"
+    },
+    {
+      "at": "2026-12-22T07:45:26.168Z",
+      "event": "task-done",
+      "detail": "T5: Write failing package-storage tests (AC1, AC2)"
+    },
+    {
+      "at": "2026-12-22T07:45:36.602Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 565-T6"
+    },
+    {
+      "at": "2026-12-22T07:47:12.357Z",
+      "event": "task-done",
+      "detail": "T7: Write failing close/reopen/confirm tests (AC3, AC4, AC5)"
+    },
+    {
+      "at": "2026-12-22T07:51:07.137Z",
+      "event": "task-done",
+      "detail": "T6: Implement local package storage and folder-committed decision order"
+    },
+    {
+      "at": "2026-12-22T07:51:21.487Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 565-T8"
+    },
+    {
+      "at": "2026-12-22T08:02:48.924Z",
+      "event": "task-done",
+      "detail": "T8: Add closed status, FlowClosure, service close/reopen"
+    },
+    {
+      "at": "2026-12-22T08:03:18.778Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 565-T9"
+    },
+    {
+      "at": "2026-12-22T08:03:19.122Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 565-T10"
+    },
+    {
+      "at": "2026-12-22T08:13:46.117Z",
+      "event": "task-done",
+      "detail": "T10: CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors"
+    },
+    {
+      "at": "2026-12-22T08:13:53.954Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 565-T11"
+    },
+    {
+      "at": "2026-12-22T08:14:10.550Z",
+      "event": "task-done",
+      "detail": "T9: Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)"
+    },
+    {
+      "at": "2026-12-22T08:17:10.912Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (Operator explicitly designated themselves as flow owner)"
+    },
+    {
+      "at": "2026-12-22T08:19:19.166Z",
+      "event": "task-done",
+      "detail": "T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)"
     }
   ],
   "acKinds": {
@@ -332,5 +456,10 @@
     "AC9": {
       "kind": "judged"
     }
+  },
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
   }
 }
