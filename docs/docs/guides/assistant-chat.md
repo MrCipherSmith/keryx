@@ -257,11 +257,14 @@ The chat works without this process. You need it only to relay approvals to Tele
 
 With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request.
 
-### Start it when Keryx Desktop opens
+### Start it when Keryx Desktop opens, or at login
 
-Settings → Assistant → **Launch** has the switch **Start the assistant when Keryx Desktop opens** (off by default). With it on, opening the app runs the same start as the **Start** button. Nothing happens when the assistant already runs.
+Settings → Assistant → **Launch** has two switches.
 
-To start the assistant at login without the app, use `keryx assistant autostart on` instead.
+- **Start the assistant when Keryx Desktop opens** (on by default). Opening the app runs the same start as the **Start** button. Nothing happens when the assistant already runs.
+- **Start the assistant when you log in** (off until you turn it on). It installs a login item through `keryx assistant autostart on`: a LaunchAgent on macOS, a systemd user service on Linux. The system then starts the assistant at login, with no app open, and starts it again after a failure. The switch shows what the system holds now; if the system dropped the unit or the keryx it runs moved, the row says so, and turning the switch off and on again repairs it. Turning it on restarts a running assistant under the system, so it takes a few seconds.
+
+On a machine with neither launchd nor systemd the second switch stays disabled and says why. The same unit is managed from a terminal with `keryx assistant autostart on|off|status`.
 
 ### Features
 
@@ -270,16 +273,18 @@ Three parts of the assistant can be turned on and off. A change applies after th
 | Switch | Default | What it does |
 | --- | --- | --- |
 | **Project address book** (`switches.addressBook`) | on | The chat knows every keryx project on this machine; type `@` to name one, or one of its live sessions. A new session in a project then opens only after you confirm a card, in every permission mode. |
-| **Run the chat in the background** (`switches.service`) | off | The chat runs in the background assistant and keeps answering in Telegram when the app is closed. The assistant has to be running. |
+| **Run the chat in the background** (`switches.service`) | on | The chat runs in the background assistant and keeps answering in Telegram when the app is closed. The assistant has to be running. |
 | **Ask me for every shell command and edit** (`switches.capabilities`) | off | Commands and edits in the project sessions the assistant drives always come to you. |
 
-From the CLI: `keryx assistant config set switches.service on`. An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
+From the CLI: `keryx assistant config set switches.service off` turns the background chat off (it is on by default since assistant v2 P3). An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
 
 An older keryx refuses a `config.json` that holds `switches`. Before you go back to one, remove that block.
 
 #### Run the chat in the background
 
 With this switch on, the background assistant runs the chat itself, so it answers in Telegram while Keryx Desktop is closed. Desktop attaches to the same chat when you open it.
+
+It is on by default. If you turned it off, to turn it on again:
 
 1. Turn on **Run the chat in the background**.
 2. Press **Stop**, then **Start** under **Process** (or only **Start** when it is stopped).

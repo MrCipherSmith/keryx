@@ -272,6 +272,10 @@ export type AssistantSettingsAction =
   /** `expectedTopic` "" is "not set" (the default topic name). */
   | { type: "telegramSetTopic"; name: string; expectedTopic: string }
   | { type: "rightsShow" }
+  /** `autostart status|on|off`: whether the system (launchd, systemd) starts the assistant at login. */
+  | { type: "loginStatus" }
+  | { type: "loginOn" }
+  | { type: "loginOff" }
   /** `rights set`, with `--expected-revision` when `expectedRevision` is given. */
   | { type: "rightsSet"; rights: string; expectedRevision?: number }
   /** `answer <requestId> <decision>`; `text` (an option id or free text) goes on stdin and only with `answer`. */
@@ -347,6 +351,34 @@ export const assistantAnswer = (requestId: string, decision: "allow" | "deny" | 
 
 export const assistantStart = () => assistantSettings({ type: "start" });
 export const assistantStop = () => assistantSettings({ type: "stop" });
+
+/** `keryx assistant autostart status --json`: the login unit (a LaunchAgent, or a systemd user unit). */
+export interface AssistantLoginView {
+  backend: "launchd" | "systemd";
+  file: string;
+  /** The unit file exists and is keryx's. */
+  installed: boolean;
+  /** The system has it now: it runs it, or will at the next login. */
+  loaded: boolean;
+  /** The keryx it runs still exists. */
+  programFound: boolean;
+}
+
+/** Reads the login unit; rejects with the CLI's own words where the machine has neither launchd nor systemd. */
+export async function assistantLoginStatus(): Promise<AssistantLoginView> {
+  const { stdout } = await assistantSettings({ type: "loginStatus" });
+  try {
+    return JSON.parse(stdout) as AssistantLoginView;
+  } catch {
+    throw new AssistantCliError("keryx assistant autostart returned an invalid response.", null, stdout);
+  }
+}
+
+/** Installs (`on`) or removes the login unit through the bundled keryx, then reads it back. */
+export async function assistantSetLogin(on: boolean): Promise<AssistantLoginView> {
+  await assistantSettings({ type: on ? "loginOn" : "loginOff" });
+  return assistantLoginStatus();
+}
 /** With `expected` (the value this tab read for `key`), a value changed since is refused as stale and nothing is written. */
 export const assistantConfigSet = (key: string, value: string, expected?: string) =>
   assistantSettings(expected === undefined ? { type: "configSet", key, value } : { type: "configSet", key, value, expected });

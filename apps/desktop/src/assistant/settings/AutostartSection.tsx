@@ -1,11 +1,13 @@
 import { useEffect, useId, useState } from "react";
 import { errMessage } from "../../lib/format";
+import type { AssistantLoginView } from "../../platform/assistant";
 import type { AssistantSettingsApi } from "./api";
 
 const LABEL = "Start the assistant when Keryx Desktop opens";
+const LOGIN_LABEL = "Start the assistant when you log in";
 
 /**
- * Desktop's own switch, kept in the app's settings (not keryx's config.json). Off by default. The launch itself runs in
+ * Desktop's own switch, kept in the app's settings (not keryx's config.json). On by default. The launch itself runs in
  * the host at start-up (`assistant::autostart`), once per launch, through the same bundled `assistant start`.
  */
 export function AutostartSection({ api }: { api: AssistantSettingsApi }) {
@@ -38,12 +40,57 @@ export function AutostartSection({ api }: { api: AssistantSettingsApi }) {
         <div className="settings-row-text">
           <div className="settings-row-title">{LABEL}</div>
           <div className="settings-row-help">
-            Off by default. When on, opening the app runs the same start as the Start button; nothing happens when the assistant already runs.
+            On by default. When on, opening the app runs the same start as the Start button; nothing happens when the assistant already runs.
           </div>
         </div>
         <input type="checkbox" checked={on === true} disabled={on === null || saving} onChange={(event) => void save(event.currentTarget.checked)} />
       </label>
       {error ? <p className="field-error" role="alert">{error}</p> : null}
+      <LoginRow api={api} />
     </section>
+  );
+}
+
+/**
+ * The system's own start (`keryx assistant autostart`): a LaunchAgent on macOS, a systemd user unit on Linux. The state
+ * is the system's, read through the CLI each time the tab opens, never kept in a setting that could drift from it.
+ */
+function LoginRow({ api }: { api: AssistantSettingsApi }) {
+  const [view, setView] = useState<AssistantLoginView | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    api.loginStatus().then((value) => { if (alive) setView(value); }, (cause) => { if (alive) setError(`${LOGIN_LABEL} could not be read: ${errMessage(cause)}`); });
+    return () => { alive = false; };
+  }, [api]);
+
+  const save = async (next: boolean) => {
+    setSaving(true);
+    setError("");
+    try {
+      setView(await api.setLogin(next));
+    } catch (cause) {
+      setError(`${LOGIN_LABEL} could not be ${next ? "turned on" : "turned off"}: ${errMessage(cause)}`);
+    }
+    setSaving(false);
+  };
+
+  const warning = view?.installed !== true ? "" : !view.loaded ? "The system has not loaded it. Turn it off and on again." : !view.programFound ? "The keryx it runs is gone. Turn it off and on again from the app you use now." : "";
+  return (
+    <>
+      <label className="settings-row">
+        <div className="settings-row-text">
+          <div className="settings-row-title">{LOGIN_LABEL}</div>
+          <div className="settings-row-help">
+            {view === null ? "Checking the system." : view.installed ? `On: ${view.backend === "launchd" ? "a login item (LaunchAgent)" : "a systemd user service"} starts it, and starts it again after a failure.` : "Off. Turning it on restarts the assistant under the system, which keeps it running when the app is closed."}
+          </div>
+          {warning ? <div className="settings-row-help" role="status">{warning}</div> : null}
+        </div>
+        <input type="checkbox" checked={view?.installed === true} disabled={view === null || saving} onChange={(event) => void save(event.currentTarget.checked)} />
+      </label>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+    </>
   );
 }

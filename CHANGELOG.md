@@ -15,10 +15,12 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Added
 
+- Keryx Desktop: Settings → Assistant → Launch has **Start the assistant when you log in**. It installs or removes the login unit through the bundled `keryx assistant autostart on|off` (a LaunchAgent on macOS, a systemd user service on Linux), shows what the system holds now, and says so when the system dropped the unit, the keryx it runs moved, or the machine has neither launchd nor systemd. Not verified on a real login or on systemd.
 - Keryx Desktop: a reasoning-effort selector next to the model chip, in session and assistant-chat composers. It lists Off and only the levels the selected model and provider accept, from the model's capability profile, and a pick is the same as `/reasoning <level>` in the terminal: from the next turn, and remembered as keryx shell's `reasoningEffort`, so new sessions start with it (a model's own default effort still wins after a restart, as in the terminal; the assistant chat keeps its level to the session). A model keryx knows no levels for shows no selector. `keryx acp` publishes the levels as a session config option of the ACP category `thought_level`, so any ACP client gets the selector; `session/set_config_option` sets it, `/reasoning <level>` over ACP now saves the level as the terminal's does and also sends `config_option_update`, and a model switch rebuilds the list and clamps a stored level the new model does not accept.
 
 ### Changed
 
+- Assistant service on by default (assistant v2 P3): `switches.service` now defaults to on, so the background assistant hosts the chat and keeps answering Telegram with the app closed. `keryx assistant config set switches.service off` or `KERYX_ASSISTANT_SERVICE=0` turns it off. Keryx Desktop's **Start the assistant when Keryx Desktop opens** also defaults to on; a settings file that stores it off stays off.
 - Keryx Desktop questions in a project session now go through the recommendation journal, as TUI questions do: each gets an arm and a journal record (channel `desktop`), and Desktop preselects the recommended answer only in the arm that preselects. A deviation reveals the recommendation as a note in the chat. Questions in the assistant chat are still not journaled.
 
 ### Fixed
