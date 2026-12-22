@@ -4,7 +4,7 @@ import { readRoundNumber } from "./round-record";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { type DriverFile } from "./driver-read";
+import { type DriverFile, isReviewerInputPayload } from "./driver-read";
 import { packagePlanGate } from "./estimate";
 import { evaluateRetry, withProcessed } from "./retry-eval";
 import { writeFileAtomic } from "../lib/fs";
@@ -284,6 +284,9 @@ async function readDriverFiles(packageDir: string): Promise<DriverView[]> {
     let driver: DriverFile;
     try { driver = JSON.parse(await readFile(path.join(dir, name), "utf8")) as DriverFile; } catch { continue; }
     if (typeof driver.reviewer !== "string") continue;
+    // As in `readDrivers`: a reviewer-input payload beside the drivers lists the same slices and sorts before the driver
+    // (`x-w1-input.json` < `x-w1.json`), so it would be handed out as the driver and `review_dispatch` would write to it.
+    if (isReviewerInputPayload(name, driver)) continue;
     const slices = (Array.isArray(driver.slices) ? driver.slices : []).map((entry) => (typeof entry === "string" ? entry : (entry as { id?: unknown })?.id)).filter((id): id is string => typeof id === "string");
     out.push({
       reviewer: driver.reviewer,

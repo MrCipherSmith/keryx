@@ -243,7 +243,8 @@ finding and highlight the recommended action.
 you open this review.
 Choose **Submit review** and confirm in the Desktop prompt to write to GitHub.
 Keryx rechecks the GitHub account,
-repository, and reviewed revision before submitting.
+repository, and reviewed revision before submitting. A published review is also
+recorded in the pull request's `review.json`, once per round and head.
 
 A round is one answer to the author. Until it is published or skipped, a new
 head is a new **pass** of the same round: the round number, the Review and the
@@ -623,6 +624,10 @@ the session list, the menu bar or with ⌘J puts focus on its card once it is
 shown. A decision keryx asks only you to take
 (close a review round, waive a gate) is a card with No and Yes; Esc says No.
 The assistant chat shows its approvals in the same card, above its message box.
+
+A permission request that is not answered within 30 minutes is withdrawn: the
+card closes, the call is denied and the chat says why. Set
+`KERYX_ACP_PERMISSION_TIMEOUT_MS` to change the limit.
 
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch

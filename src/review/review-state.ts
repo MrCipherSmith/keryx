@@ -813,21 +813,26 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
  * `keryx review state publish`: record a publication of a round (the current one by default) at its head. The review
  * becomes `published` when the round is the current one. A closed review is refused. The round need not be ready: a
  * missed `--state ready` call must not block recording a publication that happened.
+ * `once`: a round already recorded at its head is left as it is (`recorded: false`), so a publisher that may record the
+ * same publication again (a retry, a crash-resume) never adds a second entry. Checked under the review's lock.
  */
 export async function recordPublication(
   projectRoot: string,
   id: string,
-  input: { verdict: Verdict; url?: string; round?: number },
+  input: { verdict: Verdict; url?: string; round?: number; once?: boolean },
   options?: ReviewStateOptions,
-): Promise<{ review: ReviewRecord; round: ReviewRound }> {
-  return writeReview(projectRoot, id, "publish", options, (current, at) => {
+): Promise<{ review: ReviewRecord; round: ReviewRound; recorded: boolean }> {
+  return writeReview<{ review: ReviewRecord; round: ReviewRound; recorded: boolean }>(projectRoot, id, "publish", options, (current, at) => {
     if (!current) throw new ReviewStateError("not-found", `no review ${id}`);
     if (current.state === "closed") throw new ReviewStateError("refused", `review ${id} is closed`);
     const round = input.round === undefined ? currentRound(current) : current.rounds.find((r) => r.number === input.round);
     if (!round) throw new ReviewStateError("not-found", input.round === undefined ? `review ${id} has no round` : `review ${id} has no round ${input.round}`);
+    if (input.once === true && isPublished(current, round)) {
+      return { next: null, summary: `round ${round.number} already recorded at ${round.headSha.slice(0, 12)}`, result: { review: current, round, recorded: false } };
+    }
     current.publications.push({ round: round.number, headSha: round.headSha, verdict: input.verdict, ...(input.url && { url: input.url }), at });
     if (round === currentRound(current)) current.state = "published";
-    return { next: current, summary: `round ${round.number} ${input.verdict}${input.url ? ` ${input.url}` : ""}`, result: { review: current, round } };
+    return { next: current, summary: `round ${round.number} ${input.verdict}${input.url ? ` ${input.url}` : ""}`, result: { review: current, round, recorded: true } };
   });
 }
 

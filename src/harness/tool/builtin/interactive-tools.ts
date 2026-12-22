@@ -36,6 +36,11 @@ export interface InteractiveToolResult {
   };
   /** `shell_exec` only: how the command ended, as facts rather than the words in `output` (ADR-0003). */
   shellRun?: ShellRunFacts;
+  /**
+   * Set by the driver, never by a tool: the call's operator card was put to a person and not confirmed. `unanswered` is
+   * how long it waited when nobody answered; absent, the person said no. The review gate reads it (completion-gate.ts).
+   */
+  unconfirmedCard?: { tool: string; package?: string; unanswered?: string };
 }
 
 /**

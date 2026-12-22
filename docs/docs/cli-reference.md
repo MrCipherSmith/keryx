@@ -1010,7 +1010,11 @@ four options: allow once, allow always, reject once, reject always. **Only an
 explicit allow runs the call** — a reject of either kind, a `cancelled`
 outcome (the client closing the question without deciding), an unrecognised
 option id, a malformed answer, a JSON-RPC error answer, or the client simply
-going away all deny it, and the tool call is left unexecuted. The turn then
+going away all deny it, and the tool call is left unexecuted. A request nobody
+answers is withdrawn and the call denied after 30 minutes;
+`KERYX_ACP_PERMISSION_TIMEOUT_MS` changes that (held between 1 second and 24
+hours), and the model is told that nobody answered, not that the operator
+refused. After any other denial the turn
 continues (or ends) exactly as it would after a local denial — same message,
 same history entry, same next steps — so a client cannot distinguish "the
 operator said no" from "the ACP wire said no" by the turn's behaviour.
@@ -1570,7 +1574,10 @@ session state and still see recent context about the busy main turn.
 - **Subagent budgets.** A `spawn_subagent` child stops on its round budget
   (`max_rounds`, default 40, capped at 200), its wall-clock deadline
   (`KERYX_SUBAGENT_TIMEOUT_MS` can tighten it; `0` disables it) and the
-  no-progress detector. The `max_tool_calls` value the parent model passes
+  no-progress detector. The deadline pauses while the child waits on the
+  operator, for at most 60 minutes in total (`KERYX_SUBAGENT_MAX_PAUSED_MS`;
+  `0` removes the cap); past it the child stops with a timeout that names the
+  cap. The `max_tool_calls` value the parent model passes
   is advisory: it never stops the child. A hard tool-call cap applies only
   when the operator sets `KERYX_SUBAGENT_MAX_TOOL_CALLS` to a positive
   integer (unset or `0` means no cap). From 80% of any of these limits
@@ -6095,7 +6102,7 @@ keryx review slice [--ref <base>] [--diff <file|->] [--context <n>] [--max-bytes
 keryx review dispatch-check --payload <file|-> [--manifest <file>] [--max-bytes <n>] [--package <review-dir>] [--json]
 keryx review retry-plan --manifest <file> [--result <file|->] [--reviewer <id>] [--slices a,b] [--covered a,b] [--next-wave]
                         [--state <file>] [--dry-run] [--json]
-keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
 keryx review ledger build <input-dir> [--package <review-dir>] [--mode all|diff] [--findings <file>] [--dispositions <file>] [--out <file>] [--dry-run] [--json]
 keryx review layers refresh --package <review-dir> [--head <sha>] [--base <ref>] [--write-wiki] [--force] [--json]
 keryx review layers status  --package <review-dir> [--json]
@@ -6875,6 +6882,22 @@ as a clean pass. Without `--apply` it changes one file only, `tool-calls/wave-ev
 (below); `--apply` writes what it decided (re-cut slice files, the escalated manifest, the
 retry state). A reply it already counted is remembered by hash, so asking again spends no
 attempt. `--reviewers a,b` limits the answer; `--json` prints the whole result.
+
+`--run` also dispatches the wave (it implies `--apply`). keryx builds each reviewer input from its driver and the slice
+manifest, validates it against `reviewer-input.schema.json`, writes it to `<package>/inputs/<reviewer>-w<n>.json`, fills
+each driver's `model` from `review tier`, and runs every reviewer as a read-only `keryx shell --print` child, at most
+`maxParallel` at once (`plan.json` `launchOptions.maxParallel`, else the Desktop or session review options, else 10).
+Each reply is saved to the driver's `result`: the reviewer's final text, then a `KERYX_USAGE` line with its token use,
+which `review ledger build` adds up. A reviewer's session is temporary, so it does not appear among the project's
+sessions or on the agent bus. An empty or rate-limited reviewer is retried once after a wait, and a
+failing reviewer does not stop the others. Then `next` runs again. With `--json`, `--run` prints `{schemaVersion,
+package, maxParallel, results, notRun, next}`; each entry of `results` has `reviewer` and `status` (`ok`, `empty`,
+`rate_limited` or `failed`). It exits 1 when a reviewer failed, was empty or was rate-limited, or when the plan is not
+confirmed; in the last case nothing is spawned. `--run` needs the session model, which `review tier` routes every
+reviewer's model from. keryx shell and Desktop name it for the commands they run; from a plain terminal set
+`KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL`, otherwise `--run` says so once, spawns nothing and exits 1
+(`outcome: "blocked"` with `--json`). Inside keryx shell the `review_dispatch` tool does the same through
+`spawn_subagent`.
 
 When the plan covers what is dispatched (`keryx review estimate` asks for no confirmation, or
 a confirmation is recorded for this plan) and there is something to dispatch, `next` adds a

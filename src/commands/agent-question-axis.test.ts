@@ -452,6 +452,25 @@ test("review-auto: a refused command stays refused, in another spelling too, wit
   expect(approvals).toBe(1);
 });
 
+// Flow 567: silence is not a "no" to the call, so the call may be asked again, but it does not free Auto mode to answer
+// a permission question for the operator.
+test("review-auto: a request nobody answered is not remembered as refused, and permission questions stay with the human", async () => {
+  setReviewSystem("review-auto");
+  let approvals = 0;
+  const requestApproval: AgentIO["requestApproval"] = async () => {
+    approvals += 1;
+    return { approved: false, unanswered: "30 min" };
+  };
+  const rounds = [toolCall("s1", "shell_exec", CREDENTIALS), TEXT_DONE];
+  const first = await run("auto", rounds, [shellTool], {}, true, { requestApproval });
+  expect(first.results[0]!.output).toContain("nobody answered its approval within 30 min");
+  expect(operatorDenied(toolCallHash("shell_exec", JSON.stringify(CREDENTIALS)))).toBe(false);
+  const second = await run("auto", rounds, [shellTool], {}, true, { requestApproval });
+  expect(approvals).toBe(2);
+  expect(second.results[0]!.output).not.toContain(REFUSED_EARLIER);
+  expect(reviewAutoMayAnswer(PERMISSION_QUESTION)).toBe(false);
+});
+
 // PR 992 round 3 (F-002, F-003, F-006).
 
 function toolOfRisk(name: string, risk: "delegate" | "write" | "read"): InteractiveTool {

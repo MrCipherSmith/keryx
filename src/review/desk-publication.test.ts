@@ -7,9 +7,11 @@ import { DESK_TEMPLATE_SELECTION, projectReviewOverlay, reportTemplateFingerprin
 import { DeskRunStore } from "./desk-run-store";
 import { isolateGitDiscovery } from "./test-git-fixture";
 import { publishReview } from "./publish";
-import { openReviewRound, readReviewState } from "./review-state";
 import { reviewStateId } from "./review-state-id";
 import { readSessionAttempt, registerSessionPackage } from "./session-attempt";
+import { recordDeskPublication } from "./desk-publication-record";
+import { readPublicationReceipt, receiptPublished } from "./publication-guard";
+import { openReviewRound, readReviewState, recordSkip, reviewStatePath, updateReviewRound } from "./review-state";
 
 const key = { repo: "example/project", repositoryId: "fixture-repo-id", viewer: "fixture-reviewer", number: 7 };
 const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
@@ -1412,4 +1414,134 @@ test("flow 566 AC9: the operator's answers survive passes and are matched by fin
     answers: { "fixture#F-002": "uphold", "fixture#F-003": "uphold" } } });
   expect((await requestDeskPublication(project, key, { kind: "preview", id: pass3.attemptId })).settings.answers)
     .toEqual({ "fixture#F-002": "uphold", "fixture#F-003": "uphold" });
+});
+
+/** Flow 567 AC7: the pull request's managed review (review.json) the Desktop attempt belongs to. */
+const pullUrl = "https://github.com/example/project/pull/7";
+async function managedReview(sessionId?: string, requestedAt?: string) {
+  const opened = await openReviewRound(project, { pr: { repo: key.repo, number: key.number, url: pullUrl },
+    viewer: key.viewer, ...revision, source: "desktop", ...(sessionId && { sessionId }), ...(requestedAt && { requestedAt }) });
+  return opened.review.id;
+}
+
+async function publishFixture() {
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  const draft = await requestDeskPublication(project, key, { kind: "save", id,
+    settings: { ...preview.settings, answers: { "fixture#F-002": "dismiss" } } });
+  return { draft, published: await requestDeskPublication(project, key,
+    { kind: "submit", id, settings: draft.settings, digest: draft.digest }, confirmFixture) };
+}
+
+test("flow 567 AC7: a Desktop publish records one publication in review.json, keyed by round and head; a repeat adds none", async () => {
+  const reviewId = await managedReview();
+  const { draft, published } = await publishFixture();
+  expect(published.publishedUrl).toBe(`${pullUrl}#pullrequestreview-23`);
+  expect(published.reviewStateWarning).toBeUndefined();
+  const once = (await readReviewState(project, reviewId))!;
+  expect(once.publications).toEqual([{ round: 1, headSha: revision.headSha, verdict: "request-changes",
+    url: `${pullUrl}#pullrequestreview-23`, at: expect.any(String) }]);
+  expect(once.state).toBe("published");
+  // A repeated submit is refused as published and records nothing more.
+  await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: draft.settings, digest: draft.digest }, confirmFixture))
+    .rejects.toThrow("already been published");
+  expect((await readReviewState(project, reviewId))!.publications).toHaveLength(1);
+  // A re-confirm after a later round opened on the same head records nothing more either. Flow 566 R4: a published
+  // head opens its next round only on an author response, here a review request made after the publication.
+  await managedReview("later-session", new Date(Date.now() + 60_000).toISOString());
+  const again = await recordDeskPublication([project], key, revision, { verdict: "changes", url: published.publishedUrl! });
+  expect(again.kind).toBe("unchanged");
+  expect((await readReviewState(project, reviewId))!.publications).toHaveLength(1);
+});
+
+test("flow 567 AC7: recording is once per round and head even for another url", async () => {
+  const reviewId = await managedReview();
+  const first = await recordDeskPublication([project], key, revision, { verdict: "comment", url: `${pullUrl}#pullrequestreview-1` });
+  const second = await recordDeskPublication([project], key, revision, { verdict: "comment", url: `${pullUrl}#pullrequestreview-2` });
+  expect([first.kind, second.kind]).toEqual(["recorded", "unchanged"]);
+  expect((await readReviewState(project, reviewId))!.publications).toMatchObject([{ round: 1, headSha: revision.headSha, url: `${pullUrl}#pullrequestreview-1` }]);
+});
+
+test("flow 567 AC7: a publication confirmed before review.json recorded it is recorded once on the next submit", async () => {
+  const reviewId = await managedReview();
+  // Published, but the record was lost (a crash between the receipt and review.json).
+  json(path.join(directory, "publication-receipt.json"), { url: `${pullUrl}#pullrequestreview-9`, event: "COMMENT" });
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  expect(preview.publishedUrl).toBe(`${pullUrl}#pullrequestreview-9`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture))
+      .rejects.toThrow("already been published");
+  }
+  expect((await readReviewState(project, reviewId))!.publications).toMatchObject([
+    { round: 1, headSha: revision.headSha, verdict: "comment", url: `${pullUrl}#pullrequestreview-9` },
+  ]);
+  expect((await readReviewState(project, reviewId))!.publications).toHaveLength(1);
+  expect(existsSync(process.env.FIXTURE_BODY!)).toBe(false);
+});
+
+test("flow 567 AC7: a review.json that cannot record the publication never undoes it; the failure is reported", async () => {
+  const reviewId = await managedReview();
+  const file = reviewStatePath(project, reviewId);
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), schema: "someone-else" }));
+  const { published } = await publishFixture();
+  expect(published.publishedUrl).toBe(`${pullUrl}#pullrequestreview-23`);
+  expect(published.reviewStateWarning).toMatch(/^The review was published, but review\.json could not record it: /);
+  expect(JSON.parse(readFileSync(path.join(directory, "publication-receipt.json"), "utf8"))).toMatchObject({ url: `${pullUrl}#pullrequestreview-23` });
+  // The foreign record is left as it was.
+  expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ schema: "someone-else", publications: [] });
+});
+
+test("flow 567 AC7: a Desktop publish without a managed review records nothing and reports nothing", async () => {
+  const { published } = await publishFixture();
+  expect(published.publishedUrl).toBeDefined();
+  expect(published.reviewStateWarning).toBeUndefined();
+  expect(existsSync(path.join(project, ".metaproject", "reviews", "pr"))).toBe(false);
+});
+
+test("flow 567 AC7: the publishers and the Desktop board judge a url-less receipt alike", async () => {
+  const outcome = () => {
+    const store = new DeskRunStore();
+    try { return store.history(key).runs.find(run => run.id === id)?.publication; } finally { store.close(); }
+  };
+  const receipt = path.join(directory, "publication-receipt.json");
+  // GitHub accepted the review but named no link (`keryx review publish` off github.com): published, for both.
+  writeFileSync(receipt, JSON.stringify({ posted: true, event: "COMMENT" }));
+  expect(receiptPublished(await readPublicationReceipt(directory))).toBe(true);
+  expect(outcome()).toBe("published");
+  // A POST with an unknown result, an empty url and unreadable text: not published, for either.
+  for (const text of ["{}", JSON.stringify({ url: "" }), "not json"]) {
+    writeFileSync(receipt, text);
+    expect(receiptPublished(await readPublicationReceipt(directory))).toBe(false);
+    expect(outcome()).not.toBe("published");
+  }
+  writeFileSync(receipt, JSON.stringify({ url: `${pullUrl}#pullrequestreview-5` }));
+  expect(receiptPublished(await readPublicationReceipt(directory))).toBe(true);
+  expect(outcome()).toBe("published");
+});
+
+test("flow 566 with flow 567 AC7: a later pass publishes into its round once, at the pass head, whatever its base", async () => {
+  const reviewId = await managedReview();
+  // The round's second pass, caught up to a new head on a base that moved meanwhile.
+  const movedBase = "e".repeat(40);
+  await updateReviewRound(project, reviewId, { pass: { baseSha: movedBase, headSha: movedHead } });
+  // The first pass is no longer the round's head: publishing it records nothing (the round publishes its last pass).
+  expect((await recordDeskPublication([project], key, revision, { verdict: "comment", url: `${pullUrl}#pullrequestreview-1` })).kind)
+    .toBe("unchanged");
+  // The last pass, from an attempt that names the round's first base (R2: a base-only move is not a revision change).
+  const pass2 = { baseSha: revision.baseSha, headSha: movedHead };
+  expect((await recordDeskPublication([project], key, pass2, { verdict: "changes", url: `${pullUrl}#pullrequestreview-2` })).kind).toBe("recorded");
+  expect((await recordDeskPublication([project], key, pass2, { verdict: "changes", url: `${pullUrl}#pullrequestreview-3` })).kind).toBe("unchanged");
+  const after = (await readReviewState(project, reviewId))!;
+  expect(after.publications).toMatchObject([{ round: 1, headSha: movedHead, verdict: "request-changes", url: `${pullUrl}#pullrequestreview-2` }]);
+  expect(after.rounds).toHaveLength(1);
+  expect(after.state).toBe("published");
+  // Published at its last pass, the round is closed: it takes no further pass, and a skip there is refused.
+  await expect(updateReviewRound(project, reviewId, { pass: { baseSha: movedBase, headSha: "d".repeat(40) } })).rejects.toThrow("no further pass");
+  await expect(recordSkip(project, reviewId, { headSha: movedHead })).rejects.toThrow("nothing to skip");
+});
+
+test("flow 566 with flow 567 AC7: a skipped round records no publication and takes no further pass", async () => {
+  const reviewId = await managedReview();
+  expect((await recordSkip(project, reviewId)).recorded).toBe(true);
+  await expect(updateReviewRound(project, reviewId, { pass: { baseSha: revision.baseSha, headSha: movedHead } })).rejects.toThrow("no further pass");
+  expect((await readReviewState(project, reviewId))!.publications).toEqual([]);
 });

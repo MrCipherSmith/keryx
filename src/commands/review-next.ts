@@ -1,15 +1,19 @@
+import { runBounded } from "../harness/parallel/bounded-run";
 import { optionValue } from "../lib/args";
+import { ENV_SESSION_MODEL, ENV_SESSION_PROVIDER, resolveCallerSession } from "../lib/caller-session";
 import { guardReviewPaths } from "../lib/review-path-flags";
+import { DispatchWaveRefused, dispatchWave, renderDispatchWave, reviewTierResolver, type DispatchWaveDeps } from "../review/dispatch-wave";
 import { reviewNext, renderNext } from "../review/review-next";
 import { idleLine, recordWaveEvents } from "../review/wave-events";
+import { cliReviewerSpawner } from "./review-next-run";
 import { resolvePackageDir, wantsHelp } from "./review-layers";
 
-export const NEXT_FLAGS = ["--package", "--reviewers", "--apply", "--json", "--help", "-h"] as const;
+export const NEXT_FLAGS = ["--package", "--reviewers", "--apply", "--run", "--json", "--help", "-h"] as const;
 
 export function printNextHelp(): void {
   console.log(`keryx review next — usage:
 
-  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
 
 Answers, for the WHOLE package at once, what is left to dispatch: every reviewer's next wave, so
 the orchestrator runs this once after each batch instead of polling \`review retry-plan\` per
@@ -37,10 +41,34 @@ under an authorized plan, adds a warning and an idle event; routing.config.json 
 the re-cut slice files, an escalated manifest and the retry state. --reviewers limits the answer to
 those reviewers (default: the package's required set, its fix-slice roles and every reviewer a
 driver names).
+
+--run dispatches the wave as well (implies --apply): keryx builds every reviewer's input from its
+driver and the slice manifest, validates it against reviewer-input.schema.json, writes it to
+<package>/inputs/, fills each driver's "model" from \`keryx review tier\`, runs every reviewer at
+once (at most the review's maxParallel, default 10) as a read-only headless \`keryx shell\`, saves
+each reply to the driver's "result", retries an empty or rate-limited reviewer once after a backoff
+(still empty or rate-limited: Not run), then runs \`review next\` again. It prints each reviewer's
+status (ok, empty, rate_limited, failed) and that answer; --json prints
+{schemaVersion, package, maxParallel, results:[{reviewer, status, …}], notRun, next}. Exit 1 when a
+reviewer failed or is Not run after its retry, or when the operator's plan does not cover the wave
+(nothing is spawned then). Each saved reply ends with a KERYX_USAGE line, so \`review ledger build\` can
+state the spend. A reviewer's session is temporary: not in the project's sessions, not on the agent bus.
+
+--run needs the session model, the baseline \`review tier\` routes from. keryx shell and Desktop name it for
+the commands they run; from a plain terminal set both, or nothing is spawned and the exit code is 1:
+  ${ENV_SESSION_PROVIDER}=<provider id> ${ENV_SESSION_MODEL}=<model id> keryx review next --package <dir> --run
 `);
 }
 
-export async function runNext(args: string[], deps: { rejectUnknownFlags: (args: readonly string[], allowed: readonly string[], usage: string) => void }): Promise<void> {
+export type RunNextDeps = {
+  rejectUnknownFlags: (args: readonly string[], allowed: readonly string[], usage: string) => void;
+  /** `--run`: runs one `keryx review <args>` and captures it (`review tier --json` for each reviewer's model). */
+  runReviewStep?: (args: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  /** Test seam: replaces the spawner, the model resolver, the wait or `next` of `--run`. */
+  dispatch?: Partial<DispatchWaveDeps>;
+};
+
+export async function runNext(args: string[], deps: RunNextDeps): Promise<void> {
   if (wantsHelp(args)) {
     printNextHelp();
     return;
@@ -52,9 +80,50 @@ export async function runNext(args: string[], deps: { rejectUnknownFlags: (args:
   await assertPackageWriteAuthorized(packageDir, process.env, { cwd: process.cwd() });
   const listed = optionValue(args, "--reviewers");
   const reviewers = listed === undefined ? undefined : listed.split(",").map((item) => item.trim()).filter(Boolean);
-  const result = await reviewNext({ packageDir, reviewers, apply: args.includes("--apply") });
   const json = args.includes("--json");
+  if (args.includes("--run")) {
+    await runWave({ packageDir, reviewers, json, deps });
+    return;
+  }
+  const result = await reviewNext({ packageDir, reviewers, apply: args.includes("--apply") });
   console.log(json ? JSON.stringify(result, null, 2) : renderNext(result));
   const recorded = await recordWaveEvents(result);
   for (const gap of recorded.idle) (json ? console.error : console.log)(idleLine(gap));
+}
+
+/** Why no reviewer's model could be resolved: `review tier` routes from the caller's session model, and none is named. */
+function sessionModelMissing(): string | undefined {
+  const session = resolveCallerSession();
+  return session.providerId !== "" && session.modelId !== "" ? undefined
+    : `the session model is not known, and every reviewer's model is routed from it: set ${ENV_SESSION_PROVIDER} and ${ENV_SESSION_MODEL}, or run this inside keryx shell`;
+}
+
+async function runWave(input: { packageDir: string; reviewers: string[] | undefined; json: boolean; deps: RunNextDeps }): Promise<void> {
+  const { packageDir, reviewers, json, deps } = input;
+  const seams = deps.dispatch ?? {};
+  const resolveModel = seams.resolveModel ?? (deps.runReviewStep === undefined ? undefined : reviewTierResolver(deps.runReviewStep));
+  if (resolveModel === undefined) throw new Error("review next --run has no `review tier` runner in this build");
+  try {
+    const result = await dispatchWave(
+      { packageDir, ...(reviewers === undefined ? {} : { reviewers }) },
+      {
+        spawn: seams.spawn ?? cliReviewerSpawner(),
+        resolveModel,
+        runWave: seams.runWave ?? runBounded,
+        // An injected resolver does not read the session.
+        ...(seams.resolveModel === undefined ? { blocked: seams.blocked ?? sessionModelMissing } : {}),
+        ...(seams.wait === undefined ? {} : { wait: seams.wait }),
+        ...(seams.next === undefined ? {} : { next: seams.next }),
+      },
+    );
+    console.log(json ? JSON.stringify(result, null, 2) : `${renderDispatchWave(result)}\n${renderNext(result.next)}`);
+    const recorded = await recordWaveEvents(result.next);
+    for (const gap of recorded.idle) (json ? console.error : console.log)(idleLine(gap));
+    if (result.results.some((entry) => entry.status === "failed" || entry.status === "empty" || entry.status === "rate_limited")) process.exitCode = 1;
+  } catch (error) {
+    if (!(error instanceof DispatchWaveRefused)) throw error;
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, outcome: error.outcome, message: error.message, next: error.next }, null, 2));
+    else console.error(`review next --run: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

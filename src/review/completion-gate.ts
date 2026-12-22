@@ -1282,6 +1282,12 @@ export type ReviewGateInput = {
    */
   writeRefusal?: string | undefined;
   /**
+   * A card of this review a person did not confirm in this turn ({@link unconfirmedReviewCard}). Only that person can move
+   * the review now, and the orchestrator tells the model to leave the round open and end with what is missing, so the gate
+   * stops instead of asking for another way to close.
+   */
+  unconfirmedCard?: UnconfirmedReviewCard | undefined;
+  /**
    * @deprecated Ignored. Tool calls that do not change completion refusals are not progress; passing this used to
    * reset stalls and keep the gate continuing forever (review-gate token burn).
    */
@@ -1334,6 +1340,27 @@ export async function ownershipRefusal(
   const { authorizePackageWrite } = await import("./package-write-auth");
   const now = await authorizePackageWrite(open.packageDir, { ...env, KERYX_REVIEW_SESSION_ID: sessionId }, { cwd });
   return now.allowed ? undefined : line;
+}
+
+/** An operator card put to a person and not confirmed (`InteractiveToolResult.unconfirmedCard`). */
+export type UnconfirmedReviewCard = { tool: string; package?: string; unanswered?: string };
+
+/** The cards a review cannot close without. A declined publication or thread reply leaves nothing for `review complete` to wait on. */
+const CLOSING_CARDS: ReadonlySet<string> = new Set([
+  "review_confirm_plan",
+  "review_waive_readiness",
+  "review_waive_coverage",
+  "review_waive_mutation",
+  "review_override_reviewers",
+  "review_chunks_answer",
+  "review_decide_premise",
+  "review_complete",
+]);
+
+/** The newest of `cards` that belongs to `open` and that its completion waits on. A card names its package by directory or by id. */
+export function unconfirmedReviewCard(open: OpenManagedReview, cards: readonly UnconfirmedReviewCard[]): UnconfirmedReviewCard | undefined {
+  const ids = new Set([open.reviewId, ...(open.packageDir === "" ? [] : [path.basename(open.packageDir)])]);
+  return cards.filter((card) => CLOSING_CARDS.has(card.tool) && card.package !== undefined && ids.has(path.basename(card.package.trim()))).at(-1);
 }
 
 export type ReviewGateDecision =
@@ -1426,6 +1453,16 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
         `${input.writeRefusal}\n` +
         "This is an ownership refusal, not a flag error. Start the review again from Desktop (a new launch opens its own package), " +
         `or stop the reminders without closing the package: \`${release}\`.`,
+    };
+  }
+  if (input.unconfirmedCard !== undefined) {
+    const { tool, unanswered } = input.unconfirmedCard;
+    return {
+      action: "stop",
+      report:
+        `Review ${open.reviewId} stays open: ${unanswered === undefined ? `the ${tool} card was not confirmed` : `nobody answered the ${tool} card within ${unanswered}`}. ` +
+        `${card ? "The review_complete card" : "`keryx review complete`"} would still be refused on:\n${describeBlockers(open, card)}\n` +
+        "Send a message to go on with it.",
     };
   }
   const refusalKey = reviewGateRefusalKey(open);
