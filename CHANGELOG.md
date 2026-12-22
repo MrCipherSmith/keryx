@@ -13,6 +13,10 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
+### Fixed
+
+- Keryx Desktop: a question with no journal flag (an older CLI, or no journal) opens with the recommended option checked and focused, like the TUI, except on an irreversible question; the 0.7.0 note and the Desktop docs wrongly said Desktop never pre-selects. The Undo toast now pauses while it is hovered or focused and resumes only when it is neither; Alt+Shift+T moves focus to the newest toast's button; the Blocked menu's Unblock reads the block reason and is disabled while another action runs on the flow.
+
 ## [0.7.0] - 2026-12-22
 
 CLI 0.7.0 with Keryx Desktop 0.5.0.
