@@ -163,6 +163,18 @@ export class DrivenSessions {
     }
   }
 
+  /**
+   * Take back a session an errand linked before this process started (ADR-0006): its rows since `since` are the chat's to
+   * list, and it is watched again for the sends whose turns had not ended. Both start their time limit now.
+   */
+  restore(projectSessionId: string, wait: ProjectReplyWait, since: number, sends: readonly { readonly requestId: string; readonly task?: string }[]): void {
+    if (this.sent.get(projectSessionId)?.assistantSessionId === wait.sessionId) return;
+    this.remember(projectSessionId, wait);
+    for (const { requestId, task } of sends) this.drive(projectSessionId, requestId, wait, task);
+    const known = this.sent.get(projectSessionId);
+    if (known !== undefined) this.sent.set(projectSessionId, { ...known, firstAt: since });
+  }
+
   /** The project session that took the send `sendRequestId`, while its turn is watched. */
   sessionOf(sendRequestId: string): string | undefined {
     for (const [id, entry] of this.driven) if (entry.sends.has(sendRequestId)) return id;

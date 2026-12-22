@@ -30,7 +30,7 @@ export interface AcpSpend {
   /** Records one run of an external agent the session started (`/delegate`, or the model's own request), or one turn of a managed one. */
   external(session: AcpSpendSession, run: ExternalRunSpend): void;
   /** The assistant's send at `at` reached `sessionId` of `project`. */
-  driven(at: Date, sessionId: string, project: string): void;
+  driven(at: Date, sessionId: string, project: string, errandId?: string): void;
 }
 
 export function createAcpSpend(options: AcpSpendOptions): AcpSpend {
@@ -54,6 +54,6 @@ export function createAcpSpend(options: AcpSpendOptions): AcpSpend {
     },
     subagent: (session, child) => recordSpend({ ...session, ...asChild, ...child }, ledger),
     external: (session, run) => recordSpend({ ...session, ...asChild, ...externalRunCall(run) }, ledger),
-    driven: (at, sessionId, project) => recordDrivenSession({ at, sessionId, project }, { ...ledger, dir: options.brokerDir }),
+    driven: (at, sessionId, project, errandId) => recordDrivenSession({ at, sessionId, project, errandId }, { ...ledger, dir: options.brokerDir }),
   };
 }

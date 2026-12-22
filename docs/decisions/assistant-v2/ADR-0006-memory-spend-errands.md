@@ -1,6 +1,6 @@
 # ADR-0006: Owner preferences, the spend ledger, limits and errands
 
-- **Status:** Accepted (2026-12-22). Slices S2 and S3 are implemented; see "As built". The owner accepted every recommendation in Q6.1–Q6.8 on
+- **Status:** Accepted (2026-12-22). Slices S1 to S4 are implemented; see "As built" for S2, S3 and S4. The owner accepted every recommendation in Q6.1–Q6.8 on
   2026-12-22; a decision marked **(owner, Q6.n)** follows the answer recorded under that question. Slice S1 (the spend
   ledger, AV-6.2) moved to P5 (Q6.1).
 - **Scope:** P6 of the assistant v2 program: AV-6.1 (owner preferences), AV-6.2 (spend tracking), AV-6.3 (limits),
@@ -220,6 +220,43 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - **A damaged `driven.jsonl`** makes the spend unknown on every later day with a call of an owner session: the lost line
   may name that session, and a session is driven from its first send on, so no later day can be ruled out. The guide has the repair. A ledger line that could not be written (a full disk) leaves no trace to find.
 - `perErrandUsd` is read and kept, and used by nothing until S5.
+
+### As built: S4 (errands)
+
+- `limitUsd` is not a field yet: nothing enforces it before S5, and a limit on the card that does not hold would mislead.
+  S5's place is ready: `pauseErrand` / `resumeErrand` in `src/assistant/errands.ts`, and `errandTakesWork`, the one check a
+  send with `errand` passes before its approval and again before it leaves.
+- At the daily limit (S3) an errand gets no way past it: a send for it is refused like any other, the idle card's Continue
+  joins the held queue, and the turn about a session's reply is checked before its first call, also right after a turn the
+  owner allowed. That reply stays in the chat's history; nothing runs again by itself when the limit is lifted, so the
+  errand goes on with the owner's next message or its idle card. Its report and its idle card cost nothing and still go out.
+- External runs are not linked: the chat has no tool of its own that starts one. A flow is linked by `errand_note` with
+  `project` and `flowId`.
+- The record also keeps, per session, the assistant chat session that drives it and the sends whose turns have not ended
+  (request id and task), because a restart needs both to tell the chat's own requests from the owner's turns. When
+  two errands sent to one session, a reply counts for the errand whose send it answers, and a request for the one whose
+  text its turn carries. The session's spend counts for the errand that sent to it last before the call. A send without
+  `errand` counts for the errand the chat's turn is about when that one uses the session, else for the one that sent to it
+  last.
+- A chat takes over an errand's sessions only when no live process holds the chat session that drove them. It looks when it
+  opens and again at every lease age (15 s), since a killed chat's lease stays until it ages out. A holder whose process may
+  still live must look aged twice in a row, so one that slept keeps its sessions. A lease dated in the future counts as aged.
+- The random part of an id is letters: the relay reads a run of digits as a card number and would refuse the errand's card.
+- `errand_finish` and `errand_note` ask nobody (Q6.8), so text from outside could reach a report unseen. In a turn that had
+  read such text, and always once one of the errand's sessions has replied (a later turn may repeat the reply), they are
+  stored with `outside: true`, the report says so, and `errand_status` marks its result as outside text.
+- "Exactly one report" holds except where Telegram's answer is lost or keryx dies between the send and the mark: the Bot
+  API cannot say whether it has a message, so the report is sent again rather than lost, and that message says it may be a
+  repeat. `tried` is written before each send for this, and taken back when the send certainly failed (no connection,
+  a refusal, a rate limit). Such a repeat waits 1 minute, then 1 hour, 6 hours and 12 hours each time, also across restarts.
+  The idle card follows the same rule.
+- An errand cancelled or finished by the owner also gets its one report. A report Telegram refuses outright stays pending
+  and is tried again, at most every ten minutes. The report goes to Telegram; Keryx Desktop shows the end in the chat's own
+  turn only, so an end from Telegram's card or the command line is not shown there.
+- One event, one message: the card of a finished session (P5) waits while the chat's turn about it is
+  queued or runs: the chat renews a 15-minute hold, so the card goes out by itself when the chat is gone, and at the latest after 12 hours. If that turn ends the errand, the report replaces the card, or the chat's mirrored words when the card is off.
+- The idle card is in Telegram only.
+- Ended errands and `journal/errands.jsonl` are not deleted.
 
 ## Consequences
 

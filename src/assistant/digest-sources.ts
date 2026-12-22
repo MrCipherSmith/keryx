@@ -233,6 +233,7 @@ function collectRequests(options: DigestSourceOptions, relayOn: boolean, problem
 
   const isAlive = options.isAlive ?? processIsAlive;
   // A done card (done-card.ts) offers a choice about work that ended: nothing waits on it, and it is in Telegram already.
+  // An errand's "Still working on it?" (errand-publisher.ts) has the same source and the same reason: it holds nothing up.
   // The daily limit's card is keryx's own question, not a session's request: the limit has its own line.
   const counts = (record: RequestRecord): boolean => !isDoneRecord(record) && !isLimitRecord(record);
   const open = registry.list({ state: "open" }).filter(counts);

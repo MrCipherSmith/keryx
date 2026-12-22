@@ -223,6 +223,9 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "echo '{}' | keryx assistant rights set",
       "keryx assistant rights se''t --expected-revision 3",
       "keryx assistant rights $VERB",
+      'keryx assistant errands start "Release notes" "Write them"',
+      "keryx assistant errands cancel e-20261222-abcd",
+      "keryx assistant errands $VERB x",
       // The daily spend limit (ADR-0006 §3), and starting a keryx that does not check it.
       "keryx assistant limits set --daily 1000",
       "keryx assistant limits cl''ear",
@@ -241,7 +244,7 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   });
 
   test("reading the assistant's state does not ask", () => {
-    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer", "keryx assistant limits show --json", "KERYX_ASSISTANT_LIMITS=1 KERYX_SPEND_LEDGER=1 keryx assistant start", "rg KERYX_ASSISTANT_LIMITS src", "echo KERYX_SPEND_LEDGER=0"]) {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant errands", "keryx assistant errands show e-20261222-abcd --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer", "keryx assistant limits show --json", "KERYX_ASSISTANT_LIMITS=1 KERYX_SPEND_LEDGER=1 keryx assistant start", "rg KERYX_ASSISTANT_LIMITS src", "echo KERYX_SPEND_LEDGER=0"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

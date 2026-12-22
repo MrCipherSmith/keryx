@@ -12,6 +12,8 @@
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
 //   preferences list [--json] | preferences remove <id>   (the owner's preferences for the chat, ADR-0006)
+//   errands [list] [--json] | errands show <id> [--json]   (the errands the chat pursues for the owner, ADR-0006)
+//   errands start <name> <goal> | errands cancel <id> [--reason <why>]   (the owner only)
 //   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
 //   spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
@@ -46,6 +48,8 @@ import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantLimitsPath, assistantRightsPath } from "../assistant/paths";
 import { preferencesEnabled, PREFERENCES_ENV, readPreferences, removePreference, type PreferenceDeps } from "../assistant/preferences";
+import { checkErrand, ERRANDS_ENV, errandsEnabled, type ErrandDeps, finishErrand, readErrand, readErrands, startErrand } from "../assistant/errands";
+import { errandView } from "../acp/assistant-errands";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
@@ -496,6 +500,63 @@ async function runPreferences(args: string[], deps: AssistantCommandDeps): Promi
     return;
   }
   fail("Usage: keryx assistant preferences list [--json] | keryx assistant preferences remove <id>");
+}
+
+const ERRANDS_USAGE =
+  'Usage: keryx assistant errands [list|show <id>] [--json] | keryx assistant errands start "<name>" "<goal>" | keryx assistant errands cancel <id> [--reason "<why>"]';
+
+/** `errands [list] | show <id> | start <name> <goal> | cancel <id>`: the assistant chat's errands (ADR-0006). */
+async function runErrands(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const named = args[0] !== undefined && !args[0].startsWith("--");
+  const verb = named ? args[0] : "list";
+  const rest = named ? args.slice(1) : args;
+  const env = deps.env ?? process.env;
+  const dir = dirOf(rest);
+  const store: ErrandDeps = { env, dir };
+  const off = `The assistant chat pursues no errands: ${ERRANDS_ENV}=1 is not set here.`;
+  if (verb === "list") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant errands list", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const { errands, problems } = readErrands(dir);
+    if (rest.includes("--json")) {
+      console.log(JSON.stringify({ enabled: errandsEnabled(env), errands: errands.map((errand) => errandView(errand, store)), problems }));
+      return;
+    }
+    if (errands.length === 0) console.log("There are no errands.");
+    for (const { id, state, name, goal, links, activityAt } of errands) console.log(`${id}  ${state}  ${name}\n  goal: ${goal}\n  sessions: ${links.sessions.length}, last activity ${activityAt}`);
+    for (const problem of problems) console.error(`Not shown: ${problem}`);
+    if (!errandsEnabled(env)) console.log(off);
+    return;
+  }
+  if (verb === "show") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant errands show", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [id, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (id === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+    const read = readErrand(id, dir);
+    if (!read.ok) return fail(`The errand cannot be shown: ${read.error}.`);
+    console.log(JSON.stringify(errandView(read.value, store), null, rest.includes("--json") ? 0 : 2));
+    return;
+  }
+  if (verb !== "start" && verb !== "cancel") return fail(ERRANDS_USAGE);
+  // Both are the owner's word: an agent's shell has no terminal, and its shell_exec of them always asks (command-risk.ts).
+  if (!(deps.isTerminal ?? process.stdout.isTTY === true)) return fail(`Nothing was changed: errands ${verb} acts as you, so it runs only at a terminal.`);
+  if (verb === "start") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant errands start", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [name, goal, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (name === undefined || goal === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+    if (!errandsEnabled(env)) return fail(`Nothing was started. ${off}`);
+    const checked = checkErrand(name, goal);
+    const started = checked.ok ? startErrand({ ...checked.value, createdFrom: { surface: "cli", requestId: "cli" } }, store) : checked;
+    if (!started.ok) return fail(`Nothing was started: ${started.error}.`);
+    console.log(`Started ${started.value.id}: ${started.value.name}\n  goal: ${started.value.goal}\nTell the assistant chat to work on it; it sees the errand from its next turn.`);
+    return;
+  }
+  rejectUnknownFlags(rest, ["--reason", HIDDEN_DIR_FLAG], "assistant errands cancel", { valueFlags: ["--reason", HIDDEN_DIR_FLAG] });
+  const [id, ...extra] = positionals(rest, ["--reason", HIDDEN_DIR_FLAG]);
+  if (id === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+  const reason = optionValue(rest, "--reason")?.trim();
+  const cancelled = await finishErrand(id, { outcome: "cancelled", summary: `Cancelled by you on the command line.${reason === undefined || reason === "" ? "" : ` ${reason}`}`, by: "owner" }, store);
+  if (!cancelled.ok) return fail(`Nothing was cancelled: ${cancelled.error}.`);
+  console.log(`Cancelled ${id}. The running assistant sends its report; sessions still working for it are not stopped.`);
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -1187,6 +1248,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "config") return runConfig(rest);
   if (command === "rights") return runRights(rest, deps);
   if (command === "preferences") return runPreferences(rest, deps);
+  if (command === "errands") return runErrands(rest, deps);
   if (command === "run") return runForeground(rest, deps);
   if (command === "attach") return runAttach(rest);
   if (command === "projects") return runProjects(rest);
@@ -1230,6 +1292,9 @@ Usage:
   keryx assistant rights set [--expected-revision <n>] < rights.json
   keryx assistant preferences list [--json]
   keryx assistant preferences remove <id>
+  keryx assistant errands [list|show <id>] [--json]
+  keryx assistant errands start "<name>" "<goal>"
+  keryx assistant errands cancel <id> [--reason "<why>"]
   keryx assistant attach
   keryx assistant projects [--refresh] [--json]
   keryx assistant digest [--now] [--send]
@@ -1326,6 +1391,13 @@ preferences list prints your preferences for the assistant chat, each with the c
 you say yes; the text is kept in your memory (~/.keryx/memory/decisions). preferences remove takes one out of use
 from the chat's next turn; its memory entry stays, marked deprecated. The chat uses preferences only with
 KERYX_ASSISTANT_PREFERENCES=1 (off by default). An agent's shell_exec of preferences remove always asks you.
+
+errands lists the errands: small goals the assistant chat pursues for you with the project sessions it drives,
+kept across restarts. show prints one with its sessions, flows, notes and spend. The chat proposes an errand on a
+card with its exact goal, and nothing starts until you say yes; errands start starts one yourself. An errand gives the
+chat no new right. When one ends you get one report in Telegram; errands cancel ends one at any time. start and cancel
+run only at a terminal, and an agent's shell_exec of them always asks you. Errands need
+${ERRANDS_ENV}=1 for the assistant (off by default).
 
 attach connects standard input and output to the assistant chat the assistant service runs
 (switches.service), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it

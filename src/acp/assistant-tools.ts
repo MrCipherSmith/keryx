@@ -30,7 +30,9 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { ANSWER_VERBS, type AnswerInput, type AnswerResult, type AnswerVerb } from "../assistant/request-answer";
+import { type Errand, errandTakesWork } from "../assistant/errands";
 import type { PreferenceDeps } from "../assistant/preferences";
+import type { ChatErrands } from "./assistant-errands";
 import type { ContinueTarget, NotContinued } from "../assistant/done-card";
 import type { ProjectRequestRow } from "./assistant-project-requests";
 import type { SessionFeed } from "../assistant/session-feed";
@@ -193,8 +195,11 @@ export function modelValueProblem(value: string): string | undefined {
   return undefined;
 }
 
-/** Sends the request to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). */
-export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSignal) => Promise<AcpClientRequestOutcome>;
+/**
+ * Sends the request to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). `errandId`: the
+ * errand the send counts for, keryx's own record and never part of what the client is sent.
+ */
+export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSignal, errandId?: string) => Promise<AcpClientRequestOutcome>;
 
 /** The roster seam (`AcpShellRosterInput.assistant`): present only in an assistant-profile session. */
 export interface AcpAssistantToolsInput {
@@ -262,6 +267,8 @@ export interface AcpAssistantToolsInput {
    * absent → the preference tools are not offered at all.
    */
   readonly preferences?: PreferenceDeps;
+  /** The errands (`assistant-errands.ts`, ADR-0006): only with `KERYX_ASSISTANT_ERRANDS=1`; absent, no errand tool and no `errand` field. */
+  readonly errands?: ChatErrands;
 }
 
 /** How `project_request_answer` may answer one request: the chat itself, or only with the operator's confirmation card. */
@@ -662,9 +669,21 @@ function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
   };
 }
 
-/** The new-session card's key: the folder, the exact text and the model the operator is shown. */
-function newSessionKey(entry: AssistantProject, request: SendInput): string {
-  return JSON.stringify([path.resolve(entry.path), request.text, request.model ?? null]);
+/**
+ * The errand a send names, open for work, or none. With errands off the field is not offered and one passed anyway is
+ * refused, so a text is never sent as if it counted for an errand.
+ */
+function errandOfSend(errands: ChatErrands | undefined, input: Record<string, unknown>): Parsed<Errand | undefined> {
+  const id = input["errand"];
+  if (id === undefined) return { ok: true, value: undefined };
+  if (errands === undefined) return { ok: false, error: "project_session_send refused: errands are off here (KERYX_ASSISTANT_ERRANDS), so leave `errand` out; nothing was sent" };
+  const open = errandTakesWork(typeof id === "string" ? id.trim() : "", errands.store.dir);
+  return open.ok ? open : { ok: false, error: `project_session_send refused: ${open.error}; nothing was sent` };
+}
+
+/** The new-session card's key: the folder, the exact text, the model and the errand the operator is shown. */
+function newSessionKey(entry: AssistantProject, request: SendInput, errand: Errand | undefined): string {
+  return JSON.stringify([path.resolve(entry.path), request.text, request.model ?? null, errand?.id ?? null]);
 }
 
 function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number = Date.now): InteractiveTool {
@@ -717,6 +736,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
             type: "boolean",
             description: "Queue the text even when the project's session waits on a question or permission card (normally answer the card first).",
           },
+          ...(deps.errands === undefined ? {} : { errand: { type: "string", description: "The id of the errand this work is for; it links the session to it. It changes nothing about who approves the send." } }),
         },
         required: ["project", "text"],
         additionalProperties: false,
@@ -731,6 +751,8 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       }
       const prepared = prepareSend(deps.listProjects(() => undefined), input);
       if (!prepared.ok) return failure(prepared.error);
+      const errand = errandOfSend(deps.errands, input);
+      if (!errand.ok) return failure(errand.error);
       const target = sendTarget(deps, prepared.value.entry, prepared.value.send, pinned);
       if (target.ok) return undefined;
       if (pinned !== undefined && deps.sendTargetsSession !== true) deps.continueSent?.(pinned, { why: "client-too-old" });
@@ -742,8 +764,10 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       const prepared = prepareSend(deps.listProjects(() => undefined), input);
       if (!prepared.ok) return { error: prepared.error.replace(/^project_session_send refused: /u, "") };
       const { entry, send: request } = prepared.value;
+      const errand = errandOfSend(deps.errands, input);
+      if (!errand.ok) return { error: errand.error.replace(/^project_session_send refused: /u, "") };
       const token = randomBytes(12).toString("hex");
-      tokens.issue(token, newSessionKey(entry, request));
+      tokens.issue(token, newSessionKey(entry, request, errand.value));
       const title = `Open a new session in ${display(entry.handle !== undefined ? `@${entry.handle}` : entry.displayName)} and send this?`;
       return {
         title,
@@ -753,6 +777,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
           `Project: ${display(entry.path)}`,
           `Message: ${cardText(request.text, DETAIL_SHOWN_MAX)}`,
           ...(request.model !== undefined ? [`Model: ${display(request.model)}`] : []),
+          ...(errand.value !== undefined ? [`Errand: ${errand.value.name}`] : []),
           "Nothing is opened until you confirm.",
         ],
       };
@@ -771,12 +796,14 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       const pinned = deps.continueTarget?.();
       const target = sendTarget(deps, entry, request, pinned);
       if (!target.ok) return failure(target.error);
+      const errand = errandOfSend(deps.errands, input);
+      if (!errand.ok) return failure(errand.error);
       if (needsCard(input)) {
         // Only the exact project, text and model the operator confirmed on the card are sent.
         const token = ctx?.confirmationToken;
         const shown = token === undefined ? undefined : tokens.redeem(token);
         const via = ctx?.confirmationVia;
-        if (shown === undefined || shown !== newSessionKey(entry, request) || (via !== "local" && via !== "remote")) {
+        if (shown === undefined || shown !== newSessionKey(entry, request, errand.value) || (via !== "local" && via !== "remote")) {
           return failure("project_session_send refused: opening a new session needs the operator's confirmation on its card, and it was not confirmed; nothing was sent");
         }
       }
@@ -788,7 +815,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       const pick = request.newSession ? pickModel(request.model, deps.newSessionModel) : undefined;
       const named = pick !== undefined && "value" in pick ? { model: pick.value } : {};
       const only = target.value === undefined ? {} : { projectSessionId: target.value };
-      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, ...named, ...only }, signal);
+      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, ...named, ...only }, signal, errand.value?.id);
       if (pinned !== undefined) deps.continueSent?.(pinned, notContinued(outcome));
       const open = target.value === undefined ? undefined : otherSession(outcome);
       if (open !== undefined) {

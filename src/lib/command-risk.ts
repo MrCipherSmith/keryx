@@ -1696,6 +1696,8 @@ export function touchesOperatorDecision(raw: string): boolean {
       // The switches decide what the assistant may do itself: an agent never flips one unasked. A preference is the owner's
       // to remove (ADR-0006); `preferences list` stays an ordinary read.
       if (lower.includes("preferences") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "remove" || wordIsOpaque(w))) return true;
+      // An errand is the owner's to start and to cancel (ADR-0006); `errands list` and `show` stay ordinary reads.
+      if (lower.includes("errands") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "start" || w.toLowerCase() === "cancel" || wordIsOpaque(w))) return true;
       // The rights say what the assistant may answer: `rights show` reads them, `rights set` replaces them.
       if (lower.includes("rights") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "set" || wordIsOpaque(w))) return true;
       // The daily spend limit (ADR-0006 §3): `limits show` reads it.

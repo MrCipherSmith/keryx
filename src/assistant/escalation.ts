@@ -99,8 +99,8 @@ export type TelegramEventSink = (kind: string, detail: string) => void;
  * option the button showed or nothing. `alt` is a card's second yes (`AssistantRequest.cardChoice`).
  */
 export type CallbackVerb = "allow" | "deny" | "ask" | "other" | "opt" | "alt";
-/** The buttons of a card that is a registry request of its own (done-card.ts, and the last four limit-card.ts): their id is the record's, not an inbox row's. */
-export type CardVerb = "continue" | "dismiss" | LimitChoice;
+/** The buttons of a card that is a registry request of its own (done-card.ts, errand-publisher.ts and limit-card.ts): their id is the record's, not an inbox row's. */
+export type CardVerb = "continue" | "dismiss" | "finish" | "cancel" | LimitChoice;
 export const CALLBACK_PREFIX = "ast";
 /** Telegram's limit for `callback_data`. */
 export const CALLBACK_DATA_MAX_BYTES = 64;
@@ -116,7 +116,7 @@ export function callbackData(verb: CallbackVerb | CardVerb, requestId: string, i
 }
 
 const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "ask", "other", "opt", "alt"];
-const CALLBACK_PATTERN = /^ast:(?:(allow|deny|ask|other|alt|continue|dismiss|once|raise|stop|resume)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|ask|other|alt|continue|dismiss|finish|cancel|once|raise|stop|resume)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
 
 // ---------------------------------------------------------------------------------------------
 // What each request kind can use. Shared by the message (escalation.ts), the press (callbacks.ts) and

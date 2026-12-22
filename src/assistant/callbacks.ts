@@ -79,6 +79,8 @@ import {
   type TelegramEventSink,
 } from "./escalation";
 import { answerDoneCard } from "./done-card";
+import { answerErrandCard } from "./errand-publisher";
+import { type ErrandDeps, errandOfCard } from "./errands";
 import { answerLimitCard, isLimitChoice } from "./limit-card";
 import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
@@ -155,6 +157,8 @@ export interface CallbackDeps {
    * is loaded whole for each read, as before.
    */
   requests?: RequestRegistry;
+  /** Seams of the errands an idle card's press ends (errands.ts): the clock, the ledger's folder, the environment. */
+  errands?: ErrandDeps;
 }
 
 export interface SweepReport {
@@ -622,8 +626,17 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await notice(query.id, "Not allowed.");
       return;
     }
-    if (parsed.verb === "continue" || parsed.verb === "dismiss") {
+    if (parsed.verb === "continue" || parsed.verb === "dismiss" || parsed.verb === "finish" || parsed.verb === "cancel") {
       const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
+      if (errandOfCard(parsed.requestId) !== undefined && parsed.verb !== "dismiss") {
+        const errands = { dir: deps.dir, now: () => new Date(now()), ...deps.errands };
+        await notice(query.id, (await answerErrandCard({ errands, registry, cardId: parsed.requestId, choice: parsed.verb, chatTakesMessages })).message);
+        return;
+      }
+      if (parsed.verb === "finish" || parsed.verb === "cancel") {
+        await notice(query.id, "Unknown request.");
+        return;
+      }
       await notice(query.id, answerDoneCard({ ...dirOption, registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, now }).message);
       return;
     }

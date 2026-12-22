@@ -5,13 +5,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync } from "node:fs";
 import { listMirror, queueIncoming } from "../assistant/chat-mailbox";
+import { answerErrandCard, createErrandPublisher, ERRAND_IDLE_MS } from "../assistant/errand-publisher";
+import { readErrand, startErrand } from "../assistant/errands";
 import { answerLimitCard, type LimitChoice, newLimitCard, openLimitRecord } from "../assistant/limit-card";
 import { createLimitGuard, type LimitGate, type LimitGuard } from "../assistant/limit-guard";
 import type { LimitDeps } from "../assistant/limits";
 import { chatSpent, damageLedger, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { serviceChatPath } from "../assistant/service-state";
+import { TELEGRAM } from "../assistant/telegram.test-helpers";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import { FakeBotApi } from "../remote/fake-bot-api";
 import { until } from "../remote/remote.test-helpers";
 import { createLimitCards, turnLimit, withSpendLimit } from "./assistant-limits";
 import { type AssistantService, interruptedNote, type ServiceFrame, startAssistantService } from "./assistant-service";
@@ -115,6 +119,27 @@ describe("the queue", () => {
     limitOf(box.dir, 100);
     await until(() => mirrored("Second done.") === 1, "the rest under the higher limit");
     expect(limitCards()).toEqual([]);
+  }, 20_000);
+
+  test("an errand's Continue waits behind the limit like any message, and runs once the owner lets it", async () => {
+    overLimit();
+    const model = recordingProvider([textRound("Going on.")]);
+    host(model.provider);
+    await running();
+    const errands = { dir: box.dir, dataDir: box.dataDir, env: LIMITS_ON };
+    const started = startErrand({ name: "Notes", goal: "Write them", createdFrom: { surface: "telegram", requestId: "r" } }, { ...errands, now: () => new Date(Date.now() - ERRAND_IDLE_MS) });
+    if (!started.ok) throw new Error(started.error);
+    const registry = requests();
+    await createErrandPublisher().flush({ bot: new FakeBotApi(), telegram: TELEGRAM, registry, errands });
+    const asked = readErrand(started.value.id, box.dir);
+    const cardId = asked.ok ? (asked.value.idle?.cardId ?? "") : "";
+    expect(await answerErrandCard({ errands, registry, cardId, choice: "continue", chatTakesMessages: () => true })).toEqual({ ok: true, message: "Continuing." });
+    await until(() => limitCards().length === 1 && service?.queued().length === 1, "the Continue to wait behind the card");
+    await Bun.sleep(100);
+    expect(model.requests).toHaveLength(0);
+    await answer("once");
+    await until(() => mirrored("Going on.") === 1, "the allowed turn");
+    expect(JSON.stringify(model.requests[0])).toContain(started.value.id);
   }, 20_000);
 
   test("under the limit, and with none, turns run as before", async () => {

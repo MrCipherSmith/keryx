@@ -15,10 +15,13 @@ import { assistantDrivenPath, assistantRequestsJournalPath, assistantShellAuditJ
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
 import { fileShellAuditStore, ShellAuditJournal } from "./shell-audit";
+import { createErrandPublisher, ERRAND_IDLE_MS } from "./errand-publisher";
+import { startErrand } from "./errands";
 import { createLimitGuard } from "./limit-guard";
 import { chatSpent, limitOf, LIMITS_ON } from "./limits.test-helpers";
 import { localDay, recordSpend, spendDirPath } from "./spend-ledger";
-import { makeDir, request } from "./telegram.test-helpers";
+import { FakeBotApi } from "../remote/fake-bot-api";
+import { makeDir, request, TELEGRAM } from "./telegram.test-helpers";
 import { setAssistantConfigValue } from "./config-write";
 
 const UNTIL = new Date("2026-12-22T09:00:00Z");
@@ -308,6 +311,18 @@ describe("requests", () => {
     const { text, quiet } = await readDigest(options());
     expect(text).not.toContain("request");
     expect(quiet).toBe(true);
+  });
+
+  test("an errand's idle card waits on nobody either", async () => {
+    book();
+    const at = (ms: number) => ({ dir, env: {}, now: () => new Date(Date.parse(IN) + ms) });
+    expect(startErrand({ name: "Notes", goal: "Write them", createdFrom: { surface: "cli", requestId: "r" } }, at(-ERRAND_IDLE_MS)).ok).toBe(true);
+    const registry = RequestRegistry.load(fileRequestStore(dir), { now: () => new Date(IN) }).registry;
+    const bot = new FakeBotApi();
+    await createErrandPublisher().flush({ bot, telegram: TELEGRAM, registry, errands: at(0) });
+    expect(bot.sent).toHaveLength(1);
+    expect(registry.list({ state: "open" })).toHaveLength(1);
+    expect((await collectDigest(options())).waiting).toEqual([]);
   });
 
   test("every open record waits, however old; an expired one failed only in its window; an answered one is neither", async () => {
