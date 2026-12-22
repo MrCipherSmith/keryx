@@ -71,3 +71,8 @@
 - CI on 8896963c9 was green before the merge. Text conflict in CHANGELOG only; all bullets of both sides kept.
 - Semantic conflict found: main taught readDrivers to skip reviewer-input payloads in drivers/, but review next has its own reader; a payload sorts before the driver and review_dispatch would have written the model into it. Same filter applied there, with a regression test.
 - Checked, no change needed: Desktop maxRetries recovery vs. the held reply and wait caps; compose/shortening vs. the publication record (still after the confirmed receipt); Wave C full-id text, mirrors identical.
+
+## First live run of `review next --run` (2026-12-22, run by the parent session at dd608dc18)
+- The wave worked; four defects fixed: raw/ held the rendered terminal session (now the final reply, read from the child events file); token use was lost (now a KERYX_USAGE line, a retry keeps the first attempt cost); a missing session model failed once per reviewer (now one refusal before anything is built, documented in --help); each child left a project session and joined the bus (now a temporary KERYX_DATA_DIR and KERYX_BUS=off).
+- Checked with the real keryx shell child against a loopback stub model: raw/ is exactly the reply plus the usage line, no session or bus file remains. No provider was called.
+- `review start --reviewers` does not limit the round: slice writes drivers for the required set. That code is identical to main, so it predates this PR; `review next --reviewers` is the flag that limits a wave.
