@@ -48,3 +48,7 @@
 - Trial: pull request 1740 at 5345026af, one round of `review-orchestrator` in a new session that starts from the files on disk. No fixes and nothing published.
 - Measures, fixed before the run: orchestrator turns, median context, spend per round and per dispatched reviewer, against past rounds; required reviewers, coverage and gates kept; findings by severity after verification.
 - Limit known in advance: one round shows whether it works and roughly what it costs. It cannot prove equal quality without a control round on the same head.
+
+## 2026-12-22 Trial round finished
+- See `trial.md`: about a third less orchestrator spend per turn, about 15% of the whole round with subagents. Quality looks normal, but there was no control round.
+- Pull request 1740, round 1: changes requested, 10 major (all confirmed), 29 minor. Nothing fixed or published. Package: `.metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1740/` (not committed).

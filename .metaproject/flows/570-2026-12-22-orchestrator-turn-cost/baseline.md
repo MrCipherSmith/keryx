@@ -1,6 +1,6 @@
 # Baseline: review-orchestrator and flow-orchestrator
 
-Status: measured 2026-12-22. The owner has not chosen the steps yet.
+Status: PRELIMINARY, measured 2026-12-22. The owner chose candidate A first, as a trial (see `trial.md`). The review of pull request 1740 found errors in how the command selects runs and names steps, and a wrong cache-write price for main sessions; measure again after the fix. The 57% of candidate A cannot be reached today: a round starts at about 208k tokens.
 
 Period: sessions changed in the 21 days up to 2026-12-22. All runs are from before pull request 1733 (whole-wave dispatch), so this is the "before" side for it too.
 
