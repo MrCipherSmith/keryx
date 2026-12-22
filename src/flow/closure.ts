@@ -135,8 +135,8 @@ export function reopenRefusal(flow: Pick<FlowState, "id" | "status" | "closure">
 }
 
 /**
- * Why `command` (a task verb, `flow ac confirm`, `flow ac update`, `flow base set`) does not change a closed flow, or
- * undefined. A `done` flow still accepts them.
+ * Why `command` (a task verb, `flow ac confirm`, `flow ac update`, `flow ac reseal`, `flow base set`) does not change a
+ * closed flow, or undefined. A `done` flow still accepts them.
  */
 export function closedFlowRefusal(command: string, flow: Pick<FlowState, "id" | "status">): string | undefined {
   return flow.status === "closed"

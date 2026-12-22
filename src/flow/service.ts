@@ -1493,6 +1493,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       }
       validateSingleLineReason(reason);
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow ac reseal", flow));
         if (!flow.acChecksum) {
           throw new Error("flow ac reseal: the criteria are not frozen yet, so there is no checksum to re-seal.");
         }
