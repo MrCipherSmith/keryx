@@ -32,3 +32,28 @@ test("a closed round, an imported package, another pull request or another commi
   await round("open");
   expect(await openRoundRefusal(cwd, REF, "c".repeat(40))).toBeUndefined();
 });
+
+/** round.json naming `previous` as the package this one continues (flow 566: a later pass of the round). */
+async function continues(reviewId: string, previous: string): Promise<void> {
+  await writeFile(path.join(cwd, ".metaproject", "reviews", reviewId, "round.json"), JSON.stringify({
+    v: 1, round: 1, source: "local-package", sourcesTried: [], mode: "delta", range: { base: HEAD, head: "c".repeat(40) },
+    previous: { reviewId: previous, reviewedHead: HEAD, packagePath: `.metaproject/reviews/${previous}` },
+    fixHunks: [], newHunks: [], carried: [],
+  }), "utf8");
+}
+
+test("flow 566: an earlier pass's package a later pass continues neither refuses nor is named", async () => {
+  await round("pass-1", { updatedAt: "2026-12-22T10:00:00.000Z" });
+  await round("pass-2", { updatedAt: "2026-12-22T09:00:00.000Z", target: { kind: "pr", ref: REF, head: "c".repeat(40) } });
+  await continues("pass-2", "pass-1");
+  // Both are open by status; only the current pass is the open round, even when the earlier one was touched later.
+  const refusal = await openRoundRefusal(cwd, REF, undefined);
+  expect(refusal).toContain("round pass-2 of this pull request is still open");
+  expect(refusal).not.toContain("pass-1");
+  // Ingesting the earlier pass's head refuses nothing: its round went on in pass-2.
+  expect(await openRoundRefusal(cwd, REF, HEAD)).toBeUndefined();
+  // The current pass closed: the earlier pass's leftover open status does not refuse.
+  await round("pass-2", { status: "closed", target: { kind: "pr", ref: REF, head: "c".repeat(40) } });
+  await continues("pass-2", "pass-1");
+  expect(await openRoundRefusal(cwd, REF, undefined)).toBeUndefined();
+});

@@ -129,3 +129,9 @@
 - Merge 3f66f85f1: `desk-publication.test.ts` conflict kept both sides. `publishedRound` (from #1733) now finds the round by its last pass head, preferring the same base, so a later pass's Desktop publication is recorded once at the pass head. The #1733 AC7 test opened a round on a published head without an author response; it now uses a later review request (R4).
 - `dispatch-wave.ts` and `review-plan-desktop.ts`: a pass's reviewer inputs carry the round's prior findings, labelled with the previous package's round (`priorFindingsRound`).
 - Watcher gap (a session pass only in review.json is not in flight) recorded as a known limit in the PR: it needs a liveness rule the spec does not define.
+
+## 2026-12-22 — merge of main 5be196b80 (#1746)
+
+- Merge bf7c672c9 keeps `laterPassReason` beside `nonEnglishLine`; the coverage note keeps `unrecordedPassNote` and the Auto decisions note. (A first attempt lost its merge state before committing and was rebuilt as a two-parent commit before any push.)
+- `openRoundRefusal` skips a package a later package continues (round.json `previous`), so an earlier pass's leftover open package neither refuses `review ingest` nor is the one named.
+- `mergedNotice`: a catch-up refuses to start on a merged PR (`pr-closed`); a pass whose PR merges mid-wave gets the same notice as any round. `reviewerStatus`: the branch adds no status parsing.
