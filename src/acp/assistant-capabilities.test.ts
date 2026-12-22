@@ -8,10 +8,12 @@ import { operatorConfirmSpecs, operatorConfirmTool } from "../commands/operator-
 import { scheduleTools } from "../commands/schedule-tools";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { assistantKeryxCardSpecs, keryxQueryTool } from "./assistant-keryx";
+import { sessionControlTools } from "./assistant-session-control";
 import { assistantTools } from "./assistant-tools";
 
 const operatorTools: InteractiveTool[] = [
   ...assistantTools({ listProjects: () => [], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }) }),
+  ...sessionControlTools({ listProjects: () => [], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }) }),
   keryxQueryTool({ listProjects: () => [] }),
   ...scheduleTools({ projectRoot: "/work/demo" }),
 ];

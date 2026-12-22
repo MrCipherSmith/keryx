@@ -1788,6 +1788,27 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       turnSlotFree(live.current.reg, sessionId) && sendPrompt(text, sessionId, undefined, false, undefined, { source: "assistant" }),
     /** `queuePrompt` of a text the assistant chat sent: it keeps the assistant's mark in the queue and when sent. */
     queueAssistantPrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId, "assistant"),
+    /** The assistant's stop with a text (Send now): the text goes first, marked the assistant's, and the queue is not paused. */
+    queueAssistantFirst: (text: string, sessionId: string): boolean => {
+      if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
+      dispatch({ t: "queueAdd", sessionId, text, source: "assistant", front: true });
+      return true;
+    },
+    /** The assistant's stop (`project_session_stop`, confirmed on its card): Stop when `pauseQueue`, Send now's stop when not. */
+    interruptForAssistant: (sessionId: string, pauseQueue: boolean): boolean => interruptSession(sessionId, pauseQueue),
+    /**
+     * The assistant's `project_session_ask`: held session `sessionId` answers `question` on its Side path, whether a turn
+     * runs or not (keryx answers an idle session too). Never shown in the Side panel, never sends or queues anything.
+     */
+    askSideFor: async (sessionId: string, question: string): Promise<string> => {
+      const l = live.current;
+      const client = l.client;
+      if (!client || !l.usable || !l.reg.held.has(sessionId)) throw new Error("the session is not open in this window");
+      if (!l.extensions.includes(SIDE_QUESTION_METHOD)) throw new Error("this project's keryx has no Side path; update it");
+      const result = await client.request<{ answer?: string }>(SIDE_QUESTION_METHOD, { sessionId, question: question.trim().slice(0, MAX_SIDE_QUESTION_LENGTH) });
+      if (typeof result?.answer !== "string") throw new Error("keryx returned no Side answer");
+      return result.answer;
+    },
     /** `sessionId`'s queue is paused: it is not sent when the turn slot frees, only once the operator resumes it. */
     queuePaused: (sessionId: string): boolean => Boolean(winRef.current.convs[sessionId]?.queuePaused),
     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by

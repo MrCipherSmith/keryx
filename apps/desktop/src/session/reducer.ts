@@ -821,7 +821,8 @@ export type Action =
   /** keryx stored nothing of a results prompt (busy, refused, wait): the turn `terminalSent` counted did not start. */
   | { t: "terminalUnsent"; sessionId: string }
   | { t: "command"; sessionId: string; card: Omit<CommandItem, "kind" | "id">; replaceId?: number }
-  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant"; incomingId?: string }
+  /** `front`: the prompt goes first and the queue is not paused (the assistant's stop with a text: Send now). */
+  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant"; incomingId?: string; front?: true }
   | { t: "queueEdit"; sessionId: string; id: number; edit: QueueEdit }
   | { t: "queueRemove"; sessionId: string; index: number }
   | { t: "queuePause"; sessionId: string; paused: boolean }
@@ -1031,6 +1032,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
         if (!a.text.trim() || (a.issueLaunchId && c.queue.some(prompt => prompt.issueLaunchId === a.issueLaunchId)) || (a.resumeIssueQuestions && c.queue.some(prompt => prompt.resumeIssueQuestions))) return c;
         const prompt: QueuedPrompt = { id: c.nextId, text: a.text, ...(a.issueLaunchId ? { issueLaunchId: a.issueLaunchId } : {}), ...(a.resumeIssueQuestions ? { resumeIssueQuestions: true as const } : {}),
           ...(a.source ? { source: a.source } : {}), ...(a.incomingId ? { incomingId: a.incomingId } : {}) };
+        if (a.front) return { ...c, nextId: c.nextId + 1, queue: [prompt, ...c.queue], queuePaused: false };
         return { ...c, nextId: c.nextId + 1, queue: [...c.queue, prompt] };
       });
     case "queueEdit":

@@ -246,6 +246,7 @@ import { childChannelTools } from "./child-channel-tools";
 import { ChildWakeController } from "./child-channel-wake";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { answerSideQuestion, SideQuestions } from "./side-question";
+import { clientControlsSessions, type AskProjectFn, type StopProjectFn } from "./assistant-session-control";
 import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "./side-question-contract";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
 import {
@@ -1648,6 +1649,56 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   };
 
   /**
+   * `project_session_ask` and `project_session_stop` without a text for one assistant session: the same agent → client
+   * request as a send (`_keryx/assistant/send_to_project`), marked `ask` or `stop`, with no text. Keryx Desktop answers
+   * it from the project's open view (`assistant-session-control.ts`); nothing is watched and no reply follows. An aborted
+   * `signal` withdraws it; a late answer is logged and noted in the chat.
+   */
+  const sessionControlFor = (sessionId: string, what: "ask" | "stop", params: Record<string, unknown>, signal: AbortSignal): Promise<AcpClientRequestOutcome> => {
+    const turn = activeTurns.get(sessionId);
+    let requestId: string | undefined;
+    const reportLate: LateAnswerListener = (late) => {
+      const answer = late.kind === "result" && typeof late.result === "object" && late.result !== null ? (late.result as Record<string, unknown>) : {};
+      const name = basename(String(params["project"])) || String(params["project"]);
+      const stopped = what === "stop" && (answer["stop"] as Record<string, unknown> | undefined)?.["stopped"] === true;
+      const note =
+        what === "ask"
+          ? `[warning] The question to ${name} was answered after keryx stopped waiting; ask again if you still need it.`
+          : stopped
+            ? `[warning] The stop for ${name} took effect after keryx stopped waiting: its running turn was stopped.`
+            : `[warning] The stop for ${name} got a late answer; its turn may still be running.`;
+      options.logError(`acp: session ${sessionId}: ${note}`);
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+    };
+    const withdraw = (): void => {
+      if (requestId !== undefined) clientRequests.withdraw(requestId, `the ${what} was withdrawn`, reportLate);
+    };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, text: "", newSession: false, ...params, [what]: true }, (id) => {
+      requestId = id;
+      turn?.permissionRequestIds.add(id);
+    });
+    if (signal.aborted) withdraw();
+    else signal.addEventListener("abort", withdraw, { once: true });
+    return pending.finally(() => {
+      signal.removeEventListener("abort", withdraw);
+      if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    });
+  };
+  const askProjectFor = (sessionId: string): AskProjectFn => (request, signal) =>
+    sessionControlFor(sessionId, "ask", { project: request.project, question: request.question }, signal);
+  /**
+   * A stop with `thenSend` is a send too (Send now): it goes as one, so the text's turn is watched and its reply
+   * follows like any other send's; a plain stop carries no text.
+   */
+  const stopProjectFor = (sessionId: string): StopProjectFn => (request, signal) =>
+    request.thenSend !== undefined
+      ? sendToProjectFor(sessionId)(
+          { project: request.project, text: request.thenSend, newSession: false, stop: true, ...(request.projectSessionId !== undefined ? { projectSessionId: request.projectSessionId } : {}) },
+          signal,
+        )
+      : sessionControlFor(sessionId, "stop", { project: request.project, ...(request.projectSessionId !== undefined ? { projectSessionId: request.projectSessionId } : {}) }, signal);
+
+  /**
    * Keryx Desktop's local projects, as the assistant chat's client last stated them (`_keryx/assistant/desktop_projects`):
    * the assistant tools offer them beside the registry's. Undefined until a client states them. One list per connection:
    * the views that drive the chat in turn share the app's one process and send the same list.
@@ -1816,6 +1867,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           // take it for an empty send).
           ...(clientSetsSessionModel(state.clientCapabilities) ? { setSessionModel: setSessionModelFor(sessionId) } : { setSessionModelTooOld: true }),
           drivenSessionsOf: (project: string) => drivenSessions.sessionsSentTo(sessionId, project),
+          ...(clientControlsSessions(state.clientCapabilities) ? { askProject: askProjectFor(sessionId), stopProject: stopProjectFor(sessionId) } : {}),
           ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
         }
       : {}),
@@ -4075,14 +4127,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       refuse(invalidParams(`${method}: question must have 1–${MAX_SIDE_QUESTION_LENGTH} characters`));
     }
     const state = registry.get(sessionId);
-    if (!state || !registry.canPersist(sessionId) || !activeTurns.has(sessionId)) {
-      refuse(invalidRequest({ reason: "Side requires a running session held by this client", method, sessionId }));
+    // A held session answers whether a turn runs or not: the assistant's `project_session_ask` asks an idle session
+    // too (owner decision 2026-12-22). The answer never touches the session's history and never starts a turn.
+    if (!state || !registry.canPersist(sessionId)) {
+      refuse(invalidRequest({ reason: "Side requires a session held by this client", method, sessionId }));
     }
     const { provider, providerId, modelId } = sessionModel(sessionId, method).binding;
     const recentHistory = state.history.slice(-10);
+    const phase = activeTurns.has(sessionId) ? "main turn running" : "idle: no turn is running; the last turn ended";
     const answer = await withSessionWork(sessionId, () => sideQuestions.enqueue(sessionId, (signal) =>
       answerSideQuestion({ provider, providerId, modelId, recentHistory, signal, question, requestId: idSeq(),
-        snapshot: { phase: "main turn running" },
+        snapshot: { phase },
       })));
     return { answer };
   }
