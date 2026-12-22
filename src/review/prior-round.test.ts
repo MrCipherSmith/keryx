@@ -23,7 +23,7 @@ import {
   type PriorRoundDeps,
   type RoundCandidate,
 } from "./prior-round";
-import { packageFacts, packageHashesOf, readRoundRecord, renderRoundLine, roundRecordTampered } from "./round-record";
+import { packageFacts, packageHashesOf, priorFindingsRound, readRoundRecord, renderRoundLine, roundRecordTampered } from "./round-record";
 import { ROUND_LIMIT_REFUSAL, SESSION_REVIEW_OPTIONS_ENV } from "./desk-run-options";
 import {
   appendRoundRegistry,
@@ -933,5 +933,55 @@ describe("flow 566: a later pass of the same round (R1)", () => {
     const { round, priorFindings } = await findPreviousRound(TARGET, B, { cwd: root, github: offline, pass: true });
     expect(round).toMatchObject({ round: 2, mode: "fallback-first", previous: { reviewId: "pass1", reviewedHead: X }, range: { base: A, head: B } });
     expect(priorFindings.map((item) => item.id)).toEqual(["F-7"]);
+  });
+});
+
+describe("priorFindingsRound: the round a package's prior findings were raised in (flow 566 R1)", () => {
+  let projectRoot: string;
+  let packageDir: string;
+  beforeEach(() => {
+    projectRoot = mkdtempSync(path.join(tmpdir(), "gd-prior-findings-round-"));
+    packageDir = path.join(projectRoot, "current");
+    mkdirSync(packageDir);
+  });
+  afterEach(() => rmSync(projectRoot, { recursive: true, force: true }));
+
+  const roundJson = (name: string, round: number, previous: string | null): void => {
+    mkdirSync(path.join(projectRoot, name), { recursive: true });
+    writeFileSync(path.join(projectRoot, name, "round.json"), JSON.stringify({
+      v: 1, round, source: "local-package", sourcesTried: [],
+      previous: previous === null ? null : { reviewId: previous, reviewedHead: "1".repeat(40), packagePath: previous },
+      mode: "delta", range: { base: "1".repeat(40), head: "2".repeat(40) }, fixHunks: [], newHunks: [], carried: [],
+    }));
+  };
+
+  test("a later pass of a round answers that round's own findings", () => {
+    roundJson("previous", 1, null);
+    roundJson("current", 1, "previous");
+    expect(priorFindingsRound(packageDir, projectRoot, 1)).toBe(1);
+  });
+
+  test("a new round answers the previous package's round", () => {
+    roundJson("previous", 2, null);
+    roundJson("current", 3, "previous");
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+  });
+
+  test("without round.json, a previous round or the previous package, it is the round before, at least 1", () => {
+    expect(priorFindingsRound(packageDir, projectRoot, 1)).toBe(1);
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+    roundJson("current", 3, null);
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+    roundJson("current", 1, "gone");
+    expect(priorFindingsRound(packageDir, projectRoot, 1)).toBe(1);
+  });
+
+  test("a malformed round.json does not throw", () => {
+    writeFileSync(path.join(packageDir, "round.json"), "{not json");
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
+    // A usable round number with a broken shape, which readRoundRecord refuses.
+    writeFileSync(path.join(packageDir, "round.json"), JSON.stringify({ v: 1, round: 3 }));
+    expect(() => readRoundRecord(packageDir)).toThrow("malformed");
+    expect(priorFindingsRound(packageDir, projectRoot, 3)).toBe(2);
   });
 });

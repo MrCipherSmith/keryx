@@ -123,3 +123,9 @@
 - Shards 3–5: unattended prompt literal --head; completion gate missing --pass switch; session-reviews + completion-gate-session encoded the old rule; product bug: session binding across passes (b0839bfb1).
 - AC8 full suite / typecheck-and-tests are aggregates of the shards. desktop check was cancelled (no Rust result yet).
 - Waiting operator card: a pass waiting on a question is DeskRun `running` → counted in progress; no change. Unverified gap: followTarget ignores review.json-only in-flight rounds.
+
+## 2026-12-22 — merge of main ac0b172b5 (#1733)
+
+- Merge 3f66f85f1: `desk-publication.test.ts` conflict kept both sides. `publishedRound` (from #1733) now finds the round by its last pass head, preferring the same base, so a later pass's Desktop publication is recorded once at the pass head. The #1733 AC7 test opened a round on a published head without an author response; it now uses a later review request (R4).
+- `dispatch-wave.ts` and `review-plan-desktop.ts`: a pass's reviewer inputs carry the round's prior findings, labelled with the previous package's round (`priorFindingsRound`).
+- Watcher gap (a session pass only in review.json is not in flight) recorded as a known limit in the PR: it needs a liveness rule the spec does not define.

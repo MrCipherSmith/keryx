@@ -221,6 +221,37 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
   });
 });
 
+describe("flow 566 R1: a later pass of round 1 carries its prior findings", () => {
+  test("a fix slice on round 1 is a fix round whose prior findings are labelled round 1", async () => {
+    const manifestFile = path.join(pkg, "slices", "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestFile, "utf8")) as SliceManifest;
+    for (const entry of manifest.slices) Object.assign(entry, { kind: "fix", findingIds: ["F-001"] });
+    await writeFile(manifestFile, JSON.stringify(manifest));
+    const finding = { id: "F-001", reviewer: "review-logic", severity: "major", problem: "Unexpected fallback", impact: "Wrong value",
+      suggested_fix: "Handle missing input", evidence: "fixture assertion", confidence: "high", class_scope: { sites: ["src/m/a.ts:1"], enumeration_method: "Read the local consumers" } };
+    await writeFile(path.join(pkg, "prior_findings.json"), JSON.stringify([{ id: finding.id, finding }]));
+    const roundOf = (previous: unknown) => JSON.stringify({ v: 1, round: 1, source: "local-package", sourcesTried: [], previous, mode: "delta",
+      range: { base: "1".repeat(40), head: "2".repeat(40) }, fixHunks: [], newHunks: [], carried: [] });
+    const previousPackage = ".metaproject/reviews/r0";
+    await mkdir(path.join(root, previousPackage), { recursive: true });
+    await writeFile(path.join(root, previousPackage, "round.json"), roundOf(null));
+    await writeFile(path.join(pkg, "round.json"), roundOf({ reviewId: "r0", reviewedHead: "1".repeat(40), packagePath: previousPackage }));
+
+    const spawned: ReviewerSpawn[] = [];
+    const result = await dispatchWave({ packageDir: pkg, reviewers: ["review-logic"] }, {
+      spawn: async (request) => { spawned.push(request); return { text: reply(request.reviewer, request.slices) }; },
+      runWave,
+      resolveModel,
+      wait: noWait,
+    });
+    expect(result.results[0]).toMatchObject({ reviewer: "review-logic", status: "ok" });
+    const input = JSON.parse(await readFile(spawned[0]!.inputPath, "utf8")) as Record<string, unknown>;
+    expect((await checkDispatch([input], { manifest })).errors).toEqual([]);
+    expect(input.is_fix_round).toBe(true);
+    expect(input.prior_findings).toEqual([{ round: 1, finding, claimed_disposition: "unreported" }]);
+  });
+});
+
 describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn never stops its siblings", () => {
   test("an empty reviewer is retried exactly once after the backoff, then listed as notRun", async () => {
     const { next } = await syntheticWave(["review-a", "review-b"]);
