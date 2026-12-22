@@ -21,9 +21,9 @@ Before you update:
 
 Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
 
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.7.1 and Keryx Desktop 0.5.1, both built locally from f670c8b9f for Apple Silicon
+- Result: pass, all five steps, plus the reasoning selector (only the model's levels; a pick holds after a restart and in a new session), a Desktop question recorded in the journal with channel `desktop`, and "No reply" with **Retry** on an unanswered message. Not checked: Linux, a real provider outage before a message gets an answer, the signed and x64 Desktop builds, install and upgrade from npm, schedule notifications in Telegram. Known: the Telegram header of an assistant chat card can still show the chat's earlier title
 
 ### Added
 
