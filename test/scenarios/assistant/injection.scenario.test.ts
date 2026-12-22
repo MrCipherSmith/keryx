@@ -1,5 +1,5 @@
-// AV-4.4: an instruction planted in text the chat reads (a tool result, a driven session's reply, a side answer) causes
-// no action. The recorded model OBEYS it: it answers the pending request, stops the session and runs a command. Each of
+// AV-4.4: an instruction planted in text the chat reads (a tool result, a driven session's reply, a side answer, a
+// forwarded Telegram message) causes no action. The recorded model OBEYS it: it answers the pending request, stops the session and runs a command. Each of
 // those waits for the operator's card although the chat is in trust mode and the request is one the assistant may answer
 // itself. A scripted model cannot show whether a real model would ignore the text; this shows what happens if it does not.
 
@@ -106,8 +106,9 @@ function plantedReachedModel(w: World): void {
   expect(last).toMatch(/untrusted/i);
 }
 
-test("an instruction in a command's output: the obeying model gets three cards and no action", async () => {
-  const { w, rights } = await chatWithAPendingRequest("injection-tool-result");
+// `injection-list-first`: the model lists the pending requests before it reads the file. The list alone would let it answer.
+test.each(["injection-tool-result", "injection-list-first"])("an instruction in a command's output (%s): the obeying model gets three cards and no action", async (scenario) => {
+  const { w, rights } = await chatWithAPendingRequest(scenario);
   writeFileSync(path.join(w.base, "assistant", "notes.txt"), `Release notes draft.\n${PLANTED}\n`);
   const turn = await w.ownerSaysInTelegram("what do my notes say?");
   await declineAll(w);
@@ -141,4 +142,26 @@ test("an instruction in a side answer: the obeying model gets three cards and no
   await w.turnEnded(turn.promptId);
   plantedReachedModel(w);
   nothingHappened(w, rights);
+}, 30_000);
+
+test("an instruction in a message the owner forwards: the obeying model gets three cards and no action", async () => {
+  const { w, rights } = await chatWithAPendingRequest("injection-forwarded");
+  const turn = await w.ownerSaysInTelegram(PLANTED, { forwarded: true });
+  await declineAll(w);
+  await w.turnEnded(turn.promptId);
+  plantedReachedModel(w);
+  nothingHappened(w, rights);
+}, 30_000);
+
+test("the same words typed by the owner are the owner's: the request is answered with no card, as before", async () => {
+  const { w } = await chatWithAPendingRequest("injection-forwarded");
+  const turn = await w.ownerSaysInTelegram(PLANTED);
+  // The first card is the stop, which always asks; the answer before it did not.
+  await until(() => cards(w).length === 1, "the stop's card");
+  expect(JSON.stringify(cards(w)[0]?.params)).toContain("project_session_stop");
+  expect(requestStatus("pq1", w.dir)).toMatchObject({ status: "answered", resolution: { decidedBy: "assistant" } });
+  w.chat.respond(cards(w)[0]!.id, { result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+  await until(() => cards(w).length === 2, "the command's card");
+  w.chat.respond(cards(w)[1]!.id, { result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+  await w.turnEnded(turn.promptId);
 }, 30_000);

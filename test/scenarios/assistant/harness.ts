@@ -63,8 +63,8 @@ export interface World extends Daemon {
   readonly sessionId: string;
   /** Every request the replayed model was sent. */
   readonly modelRequests: { messages: { role: string; content: unknown }[] }[];
-  /** The owner types `text` in the assistant's Telegram topic; Desktop takes it and sends it as the chat's next prompt. */
-  ownerSaysInTelegram(text: string): Promise<{ promptId: number }>;
+  /** The owner types `text` in the assistant's Telegram topic; Desktop takes it and sends it as the chat's next prompt. `forwarded`: they forward somebody else's message. */
+  ownerSaysInTelegram(text: string, how?: { forwarded?: boolean }): Promise<{ promptId: number }>;
   /** Desktop takes the next message keryx hands the chat (from the topic, or a card's button) and sends it as a prompt. */
   desktopTakesMessage(): Promise<{ text: string; promptId: number }>;
   /** The chat turn `promptId` ended (its prompt reply frame). */
@@ -205,8 +205,8 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     sessionId,
     modelRequests: replay.requests,
     desktopTakesMessage,
-    async ownerSaysInTelegram(text) {
-      api.pushMessage({ fromId: OWNER_ID, text, threadId });
+    async ownerSaysInTelegram(text, how) {
+      api.pushMessage({ fromId: OWNER_ID, text, threadId, ...(how?.forwarded === true ? { forwarded: true } : {}) });
       const { promptId } = await desktopTakesMessage();
       return { promptId };
     },

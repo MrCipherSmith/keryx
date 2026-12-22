@@ -25,9 +25,9 @@
 //
 // `allow` and `deny` resolve the row with the operator's answer, journal it, edit the posted message
 // into its final state without buttons, and answer the callback. `other` asks for a reply in the topic
-// (a force-reply prompt); the next text from the same allowed user in that topic becomes the answer
-// text. That wait lives in memory only: a restart forgets it, the row stays `pending`, and the
-// operator presses `other` again.
+// (a force-reply prompt); the next text the same allowed user writes in that topic becomes the answer
+// text (a forwarded message does not: it goes to the chat, and the prompt keeps waiting). That wait lives
+// in memory only: a restart forgets it, the row stays `pending`, and the operator presses `other` again.
 //
 // A row the asking session closed itself (answered on its desktop or chat card, or cancelled) is not waited
 // on for a press: `sweep` edits its message into the final state on the next poll, so the buttons go away,
@@ -84,6 +84,7 @@ import { acquireTelegramLock } from "./telegram-lock";
 import { openHandledUpdates } from "./handled-updates";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
+import { FORWARDED_TAG, isForwarded } from "./forwarded-message";
 import { projectOfThread } from "./project-topics";
 import { sessionOfThread } from "./session-topics";
 import { hubOwnsTopic } from "../remote/hub-topics";
@@ -769,7 +770,9 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
             : `[Telegram, project topic "${quoted(project.name)}" \u2014 ${project.root}] `;
       // The model only sees text: without this it tells a speaker it cannot answer by voice, while the bridge does.
       const voiceTag = voice === undefined ? "" : `${VOICE_TASK_TAG} `;
-      const prefixed = `${projectTag}${voiceTag}${task}`;
+      // Last, right before the text: everything after it is somebody else's (forwarded-message.ts).
+      const forwardedTag = isForwarded(message) ? `${FORWARDED_TAG} ` : "";
+      const prefixed = `${projectTag}${voiceTag}${forwardedTag}${task}`;
       if (voice === undefined) await react(message, "\u{1F440}");
       queueIncoming(deps.dir, prefixed, now(), metaOf());
     };
@@ -868,7 +871,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const key = awaitingKey(fromId, message.message_thread_id);
     const waiting = awaiting.get(key);
     const toChat = (): Promise<void> => handleChatMessage(message, fromId, text === undefined || text.length === 0 ? undefined : text);
-    if (waiting === undefined) {
+    // A forwarded message is somebody else's text: never the operator's answer. The prompt keeps waiting for theirs.
+    if (waiting === undefined || isForwarded(message)) {
       await toChat();
       return;
     }

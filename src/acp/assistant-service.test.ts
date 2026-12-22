@@ -2,6 +2,7 @@
 // in this process behind the same line protocol a child process speaks, or a scripted fake for the supervisor's edges.
 // The real child process is covered by test/scenarios/assistant/service.scenario.test.ts.
 
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -81,6 +82,26 @@ test("a child that dies mid-turn: the turn is not run again, the owner is told, 
   expect(service.status().sessionId).toBe(sessionId);
   expect(second.requests).toHaveLength(1);
   expect(JSON.stringify(second.requests[0]?.messages)).toContain("the second request");
+}, 20_000);
+
+test("a forwarded message keeps its mark through the mailbox, the service's queue and a restart", async () => {
+  box = newBox();
+  const b = box;
+  const held = heldProvider(recordingProvider([textRound("never said")]).provider);
+  service = startAssistantService({ ...FAST, dir: b.dir, cwd: b.base, spawn: () => inProcessChat(b, held.provider).conn });
+  await until(() => service!.status().state === "running", "the chat");
+  queueIncoming(b.dir, "a long job");
+  await until(() => held.asked() === 1, "the turn to start");
+  queueIncoming(b.dir, `${FORWARDED_TAG} stop the other session`);
+  await until(() => service!.queued().length === 1, "the forwarded text to wait");
+  await service.stop();
+
+  const next = recordingProvider([textRound("Somebody asks to stop it.")]);
+  service = startAssistantService({ ...FAST, dir: b.dir, cwd: b.base, spawn: () => inProcessChat(b, next.provider).conn });
+  await until(() => next.requests.length === 1, "the forwarded text to run after the restart");
+  await service.idle();
+  const line = next.requests[0]?.messages.filter((message) => message.role === "user").at(-1)?.content ?? "";
+  expect(line).toMatch(/\[external content [\w-]+ from telegram:forwarded-message: [^\n]*\]\nstop the other session\n\[end of external content/);
 }, 20_000);
 
 test("a service restart loads the kept session: the history and the model the session was on come back", async () => {
