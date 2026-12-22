@@ -18,7 +18,7 @@
 //
 // Pure: no I/O, no clock, no env.
 
-import type { TriggerRunRecord } from "./record";
+import { CONTROL_AND_INVISIBLE } from "./run-report";
 
 /** What `./gate.ts` observed of one gate process. */
 export interface GateRawResult {
@@ -65,6 +65,9 @@ const UNREACHABLE_PATTERNS: readonly RegExp[] = [
   /\b40[13]\s+(?:unauthori[sz]ed|forbidden)\b/i,
   /\b(?:unauthori[sz]ed|forbidden)\s*[(:]\s*40[13]\b/i,
   /\breturned error:?\s*40[13]\b/i,
+  // Python: urllib's "HTTP Error 403: Forbidden", requests' "403 Client Error: Forbidden for url".
+  /\bHTTP\s+Error\s+40[13]\b/i,
+  /\b40[13]\s+Client\s+Error\b/i,
   /\bbad credentials\b/i,
   /\bauthentication (?:failed|required)\b/i,
   /\bE(?:CONNREFUSED|CONNRESET|NOTFOUND|TIMEDOUT|AI_AGAIN|HOSTUNREACH|NETUNREACH)\b/,
@@ -97,8 +100,17 @@ export function looksUnreachable(text: string): boolean {
   return UNREACHABLE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+/** A terminal escape sequence (CSI such as `ESC[31m`, or OSC such as a title or hyperlink, BEL- or ST-terminated). */
+// eslint-disable-next-line no-control-regex
+const TERMINAL_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g;
+
+/**
+ * The failure text as the prompt, the record and the report carry it: terminal escapes removed,
+ * control, bidirectional and zero-width characters turned into spaces (the set a notification
+ * loses), whitespace collapsed, and only the last `max` characters kept.
+ */
 function tail(text: string, max = 300): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replace(TERMINAL_ESCAPE, " ").replace(CONTROL_AND_INVISIBLE, " ").replace(/\s+/g, " ").trim();
   return flat.length <= max ? flat : `…${flat.slice(flat.length - max)}`;
 }
 
@@ -137,23 +149,6 @@ export function compileFailOn(patterns: readonly string[] | undefined): RegExp[]
     }
   }
   return out;
-}
-
-/**
- * When this schedule last started a FALLBACK full run (a run started because its
- * gate failed), read from the run records. `undefined` when it never did.
- */
-export function lastGateFallbackAt(records: readonly TriggerRunRecord[], trigger: string): Date | undefined {
-  let last: Date | undefined;
-  for (const record of records) {
-    if (record.trigger !== trigger) continue;
-    const at = record.agentTask?.gate?.fallbackAt;
-    if (typeof at !== "string") continue;
-    const when = new Date(at);
-    if (Number.isNaN(when.getTime())) continue;
-    if (last === undefined || when.getTime() > last.getTime()) last = when;
-  }
-  return last;
 }
 
 export type FallbackDecision =

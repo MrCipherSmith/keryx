@@ -13,6 +13,10 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
+### Fixed
+
+- Schedule notifications: a host name or IP address wrapped in `_`, `-` or a letter (`_evil.example/c_`, `x_203.0.113.5`) is now link-defanged too; a gate run that finds no work clears the block key, so a recurring block on a gated schedule is told again; an over-long report field is cut after scrubbing instead of dropping the report and its notification (lengths in code points); a queue write that fails records its cause, and a failed state rollback is recorded. Gates: a timeout during the exit grace keeps the real exit code, Python's `HTTP Error 403` / `403 Client Error` count as unreachable, and the failure text loses terminal escapes and invisible characters.
+
 ## [0.7.0] - 2026-12-22
 
 CLI 0.7.0 with Keryx Desktop 0.5.0.

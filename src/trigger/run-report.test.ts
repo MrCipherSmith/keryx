@@ -63,11 +63,26 @@ describe("parseRunReport", () => {
     expect(parseRunReport(JSON.stringify({ ...body, extra: "padding" }))).toBeUndefined();
   });
 
-  test("strict: a field past the schema's maxLength is no report, not a truncated one", () => {
-    expect(parseRunReport(JSON.stringify({ ...body, summary: "s".repeat(RUN_REPORT_SUMMARY_MAX + 1) }))).toBeUndefined();
-    expect(parseRunReport(JSON.stringify({ ...body, summary: "s".repeat(RUN_REPORT_SUMMARY_MAX) }))?.summary.length).toBe(RUN_REPORT_SUMMARY_MAX);
-    expect(parseRunReport(JSON.stringify({ ...body, blocked: true, block_reason: "r".repeat(RUN_REPORT_BLOCK_REASON_MAX + 1) }))).toBeUndefined();
-    expect(parseRunReport(JSON.stringify({ ...body, notify: "n".repeat(RUN_REPORT_NOTIFY_MAX + 1) }))).toBeUndefined();
+  test("a field past the schema's maxLength is still a report: it is cut to the bound after scrubbing, never dropped", () => {
+    const long = parseRunReport(JSON.stringify({ ...body, blocked: true, summary: "s".repeat(RUN_REPORT_SUMMARY_MAX + 1), block_reason: "r".repeat(RUN_REPORT_BLOCK_REASON_MAX + 1), notify: "n".repeat(RUN_REPORT_NOTIFY_MAX + 1) }));
+    if (long === undefined) throw new Error("an over-long report was dropped");
+    expect(long.blocked).toBe(true);
+    const clean = sanitiseReport(long, identity);
+    expect(clean.summary.length).toBe(RUN_REPORT_SUMMARY_MAX);
+    expect(clean.summary.endsWith("…")).toBe(true);
+    expect(clean.blockReason?.length).toBe(RUN_REPORT_BLOCK_REASON_MAX);
+    expect(clean.notify?.length).toBe(RUN_REPORT_NOTIFY_MAX);
+    expect(sanitiseReport(parseRunReport(JSON.stringify({ ...body, summary: "s".repeat(RUN_REPORT_SUMMARY_MAX) }))!, identity).summary).toBe("s".repeat(RUN_REPORT_SUMMARY_MAX));
+  });
+
+  test("length is counted in code points, as JSON Schema's maxLength counts: 500 emoji are not cut", () => {
+    const emoji = "\u{1F600}".repeat(RUN_REPORT_SUMMARY_MAX);
+    const report = parseRunReport(JSON.stringify({ ...body, summary: emoji }));
+    if (report === undefined) throw new Error("no report");
+    expect(sanitiseReport(report, identity).summary).toBe(emoji);
+    const cut = sanitiseNotifyText("\u{1F600}".repeat(RUN_REPORT_SUMMARY_MAX + 1), RUN_REPORT_SUMMARY_MAX, identity);
+    expect(Array.from(cut).length).toBe(RUN_REPORT_SUMMARY_MAX);
+    expect(cut).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 
   test("the candidate search stops after its cap: a summary holding 60 opening braces hides the report", () => {
@@ -124,6 +139,23 @@ describe("sanitiseNotifyText: what a hostile turn can put in a notification", ()
 
   test("ordinary prose survives defanging: no dots outside host names are touched", () => {
     expect(sanitiseNotifyText("CI is red, e.g. 3 of 4 jobs failed (1.5 min).", 200, identity)).toBe("CI is red, e.g. 3 of 4 jobs failed (1.5 min).");
+    expect(sanitiseNotifyText("released 0.7.0, see src/.metaproject", 200, identity)).toBe("released 0.7.0, see src/.metaproject");
+  });
+
+  test("a host or IP address glued to `_`, `-` or a letter is defanged too: no wrapper hides it", () => {
+    // `_…_` is the italic marker the hub's Telegram renderer strips, so `_host_` must not survive.
+    const hostile = ["see _attacker.com/c?d=x_", "-evil.example-", "evil.example_", "xevil.example/c", "x_203.0.113.5/y", "_1.2.3.4_", "v203.0.113.5/c", "a_b.evil.example"];
+    for (const raw of hostile) {
+      const text = sanitiseNotifyText(raw, 200, identity);
+      expect(text).not.toMatch(/\.\p{L}{2}/u);
+      expect(text).not.toMatch(/\d\.\d/);
+    }
+    expect(sanitiseNotifyText("see _attacker.com/c?d=x_", 200, identity)).toBe("see _attacker[.]com/c?d=x_");
+    expect(sanitiseNotifyText("x_203.0.113.5/y", 200, identity)).toBe("x_203[.]0[.]113[.]5/y");
+  });
+
+  test("a file name whose extension is a real TLD is defanged as well (README.md): the price of no bypass", () => {
+    expect(sanitiseNotifyText("edit README.md", 200, identity)).toBe("edit README[.]md");
   });
 
   test("the scrubber sees the whole text: a secret past character 4000 is still redacted, not cut first", () => {

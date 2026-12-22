@@ -7,12 +7,10 @@ import {
   decideFallback,
   GATE_MAX_ITEM_CHARS,
   GATE_MAX_ITEMS,
-  lastGateFallbackAt,
   parseGateOutput,
   renderGateItems,
   type GateRawResult,
 } from "./gate-guard";
-import type { TriggerRunRecord } from "./record";
 
 function raw(over: Partial<GateRawResult>): GateRawResult {
   return { exitCode: 0, timedOut: false, outputCapped: false, stdout: "", stderr: "", ...over };
@@ -76,6 +74,10 @@ describe("classifyGateResult", () => {
     "curl: (7) Failed to connect: Connection refused",
     "Connection timed out after 10001 milliseconds",
     "Connection reset by peer",
+    "urllib.error.HTTPError: HTTP Error 403: Forbidden",
+    "HTTP Error 401: Unauthorized",
+    "requests.exceptions.HTTPError: 403 Client Error: Forbidden for url: https://api.example.invalid/x",
+    "401 Client Error: Unauthorized for url: https://api.example.invalid/x",
   ])("a failing gate that says %p is unreachable", (said) => {
     expect(classifyGateResult(raw({ exitCode: 1, stderr: said })).kind).toBe("unreachable");
   });
@@ -91,12 +93,20 @@ describe("classifyGateResult", () => {
     "unauthorized",
     "unauthorised flag --x",
     "writing to a forbidden path",
+    "gate.py: line 403: syntax error",
+    "Error 403 in config line",
   ])("a failing gate that says only %p is failed(exit), not unreachable", (said) => {
     expect(classifyGateResult(raw({ exitCode: 2, stderr: said }))).toMatchObject({ kind: "failed", failure: "exit" });
   });
 
   test("a '401' among the items of a successful gate is work, not an unreachable gate", () => {
     expect(classifyGateResult(raw({ stdout: "issue 401 is open\n" })).kind).toBe("ok");
+  });
+
+  test("the failure reason loses terminal escapes, bidirectional and zero-width characters", () => {
+    const verdict = classifyGateResult(raw({ exitCode: 3, stderr: "API said \u001b[31mnope\u001b[0m \u202egnp.exe\u200bx \u001b]8;;https://e.invalid\u0007link" }));
+    if (verdict.kind !== "failed") throw new Error(`expected failed, got ${verdict.kind}`);
+    expect(verdict.reason).toBe("the gate failed (exit 3): API said nope gnp.exe x link");
   });
 
   test("a spawn error is failed(exit)", () => {
@@ -110,7 +120,7 @@ describe("classifyGateResult", () => {
   });
 });
 
-describe("decideFallback / lastGateFallbackAt", () => {
+describe("decideFallback", () => {
   const now = new Date("2026-12-21T12:00:00.000Z");
   test("no earlier fallback → fall back", () => {
     expect(decideFallback(undefined, now, 60)).toEqual({ fallback: true });
@@ -123,13 +133,6 @@ describe("decideFallback / lastGateFallbackAt", () => {
   });
   test("a fallback time in the future counts as just now (never an early second run)", () => {
     expect(decideFallback(new Date("2027-01-01T00:00:00.000Z"), now, 60)).toEqual({ fallback: false, nextAllowedAt: new Date("2026-12-21T13:00:00.000Z") });
-  });
-  test("the newest fallbackAt of THIS trigger is the last fallback; other triggers and bad dates are ignored", () => {
-    const rec = (trigger: string, fallbackAt?: string): TriggerRunRecord =>
-      ({ v: 1, at: "x", trigger, outcome: "ok", detail: "d", agentTask: { runId: "r", ...(fallbackAt !== undefined ? { gate: { result: "failed", items: 0, durationMs: 1, fallbackAt } } : {}) } }) as unknown as TriggerRunRecord;
-    const records = [rec("a", "2026-12-21T09:00:00.000Z"), rec("b", "2026-12-21T11:59:00.000Z"), rec("a", "not a date"), rec("a", "2026-12-21T10:00:00.000Z"), rec("a")];
-    expect(lastGateFallbackAt(records, "a")).toEqual(new Date("2026-12-21T10:00:00.000Z"));
-    expect(lastGateFallbackAt(records, "c")).toBeUndefined();
   });
 });
 
