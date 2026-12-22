@@ -1346,7 +1346,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // The record takes the answer before the decision does: an answer it refuses is not the tool's answer (review r2).
       admit: (source) =>
         requestId === undefined ||
-        requestBridge.answer(requestId, { by: "owner", where: source }, source === "desktop" ? undefined : "the question was settled elsewhere"),
+        requestBridge.answer(requestId, { by: "owner", where: source }, source === "desktop" ? undefined : "the question was settled elsewhere").kind === "recorded",
       onSettled: (outcome) => {
         if (outcome.kind !== "answered" || outcome.source !== "telegram") projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
         if (requestId !== undefined && (outcome.kind !== "answered" || outcome.source !== "desktop")) {
@@ -1442,6 +1442,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
     let viaBroker: RegistryAnswerActor | undefined;
+    /** The record refused the answer given through the assistant (review r3): the question counts as declined. */
+    let assistantRefused = false;
     const assistantAsk = assistant?.askLeg({
       sessionId,
       project: registry.get(sessionId)?.resolvedRoot ?? "",
@@ -1456,15 +1458,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       assistant: assistantAsk,
       desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
       // Like the sibling sites: the client is told, so the card it raised for this question closes.
+      // The record takes the answer first: one it refuses (settled elsewhere, its journal unreadable) is not used.
       cancelDesktop: () => {
-        if (requestId !== undefined) closeRequest(requestId, "the question was answered through the assistant", { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) });
+        if (requestId === undefined) return;
+        assistantRefused = requestBridge.answer(requestId, viaBroker ?? { by: "assistant", where: "assistant" }, "the question was answered through the assistant").kind === "refused";
       },
     });
     const desktopOutcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
     // An answer the registry refuses (settled elsewhere first) comes back `closed`: the question counts as declined.
     const outcome = requestId !== undefined && desktopOutcome !== undefined ? requestBridge.settleFromOutcome(requestId, desktopOutcome) : desktopOutcome;
-    if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
+    if (outcome === undefined) return raced?.from === "assistant" && !assistantRefused ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(
         `acp: ${KERYX_ACP_EXTENSION_METHODS.askUser} refused by the client (${outcome.error.code}: ${outcome.error.message}); ` +
@@ -2434,9 +2438,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             admit: (source, response) => {
               if (requestId === undefined) return true;
               const picked = response.outcome.outcome === "selected" ? response.outcome.optionId : undefined;
-              if (source === "desktop") return picked === undefined || requestBridge.answer(requestId, { by: "owner", where: "desktop", optionId: picked });
+              if (source === "desktop") return picked === undefined || requestBridge.answer(requestId, { by: "owner", where: "desktop", optionId: picked }).kind === "recorded";
               const settled = registrySettledAs(source, "answered", turn.controller.signal.aborted, viaBroker, picked);
-              return requestBridge.answer(requestId, { by: settled.by, where: settled.where, ...(picked === undefined ? {} : { optionId: picked }) }, "the decision was settled elsewhere");
+              return requestBridge.answer(requestId, { by: settled.by, where: settled.where, ...(picked === undefined ? {} : { optionId: picked }) }, "the decision was settled elsewhere").kind === "recorded";
             },
             // After the claim (slice 5): a Desktop answer the decision could not use is not recorded as the answer.
             desktopSettled: (outcome, used) => {

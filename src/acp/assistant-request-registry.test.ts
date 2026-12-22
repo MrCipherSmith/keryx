@@ -6,9 +6,10 @@
 //   - a chat question left open by a process that ended is expired at start.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { assistantRequestsJournalPath } from "../assistant/paths";
 import type { SessionFeedDeps } from "../assistant/session-feed";
 import { registerProject } from "../lib/project-registry";
 import { fileRequestStore, memoryRequestStore, RequestRegistry } from "../assistant/request-registry";
@@ -279,6 +280,29 @@ describe("the bridge", () => {
     }).not.toThrow();
     b?.dispose();
     expect(errors.some((m) => m.includes("checked every"))).toBe(true);
+  });
+
+  test.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("a Desktop answer refused because the journal cannot be read is declined, and its record is withdrawn and announced (review r3)", () => {
+    const dir = tempDir("keryx-request-registry-unreadable-");
+    const sent: unknown[] = [];
+    const refused: string[] = [];
+    const b = startClientRequestBridge({ dir, sendUpdate: (_s, update) => sent.push(update), refused: (_s, m) => refused.push(m), logError: () => undefined });
+    b.openedPermission("s", "p1", "git push", undefined, [{ optionId: "allow", kind: "allow_once" }]);
+    const recordId = b.recordIdOf("p1")!;
+    const file = assistantRequestsJournalPath(dir);
+    chmodSync(file, 0o000);
+    try {
+      const outcome = b.settleFromOutcome("p1", { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow" } } });
+      expect(outcome.kind).toBe("closed");
+      expect(refused[0]).toContain(file);
+      // Not left open and untracked: the record is withdrawn here and every view hears it.
+      expect(b.tracks("p1")).toBe(false);
+      expect(b.registry.get(recordId)?.state).toBe("withdrawn");
+      expect(sent.at(-1)).toMatchObject({ sessionUpdate: "_keryx/request", requestId: "p1", request: { state: "withdrawn" } });
+    } finally {
+      chmodSync(file, 0o600);
+      b.dispose();
+    }
   });
 
   test("close withdraws the client request first; a request no longer pending is left to its outcome", () => {

@@ -299,7 +299,9 @@ Telegram or the assistant leg (`raceProjectedApproval`, the vetted question), th
 record (`ProjectedDecision`'s `admit`, the bridge's `answer`): only an answer the record took settles the decision. A
 remote answer withdraws the Desktop request first, as its close did; an answer the record refuses (another process
 settled it first, the journal could not be read) is rejected where it was given and told to the session, and the call
-is denied. Rejected: recording after the claim, as slice 5 did, which let a refused allow run the tool.
+is denied. Rejected: recording after the claim, as slice 5 did, which let a refused allow run the tool. The plain
+(unraced) ask and a question answered through the assistant leg go through the same `answer` (review r3): a refused
+answer is declined, and a record the journal could not take is withdrawn here, so no view keeps its card.
 
 **Settling with a journal that cannot be read (review r2).** Only `answered` is refused (code `unreadable`, naming the
 journal file, since every answer is refused until it is fixed); `withdrawn` and `expired` grant nothing, so they are
