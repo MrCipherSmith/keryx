@@ -87,3 +87,5 @@
 - 2026-12-22T12:48:32.819Z - task-attempt: T22: started (attempt 1)
 - 2026-12-22T12:49:42Z - Operator decision: `flow ac reseal` refuses a closed flow too, like `flow ac confirm`, `flow ac update` and `flow base set`. Added to code and docs in this round.
 - 2026-12-22T13:02:26.426Z - task-done: T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)
+- 2026-12-22T13:10:14.800Z - ac-confirmed: AC8: Confirmed by the operator in chat on 2026-12-22 from results/T12-ac8-transcripts.md. The transcripts predate the shorter close question (T18) and fix round 2 (T19-T22); the operator was told so and chose to confirm without a rerun. (signed: MrCipherSmith [stated])
+- 2026-12-22T14:40:11.563Z - ac-confirmed: AC9: Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning. (signed: MrCipherSmith [stated])

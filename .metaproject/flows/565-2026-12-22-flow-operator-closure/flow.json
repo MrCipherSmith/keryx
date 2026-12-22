@@ -11,13 +11,22 @@
   "title": "Flow operator closure and local flow packages",
   "status": "in-progress",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T13:02:26.426Z",
+  "updatedAt": "2026-12-22T14:40:11.563Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC8": {
+      "at": "2026-12-22T13:10:14.800Z",
+      "note": "Confirmed by the operator in chat on 2026-12-22 from results/T12-ac8-transcripts.md. The transcripts predate the shorter close question (T18) and fix round 2 (T19-T22); the operator was told so and chose to confirm without a rerun."
+    },
+    "AC9": {
+      "at": "2026-12-22T14:40:11.563Z",
+      "note": "Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning."
+    }
+  },
   "pr": {
     "url": null
   },
@@ -774,6 +783,16 @@
       "at": "2026-12-22T13:02:26.426Z",
       "event": "task-done",
       "detail": "T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)"
+    },
+    {
+      "at": "2026-12-22T13:10:14.800Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: Confirmed by the operator in chat on 2026-12-22 from results/T12-ac8-transcripts.md. The transcripts predate the shorter close question (T18) and fix round 2 (T19-T22); the operator was told so and chose to confirm without a rerun. (signed: MrCipherSmith [stated])"
+    },
+    {
+      "at": "2026-12-22T14:40:11.563Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning. (signed: MrCipherSmith [stated])"
     }
   ],
   "acKinds": {
@@ -817,5 +836,29 @@
     "value": "MrCipherSmith",
     "basis": "stated",
     "source": "`--owner` flag on `flow owner set`"
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-22T13:10:14.800Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "MrCipherSmith",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T14:40:11.563Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "MrCipherSmith",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    }
+  ]
 }
