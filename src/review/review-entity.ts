@@ -4,6 +4,7 @@ import type { ReviewCard } from "./board-types";
 import type { PublicationOutcome } from "./desk-publication-types";
 import type { DeskReviewModel, DeskReviewOptions } from "./desk-run-options";
 import type { DeskResult, DeskReviewAction, DeskRevision, DeskRunState } from "./desk-run-types";
+import type { RoundMode } from "./round-record";
 
 export type ReviewState = "queued" | "running" | "needs_answer" | "interrupted" | "time_expired" | "stopped" | "ready" | "published" | "closed";
 export type ReviewOnHeadMove = "ask" | "follow" | "ignore";
@@ -31,6 +32,18 @@ export interface ReviewAttemptSummary {
    * only, when known. Round labels show it before `savedRound` and `round`, which number only one store's rounds.
    */
   prRound?: number;
+  /**
+   * The pass of the round this attempt reviews (flow 566, R1): a new head before publication is a new pass of the same
+   * round. From the store's `pass` column (worker attempts) or review.json's last pass (session attempts); absent for an
+   * attempt placed before passes existed, which reads as pass 1.
+   */
+  pass?: number;
+  /**
+   * How the pass was reviewed, from its package's round.json `mode` as review.json records it (session attempts): a
+   * `first` review, a `delta` since the round's previous pass, or `fallback-first` when history was rewritten. Absent
+   * when no package with a round.json was recorded. Not the launch mode (`settings.mode`).
+   */
+  passMode?: RoundMode;
   settings?: DeskReviewOptions;
   /** The pending assignments' explicit model pins in the saved dispatch plan, when readable. */
   pendingModels?: DeskReviewModel[];

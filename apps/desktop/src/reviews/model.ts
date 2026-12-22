@@ -266,22 +266,45 @@ export function reviewNextAction(review: Pick<ReviewSummary, "state" | "freshnes
   return review.publication === "pending" ? "publish" : null;
 }
 
-/** One pass of a round in the Rounds list: the attempts that reviewed one head. */
-export interface RoundPassView { pass: number; baseSha: string; headSha: string; coverage: ReviewAttemptSummary["coverage"]; mode: string | null; attempts: number }
+/** One pass of a round in the Rounds list: the attempts that reviewed one pass of the round. */
+export interface RoundPassView {
+  pass: number; baseSha: string; headSha: string; coverage: ReviewAttemptSummary["coverage"];
+  /** How the pass was reviewed (its package's round.json mode), when recorded: first, delta or fallback-first. */
+  passMode: NonNullable<ReviewAttemptSummary["passMode"]> | null;
+  /** The launch settings' review mode (auto or manual), when recorded; unrelated to {@link passMode}. */
+  launchMode: string | null;
+  attempts: number;
+}
 
 /**
- * The passes of a round (flow 566), oldest first: its attempts grouped by the head they reviewed. The pass number is the
- * attempt's own `pass` when the Reviews list carries it, else the order of the round's heads. Coverage and mode are the
- * pass's newest attempt's (mode: its launch settings' review mode, when recorded).
+ * The passes of a round (flow 566), oldest first: its attempts grouped by the `pass` the Reviews list gives them (a
+ * retry on the same pass joins it; a return to an earlier head is a later pass). An attempt without a pass reads as
+ * pass 1, as the store reads a row placed before passes; when no attempt of the round carries one (a store that
+ * predates passes), the round's heads stand for its passes in order. Range, coverage and modes are the pass's newest
+ * attempt's.
  */
 export function roundPasses(attempts: readonly ReviewAttemptSummary[]): RoundPassView[] {
   const oldestFirst = [...attempts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const heads = new Map<string, ReviewAttemptSummary[]>();
-  for (const attempt of oldestFirst) heads.set(attempt.headSha, [...heads.get(attempt.headSha) ?? [], attempt]);
-  return [...heads.values()].map((list, index) => {
+  const numbered = oldestFirst.some(attempt => attempt.pass !== undefined);
+  const groups = new Map<string, { pass: number; list: ReviewAttemptSummary[] }>();
+  for (const attempt of oldestFirst) {
+    const key = numbered ? `pass:${attempt.pass ?? 1}` : `head:${attempt.headSha}`;
+    const group = groups.get(key) ?? { pass: numbered ? attempt.pass ?? 1 : groups.size + 1, list: [] };
+    group.list.push(attempt);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => a.pass - b.pass).map(({ pass, list }) => {
     const newest = list.at(-1)!;
-    const recorded = (list.find(item => typeof (item as { pass?: unknown }).pass === "number") as { pass?: number } | undefined)?.pass;
-    return { pass: recorded ?? index + 1, baseSha: newest.baseSha, headSha: newest.headSha, coverage: newest.coverage,
-      mode: newest.settings?.mode ?? null, attempts: list.length };
+    const passMode = [...list].reverse().find(item => item.passMode)?.passMode ?? null;
+    return { pass, baseSha: newest.baseSha, headSha: newest.headSha, coverage: newest.coverage,
+      passMode, launchMode: newest.settings?.mode ?? null, attempts: list.length };
   });
+}
+
+/** The pass mode as the Rounds list names it. */
+export function passModeLabel(mode: RoundPassView["passMode"]): string | null {
+  if (mode === "first") return "First review";
+  if (mode === "delta") return "Delta since the last pass";
+  if (mode === "fallback-first") return "Full review · history rewritten";
+  return null;
 }

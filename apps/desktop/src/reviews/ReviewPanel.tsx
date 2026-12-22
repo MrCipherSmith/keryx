@@ -20,7 +20,7 @@ import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import { RestartReviewDialog } from "../review/RestartReviewDialog";
 import { canContinueSessionReview, canRestartSessionReview } from "../review/sessionReviewControl";
 import type { RunObserver } from "../review/useReviewRuns";
-import { fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewDisplayFacts, reviewedCommit, reviewNextAction, roundLabel, roundPasses, reviewTitle, SOURCE_LABEL } from "./model";
+import { fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewDisplayFacts, reviewedCommit, passModeLabel, reviewNextAction, roundLabel, roundPasses, reviewTitle, SOURCE_LABEL } from "./model";
 
 const ATTEMPT_STATE: Record<DeskRunState, string> = {
   queued: "Queued", running: "Running", cancelling: "Stopping", completed: "Completed", partial: "Partial",
@@ -71,10 +71,11 @@ function Rounds({ rounds, interruptedId, currentRange, onOpenOriginSession }: At
         <span>{round.attempts.length === 1 ? "1 attempt" : `${round.attempts.length} attempts`}</span>
       </div>
       {passes.length > 1 && <ol className="review-round-passes" aria-label={`Passes of round ${round.prRound ?? round.number}`}>{passes.map(pass =>
-        <li key={pass.headSha}>
+        <li key={pass.pass}>
           <strong>Pass {pass.pass}</strong>
           <span className="mono" title={`${pass.baseSha} → ${pass.headSha}`}>{short(pass.baseSha)} → {short(pass.headSha)}</span>
-          {pass.mode && <span>{pass.mode === "auto" ? "Auto" : "Manual"}</span>}
+          {pass.passMode && <span className="review-pass-mode">{passModeLabel(pass.passMode)}</span>}
+          {pass.launchMode && <span title="Launch mode">{pass.launchMode === "auto" ? "Auto" : "Manual"}</span>}
           <span>{pass.coverage ? `Coverage ${pass.coverage}` : "Coverage unconfirmed"}</span>
         </li>)}</ol>}
       <ul>{round.attempts.map(attempt => <Attempt interrupted={attempt.id === interruptedId} key={attempt.id} attempt={attempt} scope={scope} known={known}

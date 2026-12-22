@@ -55,6 +55,9 @@ function snapshot(cards: ReviewCard[], warnings: string[] = []): ReviewBoardSnap
 const watcherOff: ReviewWatcherSnapshot = { version: 1, state: "disabled", installed: false, intervalMinutes: 5,
   lastAttemptAt: null, lastSuccessAt: null, lastError: null, events: [] };
 const watcherDisabled = async () => watcherOff;
+// The badge poll shares a rate-limit backoff per run command (runPolling.ts). A test that relies on a tick reaching the
+// poll brings its own command, so an earlier test's failed read through the default dev bridge cannot hold it back.
+const ownRunCommand = (): typeof reviewRun => async () => ({ version: 1, runs: [] });
 
 async function render(load: typeof fetchReviewBoard, cwd = "/project", key = ++renderKey, listRepositories: typeof fetchReviewRepositories = async () => [], loadDetail?: typeof fetchReviewDetail, runCommand?: typeof reviewRun, watcherCommand: typeof reviewWatcher = watcherDisabled, rulesCommand?: typeof reviewRules, extra: Partial<Parameters<typeof ReviewBoard>[0]> = {}, defaultList = false) {
   const firstRender = key !== lastRenderKey;
@@ -829,7 +832,7 @@ test("one board tick updates every active PR from scoped badges and access denia
   try {
     await act(async () => { root.render(createElement(ReviewBoard, {
       key: ++renderKey, cwd: "/project", flows: [], onOpenFlow() {}, load: async () => snapshot(cards),
-      watcherCommand: watcherDisabled,
+      watcherCommand: watcherDisabled, runCommand: ownRunCommand(),
       loadBadges: async (_cwd, key, subjects) => {
         polls++;
         expect(key).toEqual({ repo:"org/repo", viewer:"ann", repositoryId:"repo1" });
@@ -1781,7 +1784,7 @@ for (const grouping of ["Status", "My role"] as const) {
     let polls = 0;
     try {
       await act(async () => { root.render(createElement(ReviewBoard, {
-        key: ++renderKey, cwd: "/project", flows: [], onOpenFlow() {}, load: async () => snapshot(cards), watcherCommand: watcherDisabled,
+        key: ++renderKey, cwd: "/project", flows: [], onOpenFlow() {}, load: async () => snapshot(cards), watcherCommand: watcherDisabled, runCommand: ownRunCommand(),
         loadBadges: async (_cwd, key, subjects) => ({ version: 1, ...key, cards: subjects.map(card => ({ ...card, localReview: badges[polls++]! })) }),
       })); });
       await click(button("Board"));

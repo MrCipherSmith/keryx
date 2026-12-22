@@ -796,6 +796,31 @@ test("Catch up round is offered only while the head has moved and the review is 
   }
 });
 
+test("a Skip that review.json could not record shows its warning; the skip itself stands", async () => {
+  const React = await import("react");
+  const { ReviewPublishDialog } = await import("../review/ReviewPublishDialog");
+  const draft: PublicationState = { version: 1, settings: { inline: false, general: true, keryxTemplate: true, overlay: false,
+    verdict: "comment", verdictOverride: "comment", answers: {} }, body: "Draft", inlineCount: 0, questions: [],
+    overlayAvailable: false, canSubmit: true, digest: "f".repeat(64) };
+  const warning = "The skip is saved, but review.json could not record it: disk full.";
+  const kinds: string[] = [];
+  await act(async () => root.render(React.createElement(ReviewPublishDialog, {
+    cwd: "/project", target: { repo: "owner/repo", viewer: "tester", repositoryId: "node", number: 47 }, id: complete.id,
+    command: async (_cwd, _target, request) => {
+      kinds.push(request.kind);
+      return request.kind === "skip" ? { ...draft, skipped: true, reviewStateWarning: warning } : draft;
+    },
+    onClose() {},
+  })));
+  expect(document.querySelector(".review-publish-state-warning")).toBeNull();
+  await act(async () => [...document.querySelectorAll("button")].find(node => node.textContent === "Skip publication")!.click());
+  expect(kinds.at(-1)).toBe("skip");
+  const dialog = document.querySelector(".dialog")!;
+  expect(dialog.textContent).toContain("Publication skipped. This review is saved locally.");
+  expect(dialog.querySelector('.review-publish-state-warning[role="status"]')?.textContent).toBe(warning);
+  await act(async () => root.render(null));
+});
+
 /** A finished attempt on `reviewedHead` whose publish dialog reports that the PR moved to `currentHead`. */
 function headMovedFixture(number: number, extraOptions: Partial<DeskReviewOptions> = {}) {
   const reviewedHead = "b".repeat(40);
@@ -1738,6 +1763,34 @@ test("a round lists its passes, one per head it reviewed before publication", as
   expect(round.querySelector(".review-round-head")?.textContent).toContain("base → ccccccc");
   const passes = [...round.querySelectorAll('[aria-label="Passes of round 2"] > li')].map(node => node.textContent);
   expect(passes).toEqual(["Pass 1base → bbbbbbbAutoCoverage complete", "Pass 2base → cccccccAutoCoverage partial"]);
+  await act(() => root.render(null));
+});
+
+test("a round groups its attempts by pass, not by head, and shows each pass's mode apart from the launch mode", async () => {
+  const attempt = (id: string, head: string, at: string, pass: number, extra: Partial<ReviewAttemptSummary> = {}): ReviewAttemptSummary => ({
+    id, round: 1, pass, previousRunId: null, state: "completed", source: "manual", baseSha: "base", headSha: head,
+    reviewed: { baseSha: "base", headSha: head }, coverage: "complete", findings: null, verdict: null, publication: "pending", decision: null, flowId: null,
+    tokens: null, awaitingAnswer: false, archived: false, createdAt: at, finishedAt: at, settings: { mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] } },
+    ...extra,
+  });
+  // Heads A, B, then A again (a revert): three passes, though only two heads. A retry of pass 2 stays in pass 2.
+  const a = "a".repeat(40), b = "b".repeat(40);
+  const rounds = [{ number: 1, baseSha: "base", headSha: a, previousRunId: null, attempts: [
+    attempt("p1", a, "2026-11-19T00:00:00Z", 1, { passMode: "first" }),
+    attempt("p2", b, "2026-11-20T00:00:00Z", 2, { passMode: "delta" }),
+    attempt("p2-retry", b, "2026-11-20T01:00:00Z", 2),
+    attempt("p3", a, "2026-11-21T00:00:00Z", 3, { passMode: "fallback-first", coverage: "partial" }),
+  ] }];
+  await act(() => root.render(null));
+  await renderComponent({ cwd: "/project", target, review: { ...summary(pr), state: "interrupted", rounds }, runCommand: async () => ({ version: 1, runs: [] }), onRefresh() {}, onClose() {} });
+  const round = document.querySelector(".review-round")!;
+  expect(round.querySelector(".review-round-head")?.textContent).toContain("Round 1 · pass 3");
+  const passes = [...round.querySelectorAll('[aria-label="Passes of round 1"] > li')].map(node => node.textContent);
+  expect(passes).toEqual([
+    "Pass 1base → aaaaaaaFirst reviewManualCoverage complete",
+    "Pass 2base → bbbbbbbDelta since the last passManualCoverage complete",
+    "Pass 3base → aaaaaaaFull review · history rewrittenManualCoverage partial",
+  ]);
   await act(() => root.render(null));
 });
 

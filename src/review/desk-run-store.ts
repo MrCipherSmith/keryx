@@ -781,9 +781,9 @@ export class DeskRunStore {
       for (const row of rows) {
         const runs = byPr.get(row.pr) ?? [];
         if (!runs.length) byPr.set(row.pr, runs);
-        // localBadge reads a publication only for a run that reviewed the card's own range.
+        // localBadge reads a publication only for a run that reviewed the card's own head; a base-only move keeps it (R2).
         const card = cardByPr.get(row.pr);
-        const publication = row.base && row.head && card?.baseSha === row.base && card.headSha === row.head &&
+        const publication = row.base && row.head && card?.headSha === row.head &&
           this.publication(row.id, row.state, row.coverage);
         runs.push({ ...row, awaitingAnswer: !!row.awaitingAnswer,
           ...(publication && { publication }),
@@ -816,12 +816,12 @@ export class DeskRunStore {
       baseSha: string; headSha: string; reviewedBase: string | null; reviewedHead: string | null;
       coverage: ReviewAttemptSummary["coverage"]; findings: string | null; verdict: string | null; decision: ReviewAttemptSummary["decision"];
       flowId: string | null; tokens: number | null; awaitingAnswer: number; createdAt: string; finishedAt: string | null;
-      settings: string | null; costUsd: number | null; prRound: number | null;
+      settings: string | null; costUsd: number | null; prRound: number | null; pass: number | null;
     };
     const placement = this.placement("r.");
     const rows = this.db.query<Item, [string, string]>(`
       SELECT v.id AS reviewId, v.pr AS number, v.viewer AS viewer, v.closed_at AS closedAt, v.on_head_move AS onHeadMove,
-        r.id,json_extract(r.details,'$.sessionId') AS sessionId, ${placement.round} AS round, ${placement.previousRunId} AS previousRunId,
+        r.id,json_extract(r.details,'$.sessionId') AS sessionId, ${placement.round} AS round, ${placement.pass} AS pass, ${placement.previousRunId} AS previousRunId,
         CASE WHEN r.state='recoverable' THEN 'failed' ELSE r.state END AS state,
         json_extract(r.details,'$.source') AS source,
         json_extract(r.details,'$.baseSha') AS baseSha, json_extract(r.details,'$.headSha') AS headSha,
@@ -861,6 +861,8 @@ export class DeskRunStore {
         createdAt: item.createdAt, finishedAt: item.finishedAt,
         ...(settings && { settings }), ...(item.costUsd !== null && Number.isFinite(item.costUsd) && { costUsd: item.costUsd }),
         ...(Number.isSafeInteger(item.prRound) && (item.prRound as number) >= 1 && { prRound: item.prRound as number }),
+        // The round's pass (flow 566, R1) from the store's column; a row placed before passes has none and reads as pass 1.
+        ...(Number.isSafeInteger(item.pass) && (item.pass as number) >= 1 && { pass: item.pass as number }),
       });
     }
     return [...reviews.values()];

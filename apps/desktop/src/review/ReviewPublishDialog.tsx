@@ -231,6 +231,8 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
       <p className="review-detail-meta">{target.repo} #{target.number} · @{target.viewer}
         {desktopRound !== undefined && ` · Desktop round ${desktopRound}`}</p>
       {draft?.skipped && <p className="review-detail-muted" role="status">Publication skipped. This review is saved locally.</p>}
+      {/* The decision stands (a post on GitHub, or a skip saved locally); only the pull request's review.json missed it. */}
+      {draft?.reviewStateWarning && <Banner tone="warn" role="status" className="review-publish-state-warning"><span>{draft.reviewStateWarning}</span></Banner>}
       {error && <Banner tone="warn" role="alert">
         <span>{error}</span>
         {!draft && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>Refresh preview</Button>}

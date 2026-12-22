@@ -7,6 +7,7 @@ import type { fetchReviewBoard } from "../platform/review";
 import type { reviewRules } from "../platform/reviewRules";
 import type { ReviewWatcherSnapshot } from "../platform/reviewWatcher";
 import { registerDom, unregisterDom } from "../test/dom";
+import { localBadge } from "../../../../src/review/board-badges";
 import { EMPTY_FILTERS } from "./model";
 import { reviewFilterKey, saveReviewFilters } from "./reviewFilterStorage";
 import type { PrFlowOffer, SubjectSessionTarget } from "./prWork";
@@ -182,9 +183,12 @@ test("a review behind a new head names its round: behind before publication, aut
   // A board that reports the round's publication on the outdated head (flow 566) shows the author's answer.
   await render([outdated(1, true)]);
   expect(button("Review · round 1 · published · author response for #101").title).toBe("Round 1 · Outdated review · abcdef0 — New round");
-  // Only the base moved: the review is not behind the head (R2).
-  await render([{ ...pr, localReview: { active: false, ready: false, outdated: { headSha: pr.headSha, state: "completed", round: 1 } } }]);
-  expect(button("Review · outdated for #101").title).toContain("predates base update");
+  // Only the base moved: the board's badge (src/review/board-badges.ts) keeps the review of the head current (R2).
+  const reviewedBeforeRebase = { baseSha: "older-base", headSha: pr.headSha };
+  const rebased = localBadge([{ ...reviewedBeforeRebase, state: "completed", source: "manual", round: 1,
+    result: { reviewed: reviewedBeforeRebase } }], { baseSha: pr.baseSha, headSha: pr.headSha });
+  await render([{ ...pr, localReview: rebased }]);
+  expect(button("Review · ready for #101").title).not.toMatch(/outdated|predates|behind/i);
 });
 
 test("empty slots offer Run review, Create Flow and Open in session", async () => {

@@ -1010,6 +1010,9 @@ test("one PR with three unpublished heads is one Review with one round of three 
   expect(runs.map(run => [run.id, run.round, run.pass, run.previousRunId])).toEqual([
     [ids[2], 1, 3, ids[1]], [ids[1], 1, 2, ids[0]], [ids[0], 1, 1, null],
   ]);
+  // The Reviews list reads the same passes, oldest first, so the panel can group a round's attempts by pass.
+  const [row] = store.reviewRows(key.repositoryId, key.viewer);
+  expect(row?.attempts.map(attempt => [attempt.id, attempt.round, attempt.pass])).toEqual([[ids[0], 1, 1], [ids[1], 1, 2], [ids[2], 1, 3]]);
 });
 
 test("flow 566 R4: a published or skipped round is closed, so the next range opens the next round; existing rows keep their numbers", () => {
