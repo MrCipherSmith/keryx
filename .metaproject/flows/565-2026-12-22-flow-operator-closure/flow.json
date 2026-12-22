@@ -11,7 +11,7 @@
   "title": "Flow operator closure and local flow packages",
   "status": "in-progress",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T09:05:50.702Z",
+  "updatedAt": "2026-12-22T11:07:46.813Z",
   "source": {
     "type": "description",
     "ref": null
@@ -289,6 +289,83 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Fix round 1: core, CLI, cards, triggers, issues and their tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:45:43.720Z",
+            "outcome": "started",
+            "detail": "565-T14 fix round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:45:44.336Z",
+            "outcome": "started",
+            "detail": "565-T15 fix round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T16",
+      "title": "Fix round 1: docs, shipped agent rules, local paths in dispatch files",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:45:44.941Z",
+            "outcome": "started",
+            "detail": "565-T16 fix round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T17",
+      "title": "Refresh the native coverage inventory after the fixes (CI macOS leg)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
     }
   ],
   "history": [
@@ -454,6 +531,56 @@
       "at": "2026-12-22T09:05:50.702Z",
       "event": "task-done",
       "detail": "T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test"
+    },
+    {
+      "at": "2026-12-22T10:45:24.532Z",
+      "event": "task-added",
+      "detail": "T14: Fix round 1: core, CLI, cards, triggers, issues and their tests"
+    },
+    {
+      "at": "2026-12-22T10:45:24.811Z",
+      "event": "task-added",
+      "detail": "T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web"
+    },
+    {
+      "at": "2026-12-22T10:45:25.110Z",
+      "event": "task-added",
+      "detail": "T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files"
+    },
+    {
+      "at": "2026-12-22T10:45:25.400Z",
+      "event": "task-added",
+      "detail": "T17: Refresh the native coverage inventory after the fixes (CI macOS leg)"
+    },
+    {
+      "at": "2026-12-22T10:45:43.720Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 565-T14 fix round 1"
+    },
+    {
+      "at": "2026-12-22T10:45:44.336Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 565-T15 fix round 1"
+    },
+    {
+      "at": "2026-12-22T10:45:44.941Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 565-T16 fix round 1"
+    },
+    {
+      "at": "2026-12-22T11:05:18.947Z",
+      "event": "task-done",
+      "detail": "T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web"
+    },
+    {
+      "at": "2026-12-22T11:07:46.569Z",
+      "event": "task-done",
+      "detail": "T14: Fix round 1: core, CLI, cards, triggers, issues and their tests"
+    },
+    {
+      "at": "2026-12-22T11:07:46.813Z",
+      "event": "task-done",
+      "detail": "T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files"
     }
   ],
   "acKinds": {

@@ -42,3 +42,22 @@
 - 2026-12-22T09:00:48.107Z - task-attempt: T13: started (attempt 1) — 565-T13 CI run 51010177502
 - 2026-12-22T09:05:47Z - T13 DONE: CI run 51010177502 fixes — close/reopen added to GROUP_SUBCOMMANDS; 3 new facade bypasses routed through flow/service and governance/service (ratchet not raised); flow --help pinned lines extended; keryx-query scenario fingerprint refreshed (tool set gained flow_close/flow_reopen; recording unchanged). Worker-run: tsc clean, targeted tests green.
 - 2026-12-22T09:05:50.702Z - task-done: T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test
+- 2026-12-22T10:45:24.532Z - task-added: T14: Fix round 1: core, CLI, cards, triggers, issues and their tests
+- 2026-12-22T10:45:24.811Z - task-added: T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web
+- 2026-12-22T10:45:25.110Z - task-added: T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files
+- 2026-12-22T10:45:25.400Z - task-added: T17: Refresh the native coverage inventory after the fixes (CI macOS leg)
+- 2026-12-22T10:45:43.720Z - task-attempt: T14: started (attempt 1) — 565-T14 fix round 1
+- 2026-12-22T10:45:44.336Z - task-attempt: T15: started (attempt 1) — 565-T15 fix round 1
+- 2026-12-22T10:45:44.941Z - task-attempt: T16: started (attempt 1) — 565-T16 fix round 1
+
+- 2026-12-22T10:47:13Z - Rebased onto origin/main 2d899e6dd and force-pushed by operator request (old head 0118d43da). Changelog entry moved to [Unreleased]: 0.7.1 was released meanwhile.
+- 2026-12-22T10:47:13Z - Review round 1 (12 reviewers, head 0118d43da): 9 major (6 distinct), 46 minor. `review consolidate` silently dropped 4 minors (architecture-w2 F-002, architecture-w3 F-001, logic-w5 F-001/F-002); found by comparing raw replies, added to the fix round. Those 4 had no premise pass.
+- 2026-12-22T10:47:13Z - Operator answers on the 5 held findings (AskUserQuestion): highload-w1b:F-001 dismissed (keep asking under the lock, as flow complete does); highload-w1:F-001 upheld (task verbs refuse closed in the core, done unchanged); logic-w4:F-002 upheld for the flow_close card only; degradation-w2:DEG-W2-002 and pr-contract-w1:PC-003 upheld (clarify both texts).
+- 2026-12-22T10:47:13Z - Fix round 1 started: T14 core/CLI, T15 Desktop/hub-web, T16 docs; T17 refreshes the native coverage inventory last.
+- 2026-12-22T11:05:18Z - T15 DONE_WITH_CONCERNS: Desktop and hub-web findings fixed, plus IssueWork.tsx (same defect, found by T14, missed by the review). Rust unverified until CI. Operator: refuse an action when the status cannot be read, local and remote; separate Closed lane in hub-web.
+- 2026-12-22T11:05:18Z - T16 DONE_WITH_CONCERNS: docs findings fixed. Orchestrator: proved the step-3 guard fails on the old text; added --signed-by for close/reopen to the reference, guide and tasks module (reported as fixed, but missing); synced the spec (1.3.0) with the shipped question text and closed-flow rules.
+- 2026-12-22T11:05:18Z - Operator on T14 choices: a new flow after a close stays in the same issue session; flow init --issue creates one without --new; reopen history line names who reopened (sent back to T14).
+- 2026-12-22T11:05:18.947Z - task-done: T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web
+- 2026-12-22T11:07:46.569Z - task-done: T14: Fix round 1: core, CLI, cards, triggers, issues and their tests
+- 2026-12-22T11:07:46.813Z - task-done: T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files
+- 2026-12-22T11:07:46Z - T14 DONE: core findings, both upheld operator decisions, reopen line names who reopened. Review misses also fixed there: ACP /ac view, tui inspector.

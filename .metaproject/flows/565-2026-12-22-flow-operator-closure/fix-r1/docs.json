@@ -1,0 +1,120 @@
+[
+ {
+  "id": "review-degradation-w2:DEG-W2-001",
+  "severity": "minor",
+  "file": "docs/docs/cli-reference.md:4934",
+  "problem": "The PR adds `close`/`reopen` rows and the local-storage paragraph to cli-reference.md but leaves three neighbouring statements in the same file stating base behaviour that is no longer true on head: line 4934 `Statuses: initializing, ready, in-progress, implemented, completing, done, blocked` (no `closed`); line 4927 `block <id>` 'Transition any status → blocked' (head refuses `block` on `closed`, per AC3 and machine.ts); the `check` row still says every uncommitted flow folder prints the `not committed` warning (head suppresses it in local mode, AC1); the `status` row does not mention `storage: local` and the `init` row says every package opts into folder-committed (head writes `folderCommitted: false` in local mode).",
+  "evidence": "Read slice-03 hunk docs/docs/cli-reference.md @@4865,4946 (unchanged context lines 65, 67, 72-73 of the slice) and `keryx ctx rg` on head: cli-reference.md:4927 and :4934 unchanged. Refute: searched the same file for another statement of `closed` in the status list — none.",
+  "reviewer": "review-degradation"
+ },
+ {
+  "id": "review-degradation-w2:DEG-W2-003",
+  "severity": "minor",
+  "file": "docs/requirements/keryx-flow-operator-closure/specification.md:3",
+  "problem": "specification.md defines AC1-AC6 with AC6 = agent rules (judged) and its header says everything beyond 'Исходные данные' 'пока не реализовано'; implementation-plan.md (status 'spec ready', T7 → AC6, T8 → AC1-AC6) and prd.md ('AC1–AC6 из спецификации') agree. The frozen criteria the flow and this review use (payload review_context.requirements) are AC1-AC9: AC6 = Desktop Rust in CI, AC7 = agent docs with an exec test, AC8 = agent run, AC9 = CHANGELOG/guide. README.md in the same package says 'implemented in flow 565'.",
+  "evidence": "Read slice-03 lines 205-208, 246, 262, 332, 363, 591-603 and the payload's frozen AC1-AC9. Refute: looked for a mapping between spec AC numbers and flow AC numbers in the package files in the slice — none.",
+  "reviewer": "review-degradation"
+ },
+ {
+  "id": "review-pr-contract-w1:PC-001",
+  "severity": "minor",
+  "file": "docs/docs/modules.md",
+  "problem": "PR body claims a new terminal status `closed` and `flow close`/`flow reopen`; the public module page (untouched) still gives the lifecycle without `closed`, and its CLI surface table (modules.md:674-690) has no close/reopen rows; the wiki .metaproject/wiki/components/src-flow.md:21,30 lists FlowStatus without `closed`.",
+  "impact": "Readers of the module reference and agents reading the wiki learn that `done` is the only terminal status and find no closure verb.",
+  "suggested_fix": "Add `closed` to the lifecycle line and close/reopen rows to the CLI table in docs/docs/modules.md; refresh or queue the src-flow wiki page.",
+  "class_scope": {
+   "sites": [
+    "docs/docs/modules.md:702",
+    "docs/docs/modules.md:674-690",
+    ".metaproject/wiki/components/src-flow.md:21",
+    ".metaproject/wiki/components/src-flow.md:30"
+   ],
+   "enumeration_method": "keryx ctx rg --hidden \"completing.{0,20}done|implemented → completing|only terminal|terminal status\" docs/docs .metaproject/skills/flow .metaproject/modules .metaproject/skills/gdskills/orchestration/flow-orchestrator .metaproject/wiki README.md; keryx ctx rg \"flow (un)?block|flow recover\" over the same docs"
+  },
+  "evidence": "keryx ctx rg over docs/docs, .metaproject/wiki, .metaproject/skills/flow; git diff --stat ea35d7ebf..HEAD -- docs/docs/modules.md .metaproject/wiki shows no change.",
+  "reviewer": "review-pr-contract"
+ },
+ {
+  "id": "review-pr-contract-w1:PC-002",
+  "severity": "major",
+  "file": ".metaproject/skills/flow/complete.md",
+  "problem": "PR body: 'An ignored folder without the setting fails with a hint that names the setting and `flow close`, never `git add -f`' and 'flow/complete … forbid the workarounds'. Step 3 of the same file (unchanged, outside the hunk) and the shipped src/flow/templates.ts:429 still say the gate 'fails until `git add .metaproject/flows/<dir> && git commit` has run', with no local-storage case. This contradicts the new 'Never: … git add -f … ask to commit the package once flow.package_storage is local' at the bottom of the same file. docs/docs/modules.md:717-724 and docs/docs/architecture.md:599-601 also omit the local-storage case.",
+  "impact": "An agent following flow/complete in a project with git-ignored .metaproject/ (AC8 scenario 2) is told to `git add` the ignored folder. git refuses and suggests -f, which leads back to the forbidden workaround. AC7's docs test checks only that the new statements exist, not that the old instruction is gone.",
+  "suggested_fix": "Qualify step 3 in renderFlowCompleteSkill (src/flow/templates.ts) and the synced .metaproject/skills/flow/complete.md: the gate is skipped with flow.package_storage local; for an ignored folder follow the gate hint (setting or flow close), never git add -f. Add the local-storage case to modules.md:717 and architecture.md:599.",
+  "class_scope": {
+   "sites": [
+    ".metaproject/skills/flow/complete.md:21-23",
+    "src/flow/templates.ts:429",
+    "docs/docs/modules.md:717-724",
+    "docs/docs/architecture.md:599-601"
+   ],
+   "enumeration_method": "keryx ctx rg --hidden \"folder-committed|folderCommitted\" README.md docs/docs .metaproject/wiki .metaproject/skills/flow (cli-reference.md:5200-5222 and complete-setup-and-agent-workflows.md:685 already updated, excluded); keryx ctx rg \"gate fails until|git add .metaproject/flows\" src/flow/templates.ts src/gdskills/bundled (1 hit)"
+  },
+  "evidence": "complete.md:21-23 read at head 0118d43; templates.ts:429 found by keryx ctx rg \"gate fails until|git add .metaproject/flows\" src/flow/templates.ts src/gdskills/bundled; new rule at slice-01 diff +301..304.",
+  "reviewer": "review-pr-contract"
+ },
+ {
+  "id": "review-pr-contract-w1:PC-004",
+  "severity": "minor",
+  "file": ".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md",
+  "problem": "Body: 'flow-orchestrator … offer `flow close` and forbid the workarounds'. The orchestrator's blocked-flow step (repo and bundled copies, untouched) offers only unblock, and the router .metaproject/skills/flow/SKILL.md:22 maps a stuck flow only to block/unblock. Close guidance is reachable only through completion-exceptions.md, which SKILL.md:369 points to for released work.",
+  "impact": "In AC8 scenario 1 (a blocked flow with a merged PR), an orchestrator following step 8 is steered to unblock rather than to offer flow close.",
+  "suggested_fix": "Extend step 8 (repo and src/gdskills/bundled copies) to offer flow close per completion-exceptions.md when the blocked work landed elsewhere or was dropped; optionally add a close intent row to the flow router.",
+  "evidence": "keryx ctx rg \"completion-exceptions|flow close\" over both SKILL.md copies and flow/SKILL.md, manage.md: the only hits are SKILL.md:369.",
+  "reviewer": "review-pr-contract"
+ },
+ {
+  "id": "review-pr-contract-w1b:PC-W2-001",
+  "severity": "minor",
+  "file": "docs/docs/desktop-app.md",
+  "line": 936,
+  "problem": "Body: 'Desktop ... show closed separately from done. Desktop is read-only for closed cards' and 'Also updated: CLI reference, workflow guide, CHANGELOG'. Diff adds a collapsed Closed lane (apps/desktop/src/flows/model.ts:1078, FlowsBoard.tsx:876) and a reopen-only copy command (model.ts:1248). docs/docs/desktop-app.md:936-937 still lists lanes 'Initializing, Ready, In progress, Implemented, Completing, Done; Done is collapsed' and :949-951 the gated copy commands with no closed case; .metaproject/wiki/components/apps-desktop-src-flows.md:21,28 likewise.",
+  "class_scope": {
+   "sites": [
+    "docs/docs/desktop-app.md:936",
+    "docs/docs/desktop-app.md:949",
+    ".metaproject/wiki/components/apps-desktop-src-flows.md:21",
+    ".metaproject/wiki/components/apps-desktop-src-flows.md:28"
+   ],
+   "enumeration_method": "keryx ctx rg -i 'flows board|Flows tab|done lane|Work on this flow' docs apps/desktop/README.md; read of layers wiki page components/apps-desktop-src-flows.md; git diff --stat confirms both untouched"
+  },
+  "reviewer": "review-pr-contract"
+ },
+ {
+  "id": "review-pr-contract-w2:PC-W3-001",
+  "severity": "minor",
+  "file": "docs/docs/cli-reference.md",
+  "problem": "Docs: 'Refuses ... a flow that passes its gates (complete it instead)' (cli-reference close row) and 'A flow that passes its gates is completed instead.' (complete-setup-and-agent-workflows.md). Code refuses only when check.transition.allowed && every gate pass/skipped (src/flow/service.ts:1572; comment: 'A blocked flow never trips this'). Spec refusal 3 and frozen AC3 match the code; the PR body ('refuses a flow that can complete normally') is correct.",
+  "class_scope": {
+   "sites": [
+    "docs/docs/cli-reference.md (close row)",
+    "docs/docs/complete-setup-and-agent-workflows.md (Closing a flow paragraph)"
+   ],
+   "enumeration_method": "full read of slice-03; these are the only docs in the slice stating the refusal"
+  },
+  "reviewer": "review-pr-contract"
+ },
+ {
+  "id": "review-pr-contract-w2b:PC-W3-001",
+  "severity": "minor",
+  "file": "docs/docs/cli-reference.md",
+  "line": 4862,
+  "problem": "Body: 'CLI list, status and --json … show closed' and 'Also updated: CLI reference'. flow.ts:684 adds status --json; help flow.ts:1935 says 'keryx flow status <id> [--json]'; cli-reference:4862 and row :4903 list no flags and no closure block/storage line; workflow guide :652 same.",
+  "reviewer": "review-pr-contract"
+ },
+ {
+  "id": "review-pr-contract-w3:PC-W3-001",
+  "severity": "minor",
+  "file": "src/flow/templates.ts",
+  "line": 167,
+  "problem": "PR body: 'older packages are skipped only when git check-ignore confirms the folder is ignored' and 'flow check stops warning untracked in local mode'. templates.ts:167 (installed as .metaproject/modules/tasks.md:43) says in local mode 'the gate then has nothing to ask'; folderCommittedGate step 7 still fails a folderCommitted:true package whose folder is not ignored. templates.ts:156-158 (modules/tasks.md:32-34) still says flow check warns about a flow folder that is not committed, while check() skips that warning in local mode.",
+  "suggested_fix": "Qualify both statements in src/flow/templates.ts and the synced .metaproject/modules/tasks.md: skipped for packages created local, and for older packages only while git ignores the folder; flow check's uncommitted-folder warning is not emitted in local mode.",
+  "evidence": [
+   "src/flow/templates.ts:167 'gate then has nothing to ask'",
+   "src/flow/service.ts folderCommittedGate step 7 fail detail 'is not committed. Commit it (git add .metaproject/flows/${dir} && git commit)'",
+   "src/flow/templates.ts:158 'about a flow folder that is not committed'",
+   "src/flow/service.ts check(): (await readPackageStorage(cwd)) === \"local\" ? null : ..."
+  ],
+  "reviewer": "review-pr-contract"
+ }
+]
