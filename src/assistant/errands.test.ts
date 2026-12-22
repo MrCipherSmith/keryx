@@ -155,10 +155,18 @@ describe("the record", () => {
     }
     expect(noteErrand(id, { text: "late", outside: false }, deps()).ok).toBe(false);
     expect(get(id)).toEqual(before);
-    // Two at the same instant: one ends it.
+    // Another process ends it between this one's look and its write: the clock seam is read in between.
     const other = started();
-    const both = await Promise.all([finish(other.id), finish(other.id)]);
-    expect(both.filter(({ ok }) => ok)).toHaveLength(1);
+    let raced = false;
+    const now = () => {
+      if (!raced) {
+        raced = true;
+        void finish(other.id, "first");
+      }
+      return new Date(clock);
+    };
+    expect(await finishErrand(other.id, { outcome: "failed", summary: "second", by: "owner" }, { ...deps(), now })).toMatchObject({ ok: false });
+    expect(get(other.id).end).toMatchObject({ outcome: "done", summary: "first" });
   });
 });
 
@@ -301,7 +309,7 @@ describe("the idle card", () => {
   });
 
   test("a card Telegram could not take is posted by a later look, once", async () => {
-    started();
+    const { id } = started();
     clock += ERRAND_IDLE_MS;
     api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable"), 1);
     await processNow().flush();
@@ -309,6 +317,8 @@ describe("the idle card", () => {
     await processNow().flush();
     await processNow().flush();
     expect(idleCards()).toHaveLength(1);
+    // The same card, not a new one for each look.
+    expect(get(id).idleCards).toBe(1);
   });
 
   test("activity after the card closes it, and the next idle stretch is asked about once more", async () => {
