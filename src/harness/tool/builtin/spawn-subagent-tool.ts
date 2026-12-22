@@ -56,6 +56,7 @@ import {
 } from "../../../commands/agent";
 import type { ShellHookContext } from "../../../commands/agent-hooks";
 import type { NormalizedRequest, NormalizedUsage, ProviderDescription, ProviderPort } from "../../provider/types";
+import type { ModelCallListener } from "../../provider/model-call-meter";
 import {
   readSlate,
   renderAnchorsBlock,
@@ -741,6 +742,8 @@ export interface SpawnSubagentToolDeps {
   observeExternal?: (reviewer: string, runtime: string) => (usage?: NormalizedUsage) => void;
   askReviewerContext?: AskReviewerContext;
   onReviewerActivity?: (event: ReviewerActivityEvent) => void;
+  /** Every model call a native child made, with its usage or without it (the spend ledger). Must not throw. */
+  onChildCall?: ModelCallListener;
   observeProvider?: (port: ProviderPort, reviewer: string, provider: string, model: string, sessionId?: string) => ProviderPort;
   onNativeTurn?: (turn: Promise<RunAgentTurnResult>) => void;
   /**
@@ -2702,6 +2705,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       };
       const io: AgentIO = {
         ...(deps.beforeAction === undefined ? {} : { beforeAction: deps.beforeAction }),
+        ...(deps.onChildCall === undefined ? {} : { onModelCall: deps.onChildCall }),
         write: (s) => {
           assistant += s;
         },

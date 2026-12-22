@@ -21,7 +21,7 @@ import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../
 import { type BotApi, isBotApiError, isRetryable } from "../remote/types";
 import { loadAssistantConfig } from "./config";
 import { type Digest, localStamp } from "./digest";
-import { type DigestSpendReader, type DigestWindow, readDigest } from "./digest-sources";
+import { type DigestWindow, readDigest } from "./digest-sources";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
@@ -117,8 +117,6 @@ export interface DigestClockOptions {
   readonly dir?: string;
   readonly isAlive?: (pid: number) => boolean;
   readonly onEvent?: (kind: string, detail: string) => void;
-  /** The spend of a window. Absent: the digest says spend is not tracked yet. */
-  readonly spend?: DigestSpendReader;
   /** Test seams. */
   readonly now?: () => Date;
   readonly timeZone?: string;
@@ -155,7 +153,6 @@ export function createDigestClock(options: DigestClockOptions = {}): DigestClock
         ...(dir === undefined ? {} : { dir }),
         ...(timeZone === undefined ? {} : { timeZone }),
         ...(options.isAlive === undefined ? {} : { isAlive: options.isAlive }),
-        ...(options.spend === undefined ? {} : { spend: options.spend }),
       }));
   let state: DigestState | undefined;
   let failures = 0;

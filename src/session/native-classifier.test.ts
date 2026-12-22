@@ -63,7 +63,7 @@ test("routing classifies once and preserves the classifier receipt in the journa
     expect(script.requests).toHaveLength(1);
     expect(script.requests[0]?.budget.maxOutputTokens).toBe(16);
     const journalDir = join(cwd, "routing", "journal");
-    const entries = (await Promise.all((await readdir(journalDir)).map((file) => readFile(join(journalDir, file), "utf8")))).flatMap((body) => body.trim().split("\n"));
+    const entries = (await Promise.all((await readdir(journalDir)).map((file) => readFile(join(journalDir, file), "utf8")))).flatMap((body) => body.split("\n").filter((line) => line !== ""));
     expect(entries).toHaveLength(1);
     const selection = result as NativeRoutingSelection;
     expect(JSON.parse(entries[0]!)).toMatchObject({ kind: "dispatch", recommendationSource: "classifier",
@@ -141,7 +141,7 @@ test("routing uses the shared resolver and returns its canonical selection recei
     expect((result as { selectionReceiptId: string }).selectionReceiptId).toHaveLength(64);
     expect(script.requests).toHaveLength(0);
     const journalDir = join(cwd, "routing", "journal");
-    const entries = (await Promise.all((await readdir(journalDir)).map((file) => readFile(join(journalDir, file), "utf8")))).flatMap((body) => body.trim().split("\n"));
+    const entries = (await Promise.all((await readdir(journalDir)).map((file) => readFile(join(journalDir, file), "utf8")))).flatMap((body) => body.split("\n").filter((line) => line !== ""));
     expect(entries).toHaveLength(1);
     expect(JSON.parse(entries[0]!)).toMatchObject({ kind: "dispatch", decisionId: (result as { selectionReceiptId: string }).selectionReceiptId });
   } finally { await rm(cwd, { recursive: true, force: true }); }

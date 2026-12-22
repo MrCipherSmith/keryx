@@ -20,7 +20,7 @@ export const LAUNCHD_LABEL = "com.keryx.assistant";
 export const SYSTEMD_UNIT = "keryx-assistant.service";
 
 /** The assistant's own switches: kept in the unit as they are set when autostart is turned on. */
-const SWITCHES = /^KERYX_(?:ASSISTANT|ASSISTANT_SERVICE|ASSISTANT_CAPABILITIES|ASSISTANT_DONE_CARD|ASSISTANT_ADDRESS_BOOK)$/;
+const SWITCHES = /^KERYX_(?:ASSISTANT|ASSISTANT_SERVICE|ASSISTANT_CAPABILITIES|ASSISTANT_ADDRESS_BOOK|ASSISTANT_DONE_CARD|SPEND_LEDGER)$/;
 const FOLDERS = ["KERYX_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"] as const;
 const SECRET_NAME = /(?:_API_KEY|_TOKEN|_SECRET)$/;
 

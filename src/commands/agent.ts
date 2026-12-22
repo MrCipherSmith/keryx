@@ -2,6 +2,7 @@ import { AGENT_CONDUCT_PROMPT_BLOCK, containsAgentConduct } from "../lib/agent-c
 import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
+import { meterModelCalls, type ModelCallListener } from "../harness/provider/model-call-meter";
 import { rememberArbiterSession } from "../review/arbiter-session";
 import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
@@ -500,6 +501,11 @@ export interface AgentIO {
   onRecovering?: (info: { attempt: number; delayMs: number }) => void;
   /** Provider-reported token usage for this run (forwarded from `usage_update`). */
   onUsage?: (usage: NormalizedUsage) => void;
+  /**
+   * Every model call of this run that reached the provider, once, when it ends: with its usage, or with none when it was
+   * cancelled, cut or never reported (the spend ledger). A host that drops a stale turn's output must still pass this on.
+   */
+  onModelCall?: ModelCallListener;
   /** A model tool call is about to run (raw JSON input string). */
   onToolCall?: (name: string, input: string) => void;
   /** A tool finished; `hostTool` identifies the separately registered budget wrap-up tool. */
@@ -2841,15 +2847,18 @@ export async function runAgentTurn(
     controlNonce,
     systemInstruction: `${deps.systemInstruction}${memoryContract}\n\n${buildControlMarkerInstruction(controlNonce)}`,
   };
+  // Innermost, so a call the host's boundary below refuses is never reported as made.
+  if (io.onModelCall !== undefined) turnDeps.provider = meterModelCalls(deps.provider, io.onModelCall);
   // Wrap the two effect ports once, so retry, parallel and wrap-up paths cannot bypass
   // the host's control boundary. beforeMutation remains the separate rewind checkpoint.
   if (io.beforeAction !== undefined) {
     const beforeAction = io.beforeAction;
-    turnDeps.provider = wrapProvider(deps.provider, {
+    const provider = turnDeps.provider;
+    turnDeps.provider = wrapProvider(provider, {
       stream: (request, streamOptions) => (async function* () {
         await beforeAction({ kind: "model", ...(options.signal === undefined ? {} : { signal: options.signal }) });
         options.signal?.throwIfAborted();
-        yield* deps.provider.stream(request, streamOptions);
+        yield* provider.stream(request, streamOptions);
       })(),
     });
     turnDeps.tools = deps.tools.map((tool) => ({

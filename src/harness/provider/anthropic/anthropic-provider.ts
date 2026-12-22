@@ -910,6 +910,7 @@ export class AnthropicProvider implements ProviderPort {
           message: `Anthropic stream timed out waiting for ${
             receivedAnyChunk ? "the next chunk" : "the first byte"
           } (limit ${timeoutMs}ms)`,
+          detail: { maybeBilled: true },
         });
         return;
       }

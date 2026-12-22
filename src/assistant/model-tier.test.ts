@@ -12,7 +12,11 @@ import type { RoutingRequest } from "../harness/routing/routing-request";
 import { createRoutingSnapshot, type RoutingModelFacts, type RoutingSnapshot } from "../harness/routing/snapshot";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { assistantConfigPath, ensureAssistantDir } from "./paths";
+import { createAssistantProvider } from "./answer-provider";
 import { proposeWithModel, resolveAssistantModel, type AssistantModelDeps } from "./model-tier";
+import { summariseSpend } from "./spend";
+import { spendLinesOf } from "./spend.test-helpers";
+import type { AssistantRequest } from "./types";
 
 let dir: string;
 
@@ -271,4 +275,23 @@ describe("proposeWithModel", () => {
     const result = await proposeWithModel({ tier: "light", system: "s", user: "u" }, { model: deps, providerFactory: () => fakePort("   ") });
     expect(result).toMatchObject({ ok: false, reason: "empty-answer" });
   });
+});
+
+test("each request the assistant judges is its own line of the spend ledger, also when the call fails (ADR-0006)", async () => {
+  const { deps } = seams(routingFor(ref("alpha", "light-1"), ref("alpha", "standard-1")));
+  const request: AssistantRequest = {
+    id: "r1", sessionId: "s1", project: "/work/app", class: "read-only-tool", kind: "read", tool: "read_file", args: { path: "a.ts" },
+    reason: "read", raisedAt: "2026-12-14T10:00:00.000Z", sessionStateRef: "state-1",
+  };
+  const cut: ProviderPort = { ...fakePort(""), stream: async function* () { yield { kind: "text_delta", text: "al", sequence: 0, attemptId: "a" } as NormalizedEvent; throw new Error("cut"); } };
+  const counted: ProviderPort = { ...fakePort(""), stream: async function* () { yield { kind: "usage_update", usage: { inputTokens: 70, outputTokens: 8 }, sequence: 0, attemptId: "a" } as NormalizedEvent; } };
+  const ports = [counted, cut];
+  const provider = createAssistantProvider({ dir, proposeDeps: { model: deps, providerFactory: () => ports.shift()! } });
+  const lines = await spendLinesOf(async () => {
+    await provider.consider(request);
+    await provider.consider(request);
+  });
+  const same = { sessionId: "s1", projectRoot: "/work/app", surface: "assistant-decider", provider: "alpha", model: "light-1", costUsd: null };
+  expect(lines).toMatchObject([{ ...same, tokens: { in: 70, out: 8 } }, { ...same, tokens: null }]);
+  expect(summariseSpend({ calls: lines, driven: [] }, { since: new Date(0), until: new Date(Date.now() + 1000) }).assistantTotal.calls).toBe(2);
 });

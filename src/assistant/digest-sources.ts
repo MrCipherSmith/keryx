@@ -30,6 +30,8 @@ import { isDoneRecord } from "./done-card";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
 import { readSessionTopics } from "./session-topics";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
+import { assistantSpendWords, readSpend } from "./spend";
+import { spendLedgerOn } from "./spend-ledger";
 import { listRequestIds, readRequest } from "./store";
 import { processIsAlive } from "./telegram-runtime";
 import { isAssistantChatRequest } from "./types";
@@ -48,6 +50,19 @@ export interface DigestWindow {
 /** The spend of a window (exclusive `since`, inclusive `until`). A throw is shown as "could not be read". */
 export type DigestSpendReader = (window: DigestWindow) => DigestSpend | undefined | Promise<DigestSpend | undefined>;
 
+/** What `keryx assistant spend` calls the assistant total; not tracked when nothing is recorded here and nothing was. */
+function ledgerSpend(options: DigestSourceOptions, problems: Problems): DigestSpendReader {
+  return async ({ since, until }) => {
+    // `readSpend` takes `[since, until)`, the digest `(since, until]`: a call on the edge of two digests is in one of them.
+    const window = { since: new Date(since.getTime() + 1), until: new Date(until.getTime() + 1) };
+    const report = await readSpend(window, { dir: options.dir, dataDir: options.dataDir, unattended: false });
+    const damage = report.assistantDamage;
+    for (const { where, reason, whole } of damage) problems[whole ? "missing" : "damage"](`spend:${where}`, reason, where.replace(".jsonl", ""), reason);
+    const quiet = report.assistantTotal.calls === 0;
+    return quiet && damage.length === 0 && !spendLedgerOn(options.env ?? process.env) ? undefined : { words: assistantSpendWords(report), quiet };
+  };
+}
+
 export interface DigestSourceOptions extends DigestWindow {
   /** The user-global keryx directory seam. */
   readonly dir?: string;
@@ -56,7 +71,7 @@ export interface DigestSourceOptions extends DigestWindow {
   readonly dataDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly isAlive?: (pid: number) => boolean;
-  /** Absent: the digest says spend is not tracked yet. */
+  /** Default: the spend ledger. `undefined` from it: the digest says spend is not tracked yet. */
   readonly spend?: DigestSpendReader;
   /** The keys of the problems earlier digests named (`Digest.problems`). Absent: every problem is news. */
   readonly reported?: ReadonlySet<string>;
@@ -304,9 +319,10 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
   const commands = audit.records.filter((record) => inWindow(record.startedAt));
   let spend: DigestInput["spend"];
   try {
-    spend = await options.spend?.({ since, until });
+    spend = await (options.spend ?? ledgerSpend(options, problems))({ since, until });
   } catch {
     spend = "unreadable";
+    problems.missing("spend", "unreadable", "spend ledger", "it cannot be read");
   }
   return {
     since,

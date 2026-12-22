@@ -105,6 +105,11 @@ export function assistantShellAuditJournalPath(dir?: string): string {
   return path.join(assistantJournalDir(dir), ASSISTANT_SHELL_AUDIT_JOURNAL_FILE);
 }
 
+/** The project sessions the assistant sent work to (src/assistant/spend-ledger.ts, ADR-0006), joined to the spend ledger when it is read. */
+export function assistantDrivenPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), "driven.jsonl");
+}
+
 /** The assistant's own service topics: its one general topic on this machine (telegram-topic.ts). */
 export function assistantTopicsPath(dir?: string): string {
   return path.join(assistantDirPath(dir), "topics.json");

@@ -26,6 +26,7 @@ import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-
 import { ASK_USER_NO_HOST, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { wrapProvider } from "../lib/wrap-provider";
+import { recordSpend } from "../assistant/spend-ledger";
 import { canonicalDigest, type Control } from "../remote-control/protocol";
 import { createSessionRouting } from "./routing";
 import type { SessionWorkspacePort } from "./host-types";
@@ -211,6 +212,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
       return tools.filter((tool) => tool.definition.risk === "read" && (inspectionMode !== "hub-remote" || !tool.definition.name.startsWith("flow_")));
     },
     beforeAction: async (action) => { if (liveAction === undefined) throw new NativeRuntimeError("native-child-authority-required"); await liveAction(action); },
+    onChildCall: (call) => recordSpend({ ...call, sessionId: nativeSessionIdentity ?? null, projectRoot: options.cwd, surface: "child", parentSurface: "hub" }),
     onNativeTurn: (turn) => { children.set(turn, jobOwners.getStore()); void turn.then(() => children.delete(turn), () => children.delete(turn)); },
     configuredMaxToolCalls: options.deps?.maxToolCalls ?? 100,
     getParentModel: () => selected,
@@ -451,7 +453,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
       const readOnly = restrictionForVersion(snapshot.config.configVersion) || (io.readOnly?.() ?? false);
       // Under the approval narrowing no caller-supplied mode may auto-approve: the engine's "ask" gate prompts for every non-read call.
       const askApproval = approvalForVersion(snapshot.config.configVersion);
-      const scopedIo: AgentIO = { ...io, readOnly: () => readOnly, ...(askApproval ? { permissionMode: () => "ask" as const } : {}), beforeAction: liveAction, requestApproval: approve };
+      const scopedIo: AgentIO = { ...io, onModelCall: (call) => recordSpend({ ...call, sessionId: nativeSessionIdentity ?? null, projectRoot: options.cwd, surface: "hub" }), readOnly: () => readOnly, ...(askApproval ? { permissionMode: () => "ask" as const } : {}), beforeAction: liveAction, requestApproval: approve };
       const nativeOptions = { ...turnOptions, origin: turnOptions.origin ?? "operator", ...(slateSession === undefined ? {} : { slateSession }),
         ...(onContextCompaction === undefined ? {} : { pruneArchive: true }) };
       if (turnOptions.nativeGoal === undefined) result = await runAgentTurn(scopedIo, deps, history, text, nativeOptions);
