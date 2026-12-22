@@ -120,6 +120,18 @@ describe("managed start (§5.1)", () => {
     expect((await h.channel.list())[0]!.state).toBe("idle");
   }, T);
 
+  test("each turn of a managed child reports its agent, model and the cost the agent gave, for the spend ledger", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call, n) => (n === 0 ? editTurn(call, "IN_PROGRESS") : editTurn(call, "DONE", "notes.txt", "b\n")));
+    const turns: unknown[] = [];
+    const h = harness(root, { spawn }, { onTurnSpend: (turn) => turns.push(turn) });
+    expect((await start(h)).ok).toBe(true);
+    await h.channel.settled();
+    // The canonical id, whatever alias started it: the ledger has one name per agent.
+    const turn = { agent: "claude-cli", model: undefined, usage: { cost: { amount: 0.01, currency: "USD" } } };
+    expect(turns).toEqual([turn, turn]);
+  }, T);
+
   test("AC2 three managed starts in one parent turn yield three children with distinct names, each with a turn running", async () => {
     const root = await repo();
     const hold = gate();

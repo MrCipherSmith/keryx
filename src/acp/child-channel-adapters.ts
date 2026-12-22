@@ -41,6 +41,8 @@ import {
   type SpawnedProcess,
   type SupervisedOutcome,
 } from "../harness/external/supervise";
+import { externalReceipt } from "../harness/external/runtime";
+import type { NormalizedUsage } from "../harness/provider/types";
 import type { ExternalAgentCodec, ExternalEvent, ExternalRunInput } from "../harness/external/types";
 import { redactSensitiveText } from "../security/service";
 import type { ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
@@ -103,6 +105,8 @@ export interface AdapterTurnResult {
   readonly permissionDenials: number;
   /** USD, or null when the agent reported none. Never 0 for unknown. */
   readonly costUsd: number | null;
+  /** The turn's tokens, when the agent reported them. */
+  readonly tokens?: NormalizedUsage;
 }
 
 /**
@@ -295,7 +299,8 @@ export function readTurn(codec: ExternalAgentCodec, outcome: SupervisedOutcome, 
   }
   if (sessionRef === null && input.assignedSessionRef !== undefined) sessionRef = input.assignedSessionRef;
   const partial = texts.length > 0 ? texts.join("\n") : undefined;
-  const base = { sessionRef, toolCalls, costUsd: cost };
+  const { usage: tokens } = externalReceipt(events);
+  const base = { sessionRef, toolCalls, costUsd: cost, ...(tokens === undefined ? {} : { tokens }) };
 
   if (outcome.timedOut) {
     return { ...base, permissionRequests: denials, permissionDenials: denials, end: { kind: "timeout", ...(partial !== undefined ? { partialText: partial } : {}) } };
@@ -523,6 +528,7 @@ function codexAdapter(options: ChildAdapterOptions): ChildAdapter {
         permissionRequests: result.permissionRequests,
         permissionDenials: result.permissionDenials,
         costUsd: null,
+        ...(result.tokens === undefined ? {} : { tokens: result.tokens }),
       };
     },
   };

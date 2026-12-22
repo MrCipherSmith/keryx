@@ -238,3 +238,34 @@ describe("a codex child's report through the channel (§5.7, AC28)", () => {
     expect(envelope?.report?.acceptance[0]).toEqual({ id: "AC1", status: "partial" });
   }, T);
 });
+
+test("a codex turn reports its own tokens: the thread's earlier use, a repeated report and a resumed thread's replay are not counted", async () => {
+  const worktree = await scratch();
+  const adapter = childAdapterFor("codex-cli", VERIFIED)!;
+  const counts = (inputTokens: number, cachedInputTokens: number, outputTokens: number) => ({ inputTokens, cachedInputTokens, outputTokens, cacheWriteInputTokens: 0, reasoningOutputTokens: 0, totalTokens: inputTokens + outputTokens });
+  const report = (turnId: unknown, total: unknown, last: unknown) => ({ method: "thread/tokenUsage/updated", params: { threadId: THREAD, turnId, tokenUsage: { total, last } } });
+  const first = [counts(1500, 500, 60), counts(500, 100, 20)];
+  const second = [counts(2100, 900, 90), counts(600, 400, 30)];
+  const run = async (counted: boolean) => {
+    const place = placeIn(worktree);
+    let turnId: unknown;
+    const reports = [first, first, second];
+    const spawn = replayCodexAppServer(() => ({
+      wire: `${WIRE}/app-server-resume-approvals.wire.jsonl`,
+      transform: (raw) => {
+        const msg = place(raw);
+        if (msg["method"] === "turn/started") turnId = ((msg["params"] as { turn: { id: unknown } }).turn).id;
+        if (!counted) return msg;
+        // The recording dropped the token reports; status lines give them their places.
+        if (msg["method"] === "mcpServer/startupStatus/updated") return report("an-earlier-turn", counts(1000, 400, 40), counts(1000, 400, 40));
+        if (turnId === undefined || msg["method"] !== "serverRequest/resolved") return msg;
+        const next = reports.shift();
+        return next === undefined ? msg : report(turnId, next[0], next[1]);
+      },
+    }));
+    return adapter.runTurn(await input(adapter, worktree, { sessionRef: THREAD }), { spawn, permissions: { decide: async () => ({ allow: true, by: "policy" as const, message: "ok" }) } });
+  };
+  // 1000/400/40 before the turn, 2100/900/90 after it.
+  expect((await run(true)).tokens).toEqual({ inputTokens: 1100, outputTokens: 50, cacheReadTokens: 500, cacheWriteTokens: 0 });
+  expect(await run(false)).not.toHaveProperty("tokens");
+}, T);

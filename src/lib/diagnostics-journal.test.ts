@@ -16,7 +16,7 @@ test("journal writes privately and rotates while retaining recent events", () =>
       const full = path.join(path.dirname(journal.path()), file);
       expect(statSync(full).size).toBeLessThanOrEqual(120);
       if (process.platform !== "win32") expect(statSync(full).mode & 0o777).toBe(0o600);
-      for (const line of readFileSync(full, "utf8").trim().split("\n")) expect(() => JSON.parse(line)).not.toThrow();
+      for (const line of readFileSync(full, "utf8").split("\n").filter((row) => row !== "")) expect(() => JSON.parse(line)).not.toThrow();
     }
     expect(readFileSync(journal.path(), "utf8")).toContain('"n":99');
     expect(journal.write({ text: "x".repeat(200) }).ok).toBe(false);

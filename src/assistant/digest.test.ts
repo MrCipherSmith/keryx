@@ -125,13 +125,14 @@ describe("a project's own digest", () => {
 });
 
 describe("spend", () => {
-  test("prices are summed, and a call without a price is said, never shown as 0", () => {
-    expect(build({ spend: { usd: 1.234, calls: 5, unpricedCalls: 0 } }).text).toContain("spend: $1.23 (5 model calls)");
-    expect(build({ spend: { usd: 1.2, calls: 5, unpricedCalls: 2 } }).text).toContain("spend: $1.20 (5 model calls, price unknown for 2)");
-    const unpriced = build({ spend: { usd: 0, calls: 1, unpricedCalls: 1 } }).text;
-    expect(unpriced).toContain("spend: price unknown (1 model call)");
-    expect(unpriced).not.toContain("$0");
-    expect(build({ spend: "unreadable" }).text).toContain("spend: could not be read");
+  test("the ledger's words are shown as they are, and anything spent or missing is worth a digest", () => {
+    const spent = build({ spend: { words: "$1.23 (5 calls)", quiet: false } });
+    expect(spent.text).toContain("spend: $1.23 (5 calls)");
+    expect(spent.quiet).toBe(false);
+    expect(build({ spend: { words: "$0.00 (no calls)", quiet: true } }).quiet).toBe(true);
+    const unreadable = build({ spend: "unreadable" });
+    expect(unreadable.text).toContain("spend: could not be read");
+    expect(unreadable.quiet).toBe(false);
   });
 });
 

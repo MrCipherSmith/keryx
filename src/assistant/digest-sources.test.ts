@@ -14,6 +14,7 @@ import { assistantRequestsJournalPath, assistantShellAuditJournalPath, ensureAss
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
 import { fileShellAuditStore, ShellAuditJournal } from "./shell-audit";
+import { recordSpend } from "./spend-ledger";
 import { makeDir, request } from "./telegram.test-helpers";
 import { setAssistantConfigValue } from "./config-write";
 
@@ -379,11 +380,24 @@ describe("spend and secrets", () => {
   test("the spend reader gets the digest's own window; none is not tracked, a throw is not 0", async () => {
     book();
     const asked: unknown[] = [];
-    const { text } = await readDigest(options({ spend: (window) => { asked.push(window); return { usd: 0.5, calls: 2, unpricedCalls: 0 }; } }));
+    const { text } = await readDigest(options({ spend: (window) => { asked.push(window); return { words: "$0.50 (2 calls)", quiet: false }; } }));
     expect(asked).toEqual([{ since: SINCE, until: UNTIL }]);
-    expect(text).toContain("spend: $0.50 (2 model calls)");
+    expect(text).toContain("spend: $0.50 (2 calls)");
     expect((await readDigest(options())).text).toContain("spend: not tracked yet");
     expect((await readDigest(options({ spend: () => { throw new Error("x"); } }))).text).toContain("spend: could not be read");
+  });
+
+  test("a call on the edge of two digests is in one of them, and other sessions' calls are in none", async () => {
+    book();
+    const spent = (at: Date, surface: "assistant-chat" | "acp"): void =>
+      recordSpend({ sessionId: "c1", projectRoot: "/w", surface, provider: "p", model: "m", usage: { cost: { amount: 1, currency: "USD" } } }, { env: { KERYX_SPEND_LEDGER: "1" }, dataDir: path.join(base, "data"), now: () => at });
+    for (const at of [SINCE, UNTIL]) spent(at, "assistant-chat");
+    spent(UNTIL, "acp");
+    const next = new Date(UNTIL.getTime() + 60_000);
+    expect((await collectDigest(options())).spend).toEqual({ words: "$1.00 (1 call)", quiet: false });
+    // The process that sends the digest does not record now, and nothing was recorded for its window.
+    expect((await collectDigest(options({ since: UNTIL, until: next }))).spend).toBeUndefined();
+    expect((await collectDigest(options({ since: UNTIL, until: next, env: { KERYX_SPEND_LEDGER: "1" } }))).spend).toEqual({ words: "$0.00 (no calls)", quiet: true });
   });
 
   test("the project's folder and the home folder are shortened in what a run wrote", async () => {

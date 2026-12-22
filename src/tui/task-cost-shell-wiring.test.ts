@@ -97,3 +97,19 @@ test("the record call runs AFTER setMainAgent has already read turnFailed for th
   const callAt = SOURCE.indexOf("void recordTurnTaskCostBestEffort({", FN_START);
   expect(callAt).toBeGreaterThan(setMainAgentAt);
 });
+
+// The spend ledger (ADR-0006 S1). What the hooks do is tested where they live (`model-call-meter.test.ts`,
+// `run-external-factory.test.ts`, `games/model-turn.spend.test.ts`); here, that the shell hands them out.
+test("the shell records the main turn, the side worker, the next-step suggestion, the games and /delegate in the spend ledger", () => {
+  const part = (from: string, to: string): string => {
+    const start = SOURCE.indexOf(from);
+    expect(start, from).toBeGreaterThan(-1);
+    return SOURCE.slice(start, SOURCE.indexOf(to, start));
+  };
+  expect(part("const recordCallSpend: ModelCallListener", "\n")).toContain('recordSpend({ ...call, sessionId: liveSession.summary.id, projectRoot: sessionCwd, surface: "shell" })');
+  expect(SOURCE).toContain("io.onModelCall = recordCallSpend;");
+  expect(part("const sideIo: AgentIO = {", "await runAgentTurn(sideIo")).toContain("onModelCall: recordCallSpend,");
+  expect(part("const suggestNextStep = async", "sanitizeNextStepSuggestion(")).toContain("onModelCall: recordCallSpend,");
+  expect(part("openGamesModal(otui, chrome, {", "});")).toContain("onModelCall: recordCallSpend,");
+  expect(part("attachExternalOperator({", "ask: async")).toMatch(/onRunSpend: \(run\) => recordSpend\(.*surface: "child", parentSurface: "shell" \}\)/);
+});
