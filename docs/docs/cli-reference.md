@@ -4882,6 +4882,10 @@ keryx flow implemented <id> --pr <url>
 keryx flow complete <id> [--comment] [--merged <commit>] [--signed-by "<name>"] [--confirm-token <token>]
 keryx flow confirm <id> [--merged]
 keryx flow recover <id> --reason "<why>"
+keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>]
+    [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]
+keryx flow reopen <id> --reason "<why>"
+    [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]
 keryx flow block <id> --reason "<why>"
 keryx flow unblock <id>
 keryx flow check
@@ -4918,6 +4922,8 @@ Every `ac` subcommand refuses an argument it does not use — an extra positiona
 | `check-complete <id>` | `--merged <commit>`, `--confirm-token <token>`, `--json` | Evaluate every gate `complete` would, through the same function, and write nothing: no status change, no `completionAttempts` entry, no signature, no lock, no spent token. Also reports whether `complete` could start from the flow's status, and the PR's merge state from the tracker: `merged`, `open`, `closed`, `not-found`, `no-pr`, or `unknown` whenever the tracker did not say (with `--merged`, `merged` means the `main-merge` gate passed). Under each failing gate it names the command that fixes it where one is known, such as `keryx flow ac confirm <id> AC2`. The merge state is reported beside the gates, not as one: the pull-request gate asks for green checks. Exits 0 when `complete` would pass, 1 when it would not, and 2 when the check could not run (an unknown id, say); with `--json` that case prints `{"error":{"message":...}}`. The `/governance` modal's `c` runs the same check. |
 | `confirm <id>` | `--merged` | Mint a completion confirmation token for a flow that requires one. Refuses unless stdin and stdout are terminals, the flow is `implemented` (or `in-progress` with `--merged`), and its criteria are frozen and unchanged. Shows what is being confirmed, asks for a random code typed back on `/dev/tty`, then prints the token once. See [the confirmation token](#the-confirmation-token). With `--merged` the token binds only `merged`, not a commit: the commit is named later, at `flow complete --merged <commit>`, so the token does not pin which commit that is. `--merged` is accepted on an `implemented` flow that records a PR too, matching `flow complete --merged` being allowed from `implemented`; the token then binds `merged`, and a PR completion with it fails as `token_target_mismatch`. |
 | `recover <id>` | `--reason "<why>"` (required) | Move a flow left in `completing` (by a process that died mid-`complete`) back to `in-progress`, recording the reason, the last event before the interruption, and whether the criteria file is intact. Refuses from any other status and while another process holds the flow's lock. `flow status` and the TUI's `/flows` view label such a flow `interrupted` and name this command. |
+| `close <id>` | `--kind landed\|abandoned\|superseded` (required), `--reason "<why>"` (required, one line), `--pr <url>`, `--superseded-by <flow-id\|url>` (required with `superseded`, refused otherwise), `--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"` | Close a flow that cannot reach `done` the normal way: the work landed another way, was dropped, or another flow replaced it. Needs a fresh operator yes: a typed answer in the controlling terminal, a host question (`--answered-by`), or the `flow_close` card in `keryx shell`; an unattended or nested run cannot confirm. Refuses a flow that is already `done` or `closed`, and a flow that passes its gates (complete it instead). Writes status `closed` and one `closure` record (kind, reason, who and when, how it was confirmed and the operator's words, the status it was closed from, the working tree's HEAD, the failing gates, and the PR with its state `merged`, `open`, `closed` or `unverified`). It does not weaken a gate: `done` still means every required gate passed. A closed flow hands out no work from `flow next`, and `flow list` shows `[closed:<kind>]` with the reason. |
+| `reopen <id>` | `--reason "<why>"` (required, one line), `--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"` | Undo a close. Needs the same fresh operator yes (terminal, host question, or the `flow_reopen` card). The flow returns to the status it was closed from; the closure record moves to the flow's `closureHistory`. Refuses a flow that is not `closed`. |
 | `block <id>` | `--reason "<why>"` (required) | Transition any status `→ blocked`, saving the previous status. |
 | `unblock <id>` | — | Restore the saved previous status. |
 | `check` | — | Consistency audit across all flows: structure, checksums, schema, duplicate ids, plus every `dependsOn` that can never be satisfied (unknown id, self-reference, cycle) and every task recorded `failed`/`blocked` with no attempt behind it. A local folder whose number the default branch (`<remote>/main`, `<remote>/master` or the `<remote>/HEAD` target) holds under a **different** folder name fails as `duplicate-id`; a clash with any other remote branch is only a **warning** (that branch may be stale), and `flow init` still skips its number. The failure message names the ref and ends with `keryx flow renumber <dir> --to <free id> --reason "<why>"`. A flow folder that is not committed (not in `HEAD`) is a **warning**, never a failure: after the normal output it prints `flow folder <dir> is not committed: commit it in the same PR as the code`, and the exit code is unchanged. Both are silent outside a git repository. `flow list` and the TUI (`/governance` flow list and detail) tag the same flows `dup id` / `not committed`. |
@@ -5207,6 +5213,15 @@ when git cannot answer. It checks the committed `HEAD`, not the index, so a
 staged-but-uncommitted folder still fails. It sits after the owner gate and
 before the review gate in the gate list.
 
+A project that keeps `.metaproject/` out of git sets `flow.package_storage` to
+`"local"` in `.metaproject/tasks.config.json` (`{ "flow": { "package_storage": "local" } }`).
+The packages then live only in the working copy, there is nothing to commit, and
+the gate reports `skipped`. Anything but the exact string `local`, including a
+missing or unreadable file, reads as `committed`, so a setting that cannot be
+read never switches the gate off. When git ignores the flow folder and the
+storage is `committed`, the gate fails and its fix names both ways out: set
+`local`, or `keryx flow close`. Agents never change this setting themselves and
+never commit a package to a side branch or force-add it.
 `flow init` and `flow renumber` also avoid clashes across branches. Flow ids
 come from a clone-local ledger, so a second clone, or a branch you have not
 fetched, can hand out a number the first one already used. The ledger now also

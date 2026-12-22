@@ -663,12 +663,28 @@ entries.
 | `keryx flow complete <id> [--comment] [--signed-by "<name>"] [--confirm-token <token>]` | Run completion gates and finish; appends a completion signature. |
 | `keryx flow confirm <id>` | In a terminal: mint the confirmation token a flow created with `--require-confirmation` needs to complete. In `keryx shell` the agent calls the `flow_confirm` tool and the operator answers it as a card. |
 | `keryx flow recover <id> --reason "<reason>"` | Return a flow left in `completing` by an interrupted run to `in-progress`. |
+| `keryx flow close <id> --kind landed\|abandoned\|superseded --reason "<reason>" [--pr <url>] [--superseded-by <flow-id\|url>]` | Close a flow that cannot reach `done` the normal way. The operator confirms (terminal, host question, or the `flow_close` card in `keryx shell`); the flow becomes `closed`, which is never `done`, and the closure is recorded. |
+| `keryx flow reopen <id> --reason "<reason>"` | Undo a close after the operator confirms; the flow returns to the status it was closed from. |
 | `keryx flow block <id> --reason "<reason>"` | Block a flow. |
 | `keryx flow unblock <id>` | Restore the previous status. |
 | `keryx flow check` | Audit all flow packages. |
 | `keryx governance report [--flow <id>] [--owner <name>]` | Read-only report of spend, confirmations, signatures and gate outcomes across flows. |
 
 Task kinds: `context`, `implement`, `test`, `review`, and `docs`.
+#### Closing a flow, and local packages
+A flow whose work landed another way, was dropped, or was replaced by another flow
+is closed, not completed: `flow close --kind landed|abandoned|superseded`. Only the
+operator's yes closes it. The status is `closed`, shown as `[closed:<kind>]` with its
+reason, and no gate is weakened: `done` still means every required gate passed. A
+flow that passes its gates is completed instead. `flow reopen` undoes a close. Older
+keryx builds do not know `closed`: they read a closed package as active and allow
+`flow block` on it, so update every machine that works on the project.
+
+A project that keeps `.metaproject/` out of git sets `flow.package_storage` to
+`"local"` in `.metaproject/tasks.config.json`. The flow packages then live only in the
+working copy and the `folder-committed` gate is skipped. Agents never change this
+setting, never commit a package to a side branch, never edit `flow.json` and never
+`git add -f` a package; they suggest `local` to the operator instead.
 
 #### Origin
 

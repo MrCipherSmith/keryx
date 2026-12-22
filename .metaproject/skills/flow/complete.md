@@ -46,3 +46,23 @@ whose status is `implemented`.
    - source was an issue: `keryx flow complete <id> --comment` posts a
      short, factual summary comment to the issue;
    - no issue: ask the user whether to create a ticket for the record.
+
+## When the flow will not complete
+
+Work that landed another way, was dropped, or was replaced is not completed:
+offer `flow close`. In keryx shell call the `flow_close` card; elsewhere give
+the operator the exact terminal command `keryx flow close <id> --kind
+<landed|abandoned|superseded> --reason "<why>" [--pr <url>] [--superseded-by
+<flow-id|url>]`. Kind: `landed` when the change reached the base branch outside
+this flow; `abandoned` when the work was dropped; `superseded` when another
+flow or PR replaces it (`--superseded-by` is required). A flow that passes its
+gates is completed, not closed. Only the operator's yes closes it;
+`keryx flow reopen <id> --reason "<why>"` undoes it.
+
+If the project keeps `.metaproject/` out of git, suggest to the operator that
+they set `flow.package_storage` to `local` in `.metaproject/tasks.config.json`.
+
+Never: commit the flow package to a side branch; edit `flow.json`; `git add -f`
+an ignored flow folder; rewrite acceptance criteria to fit the result; change
+`flow.package_storage` yourself; ask to commit the package once
+`flow.package_storage` is `local`.

@@ -16,3 +16,25 @@ committed folder and required completion-token gates cannot be excepted.
 Preserve failed outcomes and operator words; report **completed with
 exceptions**, not clean. Status/list, journal and product index retain it.
 
+### Closing a flow that will not complete
+
+When the work will not complete cleanly (it landed another way, was dropped, or
+another flow replaced it), offer `flow close`, not an exception and not a
+bypass. In keryx shell call the `flow_close` card; elsewhere give the operator
+the exact terminal command: `keryx flow close <id> --kind
+<landed|abandoned|superseded> --reason "<why>" [--pr <url>] [--superseded-by
+<flow-id|url>]`. Pick the kind from the facts: `landed` when the change reached
+the base branch outside this flow; `abandoned` when the work was dropped;
+`superseded` when another flow or PR replaces it (`--superseded-by` is
+required). A flow that passes its gates is completed, not closed. Only the
+operator's yes closes it; `flow reopen <id> --reason "<why>"` undoes it.
+
+When the folder cannot be committed because the project keeps `.metaproject/`
+out of git, suggest to the operator that they set `flow.package_storage` to
+`local` in `.metaproject/tasks.config.json`.
+
+Never: commit the flow package to a side branch; edit `flow.json`; `git add
+-f` an ignored flow folder; rewrite acceptance criteria to fit the result;
+change `flow.package_storage` yourself; ask to commit the package once
+`flow.package_storage` is `local`.
+

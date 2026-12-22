@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Flows: `keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>"` closes a flow that cannot reach `done` the normal way, after the operator's fresh yes (terminal, host question, or the `flow_close` card in `keryx shell`); `keryx flow reopen <id> --reason "<why>"` undoes it. The new `closed` status is never `done`: `flow list`, `flow status`, governance and Desktop show it with its kind and reason, and no gate is weakened. A project that keeps `.metaproject/` out of git can set `flow.package_storage` to `local` in `.metaproject/tasks.config.json`, which skips the `folder-committed` gate. Older keryx builds read a `closed` package as active and allow `flow block` on it, so update every machine that works on the project before using `flow close`.
+
 ## [0.7.1] - 2026-12-22
 
 CLI 0.7.1 with Keryx Desktop 0.5.1.
