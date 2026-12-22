@@ -3,7 +3,7 @@
 //   - a `_keryx/request` update that settles a request (answered, withdrawn, expired) drops that request's card, an
 //     approval and an ask_user alike, and the card is answered `cancelled` as any dropped card is;
 //   - an `open` update, an update naming another request or another session, drops nothing;
-//   - the v1 `_keryx/telegram/decision {phase:"closed"}` still drops its card (the flag-off path).
+//   - the v1 `_keryx/telegram/decision {phase:"closed"}` no longer drops a card (AV-2.6: only the registry closes one).
 import assert from "node:assert/strict";
 import { registerDom, unregisterDom } from "./dom";
 registerDom();
@@ -95,9 +95,12 @@ try {
   assert.deepEqual(permissionIds(), ["perm-4"]);
   await waitFor(() => answers.has("perm-1") && answers.has("perm-2") && answers.has("perm-3"), "the closed cards' answers");
   assert.deepEqual(answers.get("perm-2"), { outcome: { outcome: "cancelled" } });
-  // v1, the flag off: the decision update still closes its card.
+  // The v1 decision update is gone (AV-2.6): it closes nothing; the registry's update does.
   await update("s1", { sessionUpdate: "_keryx/telegram/decision", requestId: "perm-4", phase: "closed" });
-  await waitFor(() => session.permissions.length === 0, "the v1 close");
+  await settle();
+  assert.deepEqual(permissionIds(), ["perm-4"]);
+  await settled("s1", "perm-4", "answered");
+  await waitFor(() => session.permissions.length === 0, "the registry close");
   // An ask_user card goes the same way.
   await askUser("ask-1");
   await waitFor(() => session.asks.length === 1, "the question card");

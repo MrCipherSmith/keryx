@@ -1,7 +1,7 @@
 // Owner-facing client requests through the request registry (assistant v2 P2;
 // docs/decisions/assistant-v2/ADR-0001-request-registry.md).
 //
-// On by default (`KERYX_REQUEST_REGISTRY=0` turns it off). Slice 1 wired the assistant chat's own `ask_user`; slice 2 wires every profile's
+// Always on since AV-2.6 (ADR-0001): no other close path is left. Slice 1 wired the assistant chat's own `ask_user`; slice 2 wires every profile's
 // `_keryx/ask_user` and `session/request_permission`: the assistant chat's records are `assistant-chat`, every other
 // profile's (a project session in Keryx Desktop) are `project-session`. The server tells this bridge when it mints a
 // request id (`opened`, `openedPermission`), how the client request ended (`settleFromOutcome`), and when it closes the
@@ -24,16 +24,6 @@ import {
   type SettledState,
   type SettleResult,
 } from "../assistant/request-registry";
-
-/**
- * The registry's switch (ADR-0001, migration). On by default; only the exact value `0` turns it off, the way back to
- * the v1 close paths while they still exist.
- */
-export const REQUEST_REGISTRY_ENV = "KERYX_REQUEST_REGISTRY";
-
-export function requestRegistryEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env[REQUEST_REGISTRY_ENV]?.trim() !== "0";
-}
 
 /** Whether the process named by an owner `<pid>/<instance>` is still running. */
 export function ownerProcessAlive(owner: string): boolean {
@@ -104,6 +94,13 @@ function selectedOption(result: unknown): string | undefined {
   const { outcome: kind, optionId } = outcome as { outcome?: unknown; optionId?: unknown };
   return kind === "selected" && typeof optionId === "string" ? optionId : undefined;
 }
+
+/**
+ * What became of an answer offered to a request's record (`ClientRequestBridge.answer`): `recorded` (or nothing to
+ * record), `not-pending` (a remote answer that found the client request already answered, so it was not taken), or
+ * `refused` with the words the session was told.
+ */
+export type BridgeAnswer = { readonly kind: "recorded" } | { readonly kind: "not-pending" } | { readonly kind: "refused"; readonly message: string };
 
 export class ClientRequestBridge {
   /** Open records by the client request id they were raised with; an entry goes when its record settles. */
@@ -210,22 +207,22 @@ export class ClientRequestBridge {
 
   /**
    * An answer is about to become the decision of the client request `clientRequestId` (a raced ask, ADR-0001 review
-   * r2): the record takes it first, and the caller uses the answer only on true. True when nothing open is tracked
-   * under it (nothing to arbitrate). A remote answer (`withdrawReason` given) withdraws the client request first; false
-   * when it is no longer pending (Desktop's own answer is on the way and is recorded instead). A refused answer is
+   * r2): the record takes it first, and the caller uses the answer only when it is `recorded` (also when nothing open
+   * is tracked under it: nothing to arbitrate). A remote answer (`withdrawReason` given) withdraws the client request
+   * first; `not-pending` when it is no longer pending (Desktop's own answer is on the way and is recorded instead). A refused answer is
    * told to the session (`refused`); a record left open because its journal could not be read is withdrawn, so no
    * surface keeps a card for a request nobody can answer any more.
    */
-  answer(clientRequestId: string, actor: BridgeSettleActor, withdrawReason?: string): boolean {
+  answer(clientRequestId: string, actor: BridgeSettleActor, withdrawReason?: string): BridgeAnswer {
     const tracked = this.tracked.get(clientRequestId);
-    if (tracked === undefined) return true;
+    if (tracked === undefined) return { kind: "recorded" };
     const { withdraw } = this.options;
-    if (withdrawReason !== undefined && withdraw !== undefined && !withdraw(clientRequestId, withdrawReason, this.lateAnswer(clientRequestId))) return false;
+    if (withdrawReason !== undefined && withdraw !== undefined && !withdraw(clientRequestId, withdrawReason, this.lateAnswer(clientRequestId))) return { kind: "not-pending" };
     const result = this.settleTracked(clientRequestId, "answered", actor);
-    if (result === undefined || result.ok) return true;
+    if (result === undefined || result.ok) return { kind: "recorded" };
     this.options.refused(tracked.sessionId, result.message);
     if (result.code === "unreadable") this.options.registry.settle(tracked.recordId, "withdrawn", { by: "keryx", where: "keryx", reason: "the request journal could not be read" });
-    return false;
+    return { kind: "refused", message: result.message };
   }
 
   /** `actor` as the registry records it: the option id becomes a decision, on an answered permission only. */
@@ -269,11 +266,11 @@ export class ClientRequestBridge {
     if (tracked === undefined) return outcome;
     if (outcome.kind === "result") {
       if (this.isAnswer(tracked, outcome.result)) {
-        const optionId = tracked.kind === "permission" ? selectedOption(outcome.result) : undefined;
-        const result = this.settleTracked(clientRequestId, unused === undefined ? "answered" : "withdrawn", unused ?? { by: "owner", where: "desktop", ...(optionId !== undefined ? { optionId } : {}) });
-        if (result !== undefined && !result.ok && unused === undefined) {
-          this.options.refused(tracked.sessionId, result.message);
-          return { kind: "closed", reason: result.message };
+        if (unused !== undefined) this.settleTracked(clientRequestId, "withdrawn", unused);
+        else {
+          const optionId = tracked.kind === "permission" ? selectedOption(outcome.result) : undefined;
+          const answered = this.answer(clientRequestId, { by: "owner", where: "desktop", ...(optionId !== undefined ? { optionId } : {}) });
+          if (answered.kind === "refused") return { kind: "closed", reason: answered.message };
         }
       }
       // Desktop answers a declined card and one its own view dropped alike (ADR-0001, open question 1).

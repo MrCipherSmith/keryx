@@ -36,7 +36,7 @@ async function ask(requestIds: readonly unknown[]): Promise<unknown> {
 }
 
 test("registry on: a card whose question was answered in Telegram while Desktop was away is dropped after the reattach", async () => {
-  world = await startWorld({ scenario: "own-question", askUser: true, requestRegistry: true });
+  world = await startWorld({ scenario: "own-question", askUser: true });
   const { chat, api } = world;
 
   const { promptId } = await world.ownerSaysInTelegram("make me a report");
@@ -62,11 +62,4 @@ test("registry on: a card whose question was answered in Telegram while Desktop 
   });
   expect((after as { requests: unknown[] }).requests).toHaveLength(1);
   expect(settledFromQuery(after)).toEqual([String(desktopCard.id)]);
-}, 20_000);
-
-test("registry off: keryx does not serve the query, so a reattached view keeps its cards and goes by live updates", async () => {
-  world = await startWorld({ scenario: "own-question", askUser: true, requestRegistry: false });
-  const { chat, sessionId } = world;
-  const query = chat.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: ["acp-agent-1"] });
-  expect((await chat.waitFor((f) => f.id === query)).error).toMatchObject({ code: -32601 });
 }, 20_000);
