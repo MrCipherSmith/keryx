@@ -7,16 +7,32 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
-- A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
-- Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
+- Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once. A claim with a bare id such as `F-001` is still refused, because every wave numbers its findings from one, but the refusal now lists the full ids it could mean. The review skills now give the verifier that full id: it often starts before the findings are gathered, when the id they asked for did not exist yet. Run `keryx skills install` in a project to get them.
+- A reviewer-input payload saved in a review package's `drivers/` folder is no longer counted as a second dispatch of that reviewer.
+- The "optional roles not run" line keryx adds to a review report is English. The Russian line made every review that skipped an optional role fail the English check at publication; a report that still carries it gets the line replaced.
+- Desktop: a session no longer stops on a passing provider failure (an overloaded 403, a 5xx, a cut-off stream). The turn retries it with backoff for about five minutes and keeps working; cancel stops the wait, and a provider that stays down ends the turn with its error. Before, a long review stopped at each one and waited for you to type "continue".
+- A review of a merged pull request can be published as a Comment again when an imported review package for the same pull request sits in a later round. That package no longer supersedes the round you reviewed, so the publish dialog stops saying the pull request is closed or its revision moved.
+- A review with many findings can be published again. When the body is over GitHub's 60,000-character limit, Desktop shortens it step by step instead of refusing it: first minor, pre-existing and scope findings keep only their claim, then blocker and major findings drop their evidence, and last, minor findings are counted. The body says what was shortened. A body you edited yourself is never shortened.
+
+## [0.7.1] - 2026-12-22
+
+CLI 0.7.1 with Keryx Desktop 0.5.1.
+
+- **Desktop.** A reasoning selector next to the model lists only the levels the model accepts, and a pick is saved like `/reasoning`. Questions in a project session go through the recommendation journal. Two of your messages in a row stay two messages, and a message without an answer has **Retry**.
+- **Assistant.** A message the model never answered is no longer carried out with the next one, and `sessions_list` sees the sessions of every project Keryx Desktop knows.
+- **Schedules.** A digest that could not be queued keeps its changes for the next one, and run notifications defang more hidden links.
+
+Before you update:
+
+- A reasoning level picked in Keryx Desktop, or set with `/reasoning` there, is now saved and applies to new terminal and Desktop sessions too.
 
 ### Live check
 
 Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
 
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.7.1 and Keryx Desktop 0.5.1, both built locally from f670c8b9f for Apple Silicon
+- Result: pass, all five steps, plus the reasoning selector (only the model's levels; a pick holds after a restart and in a new session), a Desktop question recorded in the journal with channel `desktop`, and "No reply" with **Retry** on an unanswered message. Not checked: Linux, a real provider outage before a message gets an answer, the signed and x64 Desktop builds, install and upgrade from npm, schedule notifications in Telegram. Known: the Telegram header of an assistant chat card can still show the chat's earlier title
 
 ### Added
 
@@ -28,6 +44,8 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
+- Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
 - **Assistant chat: `sessions_list` sees the sessions of every project `projects_list` offers.** The session feed now walks Keryx Desktop's local projects as well as the registry and the address book, so a live session in a folder never set up with `keryx init` (no `.metaproject/index.md`) is no longer missing. Such a project is read from keryx's session store only (`session-lease`), never through its folder (#1719).
 - Keryx Desktop: a question with no journal flag (an older CLI, or no journal) opens with the recommended option checked and focused, like the TUI, except on an irreversible question; the 0.7.0 note and the Desktop docs wrongly said Desktop never pre-selects. The Undo toast now pauses while it is hovered or focused and resumes only when it is neither; Alt+Shift+T moves focus to the newest toast's button; the Blocked menu's Unblock reads the block reason and is disabled while another action runs on the flow.
 - **Digest delivery.** A digest whose message could not be queued (the delivery queue's lock stayed busy) no longer marks its changes as reported: the snapshot is kept, the run is recorded as failed with "NOT queued", and the next digest carries the changes. A delivery flush that cannot write back no longer turns a sent digest into a failed run, and a long backlog is claimed in batches of ten so a second flusher cannot send a message twice.

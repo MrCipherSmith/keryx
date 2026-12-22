@@ -64,15 +64,34 @@ export function deskReportRecommendation(complete: boolean, findings: readonly D
   return changed.some(finding => finding.severity !== "info" || finding.question) ? "suggestions" : "approve";
 }
 
-export function renderDeskFinding(finding: DeskReportFinding, revision: Revision): string {
+/**
+ * How far a body is shortened to fit GitHub's review size limit, each level keeping everything the one after drops:
+ * 0 everything; 1 minor, pre-existing and scope rows keep only their claim; 2 blocker and major rows drop their
+ * evidence too (impact and fix stay); 3 minor rows are only counted.
+ */
+export type ReportCompaction = 0 | 1 | 2 | 3;
+export const REPORT_COMPACTIONS: readonly ReportCompaction[] = [0, 1, 2, 3];
+
+const compactionNote: Record<Exclude<ReportCompaction, 0>, string> = {
+  1: "Shortened to fit GitHub's review size limit: minor, pre-existing and scope findings show their claim only. The full evidence is in the review package.",
+  2: "Shortened to fit GitHub's review size limit: minor, pre-existing and scope findings show their claim only, and blocker and major findings omit their evidence. The full evidence is in the review package.",
+  3: "Shortened to fit GitHub's review size limit: minor findings are counted, not listed, and blocker and major findings omit their evidence. The full list is in the review package.",
+};
+
+export function renderDeskFinding(finding: DeskReportFinding, revision: Revision, compaction: ReportCompaction = 0): string {
   const { file, line, locationClass } = finding;
   const location = file && (line
     ? `[\`${safeCode(file)}:${line}\`](<https://github.com/${revision.repo}/blob/${revision.head}/${file.split("/").map(encodeURIComponent).join("/")}#L${line}>)`
     : `\`${safeCode(file)}\``);
   const position = [location, locationClass === "in-diff" ? "in the diff" : locationClass].filter(Boolean).join(", ");
   const claim = `**${bold(finding.id)}. ${bold(finding.problem)}**${position ? " " + position : ""}`;
+  const minorRow = finding.severity === "minor" || finding.severity === "info" ||
+    locationClass === "pre-existing" || locationClass === "pr-process";
+  if (compaction >= 1 && minorRow) {
+    return "- " + [claim, finding.selectedAnswer && `**Selected answer:** ${singleLine(finding.selectedAnswer)}`].filter(Boolean).join(" ");
+  }
   const details = [
-    finding.evidence && `Evidence: ${finding.evidence}`,
+    compaction < 2 && finding.evidence && `Evidence: ${finding.evidence}`,
     finding.impact && `Impact: ${finding.impact}`,
     finding.suggested_fix && `Fix: ${finding.suggested_fix}`,
     finding.selectedAnswer && `**Selected answer:** ${finding.selectedAnswer}`,
@@ -99,8 +118,10 @@ export function renderDeskReviewReport(input: Revision & {
   refuted?: readonly { id: string; decision: string }[];
   howRun: string;
   slots?: ReportSlots;
+  /** Set by publication when the full body does not fit GitHub's limit; see {@link ReportCompaction}. */
+  compaction?: ReportCompaction;
 }): string {
-  const { findings, bodyFindings = findings, verdict, round } = input;
+  const { findings, bodyFindings = findings, verdict, round, compaction = 0 } = input;
   const changed = findings.filter(finding => finding.locationClass !== "pre-existing" && finding.locationClass !== "pr-process");
   const counts = severities.flatMap(severity => {
     const count = changed.filter(finding => finding.severity === severity).length;
@@ -112,11 +133,15 @@ export function renderDeskReviewReport(input: Revision & {
   const heading = verdict === "changes" ? `Changes requested${counted}`
     : verdict === "comment" ? `Review comments${counted}`
     : `No blockers, merge-ready${verdict === "suggestions" ? counted : ""}`;
-  const format = (rows: readonly DeskReportFinding[]) => rows.map(finding => renderDeskFinding(finding, input)).join("\n\n");
+  const format = (rows: readonly DeskReportFinding[]) => rows.map(finding => renderDeskFinding(finding, input, compaction))
+    .join(compaction >= 1 && rows.every(row => row.severity === "minor" || row.severity === "info") ? "\n" : "\n\n");
   const groups = severities.flatMap(severity => {
     const rows = bodyFindings.filter(finding => finding.severity === severity &&
       finding.locationClass !== "pre-existing" && finding.locationClass !== "pr-process");
     if (!rows.length) return [];
+    if (severity === "minor" && compaction >= 3) {
+      return [`### ${labels.minor}\n\n${rows.length} minor finding(s) are not listed here.`];
+    }
     return [severity === "minor" && rows.length > 5
       ? reviewReportDisclosure(`Minor (${rows.length})`, format(rows), true)
       : `### ${labels[severity]}\n\n${format(rows)}`];
@@ -126,7 +151,7 @@ export function renderDeskReviewReport(input: Revision & {
   return [
     input.slots?.["pre-verdict"],
     `**${heading}.**\n\nReviewed \`${input.head.slice(0, 12)}\` against \`${input.base.slice(0, 12)}\` · package round ${round}.\n\nEvidence level: ${input.evidenceLevel}`,
-    input.slots?.["after-verdict"], input.coverageNote, ...groups,
+    input.slots?.["after-verdict"], input.coverageNote, compaction ? `_${compactionNote[compaction]}_` : "", ...groups,
     questions.length && `### Questions\n\n${questions.map((finding, index) => `${index + 1}. ${singleLine(finding.problem)}`).join("\n")}`,
     !!input.refuted?.length && `### Refuted and narrowed\n\n${input.refuted.map(item => `- **${bold(item.id)}.** ${singleLine(item.decision)}`).join("\n")}`,
     input.inlineCount ? `${input.inlineCount} inline comment(s).` : "",

@@ -142,9 +142,11 @@ export function laterPassOf(runs: readonly RoundPlacement[], current: RoundPlace
 
 /**
  * The highest round of the same Review after `current`'s and its status, or undefined when `current` is its Review's
- * latest round. Passes are not rounds: a later pass of `current`'s own round is not a newer round. A deleted or archived attempt is withdrawn here as in {@link earlierRoundAttempts}: a newer round whose
- * attempts were all withdrawn supersedes nothing (T16 B1). An imported package (`source: "existing"`) is skipped as there
- * too: it is never published or updated from, so it must not supersede the round a session reviewed.
+ * latest round. Passes are not rounds: a later pass of `current`'s own round is not a newer round. A deleted or archived
+ * attempt is withdrawn here as in {@link earlierRoundAttempts}: a newer round whose attempts were all withdrawn supersedes
+ * nothing (T16 B1). An imported package (`source: "existing"`) is skipped as there too: it is never published or updated
+ * from, so it must not supersede the round a session reviewed — a stray ingest package once took round 2 and turned a
+ * merged PR's Comment into "closed or its revision moved".
  */
 export function newerRoundOf(runs: readonly RoundPlacement[], current: RoundPlacement): NewerRound | undefined {
   if (current.reviewId === undefined || current.round === undefined) return undefined;

@@ -121,6 +121,12 @@ describe("newerRoundOf", () => {
     expect(newerRoundOf([run("legacy")], run("legacy"))).toBeUndefined();
   });
 
+  test("an imported package in a later round does not supersede; a reviewed attempt of that round still does", () => {
+    const imported = run("imported", { reviewId: "review-1", round: 2, source: "existing", baseSha: "", state: "partial" });
+    expect(newerRoundOf([imported, round1], round1)).toBeUndefined();
+    expect(newerRoundOf([imported, run("r2", { reviewId: "review-1", round: 2 }), round1], round1)).toEqual({ round: 2, status: "ready" });
+  });
+
   test("T16: another attempt of the same round is not a newer round", () => {
     const retry = run("r1-retry", { reviewId: "review-1", round: 1, state: "running", result: null });
     expect(newerRoundOf([retry, round1], round1)).toBeUndefined();

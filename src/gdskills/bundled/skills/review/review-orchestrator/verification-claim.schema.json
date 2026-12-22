@@ -27,7 +27,7 @@
           "finding": {
             "type": "string",
             "minLength": 1,
-            "description": "The `global_id` of the finding being checked (`<reviewId>#<id>`). The display `id` is accepted when it is unambiguous within the round, and refused when it is not — `F-001` denotes six different findings in the recorded corpus."
+            "description": "The id of the finding being checked, copied unchanged from the dispatch: its `global_id` (`<reviewId>#<id>`), or `<raw stem>:<id>` (`review-logic-w2:F-001`) before the round is consolidated. The display `id` is accepted when it is unambiguous within the round, and refused when it is not — `F-001` denotes six different findings in the recorded corpus."
           },
           "verdict": {
             "type": "string",
