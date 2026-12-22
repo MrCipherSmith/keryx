@@ -56,6 +56,7 @@ import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { assistantTools, type AcpAssistantToolsInput } from "./assistant-tools";
 import { sessionControlTools } from "./assistant-session-control";
+import { markOutsideText } from "./assistant-outside-text";
 import { scopeAssistantTools } from "./assistant-project-scope";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
@@ -167,7 +168,7 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
     input.assistant === undefined
       ? tools
       : scopeAssistantTools(tools, { ...input.assistant, ...(input.scheduleDefaults !== undefined ? { scheduleDefaults: input.scheduleDefaults } : {}) }, input.operatorCards === true);
-  return roster.map((tool) => {
+  const offered = roster.map((tool) => {
     if (tool.definition.name === "read_file") {
       return acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient);
     }
@@ -180,6 +181,8 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
     }
     return tool;
   });
+  // AV-4.4: what the assistant chat's tools read back is somebody else's text unless `assistant-outside-text.ts` says not.
+  return input.assistant === undefined ? offered : offered.map(markOutsideText);
 }
 
 /**

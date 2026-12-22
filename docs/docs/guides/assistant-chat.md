@@ -56,11 +56,18 @@ The shell tools follow the permission mode of the chat session:
 - **trust** lifts approval for non-destructive actions.
 - **auto** lifts approval for all of them.
 
-The chat starts in **trust** in Keryx Desktop. A mode you pick is remembered for the next time. A turn that holds untrusted content, such as one after `sessions_list`, still asks.
+The chat starts in **trust** in Keryx Desktop. A mode you pick is remembered for the next time. A turn that holds untrusted content, such as one after `sessions_list` or after a command the chat ran, still asks.
 
 The chat can act outside its workspace, so choose the mode with that in mind. See [Permission modes](../desktop-app.md#permission-modes).
 
 Session names come from other processes, so `sessions_list` results are treated as untrusted. After the chat calls `sessions_list` in a turn, every tool that is not read-only asks you again for the rest of that turn, even in **trust** and **auto**. This includes `project_session_send`.
+
+The same holds for all other text that neither you nor keryx wrote: what a command printed, what a file says, the output and errors of a project's commands, a session's reply or side answer, a web page, a subagent's report. If an instruction is hidden in that text and the model follows it, the send, stop or answer it asks for waits for your card. The limits:
+
+- After the chat's own commands and files, a read-only shell command still runs without asking. So does a routine one that **trust** always allows.
+- Your own project list (`projects_list`) is not treated as untrusted.
+- The rule covers the turn in which the text was read, not later turns.
+- In **auto**, some review cards are still answered for you.
 
 ### Reading a project
 
