@@ -434,6 +434,15 @@ describe("runGateProcess bounds whatever the gate leaves behind (review round 1)
     expect(await gone(await pidFrom(pidFile))).toBe(true);
   }, 15_000);
 
+  test("a timeout that fires during the exit grace keeps the exit code the gate already returned", async () => {
+    const pidFile = path.join(aside, "child.pid");
+    const file = await script(aside, `sleep 30 & echo $! > ${pidFile}; echo item`);
+    // The gate exits at once; its child holds stdout, so the grace runs, and the timeout fires inside it.
+    const result = await runGateProcess("/bin/sh", [file], { cwd: aside, env, timeoutMs: 300, maxStdoutBytes: 1024, exitGraceMs: 3000 });
+    expect(result).toMatchObject({ exitCode: 0, timedOut: false, outputCapped: false, stdout: "item\n" });
+    expect(await gone(await pidFrom(pidFile))).toBe(true);
+  }, 15_000);
+
   test("exit 0 leaving a child with no stdio: the leftover is killed after the normal exit", async () => {
     const pidFile = path.join(aside, "child.pid");
     const file = await script(aside, `sleep 30 >/dev/null 2>&1 & echo $! > ${pidFile}; echo item`);

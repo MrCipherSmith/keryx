@@ -3321,15 +3321,16 @@ starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--rev
   the gate's whole process group is killed and the run ends at once. A process the gate leaves
   behind cannot stretch the wait: after the gate exits, its output gets one second to drain,
   then its process group is killed (only while it still has members) and the gate's exit code
-  stands. A descendant that left the group cannot be killed by keryx, but it no longer holds the
+  stands, even when the timeout falls inside that second. A descendant that left the group cannot be killed by keryx, but it no longer holds the
   run either.
 - **Failures.** A failing exit whose output reads like a network or credential error (`HTTP 401`,
   `HTTP/1.1 403`, `status 403`, `401 Unauthorized`, `403 Forbidden`, curl's `returned error: 403`,
-  "Bad credentials", `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
+  Python's `HTTP Error 403: Forbidden` and `403 Client Error`, "Bad credentials", `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
   `gate-unreachable` and starts nothing: a full run would hit the same error. Any other failure —
   a non-zero exit, the timeout, the output cap, or output matching a `--gate-fail-on` regular
   expression — starts one **full** run (the prompt without an item list; the gate's redacted
-  failure text is quoted in it as data printed by the gate, never as instructions), at most once
+  failure text, its terminal escapes and control, bidirectional and zero-width characters removed,
+  is quoted in it as data printed by the gate, never as instructions), at most once
   per `--gate-fallback-minutes` (default 60) per schedule; inside that interval the run records
   `gate-failed` and the time the next fallback may start. The time of the last fallback is kept
   in the schedule's own state file (`.metaproject/data/.locks/dispatch-schedule-<name>.state.json`),
@@ -3434,8 +3435,10 @@ exactly those of a dispatched `flow-next` (see [trigger](#trigger)). The differe
 **Run report and notification.** Every `agent-task` turn is asked to end its final
 message with one JSON object: `{"did_work": boolean, "summary": string, "blocked": boolean,
 "block_reason"?: string, "notify"?: string}` (summary at most 500 characters, `block_reason`
-200, `notify` 400). The report is parsed **strictly**: an unknown key, a wrong type or a field
-past its limit means no report at all. The run record's `agentTask.runReport` holds
+200, `notify` 400, counted in code points). The report is parsed **strictly**: an unknown key or
+a wrong type means no report at all. A text past its limit is not a refusal: it is kept, scrubbed
+whole and then cut to its limit (ending in `…`), so a blocked report that is merely verbose still
+notifies. The run record's `agentTask.runReport` holds
 `report: "present"` with `didWork`, `summary`, `blocked`, `blockReason` and `notify` (each text
 redacted, link-defanged and capped as below), or `report: "absent"` when the message carries
 no valid report; a missing report never fails or changes the outcome of a run. The written
@@ -3450,8 +3453,9 @@ serve runs and covers the project (its working directory or a registered project
 - once per distinct block: the key is a sha256 of the schedule name and the normalised
   `block_reason` (or `notify` text), and a run whose key equals the last one queued for that
   schedule records `notification.status: "duplicate"` and queues nothing. A later report that
-  is not blocked and asks for nothing clears the key, so a block that clears and comes back
-  is told again;
+  is not blocked and asks for nothing, or a gate run that finds no work (`skipped-no-work`),
+  clears the key, so a block that clears and comes back is told again. A gate that fails or is
+  unreachable says nothing about the block and leaves the key as it is;
 - at most one notification per schedule per interval (60 minutes by default); a different
   block inside the interval records `rate-limited` with `nextAllowedAt`;
 - the key and the time are kept in the schedule's own state file (beside its lock in
@@ -3461,15 +3465,20 @@ serve runs and covers the project (its working directory or a registered project
 - the text is model-chosen, so it is stripped of control and invisible characters, scrubbed
   with the same redaction as a granted tool's output (on the whole text, before anything is
   cut), and link-defanged: `scheme://` becomes `scheme[:]//`, `mailto:`/`tel:` become
-  `mailto[:]`/`tel[:]`, a `//host` becomes `[//]host`, and every dot of a host name or IP
-  address becomes `[.]`, so the message holds nothing Telegram can auto-link or fetch a link
-  preview for. It is capped at 400 characters. The recipient is always the operator's own
+  `mailto[:]`/`tel[:]`, a `//host` becomes `[//]host`, and every dot that could start a
+  top-level domain (a dot followed by two label characters, the first a letter) and every dot of
+  an IP address becomes `[.]`, whatever surrounds the host (`_evil.example_` and `x_203.0.113.5`
+  included), so the message holds nothing Telegram can auto-link or fetch a link preview for.
+  A file name whose extension is a top-level domain is defanged too (`README[.]md`); "e.g." and
+  version numbers such as `0.7.0` are left alone. It is capped at 400 characters. The recipient is always the operator's own
   configured target: the report names no address;
 - with Telegram set up for the user (the same remote config serve rests on) the request is
   recorded `notification.status: "queued"`. A queued request counts for the once-per-block key.
   With no Telegram target configured at all it is recorded `undelivered` and nothing is queued;
-  an undelivered request does not count. A queue that cannot be written in time (its lock is
-  busy) is also recorded `undelivered`, never `queued`;
+  an undelivered request does not count. A queue that cannot be written (its lock stays busy,
+  or the write fails, whose cause the record names) is also recorded `undelivered`, never
+  `queued`, and the once-per-block state is put back; if even that fails, the record says the
+  block will not be told again until it clears;
 - the ticker flushes every stored `agent-task` schedule that has something queued, on every
   tick (the same bounded backoff as a digest's queue). It holds the queue's lock only to claim
   and to write back, never while a message is being sent. Serve itself fires only digests; a

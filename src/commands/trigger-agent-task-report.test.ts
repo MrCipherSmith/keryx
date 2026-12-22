@@ -15,9 +15,10 @@ import { withFileLock } from "../lib/fs";
 import { deliveryPath, flushDeliveries, readDeliveryState } from "../scheduler/digest-delivery";
 import { FakeSink } from "../scheduler/digest.test-helpers";
 import { readTriggerRuns, triggerRunsPath, type TriggerRunRecord } from "../trigger/record";
-import { RUN_REPORT_NOTIFY_MAX } from "../trigger/run-report";
-import { scheduleStatePath } from "../trigger/schedule-state";
+import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_NOTIFY_MAX } from "../trigger/run-report";
+import { readScheduleState, scheduleStatePath } from "../trigger/schedule-state";
 import { addConfirmedSchedule } from "../trigger/store";
+import type { AgentTaskDeps } from "./trigger-agent-task";
 
 let keyHome = "";
 const savedKeyEnv = { HOME: process.env["HOME"], XDG_DATA_HOME: process.env["XDG_DATA_HOME"] };
@@ -105,6 +106,7 @@ interface RunOptions {
   readonly intervalMinutes?: number;
   /** A Telegram target is configured (default true): the notification is queued for serve. */
   readonly target?: boolean;
+  readonly enqueue?: NonNullable<AgentTaskDeps["notify"]>["enqueue"];
 }
 
 async function run(finalText: string, options: RunOptions = {}): Promise<ProviderPort & { requests: NormalizedRequest[] }> {
@@ -118,6 +120,7 @@ async function run(finalText: string, options: RunOptions = {}): Promise<Provide
       notify: {
         targetConfigured: () => options.target !== false,
         ...(options.intervalMinutes !== undefined ? { intervalMinutes: options.intervalMinutes } : {}),
+        ...(options.enqueue !== undefined ? { enqueue: options.enqueue } : {}),
       },
     },
   });
@@ -188,12 +191,20 @@ describe("AC10: the run report is asked for and recorded", () => {
     expect(record.agentTask?.runReport).toEqual({ report: "absent" });
   });
 
-  test("strict: a report with an unknown key or an over-long field is recorded absent and notifies nothing", async () => {
+  test("strict: a report with an unknown key is recorded absent and notifies nothing", async () => {
     await run(report({ blocked: true, block_reason: "CI is red", padding: "x" }));
     expect((await lastRecord()).agentTask?.runReport).toEqual({ report: "absent" });
-    await run(report({ notify: "n".repeat(RUN_REPORT_NOTIFY_MAX + 1) }));
-    expect((await lastRecord()).agentTask?.runReport).toEqual({ report: "absent" });
     expect((await readDeliveryState(root, "nightly")).pending).toEqual([]);
+  });
+
+  test("a blocked report whose reason is past its bound is still told, the reason cut to the bound", async () => {
+    await run(report({ blocked: true, block_reason: `CI is red ${"r".repeat(RUN_REPORT_BLOCK_REASON_MAX)}` }));
+    const stored = (await lastRecord()).agentTask?.runReport;
+    expect(stored?.report).toBe("present");
+    expect(stored?.blockReason?.length).toBe(RUN_REPORT_BLOCK_REASON_MAX);
+    expect(stored?.notification?.status).toBe("queued");
+    const [text] = await delivered(new FakeSink());
+    expect(text?.startsWith('Schedule "nightly": blocked: CI is red r')).toBe(true);
   });
 
   test("a report that asks for nothing queues nothing and carries no notification", async () => {
@@ -278,6 +289,36 @@ describe("AC10: one notification per distinct block, queue-only", () => {
     await run(report({ blocked: true, block_reason: "CI is red" }), { at: "2026-12-21T12:01:00Z" });
     expect((await lastRecord()).agentTask?.runReport?.notification?.status).toBe("queued");
     expect(await delivered(new FakeSink())).toEqual(['Schedule "nightly": blocked: CI is red']);
+  });
+
+  test("a queue write that fails for another reason than its lock records that reason, not lock contention", async () => {
+    // delivery.json is a non-empty directory: the atomic rename onto it fails.
+    await mkdir(path.join(deliveryPath(root, "nightly"), "x"), { recursive: true });
+    await run(report({ blocked: true, block_reason: "CI is red" }), { at: "2026-12-21T12:00:00Z" });
+    const notification = (await lastRecord()).agentTask?.runReport?.notification;
+    expect(notification?.status).toBe("undelivered");
+    expect(notification?.detail).not.toContain("lock stayed busy");
+    expect(notification?.detail).toContain("could not be written");
+    expect(notification?.detail).toMatch(/E[A-Z]+|directory/);
+    // The state was put back: the block is not marked as told.
+    const state = await readScheduleState(root, "nightly");
+    expect(state.state === "present" ? state.value.lastNotification : undefined).toBeUndefined();
+  });
+
+  test("a state rollback that fails after the queue failed is said in the record, not swallowed", async () => {
+    await run(report({ blocked: true, block_reason: "CI is red" }), {
+      at: "2026-12-21T12:00:00Z",
+      enqueue: async () => {
+        // The disk turns hostile between the commit and the rollback: the state file becomes a non-empty directory.
+        await rm(scheduleStatePath(root, "nightly"), { force: true });
+        await mkdir(path.join(scheduleStatePath(root, "nightly"), "x"), { recursive: true });
+        throw new Error("ENOSPC: no space left on device");
+      },
+    });
+    const notification = (await lastRecord()).agentTask?.runReport?.notification;
+    expect(notification?.status).toBe("undelivered");
+    expect(notification?.detail).toContain("ENOSPC");
+    expect(notification?.detail).toContain("could not be restored");
   });
 
   test("GAP: the once-per-block state does not wait for the run record; a lost record cannot re-allow a duplicate", async () => {

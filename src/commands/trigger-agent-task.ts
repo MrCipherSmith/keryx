@@ -168,6 +168,8 @@ export interface AgentTaskDeps extends UnattendedRoutingDeps {
      * `loadActiveRemoteConfig`)? Test seam; production omits it.
      */
     readonly targetConfigured?: () => boolean;
+    /** Queue the message (default `enqueueDelivery`). Test seam; production omits it. */
+    readonly enqueue?: typeof enqueueDelivery;
   };
 }
 
@@ -857,7 +859,8 @@ function defaultTargetConfigured(): boolean {
  * The once-per-block key and the rate limit's time live in the schedule's state, written under
  * the per-schedule lock BEFORE the message is queued: a run record that lands late, never lands,
  * or a run killed after queueing cannot re-allow a duplicate. A queue that cannot be written is
- * `undelivered` (never `queued`), and the state is put back so the block is not marked as told.
+ * `undelivered` (never `queued`) with its cause, and the state is put back so the block is not
+ * marked as told; when even that write fails, the record says the block will stay silent until it clears.
  */
 async function settleRunReport(
   projectRoot: string,
@@ -914,11 +917,23 @@ async function settleRunReport(
       return done({ status: "undelivered", blockKey, detail: `the notification state could not be written, so nothing was queued (${sanitiseNotifyText(error instanceof Error ? error.message : String(error), 160, redact)})` });
     }
     const name = sanitiseNotifyText(entry.name, 100, redact);
-    const queued = await enqueueDelivery(projectRoot, entry.name, { runId, text: `Schedule "${name}": ${body}`, topic: notify?.topic ?? DIGEST_DEFAULT_TOPIC }, at).catch(() => false);
-    if (!queued) {
+    const describe = (error: unknown): string => sanitiseNotifyText(error instanceof Error ? error.message : String(error), 160, redact);
+    let notQueued: string | undefined;
+    try {
+      const queued = await (notify?.enqueue ?? enqueueDelivery)(projectRoot, entry.name, { runId, text: `Schedule "${name}": ${body}`, topic: notify?.topic ?? DIGEST_DEFAULT_TOPIC }, at);
+      if (!queued) notQueued = "the schedule's delivery queue could not be written (its lock stayed busy), so nothing was queued";
+    } catch (error) {
+      notQueued = `the schedule's delivery queue could not be written (${describe(error)}), so nothing was queued`;
+    }
+    if (notQueued !== undefined) {
       // Not queued: put the state back, so the next run may tell this block after all.
-      await writeScheduleState(projectRoot, entry.name, previous).catch(() => {});
-      return done({ status: "undelivered", blockKey, detail: "the schedule's delivery queue could not be written (its lock stayed busy), so nothing was queued" });
+      try {
+        await writeScheduleState(projectRoot, entry.name, previous);
+      } catch (error) {
+        // The block now counts as told although nothing was queued: say so, it stays silent until it clears.
+        notQueued += `; the notification state could not be restored either (${describe(error)}), so this block will not be told again until it clears`;
+      }
+      return done({ status: "undelivered", blockKey, detail: notQueued });
     }
     return done({
       status: "queued",
@@ -931,7 +946,10 @@ async function settleRunReport(
   }
 }
 
-/** A report that is not blocked and asks for nothing: forget the last block key (keep its time for the rate limit). */
+/**
+ * A report that is not blocked and asks for nothing, or a gate that found no work: forget the last
+ * block key (keep its time for the rate limit).
+ */
 async function clearBlockKey(projectRoot: string, name: string): Promise<void> {
   try {
     const read = await readScheduleState(projectRoot, name);
@@ -998,6 +1016,10 @@ async function runScheduleGate(
   if (verdict.kind === "no-work") {
     const record: GateRunRecord = { result: "no-work", items: 0, ...base, ...handledOf(verdict.handled) };
     const handledNote = verdict.handled.length > 0 ? ` (${verdict.handled.length} item(s) already handled)` : "";
+    // Nothing to do is not blocked: a block that comes back after this run is a new episode and is
+    // told again. Still under the per-schedule lock. A failed or unreachable gate says nothing about
+    // the block, so it never clears the key.
+    await clearBlockKey(projectRoot, entry.name);
     return noModel("skipped-no-work", `skipped, no work: the gate found nothing to do${handledNote} — no model turn was started`, record, 0);
   }
   const reason = scrub(verdict.reason);

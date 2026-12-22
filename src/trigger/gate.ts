@@ -275,7 +275,8 @@ export interface GateRunOptions {
  *     the pipes are destroyed and the run settles at once — a descendant that left the
  *     group (`setsid`) and still holds the pipe cannot delay it;
  *   - when the gate exits: its output gets {@link GATE_EXIT_GRACE_MS} to drain (a leftover
- *     process may hold the pipe open), then the run settles with the gate's exit code;
+ *     process may hold the pipe open), then the run settles with the gate's exit code — also
+ *     when the timeout fires during that grace: a gate that already exited did not time out;
  *   - on settling, a group that may still have members is killed. Before the gate is
  *     reaped its group surely exists; after, only while a member lives, so it is probed
  *     first (signal 0) — an empty group's id may be recycled, and is never signalled blind.
@@ -307,6 +308,8 @@ export function runGateProcess(bin: string, args: readonly string[], options: Ga
     let spawnError: string | undefined;
     let settled = false;
     let exited = false;
+    /** The code the `exit` event reported; kept so a timeout during the grace cannot lose it. */
+    let exitedWith: number | null = null;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const killGroup = (): void => {
       const pid = child.pid;
@@ -356,6 +359,12 @@ export function runGateProcess(bin: string, args: readonly string[], options: Ga
       });
     };
     const timer = setTimeout(() => {
+      // The gate already exited and only the grace for its pipes was running: that is not a
+      // timeout, and the exit code it returned stands.
+      if (exited) {
+        finish(exitedWith);
+        return;
+      }
       timedOut = true;
       finish(null);
     }, options.timeoutMs);
@@ -390,6 +399,7 @@ export function runGateProcess(bin: string, args: readonly string[], options: Ga
     });
     child.on("exit", (code) => {
       exited = true;
+      exitedWith = code;
       graceTimer = setTimeout(() => finish(code), options.exitGraceMs ?? GATE_EXIT_GRACE_MS);
     });
     child.on("close", (code) => finish(code));
