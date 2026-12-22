@@ -1,13 +1,12 @@
 // The assistant chat's own `ask_user` through the request registry (assistant v2 P2 slice 1, ADR-0001), on the wire:
 //
-//   - flag on: the Desktop answer is one `answered` transition, journaled, and reaches the client as `_keryx/request`;
-//   - flag on: the permission wait running out is one `withdrawn` transition; the client hears ACP's cancel and the
-//     registry event; a late answer is refused with the state and the place;
-//   - flag on: a chat question left open by a process that ended is expired at start;
-//   - flag off: no registry update and no journal, the v1 close as before.
+//   - the Desktop answer is one `answered` transition, journaled, and reaches the client as `_keryx/request`;
+//   - the permission wait running out is one `withdrawn` transition; the client hears ACP's cancel and the registry
+//     event; a late answer is refused with the state and the place;
+//   - a chat question left open by a process that ended is expired at start.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SessionFeedDeps } from "../assistant/session-feed";
@@ -249,6 +248,37 @@ describe("the bridge", () => {
     expect(refused[0]).toContain("it was answered in telegram by owner");
     expect(b.close("r1", "withdrawn", { by: "keryx", where: "keryx" }, "late")).toBe(false);
     b.dispose();
+  });
+
+  test("a Desktop allow the registry refuses (another process recorded a deny first) comes back closed, so the call is denied", () => {
+    const store = memoryRequestStore();
+    const refused: string[] = [];
+    const b = startClientRequestBridge({ store, sourceKind: "project-session", sendUpdate: () => undefined, refused: (_s, m) => refused.push(m), logError: () => undefined });
+    b.openedPermission("s", "p1", "git push", undefined, [{ optionId: "allow", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }]);
+    const recordId = b.recordIdOf("p1")!;
+    // Another process (a second writer, P5) denied it; its line is in the journal and this bridge has not read it yet.
+    store.lines.push(JSON.stringify({ v: 1, type: "settle", id: recordId, entry: { to: "answered", by: "owner", where: "telegram", at: "2026-12-22T10:00:00.000Z", decision: "deny" }, n: "other" }));
+    const allow = { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow" } } } as const;
+    const outcome = b.settleFromOutcome("p1", allow);
+    expect(outcome.kind).toBe("closed");
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain("it was answered in telegram by owner");
+    expect(b.registry.get(recordId)?.history.at(-1)?.decision).toBe("deny");
+    // Nothing tracked any more: an outcome for it passes through unchanged.
+    expect(b.settleFromOutcome("p1", allow)).toEqual(allow);
+    b.dispose();
+  });
+
+  test("a data folder where the journal cannot be created does not stop the connection (every ACP profile starts the bridge)", () => {
+    const dir = tempDir("keryx-request-registry-ro-");
+    writeFileSync(path.join(dir, "assistant"), "");
+    const errors: string[] = [];
+    let b: ClientRequestBridge | undefined;
+    expect(() => {
+      b = startClientRequestBridge({ dir, sendUpdate: () => undefined, refused: () => undefined, logError: (m) => errors.push(m) });
+    }).not.toThrow();
+    b?.dispose();
+    expect(errors.some((m) => m.includes("checked every"))).toBe(true);
   });
 
   test("close withdraws the client request first; a request no longer pending is left to its outcome", () => {

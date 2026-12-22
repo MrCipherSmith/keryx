@@ -22,6 +22,7 @@ import {
   type RequestStore,
   type SettleActor,
   type SettledState,
+  type SettleResult,
 } from "../assistant/request-registry";
 
 /** Whether the process named by an owner `<pid>/<instance>` is still running. */
@@ -172,10 +173,15 @@ export class ClientRequestBridge {
    * permission answered with `actor.optionId` is recorded with what that option decides (allow / deny).
    */
   settle(clientRequestId: string, to: SettledState, actor: BridgeSettleActor): boolean {
+    return this.settleTracked(clientRequestId, to, actor)?.ok === true;
+  }
+
+  /** `settle`, with the registry's answer (undefined when nothing open is tracked under `clientRequestId`). */
+  private settleTracked(clientRequestId: string, to: SettledState, actor: BridgeSettleActor): SettleResult | undefined {
     const tracked = this.tracked.get(clientRequestId);
-    if (tracked === undefined) return false;
+    if (tracked === undefined) return undefined;
     this.tracked.delete(clientRequestId);
-    return this.options.registry.settle(tracked.recordId, to, this.recorded(tracked, to, actor)).ok;
+    return this.options.registry.settle(tracked.recordId, to, this.recorded(tracked, to, actor));
   }
 
   /**
@@ -221,17 +227,24 @@ export class ClientRequestBridge {
   }
 
   /**
-   * How the client request ended, as a transition. A record already settled (closed by keryx first) is left as it is.
+   * How the client request ended, as a transition, and the outcome the caller must act on. A record already settled
+   * (closed by keryx first) is left as it is and the outcome passes through. A Desktop answer the registry refuses
+   * (another process settled the record first, or the journal could not be read) is not delivered: `refused` hears
+   * why, and the caller gets a `closed` outcome, so a permission is denied and a question declined.
    * `unused`: the caller could not use a Desktop answer (the decision it raced in had settled or gone stale), so the
    * record is closed as `unused` says instead of `answered`: it follows what the tool got, not what Desktop sent.
    */
-  settleFromOutcome(clientRequestId: string, outcome: AcpClientRequestOutcome, unused?: SettleActor): void {
+  settleFromOutcome(clientRequestId: string, outcome: AcpClientRequestOutcome, unused?: SettleActor): AcpClientRequestOutcome {
     const tracked = this.tracked.get(clientRequestId);
-    if (tracked === undefined) return;
+    if (tracked === undefined) return outcome;
     if (outcome.kind === "result") {
       if (this.isAnswer(tracked, outcome.result)) {
         const optionId = tracked.kind === "permission" ? selectedOption(outcome.result) : undefined;
-        this.settle(clientRequestId, unused === undefined ? "answered" : "withdrawn", unused ?? { by: "owner", where: "desktop", ...(optionId !== undefined ? { optionId } : {}) });
+        const result = this.settleTracked(clientRequestId, unused === undefined ? "answered" : "withdrawn", unused ?? { by: "owner", where: "desktop", ...(optionId !== undefined ? { optionId } : {}) });
+        if (result !== undefined && !result.ok && unused === undefined) {
+          this.options.refused(tracked.sessionId, result.message);
+          return { kind: "closed", reason: result.message };
+        }
       }
       // Desktop answers a declined card and one its own view dropped alike (ADR-0001, open question 1).
       else this.settle(clientRequestId, "withdrawn", { by: "owner", where: "desktop", reason: "declined or dismissed in Desktop" });
@@ -240,6 +253,7 @@ export class ClientRequestBridge {
     } else {
       this.settle(clientRequestId, "withdrawn", { by: "keryx", where: "keryx", reason: outcome.reason });
     }
+    return outcome;
   }
 
   /**

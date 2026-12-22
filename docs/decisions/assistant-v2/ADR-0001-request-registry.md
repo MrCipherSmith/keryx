@@ -285,6 +285,22 @@ refuses a transition another process already wrote, with that record's state and
 The read is incremental (only the bytes after the cursor), so it costs one `fstat` and a short read per press. Two
 processes expiring the same dead owner's records at start (`expireOrphans`) now record one `expired`, not two.
 
+**Two processes settling at once: the first line wins (decision, review r1).** A read and an append are not one step, so
+two processes can both read a record open and both append a settle. A settle line carries a nonce (`n`); after its
+append the writer reads the journal again, and the transition is its own only when the first settle line for the record
+carries its nonce. Otherwise it returns the winner's refusal (`not-open`, with the winner's state and place) and
+announces nothing of its own; every reader replays the same first line, so all processes agree. Rejected: a lock file,
+which needs stale-lock recovery across a crashed owner for no gain over the journal's own order. The ACP bridge returns
+the settle result: `settleFromOutcome` turns a refused allow into a `closed` outcome, so a permission another process
+denied is denied here too, and the refusal reaches the surface that answered.
+
+**A journal that cannot be read does not grant (decision, review r1).** A settle that cannot read the journal (any
+failure but "no file yet": `EACCES`, `EMFILE`) refuses with code `unreadable` and writes nothing, instead of deciding
+from memory. A load that fails keeps cursor 0, so `refresh()` reads the journal once it can be read, without a restart.
+The cursor counts bytes of the file, not of decoded text, so a byte that is not UTF-8 cannot shift it. `follow()` never
+throws: a journal folder that cannot be created or watched is reported (`onJournalError`) and the 1 s check follows
+alone, so `keryx acp` starts on a read-only data folder.
+
 Wired:
 
 | Process | What follows the journal | What an event from another process does |

@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { watch as watchDirectory } from "node:fs";
 import path from "node:path";
-import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFile, readTurnFileFrom } from "../lib/config-dir";
+import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFileFrom } from "../lib/config-dir";
 import { assistantRequestsJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
 import { redactSensitiveText } from "../security/service";
 
@@ -88,7 +88,8 @@ export type SettleResult =
   | { readonly ok: true; readonly record: RequestRecord }
   | {
       readonly ok: false;
-      readonly code: "unknown" | "not-open";
+      /** `unreadable`: the journal could not be read, so whether another process settled the record is unknown. */
+      readonly code: "unknown" | "not-open" | "unreadable";
       /** The record as it stands, when there is one. */
       readonly record?: RequestRecord;
       /** True when the refused call repeats the recorded transition (same state, same place): a no-op for the caller. */
@@ -120,7 +121,8 @@ export interface RequestStore {
   load(): RequestStoreRead;
   append(line: string): void;
   readSince?(cursor: number): RequestStoreRead & { readonly cursor: number; readonly reset?: boolean };
-  watch?(onChange: () => void): () => void;
+  /** `onProblem` hears why the store cannot watch for changes (it then falls back to checking now and then). */
+  watch?(onChange: () => void, onProblem?: (message: string) => void): () => void;
 }
 
 export interface RequestRegistryOptions {
@@ -200,6 +202,10 @@ export class RequestRegistry {
   private readonly now: () => Date;
   /** Where the next read of the journal starts; undefined for a store that cannot be tailed. */
   private cursor: number | undefined;
+  /** Per settled record, the nonce of the settle line that won it (the first one in the journal). */
+  private readonly settledBy = new Map<string, string | undefined>();
+  /** The last read problem reported, so a journal that stays unreadable is reported once, not every second. */
+  private lastReadProblem: string | undefined;
   readonly owner: string;
 
   private constructor(private readonly store: RequestStore, private readonly options: RequestRegistryOptions) {
@@ -231,16 +237,21 @@ export class RequestRegistry {
    * (already applied). Returns how many records changed. A store that cannot be tailed changes nothing.
    */
   refresh(): number {
+    return this.readNew().changed;
+  }
+
+  /** `refresh`, and whether the journal could be read (`ok` is false when it exists and could not be). */
+  private readNew(): { readonly ok: boolean; readonly changed: number } {
     const { store } = this;
-    if (store.readSince === undefined || this.cursor === undefined) return 0;
+    if (store.readSince === undefined || this.cursor === undefined) return { ok: true, changed: 0 };
     let read: ReturnType<NonNullable<RequestStore["readSince"]>>;
     try {
       read = store.readSince(this.cursor);
     } catch (error) {
-      this.options.onJournalError?.(`request journal read failed: ${error instanceof Error ? error.message : String(error)}`);
-      return 0;
+      this.reportRead(`request journal read failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { ok: false, changed: 0 };
     }
-    if (read.problem !== undefined) this.options.onJournalError?.(read.problem);
+    this.reportRead(read.problem);
     this.cursor = read.cursor;
     let changed = 0;
     for (const line of read.lines) {
@@ -251,7 +262,12 @@ export class RequestRegistry {
       changed += 1;
       this.emit(event);
     }
-    return changed;
+    return { ok: read.problem === undefined, changed };
+  }
+
+  private reportRead(problem: string | undefined): void {
+    if (problem !== undefined && problem !== this.lastReadProblem) this.options.onJournalError?.(problem);
+    this.lastReadProblem = problem;
   }
 
   /**
@@ -262,9 +278,12 @@ export class RequestRegistry {
     const { store } = this;
     if (store.watch === undefined || store.readSince === undefined) return () => undefined;
     this.refresh();
-    return store.watch(() => {
-      this.refresh();
-    });
+    return store.watch(
+      () => {
+        this.refresh();
+      },
+      (message) => this.options.onJournalError?.(message),
+    );
   }
 
   /** Opens a record, or returns the one already open under `input.id` (no second journal line, no second event). */
@@ -291,16 +310,22 @@ export class RequestRegistry {
     return cloneRecord(record);
   }
 
-  /** The one transition out of `open`. Refused, with the reason, for an unknown id or a record already settled. */
+  /**
+   * The one transition out of `open`. Refused, with the reason, for an unknown id, a record already settled, or a
+   * journal that cannot be read (whether another process settled the record is then unknown, so nothing is granted).
+   *
+   * Across processes it is first-line-wins: the journal is read, the settle line appended, and the journal read again;
+   * the transition stands only if this line is the first settle of the record there. A process that lost the race is
+   * refused with the winner's state and place, exactly as if it had read the winner's line before writing.
+   */
   settle(id: string, to: SettledState, actor: SettleActor): SettleResult {
     // Fresh, not from memory: a transition another process wrote since the last read must refuse this one.
-    this.refresh();
+    if (!this.readNew().ok) {
+      return { ok: false, code: "unreadable", duplicate: false, message: "The request journal could not be read, so the answer was not recorded and was not delivered." };
+    }
     const record = this.records.get(id);
     if (record === undefined) return { ok: false, code: "unknown", duplicate: false, message: "That request is not known here; the answer was not delivered." };
-    if (record.state !== "open") {
-      const last = record.history.at(-1);
-      return { ok: false, code: "not-open", record: cloneRecord(record), duplicate: last?.to === to && last.where === actor.where, message: refusalMessage(record) };
-    }
+    if (record.state !== "open") return this.refusal(record, to, actor);
     const entry: RequestHistoryEntry = {
       to,
       by: clip(actor.by, FIELD_MAX),
@@ -309,11 +334,30 @@ export class RequestRegistry {
       ...(actor.reason !== undefined ? { reason: clean(actor.reason, REASON_MAX) } : {}),
       ...(to === "answered" && actor.decision !== undefined ? { decision: actor.decision } : {}),
     };
+    const nonce = randomUUID();
+    const tailable = this.store.readSince !== undefined && this.cursor !== undefined;
+    // Written first, applied when read back: the journal decides which of two concurrent settles stands.
+    if (tailable && this.write({ v: JOURNAL_VERSION, type: "settle", id, entry, n: nonce })) {
+      this.readNew();
+      const now = this.records.get(id) ?? record;
+      if (now.state !== "open") {
+        return this.settledBy.get(id) === nonce ? { ok: true, record: cloneRecord(now) } : this.refusal(now, to, actor);
+      }
+      // Written but not read back (the read failed): the line is in the journal, so the transition stands here too.
+    } else if (!tailable) {
+      this.write({ v: JOURNAL_VERSION, type: "settle", id, entry, n: nonce });
+    }
+    // No journal to arbitrate (a store that cannot be tailed, a write or read that failed): memory only, as before.
     const settled: RequestRecord = { ...record, state: to, history: [...record.history, entry] };
     this.records.set(id, settled);
-    this.write({ v: JOURNAL_VERSION, type: "settle", id, entry });
+    this.settledBy.set(id, nonce);
     this.emit({ type: "settled", record: settled });
     return { ok: true, record: cloneRecord(settled) };
+  }
+
+  private refusal(record: RequestRecord, to: SettledState, actor: SettleActor): SettleResult {
+    const last = record.history.at(-1);
+    return { ok: false, code: "not-open", record: cloneRecord(record), duplicate: last?.to === to && last.where === actor.where, message: refusalMessage(record) };
   }
 
   get(id: string): RequestRecord | undefined {
@@ -358,11 +402,14 @@ export class RequestRegistry {
     }
   }
 
-  private write(line: unknown): void {
+  /** Appends one line; false (reported) when the write failed. */
+  private write(line: unknown): boolean {
     try {
       this.store.append(JSON.stringify(line));
+      return true;
     } catch (error) {
       this.options.onJournalError?.(`request journal write failed: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
@@ -410,6 +457,7 @@ export class RequestRegistry {
       if (record.state !== "open") return {};
       const settled: RequestRecord = { ...record, state: entry.to, history: [...record.history, entry] };
       this.records.set(id, settled);
+      this.settledBy.set(id, typeof parsed["n"] === "string" ? parsed["n"] : undefined);
       return { event: { type: "settled", record: settled } };
     }
     return { problem: "unknown line type" };
@@ -430,27 +478,31 @@ export function fileRequestStore(dir?: string): RequestStore {
   };
   return {
     load: () => {
-      const read = readTurnFile(file);
-      if (read.ok) return wholeLines(read.text, 0);
-      return isDefiniteAbsence(read.reason) ? { lines: [], cursor: 0 } : { lines: [], problem: `the request journal could not be read (${read.reason})` };
+      const read = readTurnFileFrom(file, 0);
+      if (read.ok) return { lines: read.text === "" ? [] : read.text.split("\n"), cursor: read.end };
+      if (isDefiniteAbsence(read.reason)) return { lines: [], cursor: 0 };
+      // Past the read bound the registry starts empty and follows from the end; otherwise it reads it again later.
+      return { lines: [], cursor: read.reason === "too-large" ? (read.size ?? 0) : 0, problem: `the request journal could not be read (${read.reason})` };
     },
     append: (line) => {
       ensureAssistantDir(dir, JOURNAL_DIRNAME);
       appendOwnerOnlyLine(file, line);
     },
     readSince,
-    watch: (onChange) => {
+    watch: (onChange, onProblem) => {
       // The directory, not the file: the journal may not exist yet, and a watch on a file is lost when it is replaced.
-      const folder = ensureAssistantDir(dir, JOURNAL_DIRNAME);
+      // Neither a folder that cannot be created (a read-only data folder) nor one without file events (some network
+      // file systems) stops anything: the timer below is then the only follower.
       const name = path.basename(file);
       let watcher: ReturnType<typeof watchDirectory> | undefined;
       try {
+        const folder = ensureAssistantDir(dir, JOURNAL_DIRNAME);
         watcher = watchDirectory(folder, { persistent: false }, (_event, changed) => {
           if (changed === null || changed === name) onChange();
         });
         watcher.on("error", () => undefined);
-      } catch {
-        // No file events here (some network file systems): the timer below is then the only follower.
+      } catch (error) {
+        onProblem?.(`the request journal is checked every ${FOLLOW_CHECK_MS} ms instead of watched (${error instanceof Error ? error.message : String(error)})`);
       }
       // File events can be missed or coalesced; a cheap size check now and then bounds the lag either way (AV-2.3: 2 s).
       const timer = setInterval(onChange, FOLLOW_CHECK_MS);
@@ -465,14 +517,6 @@ export function fileRequestStore(dir?: string): RequestStore {
 
 /** How often a followed journal is checked when no file event came: the upper bound of a follower's lag. */
 export const FOLLOW_CHECK_MS = 1_000;
-
-/** The complete lines of `text` read from byte `start`, and the byte where the next read starts (after the last newline). */
-function wholeLines(text: string, start: number): { lines: string[]; cursor: number } {
-  const end = text.lastIndexOf("\n");
-  if (end < 0) return { lines: [], cursor: start };
-  const complete = text.slice(0, end + 1);
-  return { lines: complete.split("\n"), cursor: start + Buffer.byteLength(complete) };
-}
 
 /** An in-memory store, for tests and for a process that must not write. */
 export function memoryRequestStore(lines: string[] = []): RequestStore & { readonly lines: string[] } {
