@@ -1,7 +1,8 @@
 # ADR-0006: Owner preferences, the spend ledger, limits and errands
 
-- **Status:** Proposed (2026-12-22). Design only; no code. Decisions marked **(owner)** wait on the questions at the
-  end.
+- **Status:** Accepted (2026-12-22). Design only; no code. The owner accepted every recommendation in Q6.1–Q6.8 on
+  2026-12-22; a decision marked **(owner, Q6.n)** follows the answer recorded under that question. Slice S1 (the spend
+  ledger, AV-6.2) moved to P5 (Q6.1).
 - **Scope:** P6 of the assistant v2 program: AV-6.1 (owner preferences), AV-6.2 (spend tracking), AV-6.3 (limits),
   AV-6.4 (errands).
 - **Relates to:** `docs/requirements/assistant-v2/prd.md` (P6), `specification.md` §3 P6, `open-questions.md` Q5 (no
@@ -157,14 +158,14 @@ same.
 
 | Slice | Criteria | Depends on | Acceptance |
 |---|---|---|---|
-| **S1. Spend ledger and `keryx assistant spend`** | AV-6.2 | none (the ledger); ADR-0005 for `projectId` (optional) | (a) An ACP turn with two model calls writes two lines with session, project, provider, model, tokens and cost. (b) An unpriced model writes `costUsd: null`, and the report says "1 call unpriced", not $0. (c) Two processes appending at once leave every line intact (concurrency test like `record.test.ts`). (d) `spend --by session/project` and day windows match a fixture ledger. (e) A driven session's calls are reported under "driven" after `project_session_send` (P1 scenario: send → session turn → `spend` shows it). (f) An unreadable day file is named and not counted as $0. (g) With the flag off, no file is written. |
+| **S1. Spend ledger and `keryx assistant spend`** — *moved to P5 (Q6.1, decided 2026-12-22); delivered by the P5 plan* | AV-6.2 | none (the ledger); ADR-0005 for `projectId` (optional) | (a) An ACP turn with two model calls writes two lines with session, project, provider, model, tokens and cost. (b) An unpriced model writes `costUsd: null`, and the report says "1 call unpriced", not $0. (c) Two processes appending at once leave every line intact (concurrency test like `record.test.ts`). (d) `spend --by session/project` and day windows match a fixture ledger. (e) A driven session's calls are reported under "driven" after `project_session_send` (P1 scenario: send → session turn → `spend` shows it). (f) An unreadable day file is named and not counted as $0. (g) With the flag off, no file is written. |
 | **S2. Owner preferences** | AV-6.1 | P4 (capabilities), P2 (cards) | (a) `preference_save` raises a card with the exact text; reject → nothing written; approve → a user-scope `decision` entry with the tag and provenance. (b) `preferences_list` and `keryx assistant preferences list` show it with its source. (c) `remove` → `deprecated`; the next turn's context no longer has it. (d) The next assistant turn's context contains the block; past 50 entries / 4 KB it names the omitted count. (e) The rights button (if Q6.6 = A) changes `rights.json` only through the operator writer, and a scenario shows the narrowed class is then asked. (f) An injected "save preference" in a tool result does not save anything (P4 injection scenario extended). |
 | **S3. Daily limits** | AV-6.3 (daily) | S1, P2, P3 (service queue) | (a) `limits set --daily 1` writes the file; the assistant cannot (file is read-only to its tools, as `rights.json`). (b) Crossing 80 % sends exactly one warning per day. (c) At 100 % a queued Telegram turn is not sent and a card appears; "Allow one turn" runs exactly one; "Raise" writes the file; "Stop for today" keeps the queue until the next day or a raise. (d) Within a running assistant turn the next model call is refused and the turn ends with a visible message. (e) `project_session_send` is refused with the limit named. (f) An unreadable ledger with a limit set produces the "spend unknown" card. (g) No limit file → no checks and no cards (Q5). |
 | **S4. Errands** | AV-6.4 | P3 (service), P2 (cards); S1 for errand spend (falls back to "not tracked" without it) | (a) `errand_start` card → a file and a journal line. (b) A send with `errand` links the session; `errand_status` shows it and its state. (c) Daemon restart: the errand is still active, its session's requests still reach the assistant, and a pending report is sent once. (d) `errand_finish` sends exactly one report to Telegram with outcome, summary and spend; a second finish is refused. (e) The 6 h idle card appears once. (f) P1 scenario: errand → driven session on the fixture repo → session done → assistant finishes the errand → one Telegram report. |
 | **S5. Per-errand limits and the digest** | AV-6.3 (per errand), AV-5.3 (spend line) | S3, S4, P5 digest | (a) An errand over its limit becomes `paused`; its tools are refused; the card's "Raise" resumes it. (b) 80 % warns once per errand. (c) The daily digest's spend section comes from the S1 reader: today's total, by project, errands with spend over their limit, and unpriced calls. |
 
-Order: S1 first (it has no dependencies, and P5's digest needs it). S2 can run in parallel with S1. S3 follows S1 and
-P3. S4 follows P3. S5 comes last.
+Order: S1 ships in P5 (Q6.1), ahead of the digest that reads it. In P6, S2 can start once P4 and P2 are in. S3 follows
+S1 (from P5) and P3. S4 follows P3. S5 comes last.
 
 ## Consequences
 
@@ -185,6 +186,7 @@ P3. S4 follows P3. S5 comes last.
   (incomplete: no session, project or day).
 - **Recommendation: A.** S1 has no P6 dependency. Moving it removes the one thing in P5 that waits on P6, and the rest of
   P6 (S2–S5) stays where it is.
+- **Decided 2026-12-22:** A — S1 moves into P5; the P5 plan (PR #1724) carries it as a slice.
 
 **Q6.2. What does the daily limit count?**
 - A. The assistant chat, the sessions it drives, and errands' external runs.
@@ -192,6 +194,7 @@ P3. S4 follows P3. S5 comes last.
 - C. The assistant chat only.
 - **Recommendation: A.** It matches U6 ("what the assistant and the sessions it drives spent"). B would stop the owner's
   own work, and C misses most of the cost.
+- **Decided 2026-12-22:** A — the assistant chat, the sessions it drives, and errands' external runs.
 
 **Q6.3. Where does work stop at 100 %?**
 - A. At turn start everywhere, plus before each further model call in the assistant's own turn. Running driven turns
@@ -200,6 +203,7 @@ P3. S4 follows P3. S5 comes last.
 - C. As A, and also cancel driven sessions' running turns.
 - **Recommendation: A.** The assistant's own tool loop can run long, and checking between calls is cheap and safe.
   Cancelling a driven turn (C) can leave a half-applied edit.
+- **Decided 2026-12-22:** A — at turn start everywhere, plus before each further model call in the assistant's own turn; running driven turns finish.
 
 **Q6.4. Unknown spend while a limit is set.**
 - A. An unreadable ledger fails closed (card). Unpriced calls are listed in tokens and warned about once a day, but
@@ -208,6 +212,7 @@ P3. S4 follows P3. S5 comes last.
 - C. Add a token limit alongside the dollar limit.
 - **Recommendation: A.** B would block local models (Ollama) entirely. C can come later if unpriced use turns out to
   matter.
+- **Decided 2026-12-22:** A — an unreadable ledger fails closed; unpriced calls are listed in tokens, warned about once a day, and not counted in dollars.
 
 **Q6.5. How are owner preferences learned and stored?**
 - A. The assistant proposes, the owner confirms on a card, stored in user-scope memory.
@@ -215,21 +220,25 @@ P3. S4 follows P3. S5 comes last.
 - C. As A, but stored in the assistant workspace's project memory.
 - **Recommendation: A.** The card keeps a prompt injection from planting a "preference". User scope is shared by every
   project and by the owner's other harnesses.
+- **Decided 2026-12-22:** A — the assistant proposes, the owner confirms on a card, stored in user-scope memory.
 
 **Q6.6. Do preferences ever enforce anything?**
 - A. Advice only, but the save card offers to tighten the matching rights class through the operator writer.
 - B. Advice only.
 - C. Compile matching preferences into `rights.json` automatically.
 - **Recommendation: A.** Enforcement stays in the one file built for it, and the owner chooses per preference.
+- **Decided 2026-12-22:** A — advice only; the save card offers to tighten the matching rights class through the operator writer.
 
 **Q6.7. How precise is "driven by the assistant"?**
 - A. Per session, from the assistant's first send onward (a join at read time; no Desktop change).
 - B. Per turn. Desktop forwards a mark on prompts the assistant sent, and the session writes it into each ledger line.
 - **Recommendation: A for S1.** It slightly overcounts if the owner types into a driven session. B can follow if that
   turns out to matter.
+- **Decided 2026-12-22:** A — per session, from the assistant's first send onward.
 
 **Q6.8. Do errand bookkeeping actions need a card?**
 - A. No: `errand_note`, `errand_finish` and `errand_status` change only the assistant's own records (`read`).
 - B. Yes: finishing an errand is `change-with-card`.
 - **Recommendation: A.** Starting an errand and anything it changes in a project already go through cards. A card to
   close the errand would add a press and protect nothing.
+- **Decided 2026-12-22:** A — errand notes, status and finish need no card.
