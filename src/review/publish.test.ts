@@ -531,6 +531,25 @@ describe("publishReview: round-3 fixes of the shared publication guard", () => {
     expect(io.posts).toHaveLength(1);
   });
 
+  test("an earlier pass of a round is not published while a later pass exists, in Desktop's words, at any head", async () => {
+    withHead();
+    const io = posting("u");
+    const refusals = {
+      ready: "Pass 2 of this round is newer. Publish from that pass. You can still save this draft locally.",
+      running: "Pass 2 of this round is still running. Publish from it when it finishes. You can still save this draft locally.",
+      "no-result": "Pass 2 of this round is newer but has no result. Catch the round up again or save this draft locally.",
+    } as const;
+    for (const status of ["ready", "running", "no-result"] as const) {
+      for (const head of [REVIEWED, NEWER]) {
+        await expect(publishReview(pkg, { partial: true, post: io.post, confirm: async () => true, readiness: { prLookup: at(head) },
+          reviewedHeadInPull: async () => "yes", laterPass: async () => ({ pass: 2, status }) })).rejects.toThrow(refusals[status]);
+      }
+    }
+    expect(io.posts).toEqual([]);
+    await publishReview(pkg, { partial: true, post: io.post, confirm: async () => true, readiness: { prLookup: at(REVIEWED) }, laterPass: async () => undefined });
+    expect(io.posts).toHaveLength(1);
+  });
+
   test("a later round refuses only the as-is publish of a moved head, as Desktop does", async () => {
     withHead();
     const io = posting("u");

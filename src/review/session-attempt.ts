@@ -21,7 +21,7 @@ import { DESK_RUN_SCOPE, type DeskRun, type DeskRunKey } from "./desk-run-types"
 import { computeReadiness, failingItems, type ReadinessOptions } from "./readiness";
 import { readRoundNumber } from "./round-record";
 import { pullRequestPath } from "./session-publish-github";
-import { newerRoundOf } from "./update-round";
+import { laterPassOf, newerRoundOf, passOf, type RoundPlacement } from "./update-round";
 import { packageReviewerUsage } from "./package-usage";
 import type { ManagedReviewManifest } from "./types";
 import { ingestedFindingCounts } from "./verdict";
@@ -301,6 +301,30 @@ export async function sessionPublication(packageDir: string, register: SessionRe
 
 /** The round of the same Review that follows the Attempt `attemptId`, read from the Desktop store; undefined when none does. */
 export function laterRoundOf(attemptId: string, root: string = deskRunRoot()): number | undefined {
+  return readAttempt(attemptId, root, (runs, run) => newerRoundOf(runs, run)?.round);
+}
+
+/** A later pass of an Attempt's own round: its number and whether it can be published from. */
+export type LaterPass = { pass: number; status: "ready" | "running" | "no-result" };
+
+/**
+ * The later pass of the Attempt `attemptId`'s round (flow 566, R3: a round publishes its last pass), read from the Desktop
+ * store; undefined when the Attempt is its round's last pass. The status is read as Desktop's publication reads it
+ * (desk-publication.ts): a pass with a result is `ready`, else one in progress is `running`.
+ */
+export function laterPassOfAttempt(attemptId: string, root: string = deskRunRoot()): LaterPass | undefined {
+  return readAttempt(attemptId, root, (runs, run) => {
+    const pass = laterPassOf(runs, run);
+    if (pass === undefined) return undefined;
+    const attempts = runs.filter((item) => item.id !== run.id && item.source !== "existing" && item.decision?.action !== "delete" &&
+      item.decision?.action !== "archive" && item.reviewId === run.reviewId && item.round === run.round && passOf(item) === pass);
+    if (attempts.some((item) => (item.state === "completed" || item.state === "partial") && !!item.result?.reviewed)) return { pass, status: "ready" };
+    const running = attempts.some((item) => item.state === "queued" || item.state === "running" || item.state === "cancelling");
+    return { pass, status: running ? "running" : "no-result" };
+  });
+}
+
+function readAttempt<T>(attemptId: string, root: string, read: (runs: readonly RoundPlacement[], run: RoundPlacement) => T): T | undefined {
   let store: DeskRunStore;
   try {
     store = new DeskRunStore(root, true);
@@ -309,7 +333,7 @@ export function laterRoundOf(attemptId: string, root: string = deskRunRoot()): n
   }
   try {
     const attempt = store.byId(attemptId);
-    return attempt === undefined ? undefined : newerRoundOf(store.history(attempt.key).runs, attempt.run)?.round;
+    return attempt === undefined ? undefined : read(store.history(attempt.key).runs, attempt.run);
   } finally {
     store.close();
   }
