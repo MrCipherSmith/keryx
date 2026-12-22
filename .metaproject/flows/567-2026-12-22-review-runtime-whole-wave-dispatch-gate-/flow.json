@@ -11,7 +11,7 @@
   "title": "Review runtime: whole-wave dispatch, gate before final reply, bounded waits, Desktop publish record",
   "status": "in-progress",
   "createdAt": "2026-12-22T10:40:46.652Z",
-  "updatedAt": "2026-12-22T10:43:01.170Z",
+  "updatedAt": "2026-12-22T10:51:39.519Z",
   "source": {
     "type": "description",
     "ref": null
@@ -113,7 +113,7 @@
       "id": "T6",
       "title": "Review gate runs before a toolless reply is accepted as final",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -127,7 +127,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
@@ -153,7 +154,7 @@
       "id": "T8",
       "title": "Desktop publish records the publication in review.json",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -167,7 +168,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T9",
@@ -276,6 +278,16 @@
       "at": "2026-12-22T10:43:01.170Z",
       "event": "task-attempt",
       "detail": "T8: started (attempt 1) — 567-T8"
+    },
+    {
+      "at": "2026-12-22T10:51:04.779Z",
+      "event": "task-done",
+      "detail": "T6: Review gate runs before a toolless reply is accepted as final"
+    },
+    {
+      "at": "2026-12-22T10:51:39.519Z",
+      "event": "task-done",
+      "detail": "T8: Desktop publish records the publication in review.json"
     }
   ],
   "acKinds": {

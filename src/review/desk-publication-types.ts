@@ -51,6 +51,8 @@ export interface PublicationState {
   digest: string;
   savedAt?: string;
   publishedUrl?: string;
+  /** Present when the review was published but the pull request's review.json could not record it. The post stands. */
+  reviewStateWarning?: string;
   skipped?: true;
   /** Present when the pull request moved past the reviewed commit on the same base: this draft is
    * the as-is variant, a Comment for the reviewed commit only. */

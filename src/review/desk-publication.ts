@@ -6,7 +6,8 @@ import { parseDiffHunks, type ReviewComment } from "./bot/post";
 import { screenCommentBody } from "./bot/redaction";
 import { verifyDeskSubject } from "./desk-run-service";
 import { DeskRunStore } from "./desk-run-store";
-import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState } from "./desk-publication-types";
+import { recordDeskPublication } from "./desk-publication-record";
+import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState, type PublicationVerdict } from "./desk-publication-types";
 import type { DeskRunKey } from "./desk-run-types";
 import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay, renderDeskFinding,
   renderDeskReviewReport, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding } from "./desk-review-report";
@@ -459,6 +460,9 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
     }
   };
+  // A confirmed publication is recorded in the pull request's review.json, once per round and head.
+  const recordPublished = (verdict: PublicationVerdict, url: string) => recordDeskPublication([attempt.cwd, cwd], key,
+    { baseSha: run.baseSha, headSha: run.headSha, sessionId: run.sessionId, prRound: run.prRound }, { verdict, url });
   if (request.kind === "preview") {
     const { state } = await render();
     verifyGithubBindingUnchanged(connection);
@@ -492,6 +496,11 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       verifyGithubBindingUnchanged(connection);
       await save();
       return { ...state, savedAt };
+    }
+    if (state.publishedUrl && (request.kind === "submit" || request.kind === "automatic")) {
+      // Published before a crash lost the record: record it now (once per round and head). The request is refused below.
+      const receipt = await json<unknown>(directory, PUBLICATION_RECEIPT, 4096).catch(() => undefined);
+      await recordPublished(receiptVerdict(receipt) ?? state.settings.verdict, state.publishedUrl);
     }
     if (request.kind === "submit" && request.digest !== state.digest) throw new Error("stale: The review preview changed. Refresh it before submitting.");
     if (!state.canSubmit) throw new Error(`configuration: ${state.blockedReason}`);
@@ -556,7 +565,10 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       throw new Error("unavailable: Submission could not be confirmed. Check the pull request before sending another review.");
     }
     await confirmPublicationReceipt(directory, publishedUrl, { event: outbound.event, verdict: state.settings.verdict });
+    // After the receipt: the post stands whatever recording does, and a failure to record is reported with it.
+    const recorded = await recordPublished(state.settings.verdict, publishedUrl);
     const { skipped: _skipped, ...published } = state;
-    return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published." };
+    return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published.",
+      ...(recorded.kind === "failed" && { reviewStateWarning: recorded.note }) };
   });
 }

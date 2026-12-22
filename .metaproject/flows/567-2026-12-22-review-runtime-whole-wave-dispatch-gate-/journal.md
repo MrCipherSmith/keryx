@@ -22,3 +22,13 @@
 - Behaviour notes (needs_operator in the worker result, answered by the task brief, which asked that the reply not be emitted before the nudge): [review-gate] decline line and the no-tool-call warning now print before the held reply; at the round limit a held reply is still shown (so it is not lost); blocked plan item no longer stops follow-through while a package is open.
 - Concern: streamed text deltas are still rendered live; only the final-reply signals are held.
 - Tests not run locally (CI rule).
+- 2026-12-22T10:51:04.779Z - task-done: T6: Review gate runs before a toolless reply is accepted as final
+
+## T8 (2026-12-22) DONE_WITH_CONCERNS
+- Desktop publish calls recordPublication(once) on the PR review.json after confirmPublicationReceipt; idempotent under the review.json lock by (round, headSha) and by url; crash-resume records a missing entry before refusing a second submit.
+- url-less receipt {posted:true} counts as published in both receiptPublished and desk-run-store (shared parsePublicationReceipt); {url:""} no longer counts.
+- Record failure surfaces as PublicationState.reviewStateWarning (Desktop UI does not render it yet); the automatic path returns void so a failure there is not surfaced.
+- Touched review-state.ts (once/recorded) and desk-publication-types.ts beyond the listed files; additive.
+- Noticed, not fixed: stale comment publish.ts:361; prepare() reads receipt.url directly.
+- Tests not run locally (CI rule).
+- 2026-12-22T10:51:39.519Z - task-done: T8: Desktop publish records the publication in review.json
