@@ -119,7 +119,7 @@ export async function requestWatch(
     await verifyWatcherTimerTools();
     return publicStatus(await pollWatcher(project, target, {
       runPrRepair: async input => (await import("./pr-repair-agent")).runPrRepairAgent(input),
-      advanceFollowed: async (root, deskKey, revision) => (await import("./review-advance")).advanceFollowedReview(root, deskKey, revision),
+      advanceFollowed: async (root, deskKey, revision, request) => (await import("./review-advance")).advanceFollowedReview(root, deskKey, revision, request),
     }));
   }
   if (action === "status") {

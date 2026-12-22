@@ -5,7 +5,7 @@ import { projectGithubConnection } from "../review/board-github";
 import { DeskRunStore } from "../review/desk-run-store";
 import { requestDeskRun, resolveDeskSubject } from "../review/desk-run-service";
 import { advanceReview, type AdvanceDeps } from "../review/review-advance";
-import { pullRequestRecords } from "../review/review-catch-up";
+import { catchUpReview, pullRequestRecords } from "../review/review-catch-up";
 import { refusalJson, RoundRefusal } from "../review/round-continuation";
 import { sessionProjectRoot } from "../review/session-attempt";
 import type { AdvanceFollowedReview } from "../review/watcher-follow";
@@ -91,11 +91,15 @@ export function deskDispatchDeps(cwd: string, viewer?: string): AdvanceDeps {
 }
 
 /**
- * The watcher's follow mode: the same new round, on the range the watcher saw, under the watcher's account. It obeys the
- * R4 gate like the command: an unpublished round, or one the author has not answered, refuses with a {@link RoundRefusal}.
+ * The watcher's follow mode (flow 566, R4/R5), on the range the watcher saw and under the watcher's account: a pass of
+ * the unpublished round (`catch-up`, a background attempt of the same round), or the next round after an author
+ * response (`new-round`, with the push and review-request events the watcher saw). Each obeys its own gate like the
+ * command: a {@link RoundRefusal} when the round is published, unpublished, or not answered by the author.
  */
-export const advanceFollowedReview: AdvanceFollowedReview = async (project, key, revision) => {
+export const advanceFollowedReview: AdvanceFollowedReview = async (project, key, revision, request) => {
   const checkout = await resolveWatcherCheckout(project, key.repo);
-  return advanceReview({ repo: key.repo, number: key.number, repositoryId: key.repositoryId, viewer: key.viewer, revision },
-    deskDispatchDeps(checkout, key.viewer));
+  const deps = deskDispatchDeps(checkout, key.viewer);
+  const args = { repo: key.repo, number: key.number, repositoryId: key.repositoryId, viewer: key.viewer, revision };
+  if (request.step === "catch-up") return catchUpReview(args, deps);
+  return advanceReview({ ...args, events: request.events }, deps);
 };
