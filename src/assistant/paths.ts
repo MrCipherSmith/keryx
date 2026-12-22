@@ -137,3 +137,13 @@ export function assistantTopicsPath(dir?: string): string {
 export function assistantProjectTopicsPath(dir?: string): string {
   return path.join(assistantDirPath(dir), "project-topics.json");
 }
+
+/** The owner's spend limits (limits.ts, ADR-0006), read-only like rights.json. */
+export function assistantLimitsPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), "limits.json");
+}
+
+/** What the assistant process did about the daily limit today (limit-guard.ts). */
+export function assistantLimitsStatePath(dir?: string): string {
+  return path.join(assistantDirPath(dir), "limits-state.json");
+}

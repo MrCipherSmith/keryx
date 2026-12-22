@@ -16,6 +16,7 @@ import { createDoneCardPublisher, doneCardHold, listDoneCards } from "../assista
 import { renderEscalation } from "../assistant/escalation";
 import { ERRAND_GOAL_MAX, ERRAND_NAME_MAX, type Errand, errandSpend, finishErrand, pauseErrand, readErrand, readErrands, startErrand } from "../assistant/errands";
 import { assistantErrandsDir, assistantErrandsJournalPath } from "../assistant/paths";
+import { chatSpent, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import type { SessionFeedDeps } from "../assistant/session-feed";
 import { request, TELEGRAM } from "../assistant/telegram.test-helpers";
@@ -23,11 +24,12 @@ import type { AssistantRequest } from "../assistant/types";
 import type { NormalizedRequest } from "../harness/provider/types";
 import type { InteractiveTool, InteractiveToolContext } from "../harness/tool/builtin/interactive-tools";
 import { FakeBotApi } from "../remote/fake-bot-api";
+import { escapeHtml } from "../remote/format-html";
 import { until } from "../remote/remote.test-helpers";
 import { registerProject } from "../lib/project-registry";
 import { sessionLeasePath } from "../session/lease";
 import { createErrandLinks, errandTools } from "./assistant-errands";
-import { createAssistantSeam } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam } from "./assistant-leg";
 import { ERRAND_CARD_HOLD_MS } from "./assistant-done-cards";
 import { ASSISTANT_PROJECT_REPLIES_CAPABILITY, PROJECT_REPLY_QUEUE_MAX } from "./assistant-project-replies";
 import { type AcpAssistantToolsInput, ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAPABILITY, assistantTools } from "./assistant-tools";
@@ -125,18 +127,24 @@ describe("the tools", () => {
 
   test("the longest name and goal still fit a Telegram card that can be allowed", async () => {
     const { start } = tools();
-    const long = (max: number) => "<&> word ".repeat(max).slice(0, max - 1) + "x";
-    const input = { name: long(ERRAND_NAME_MAX), goal: long(ERRAND_GOAL_MAX) };
+    const long = (max: number, start = "") => (start + "<&> word ".repeat(max)).slice(0, max - 1) + "x";
+    // A folder of this machine in the goal: other approval cards shorten one, this card shows what is stored.
+    const input = { name: long(ERRAND_NAME_MAX), goal: long(ERRAND_GOAL_MAX, `In ${alpha}/docs: `) };
     const card = await cardOf(start, input);
-    const seam = createAssistantSeam({ env: { KERYX_ASSISTANT: "1" }, dir, deadlineMs: 5_000, pollMs: 5 });
+    const seam = createAssistantSeam(assistantSeamOptionsFor("assistant", { env: { KERYX_ASSISTANT: "1" }, dir, relayAvailable: () => true, deadlineMs: 5_000, pollMs: 5 }));
     const turn = new AbortController();
     seam?.approvalLeg({ sessionId: "s1", project: base, tool: "errand_start", input: JSON.stringify(input), reason: "r", stateRef: "s1:t", meta: { fingerprint: "f", destructive: false, card: card.card, cardTitle: card.title ?? "", untrustedOrigin: true } })(turn.signal, () => true);
     await until(() => listPending(dir).length > 0, "the request");
-    const rendered = renderEscalation(listPending(dir)[0] as AssistantRequest, { reason: "self-request" });
+    const row = listPending(dir)[0] as AssistantRequest;
     turn.abort();
-    expect(rendered.verbs).toContain("allow");
-    expect(rendered.text).not.toContain("Call:");
-    expect(rendered.text.length).toBeLessThan(4_096);
+    for (const view of [{}, { approvalCard: { home: base } }]) {
+      const rendered = renderEscalation(row, { reason: "self-request", ...view });
+      // The chat asked, so there is no Ask that would send the question back to it.
+      expect(rendered.verbs).toEqual(["allow", "deny"]);
+      expect(rendered.text).not.toContain("Call:");
+      expect(rendered.text).toContain(escapeHtml(input.goal));
+      expect(rendered.text.length).toBeLessThan(4_096);
+    }
   });
 
   test("a note or an end written after outside text is marked, and status then marks its own result", async () => {
@@ -340,13 +348,13 @@ const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
 const REPLY = KERYX_ACP_EXTENSION_METHODS.assistantProjectReply;
 const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
 
-function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_ASSISTANT_ERRANDS: "1" }, followUpGraceMs = 0, trash?: { home: string; platform: "darwin" }): { h: ShellHarness; requests: NormalizedRequest[] } {
+function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_ASSISTANT_ERRANDS: "1" }, followUpGraceMs = 0, trash?: { home: string; platform: "darwin" }, client: Record<string, unknown> = {}): { h: ShellHarness; requests: NormalizedRequest[] } {
   const configDir = path.join(base, "config");
   mkdirSync(configDir, { recursive: true });
   registerProject(alpha, { dir: configDir, displayName: "alpha" });
   const { provider, requests } = recordingProvider(rounds);
   const h = shellHarness({
-    clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } } },
+    clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true, ...client } } },
     serverOptions: {
       ...(trash === undefined ? {} : { trash }),
       profile: "assistant",
@@ -713,6 +721,44 @@ describe("wire", () => {
       expect((await h.waitFor((f) => f.id === gone)).error).toBeUndefined();
       await until(() => [...holds().values()].every((hold) => hold === undefined), "the deleted chat's cards");
       expect(followUpsEnded(h)).toBe(0);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("at the daily limit the one allowed turn sends nothing for an errand, and does not carry over to the turn about its reply", async () => {
+    const { id } = newErrand();
+    const send = (call: string, text: string): Round => toolRound(call, "project_session_send", { project: "alpha", text, errand: id });
+    const { h, requests } = wire([send("c1", "write the notes"), textRound("Sent."), send("c2", "translate them"), textRound("Refused."), textRound("Read it.")], { KERYX_ASSISTANT_ERRANDS: "1", ...LIMITS_ON }, 0, undefined, { assistantService: true });
+    const data = path.join(base, "data");
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "ask");
+      limitOf(dir, 1);
+      await drive(h, sessionId, "have alpha write them");
+      chatSpent(data, 1.5);
+
+      const start = h.frames.length;
+      const allowed = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "and a translation" }], _meta: { keryx: { limit: "allowed" } } });
+      await h.waitFor((f) => h.frames.indexOf(f) >= start && JSON.stringify(f.params ?? {}).includes("tool_call"));
+      h.notify(REPLY, { requestId: sends(h)[0]?.id, status: "answered", projectSessionId: "alpha-s1", text: "the notes are in NOTES-1.2" });
+      expect((await h.waitFor((f) => f.id === allowed && f.method === undefined)).error).toBeUndefined();
+      await until(() => followUpsEnded(h) === 1, "the follow-up turn");
+
+      // Two calls before the limit, two in the allowed turn, none for the reply.
+      expect(requests).toHaveLength(4);
+      expect(sends(h)).toHaveLength(1);
+      expect(h.frames.slice(start).filter((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission)).toEqual([]);
+      expect(outputOf(h, "project_session_send")).toContain("the daily limit of $1.00 is reached");
+      const said = updates(h.frames.slice(start), "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
+      expect(said.split("This turn stops here")).toHaveLength(2);
+      expect(get(id)).toMatchObject({ state: "active", links: { sessions: [{ sends: [] }] } });
+
+      // The reply is not lost: the next turn that may run has it.
+      limitOf(dir, 100);
+      await drive(h, sessionId, "go on");
+      expect(JSON.stringify(requests.at(-1))).toContain("the notes are in NOTES-1.2");
     } finally {
       await h.end();
     }

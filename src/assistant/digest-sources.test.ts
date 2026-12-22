@@ -15,8 +15,13 @@ import { assistantDrivenPath, assistantRequestsJournalPath, assistantShellAuditJ
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
 import { fileShellAuditStore, ShellAuditJournal } from "./shell-audit";
+import { createErrandPublisher, ERRAND_IDLE_MS } from "./errand-publisher";
+import { startErrand } from "./errands";
+import { createLimitGuard } from "./limit-guard";
+import { chatSpent, limitOf, LIMITS_ON } from "./limits.test-helpers";
 import { localDay, recordSpend, spendDirPath } from "./spend-ledger";
-import { makeDir, request } from "./telegram.test-helpers";
+import { FakeBotApi } from "../remote/fake-bot-api";
+import { makeDir, request, TELEGRAM } from "./telegram.test-helpers";
 import { setAssistantConfigValue } from "./config-write";
 
 const UNTIL = new Date("2026-12-22T09:00:00Z");
@@ -308,6 +313,18 @@ describe("requests", () => {
     expect(quiet).toBe(true);
   });
 
+  test("an errand's idle card waits on nobody either", async () => {
+    book();
+    const at = (ms: number) => ({ dir, env: {}, now: () => new Date(Date.parse(IN) + ms) });
+    expect(startErrand({ name: "Notes", goal: "Write them", createdFrom: { surface: "cli", requestId: "r" } }, at(-ERRAND_IDLE_MS)).ok).toBe(true);
+    const registry = RequestRegistry.load(fileRequestStore(dir), { now: () => new Date(IN) }).registry;
+    const bot = new FakeBotApi();
+    await createErrandPublisher().flush({ bot, telegram: TELEGRAM, registry, errands: at(0) });
+    expect(bot.sent).toHaveLength(1);
+    expect(registry.list({ state: "open" })).toHaveLength(1);
+    expect((await collectDigest(options())).waiting).toEqual([]);
+  });
+
   test("every open record waits, however old; an expired one failed only in its window; an answered one is neither", async () => {
     book();
     const at = { value: "2026-12-10T08:00:00.000Z" };
@@ -417,6 +434,29 @@ describe("spend and secrets", () => {
       expect(digest.text).toContain("- assistant/driven: could not be read");
       expect(digest.text).not.toContain("$0");
       expect(digest.quiet).toBe(false);
+    });
+
+    test("a daily limit is said under the spend, with the calls that are not counted", async () => {
+      book();
+      chatSpent(data(), 0.4, new Date(IN));
+      chatSpent(data(), undefined, new Date(IN));
+      const env = LIMITS_ON;
+      expect((await readDigest(options({ env }))).text).not.toContain("daily limit");
+      limitOf(dir, 1);
+      expect((await readDigest(options({ env }))).text).toMatch(/\nspend: .*\ndaily limit: \$0\.40 of \$1\.00 spent today, plus 1 call unpriced \(10 in, 10 out tokens\), not counted in dollars$/);
+      expect((await readDigest(options({ env: { KERYX_SPEND_LEDGER: "1" } }))).text).not.toContain("daily limit");
+    });
+
+    test("the limit's own card is not a request that waits on the owner", async () => {
+      limitOf(dir, 1);
+      chatSpent(data(), 2, new Date(IN));
+      const { registry } = RequestRegistry.load(fileRequestStore(dir));
+      const guard = createLimitGuard({ dir, dataDir: data(), env: LIMITS_ON, registry, now: () => new Date(IN) });
+      guard.check(1);
+      guard.dispose();
+      expect(registry.list({ state: "open" })).toHaveLength(1);
+      const input = await collectDigest(options({ env: LIMITS_ON }));
+      expect([input.waiting, input.withheld?.waiting]).toEqual([[], undefined]);
     });
 
     test("a cut line is news once, and the spend line keeps saying the total is incomplete", async () => {

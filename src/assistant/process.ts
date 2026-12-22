@@ -36,6 +36,8 @@ import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./c
 import { createDoneCardPublisher } from "./done-card";
 import { createErrandPublisher } from "./errand-publisher";
 import { type ErrandDeps, errandsEnabled } from "./errands";
+import { createLimitGuard, type LimitGate, type LimitGuard } from "./limit-guard";
+import type { LimitDeps } from "./limits";
 import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
 import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
@@ -45,6 +47,7 @@ import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelReso
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
 import { openAssistantLog } from "./log-file";
 import { dropOrphaned, isOrphaned } from "./stale";
+import { assistantSwitchOn } from "./switches";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
@@ -235,7 +238,9 @@ export interface RunAssistantOptions {
    * chat, and the Telegram loop runs whether or not the chat is up. Composed by the caller (src/acp/assistant-service.ts),
    * so this module imports no ACP code. Absent: the chat is Keryx Desktop's, as before.
    */
-  chatHost?: () => { stop(): Promise<void> };
+  chatHost?: (limits: LimitGate) => ChatHost;
+  /** The daily limit's seams (ADR-0006 §3). */
+  limits?: Pick<LimitDeps, "now" | "env" | "dataDir">;
   /**
    * The project address book (ADR-0005), kept fresh while this process runs. Started once the lock is held, stopped on
    * the way out. Absent: started when the `addressBook` switch is on, else not at all. A test passes its own.
@@ -245,6 +250,13 @@ export interface RunAssistantOptions {
   digest?: Pick<DigestClockOptions, "now" | "timeZone" | "read">;
   /** The errands' seams (ADR-0006): the environment that turns them on, their clock and the ledger's folder. */
   errands?: Omit<ErrandDeps, "dir">;
+}
+
+/** The chat this process hosts. */
+export interface ChatHost {
+  stop(): Promise<void>;
+  /** Shows a line in the attached apps; false when none is attached. */
+  notice?(text: string): boolean;
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
@@ -285,7 +297,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   let telegram: TelegramRuntime | undefined;
   let telegramBase: TelegramTick = { state: "not-configured" };
   let reportedState: TelegramTick["state"] | undefined;
-  let chat: { stop(): Promise<void> } | undefined;
+  let chat: ChatHost | undefined;
+  let limits: LimitGuard | undefined;
   let addressBook: { stop(): Promise<void> } | undefined;
   /** Pauses between polls; a request settled in another process ends the pause (AV-2.3). */
   const pause = createWakeableSleep();
@@ -293,15 +306,15 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   let digest: DigestClock | undefined;
   try {
     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
-    chat = options.chatHost?.();
     addressBook =
       options.addressBook?.() ??
       (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
     const errands: ErrandDeps = { dir: options.dir, ...options.errands };
     // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
-    // press reads the record fresh from it. It writes only the records of the done cards and the errands' idle
-    // cards, which it opens itself (done-card.ts, errand-publisher.ts); every other record is its session's (ADR-0001, slice 3).
+    // press reads the record fresh from it. It writes only the records of the done cards, of the errands' idle cards and of
+    // the daily limit's card, which it opens itself (done-card.ts, errand-publisher.ts, limit-guard.ts); every other record
+    // is its session's (ADR-0001, slice 3).
     const requests = RequestRegistry.load(fileRequestStore(options.dir), {
       onJournalError: (message) => options.onTelegramEvent?.("request-journal", message),
     }).registry;
@@ -309,6 +322,13 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       if (event.type === "settled") pause.wake();
     });
     stopFollowing = requests.follow();
+    limits = createLimitGuard({
+      ...(options.dir === undefined ? {} : { dir: options.dir }),
+      ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+      ...options.limits,
+      registry: requests,
+    });
+    chat = options.chatHost?.(limits);
 
     // The chat and the allowlist are re-read from config.json on every press and every tick, never held
     // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a
@@ -441,6 +461,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   deadlineMs: liveDeadlineMs(),
                   isStopped: aborted,
                   isAlive,
+                  approvalCard: assistantSwitchOn("approvalCard", process.env, options.dir),
                   ...(options.dir === undefined ? {} : { dir: options.dir }),
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });
@@ -513,6 +534,14 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
           tick.error = error instanceof Error ? error.message : String(error);
         }
       }
+      // With or without Telegram: the warning also goes to an attached Keryx Desktop, and an answer given there counts.
+      const reachable = telegram === undefined || tick.error !== undefined ? undefined : liveTelegram();
+      await limits
+        .tick({
+          ...(telegram === undefined || reachable === undefined ? {} : { telegram: { bot: telegram.bot, telegram: reachable, ...(options.dir === undefined ? {} : { dir: options.dir }) } }),
+          ...(chat?.notice === undefined ? {} : { notice: chat.notice }),
+        })
+        .catch((error: unknown) => options.onTelegramEvent?.("limit-tick-failed", error instanceof Error ? error.message : String(error)));
       // A poll that failed before Telegram ran says nothing about it being live.
       reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? "not-configured") : "not-configured");
       ticks += 1;
@@ -526,6 +555,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     await digest?.settle(DIGEST_STOP_WAIT_MS);
     // The hosted chat first: a turn it ends may still mirror a line, which the next run posts.
     await chat?.stop().catch(() => undefined);
+    limits?.dispose();
     await addressBook?.stop().catch(() => undefined);
     // Then the Telegram loop: it holds its own lock, and no press may land after this process is gone.
     await telegram?.started.stop();

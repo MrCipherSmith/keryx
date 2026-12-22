@@ -40,13 +40,14 @@ import type { ApprovalMeta } from "../commands/agent";
 import { ASSISTANT_MAY_NOT_ANSWER, askViaAssistant, type AskViaAssistantResult } from "../assistant/answer-provider";
 import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
-import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
+import { summarizeEdit } from "../assistant/diff-summary";
+import { askAllowTarget, askArgsOf, hasHiddenChars, matchAskText } from "../assistant/escalation";
 import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
 import { editTargets } from "../assistant/edit-paths";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
-import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
+import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest, type EditSummary } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { toolKindFor } from "./agent-io";
 import type { AcpProfile } from "./profile";
@@ -323,6 +324,13 @@ function relayedArgs(context: ApprovalLegContext): string {
   return [...card, "", `Call: ${context.tool} ${context.input}`].join("\n");
 }
 
+/** A patch too long for the row is summarised here, where it is still whole; a row that holds all of it needs no copy. */
+function editSummaryField(context: ApprovalLegContext): { edit?: EditSummary } {
+  if (relayedArgs(context).length <= REQUEST_ARGS_MAX) return {};
+  const edit = summarizeEdit(context.tool, context.input, hasHiddenChars);
+  return edit === undefined ? {} : { edit };
+}
+
 /**
  * A request id from random bytes: `ast` and two letters (a-p) per byte, at most 40 bytes of `[A-Za-z0-9_-]` (store.ts).
  * It holds no digit: about one hex id in 8,000 read as a card number, so the inbox refused the whole request
@@ -448,6 +456,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           kind,
           tool: context.tool,
           args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
+          ...editSummaryField(context),
           reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,

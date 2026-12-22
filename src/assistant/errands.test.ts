@@ -17,6 +17,8 @@ import {
   checkErrand,
   type Errand,
   ERRAND_GOAL_MAX,
+  ERRAND_NAME_MAX,
+  ERRAND_SUMMARY_MAX,
   ERRAND_TAKES_MAX,
   errandOfCard,
   errandSpend,
@@ -367,6 +369,23 @@ describe("the report", () => {
     expect(get(id).report?.state).toBe("sent");
   });
 
+  test("the longest report and idle card still fit a Telegram message", async () => {
+    const long = (max: number) => "<&> word ".repeat(max).slice(0, max - 1) + "x";
+    const { id } = started(long(ERRAND_NAME_MAX), long(ERRAND_GOAL_MAX));
+    for (let n = 0; n < 7; n += 1) linkErrandSend(id, { sessionId: `s${n}`, project: `/work/${"p".repeat(250)}${n}`, chatSession: "chat-1", at: new Date(clock).toISOString() }, deps());
+    clock += ERRAND_IDLE_MS;
+    await processNow().flush();
+    expect((await finishErrand(id, { outcome: "failed", summary: long(ERRAND_SUMMARY_MAX), by: "assistant", outside: true }, deps())).ok).toBe(true);
+    // A repeat is the longest: it also says it may be one.
+    markTries(id, "report", { times: 1, at: new Date(clock - 24 * 60 * 60_000).toISOString() }, deps());
+    await processNow().flush();
+    expect(api.sent).toHaveLength(2);
+    expect(api.sent[1]?.text).toContain("may be a repeat");
+    // Telegram counts the text without its tags and entities.
+    const shown = api.sent.map(({ text }) => text.replace(/<\/?[a-z]+>/g, "").replace(/&(lt|gt|amp);/g, "x").length);
+    for (const length of shown) expect(length).toBeLessThan(4_096);
+  });
+
   test("a summary written after outside text says so", async () => {
     const { id } = started();
     await finishErrand(id, { outcome: "failed", summary: "alpha says it is done", by: "assistant", outside: true }, deps());
@@ -510,6 +529,17 @@ describe("the idle card", () => {
       expect(get(id).end?.summary).toContain("Last note: half of it is written");
       expect(get(id).end?.outside).toBe(outside ? true : undefined);
     }
+  });
+
+  test("the buttons of other cards do nothing on it, and its buttons nothing on the limit's card", async () => {
+    const { id, cardId, daemon } = await idle();
+    const other = daemon.registry.open({ source: { kind: "spend-limit", sessionId: "assistant" }, kind: "question", question: { text: "The daily limit is reached", options: [{ id: "once", label: "Allow one turn" }] } }).id;
+    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, requests: daemon.registry, deadlineMs: DEADLINE_MS, now: () => clock, errands: deps(), chatService: true });
+    for (const verb of ["dismiss", "once", "raise", "stop", "resume", "allow", "deny", "ask"] as const) await handler.handle([press(api, verb, cardId)]);
+    for (const verb of ["continue", "finish", "cancel"] as const) await handler.handle([press(api, verb, other)]);
+    expect(get(id).state).toBe("active");
+    expect([cardId, other].map((card) => daemon.registry.get(card)?.state)).toEqual(["open", "open"]);
+    expect(listIncoming(dir, clock)).toEqual([]);
   });
 
   test("a press by somebody else, or on an errand that ended meanwhile, changes nothing", async () => {

@@ -86,10 +86,10 @@ function answeredVerb(decision: RequestDecision | undefined): "allowed" | "denie
   return decision === "allow" ? "allowed" : decision === "deny" ? "denied" : "answered";
 }
 
-/** `answeredVerb` of a settled record. A done card's record (done-card.ts) names its answer itself: "continued", "dismissed". */
+/** `answeredVerb` of a settled record. The records the assistant process opens itself (done-card.ts, limit-card.ts) name their answer: "continued", "stopped for today". */
 function recordVerb(record: RequestRecord): string {
   const settled = record.history.at(-1);
-  if (record.source.kind === "telegram-escalation" && settled?.reason !== undefined) return settled.reason;
+  if ((record.source.kind === "telegram-escalation" || record.source.kind === "spend-limit") && settled?.reason !== undefined) return settled.reason;
   return answeredVerb(record.kind === "permission" ? settled?.decision : undefined);
 }
 

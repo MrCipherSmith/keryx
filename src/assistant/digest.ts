@@ -96,6 +96,8 @@ export interface DigestInput {
   readonly problems: readonly DigestProblem[];
   /** Absent: spend is not tracked. `unreadable`: it is, and could not be read. */
   readonly spend?: DigestSpend | "unreadable";
+  /** Today's spend against the daily limit (`limitWords`). Absent: no limit is checked. */
+  readonly limit?: string;
 }
 
 export interface Digest {
@@ -146,7 +148,8 @@ const DELIVERY_WORDS = new Map<string, string>([
 
 /**
  * `text` with this machine's folders shortened: an absolute path names the owner's account. A folder matches only as a
- * whole path segment, in any letter case (macOS paths ignore it), the longest first.
+ * whole path segment, in any letter case (macOS paths ignore it), the longest first. A project folder matches only where a
+ * path starts: with the project `/app`, `src/app/a.ts` is another file.
  */
 export function shortenFolders(text: string, folders: DigestInput["folders"]): string {
   if (folders === undefined) return text;
@@ -157,7 +160,10 @@ export function shortenFolders(text: string, folders: DigestInput["folders"]): s
   for (const { folder, home } of all) {
     const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (home) short = short.replace(new RegExp(`${escaped}(?![\\p{L}\\p{N}_-])`, "giu"), "~");
-    else short = short.replace(new RegExp(`${escaped}/`, "giu"), "").replace(new RegExp(`${escaped}(?![\\p{L}\\p{N}_-])`, "giu"), "the project folder");
+    else {
+      const start = `(?<![\\p{L}\\p{N}_.~-])${escaped}`;
+      short = short.replace(new RegExp(`${start}/`, "giu"), "").replace(new RegExp(`${start}(?![\\p{L}\\p{N}_-])`, "giu"), "the project folder");
+    }
   }
   return short;
 }
@@ -332,6 +338,7 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
       ...sections.flatMap((section) => renderSection(section, limit)),
       "",
       spendLine(input.spend),
+      ...(input.limit === undefined ? [] : [`daily limit: ${input.limit}`]),
     ].join("\n");
   // Whole lines are left out, and counted, until it fits: a cut in the middle could end a line on half a fact.
   let limit = ITEMS_MAX;

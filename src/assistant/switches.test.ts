@@ -28,6 +28,14 @@ test("the done card is off until it is turned on, by setting or environment", ()
   expect(assistantSwitchOn("doneCard", {}, dir)).toBe(true);
 });
 
+test("the approval card is off until it is turned on, by setting or environment", () => {
+  expect(assistantSwitchOn("approvalCard", {}, fresh())).toBe(false);
+  expect(assistantSwitchOn("approvalCard", { KERYX_ASSISTANT_APPROVAL_CARD: "1" }, fresh())).toBe(true);
+  const dir = fresh();
+  expect(setAssistantConfigValue("switches.approvalCard", "on", dir, "false").ok).toBe(true);
+  expect(assistantSwitchOn("approvalCard", {}, dir)).toBe(true);
+});
+
 test("a saved switch applies at the next start, not in the process that already read it", () => {
   const dir = fresh();
   expect(setAssistantConfigValue("switches.service", "off", dir).ok).toBe(true);

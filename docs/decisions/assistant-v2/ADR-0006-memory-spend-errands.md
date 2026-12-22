@@ -1,6 +1,6 @@
 # ADR-0006: Owner preferences, the spend ledger, limits and errands
 
-- **Status:** Accepted (2026-12-22). Slices S1, S2 and S4 are implemented; see "As built" for S2 and S4. The owner accepted every recommendation in Q6.1–Q6.8 on
+- **Status:** Accepted (2026-12-22). Slices S1 to S4 are implemented; see "As built" for S2, S3 and S4. The owner accepted every recommendation in Q6.1–Q6.8 on
   2026-12-22; a decision marked **(owner, Q6.n)** follows the answer recorded under that question. Slice S1 (the spend
   ledger, AV-6.2) moved to P5 (Q6.1).
 - **Scope:** P6 of the assistant v2 program: AV-6.1 (owner preferences), AV-6.2 (spend tracking), AV-6.3 (limits),
@@ -191,11 +191,45 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   the path.
 - Both files are the owner's: a process running as the owner that writes both by hand is outside what this protects against.
 
+### As built: S3 (daily limits)
+
+- **Unpriced calls (Q6.4).** The first one of a day under a limit sends one plain warning, once a day like the one at 80 %,
+  and holds nothing. The status, `limits show` and the digest say these calls next to the limit. An unreadable ledger, a ledger that is
+  switched off and a limit file that cannot be used hold the queue. The "spend unknown" card has no "Raise": a higher limit
+  does not make the spend known.
+- **`limits.json` has one more field**, `today: { day, usd }`, so that "Raise today's limit" ends with the day.
+  `limits set` drops it. An unknown key or a write bit refuses the file.
+- **"Stop for today" can be taken back.** §3 has no way back. The next waiting message is said once, on a card with one
+  button, "Resume": it drops the stop and the limit's own card comes back. It allows no turn and lifts no limit. A limit
+  set no higher than the one it was pressed at leaves the stop, and `limits set` says so.
+- **A press only settles the registry record**; the first settle line in the journal wins. The assistant process alone
+  applies it, once, and records the effect in `limits-state.json` before it uses it: the allowance is gone from the file
+  before the turn is sent. A crash there costs the owner that turn's allowance; it never gives two.
+- **Turns the queue did not send** (a project's reply, a wake, a chat with no service) are checked before their first
+  model call too. The turn the owner allowed is not checked again and may start a subagent, but reaches no project session.
+- **While the queue is held** every waiting text is on disk, also one typed in Desktop (without its pictures), and
+  closing the app does not drop it. Stop in the app takes back that app's own.
+- **The warning** is marked before it is sent. A send that failed is tried again (not one Telegram rejected); a crash in between loses
+  that warning. A network failure after Telegram took the message can still show it twice.
+- **What asks the operator** in every mode: `limits set|clear`, the limit and state files, the spend ledger (deleting it
+  would lower the count), and a command that sets `KERYX_ASSISTANT_LIMITS` or `KERYX_SPEND_LEDGER` to anything but `1`.
+  Not seen, besides S2's list: `env -i keryx assistant start`.
+- **Not limited** (they count): a subagent already running finishes; the assistant process's own calls that judge a
+  session's request go on; so do the single calls the owner asks for outside a turn: a side question in the assistant
+  chat and a voice recap. §3 stops the queue, a turn's next call and the tools that start work, and these are none.
+- **A damaged `driven.jsonl`** makes the spend unknown on every later day with a call of an owner session: the lost line
+  may name that session, and a session is driven from its first send on, so no later day can be ruled out. The guide has the repair. A ledger line that could not be written (a full disk) leaves no trace to find.
+- `perErrandUsd` is read and kept, and used by nothing until S5.
+
 ### As built: S4 (errands)
 
 - `limitUsd` is not a field yet: nothing enforces it before S5, and a limit on the card that does not hold would mislead.
   S5's place is ready: `pauseErrand` / `resumeErrand` in `src/assistant/errands.ts`, and `errandTakesWork`, the one check a
   send with `errand` passes before its approval and again before it leaves.
+- At the daily limit (S3) an errand gets no way past it: a send for it is refused like any other, the idle card's Continue
+  joins the held queue, and the turn about a session's reply is checked before its first call, also right after a turn the
+  owner allowed. That reply stays in the chat's history; nothing runs again by itself when the limit is lifted, so the
+  errand goes on with the owner's next message or its idle card. Its report and its idle card cost nothing and still go out.
 - External runs are not linked: the chat has no tool of its own that starts one. A flow is linked by `errand_note` with
   `project` and `flowId`.
 - The record also keeps, per session, the assistant chat session that drives it and the sends whose turns have not ended

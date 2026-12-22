@@ -287,11 +287,22 @@ function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: S
 
 const damageWords = ({ where, reason, whole }: SpendDamage): string => `${where}${whole ? " " : ": "}${reason}`;
 
+/** How `SpendDamage.where` names the list of driven sessions. */
+export const DRIVEN_LIST = "assistant/driven.jsonl";
+const readDriven = (dir: string | undefined) => readLines(assistantDrivenPath(dir), DRIVEN_LIST, isDrivenLine);
+
+/** What the assistant spent in `window`, read at once: the daily limit is checked with it between two steps. */
+export function readAssistantSpend(window: SpendWindow, options: Pick<ReadSpendOptions, "dir" | "dataDir"> = {}): Pick<SpendReport, "assistantTotal" | "assistantDamage"> {
+  const { calls, damage: callDamage } = readCalls(window, options.dataDir ?? options.dir);
+  const driven = readDriven(options.dir);
+  return summariseSpend({ calls, driven: driven.lines, callDamage, drivenDamage: driven.damage }, window);
+}
+
 /** What was spent in `window`. Reads only; a file that cannot be read is named in `problems`, never counted as $0. */
 export async function readSpend(window: SpendWindow, options: ReadSpendOptions = {}): Promise<SpendReport> {
   const { calls, damage: callDamage } = readCalls(window, options.dataDir ?? options.dir);
   const problems = callDamage.map(damageWords);
-  const driven = readLines(assistantDrivenPath(options.dir), "assistant/driven.jsonl", isDrivenLine);
+  const driven = readDriven(options.dir);
   if (driven.damage !== undefined) problems.push(`${damageWords(driven.damage)}: a session the assistant drove may be shown as your own`);
 
   const triggerRuns: { projectRoot: string; records: readonly TriggerRunRecord[] }[] = [];
@@ -326,17 +337,22 @@ function count(n: number): string {
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** The calls keryx could not price, with their tokens. */
+export function unpricedWords({ unpricedCalls, unpricedTokens, unpricedWithoutTokens }: SpendTotals): string {
+  const known = `${count(unpricedTokens.in)} in, ${count(unpricedTokens.out)} out tokens`;
+  const tokens = unpricedWithoutTokens === unpricedCalls ? "tokens unknown" : unpricedWithoutTokens === 0 ? known : `${known}; tokens unknown for ${unpricedWithoutTokens}`;
+  return `${plural(unpricedCalls, "call")} unpriced (${tokens})`;
+}
+
 /**
  * A total in words. Calls keryx could not price are said, with their tokens; they never read as $0, and neither does an
  * `incomplete` ledger (`SpendReport.incomplete`).
  */
 export function spendWords(totals: SpendTotals, incomplete = false): string {
   if (incomplete) return totals.calls === 0 ? "unknown, the ledger could not be read in full" : `${spendWords(totals)}, incomplete`;
-  const { usd, calls, unpricedCalls, unpricedTokens, unpricedWithoutTokens } = totals;
+  const { usd, calls, unpricedCalls } = totals;
   if (calls === 0) return "$0.00 (no calls)";
-  const known = `${count(unpricedTokens.in)} in, ${count(unpricedTokens.out)} out tokens`;
-  const tokens = unpricedWithoutTokens === unpricedCalls ? "tokens unknown" : unpricedWithoutTokens === 0 ? known : `${known}; tokens unknown for ${unpricedWithoutTokens}`;
-  const unpriced = `${plural(unpricedCalls, "call")} unpriced (${tokens})`;
+  const unpriced = unpricedWords(totals);
   if (usd === null) return `price unknown: ${unpriced}`;
   return `${dollars(usd)} (${plural(calls, "call")})${unpricedCalls === 0 ? "" : `, plus ${unpriced}`}`;
 }

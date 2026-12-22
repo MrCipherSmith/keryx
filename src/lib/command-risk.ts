@@ -1648,14 +1648,28 @@ function isOperatorReviewForm(args: readonly string[]): boolean {
   return false;
 }
 
+const LIMIT_SWITCH = /^(?:-u|--unset=)?(?:KERYX_ASSISTANT_LIMITS|KERYX_SPEND_LEDGER)(?:=|$)/;
+const ENV_BUILTINS: ReadonlySet<string> = new Set(["export", "declare", "typeset", "readonly", "unset", "env"]);
+
 /**
- * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1), `keryx assistant config set switches.*`, `keryx assistant rights set` and `keryx assistant preferences remove` are decisions only the operator takes
+ * A command that sets one of the two switches the assistant's daily limit needs to anything but `1`, or unsets it: a keryx
+ * started from it checks no limit. `words` are the command's own, its leading assignments included.
+ */
+function liftsSpendLimit(words: readonly string[]): boolean {
+  const command = words.findIndex((word) => !/^\w+\+?=/.test(word));
+  const own = ENV_BUILTINS.has(baseName(words[command])) ? words : words.slice(0, command < 0 ? words.length : command);
+  return own.some((word) => LIMIT_SWITCH.test(word) && !/=1$/.test(word));
+}
+
+/**
+ * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1), `keryx assistant config set switches.*`, `keryx assistant rights set`, `keryx assistant limits set|clear`, an environment that takes the daily limit away ({@link liftsSpendLimit}) and `keryx assistant preferences remove` are decisions only the operator takes
  * (their CLI needs a terminal; inside keryx shell the operator answers a card instead). A `shell_exec` of one of them always
  * asks, in every permission mode, and no answer is remembered. Parsed words like {@link touchesReviewPublish}, so a split or
  * escaped spelling and a verb the shell assembles (`learn $V`, `keryx $H machine pair`) are seen too. Pure.
  */
 export function touchesOperatorDecision(raw: string): boolean {
-  return anySimpleCommand(joinContinuations(raw), (words, expands) => {
+  return anySimpleCommand(joinContinuations(raw), (words, expands, rawWords) => {
+    if (liftsSpendLimit(rawWords)) return true;
     const args = keryxArgs(words);
     if (args === undefined) return false;
     const lower = args.map((w) => w.toLowerCase());
@@ -1686,6 +1700,8 @@ export function touchesOperatorDecision(raw: string): boolean {
       if (lower.includes("errands") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "start" || w.toLowerCase() === "cancel" || wordIsOpaque(w))) return true;
       // The rights say what the assistant may answer: `rights show` reads them, `rights set` replaces them.
       if (lower.includes("rights") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "set" || wordIsOpaque(w))) return true;
+      // The daily spend limit (ADR-0006 §3): `limits show` reads it.
+      if (lower.includes("limits") && args.slice(assistant + 1).some((w) => ["set", "clear"].includes(w.toLowerCase()) || wordIsOpaque(w))) return true;
       if (lower.slice(assistant + 1).includes("answer") || (lower.includes("config") && lower.slice(assistant + 1).some((w) => w.startsWith("switches."))) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
     }
     const external = lower.indexOf("external");

@@ -68,6 +68,7 @@ import {
   parseCallbackData,
   pressedOption,
   readEscalation,
+  requestDigest,
   requestSummary,
   sessionClosure,
   writeEscalation,
@@ -80,6 +81,7 @@ import {
 import { answerDoneCard } from "./done-card";
 import { answerErrandCard } from "./errand-publisher";
 import { type ErrandDeps, errandOfCard } from "./errands";
+import { answerLimitCard, isLimitChoice } from "./limit-card";
 import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
@@ -184,6 +186,15 @@ export const WRONG_PLACE_HINT = "The assistant does not read this topic. Write t
 /** The hint is given at most once per thread in this time. */
 const HINT_EVERY_MS = 10 * 60_000;
 const COMMANDS_REFUSED = "Commands are not run from Telegram. Write the request in words.";
+/** What Ask puts into the assistant chat. A name that is not a plain one-line name is left out. */
+function askMessage(request: AssistantRequest): string {
+  const plain = (name: string, allowed: RegExp): string => (allowed.test(name) ? name : "(name not shown)");
+  return [
+    `[Telegram, Ask button on an approval card: request ${request.id}, tool ${plain(request.tool, /^[\w.:-]{1,80}$/)}, project ${plain(request.project, /^[\p{L}\p{N} ._~@+()/\\:-]{1,300}$/u)}, session ${plain(request.sessionId, /^[\w.:-]{1,200}$/)}]`,
+    "What does this request do, and why does the session need it? Ask that session with project_session_ask (project_requests_list also shows the request when you sent that session work) and tell me in a few sentences; say so if another session answered. Do not answer the request: I decide on the card.",
+  ].join(" ");
+}
+
 const NOT_OPEN = "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued.";
 /** The echoed transcript has to fit a message with its icon. */
 const TRANSCRIPT_SHOWN_MAX = 3_500;
@@ -575,6 +586,36 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   /** A chat takes a message: the service's (queued while its process restarts), else an app chat that is open now. */
   const chatTakesMessages = (): boolean => deps.chatService === true || chatListening(deps.dir);
 
+  /**
+   * Ask: one fixed message to the assistant chat about a request that stays open (p5-plan Q4). It names the project,
+   * session and request in keryx's own words and carries nothing of the request itself (a command, a path or a diff is
+   * the project's text, and the chat would read it as the owner's). The chat looks the request up, where it is marked.
+   */
+  const askTheChat = (request: AssistantRequest, record: EscalationRecord, query: BotCallbackQuery, telegram: AssistantTelegramConfig): string => {
+    if (record.askedAt !== undefined) return "Already asked in the assistant chat.";
+    const pressed = query.message;
+    if (pressed === undefined || !chatTakesMessages()) return "The assistant chat is not open in Keryx Desktop, so nothing was asked. Open Assistant there and press Ask again.";
+    const threadId = pressed.message_thread_id;
+    const driven = threadId === undefined ? undefined : sessionOfThread(deps.dir, telegram.chatId, threadId);
+    try {
+      queueIncoming(deps.dir, askMessage(request), now(), {
+        chatId: pressed.chat.id,
+        messageId: pressed.message_id,
+        ...(threadId === undefined ? {} : { threadId }),
+        ...(driven === undefined || driven.closed === true ? {} : { session: driven.sessionId }),
+      });
+    } catch {
+      event("ask-failed", request.id);
+      return "Could not ask the assistant chat. Read the request in Keryx Desktop.";
+    }
+    try {
+      writeWithCopyEdit({ ...record, askedAt: new Date(now()).toISOString() });
+    } catch {
+      event("record-failed", request.id);
+    }
+    return "Asked in the assistant chat. The request stays open.";
+  };
+
   const handleCallback = async (query: BotCallbackQuery): Promise<void> => {
     const parsed = parseCallbackData(query.data);
     if (parsed === undefined) return;
@@ -597,6 +638,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         return;
       }
       await notice(query.id, answerDoneCard({ ...dirOption, registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, now }).message);
+      return;
+    }
+    if (isLimitChoice(parsed.verb)) {
+      const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
+      await notice(query.id, answerLimitCard({ registry, id: parsed.requestId, choice: parsed.verb, where: "telegram" }).message);
       return;
     }
     const status = requestStatus(parsed.requestId, deps.dir);
@@ -685,11 +731,23 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       return;
     }
 
+    if (parsed.verb === "ask") {
+      await notice(query.id, askTheChat(read.request, record, query, telegram));
+      return;
+    }
+
+    // What a yes settles is what the card showed: a row that reads otherwise now is not the one that was approved.
+    if (parsed.verb !== "deny" && record.digest !== undefined && record.digest !== requestDigest(read.request)) {
+      event("request-changed", parsed.requestId);
+      await notice(query.id, "The request changed after this card was posted. Answer it in Keryx Desktop.");
+      return;
+    }
     // The card's second yes: an allow that also names what else the card said the button does.
     const choice = parsed.verb === "alt" ? read.request.cardChoice : undefined;
     const answer: AssistantAnswer = choice === undefined ? { decision: parsed.verb === "allow" ? "allow" : "deny" } : { decision: "allow", choice: choice.id };
     const outcome = await commitAnswer(read.request, record, answer, { fromId: query.from.id, chatId: chatId as number });
-    const done = answer.decision === "allow" ? "Allowed." : isAskRow(read.request) ? "Dismissed." : "Denied.";
+    const [yes, no] = record.words === "approve" ? ["Approved.", "Rejected."] : ["Allowed.", "Denied."];
+    const done = answer.decision === "allow" ? yes : isAskRow(read.request) ? "Dismissed." : no;
     await notice(query.id, pressNotice(outcome, done));
   };
 

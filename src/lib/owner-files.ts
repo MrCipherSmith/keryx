@@ -1,6 +1,7 @@
 // Which calls reach the files that hold the owner's own decisions (ADR-0006): their memory (`~/.keryx/memory`, where the
-// assistant's preferences are kept) and the assistant's config folder (`<config dir>/assistant`: rights.json,
-// preferences.json, errands, config.json). Such a call asks in every permission mode, like one that names keryx's credentials.
+// assistant's preferences are kept), the assistant's config folder (`<config dir>/assistant`: rights.json,
+// preferences.json, limits.json, errands, config.json) and the spend ledger the daily limit is checked against (`<data dir>/spend`).
+// Such a call asks in every permission mode, like one that names keryx's credentials.
 //
 // A command is judged by the names in its text and by where each word lands on disk: a relative path
 // (`../memory/decisions/x.md` from the assistant's workspace, which sits right beside the memory), a path after `cd`, a
@@ -13,16 +14,18 @@
 
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { keryxConfigDir } from "./config-dir";
+import { keryxConfigDir, keryxDataDir } from "./config-dir";
 import { resolveKeryxHomeDir, userStorePaths } from "./keryx-home";
 
 /** The folders and files by name, wherever the config dir is. */
-const OWNER_NAMES: readonly string[] = [".keryx/memory", "keryx/assistant/rights.json", "keryx/assistant/preferences.json", "keryx/assistant/errands", "keryx/assistant/config.json"];
+const OWNER_NAMES: readonly string[] = [".keryx/memory", "keryx/assistant/rights.json", "keryx/assistant/preferences.json", "keryx/assistant/limits", "keryx/assistant/errands", "keryx/assistant/config.json", "keryx/spend"];
 
 export interface OwnerFilesDeps {
   readonly env?: NodeJS.ProcessEnv;
   /** Test seam: the keryx config dir. */
   readonly configDir?: string;
+  /** Test seam: the keryx data dir. Default: `configDir`. */
+  readonly dataDir?: string;
 }
 
 /** `target` with the links of its deepest existing folder resolved. */
@@ -62,7 +65,7 @@ function reaches(target: string, root: string): boolean {
 
 function ownerRoots(deps: OwnerFilesDeps): string[] {
   const env = deps.env ?? process.env;
-  const roots = [path.resolve(userStorePaths(env).memory), path.resolve(keryxConfigDir(deps.configDir), "assistant")];
+  const roots = [path.resolve(userStorePaths(env).memory), path.resolve(keryxConfigDir(deps.configDir), "assistant"), path.resolve(keryxDataDir(deps.dataDir ?? deps.configDir), "spend")];
   return [...new Set([...roots, ...roots.map(withLinksResolved)])];
 }
 
@@ -74,6 +77,13 @@ function reachesOwnerFiles(target: string, roots: readonly string[]): boolean {
 export function pathsTouchOwnerFiles(paths: readonly string[], root: string, deps: OwnerFilesDeps = {}): boolean {
   const roots = ownerRoots(deps);
   return paths.some((target) => reachesOwnerFiles(path.resolve(root, target), roots));
+}
+
+/** The paths a word may carry behind an option letter (`-o../memory/x`) or a script's command (sed's `w../memory/x`). */
+function gluedPaths(word: string): string[] {
+  const climbing = /[^./\\]((?:\.\.\/).*)$/.exec(word)?.[1];
+  const attached = /^-[A-Za-z](?=.)(?!-)(.*)$/.exec(word)?.[1];
+  return [climbing, attached].filter((part) => part !== undefined);
 }
 
 /** True when a word of `command`, run in `cwd`, names a path that reaches the owner's files. */
@@ -104,7 +114,8 @@ export function commandTouchesOwnerFiles(command: string, cwd: string, deps: Own
     if (entering && word.startsWith("-")) continue;
     const local = word === "~" || word.startsWith("~/") ? path.join(home, word.slice(1)) : word;
     const targets = [...bases].map((base) => path.resolve(base, local));
-    if (targets.some((target) => reachesOwnerFiles(target, roots))) return true;
+    const glued = gluedPaths(word).flatMap((part) => [...bases].map((base) => path.resolve(base, part)));
+    if ([...targets, ...glued].some((target) => reachesOwnerFiles(target, roots))) return true;
     // Bounded: a command with many `cd`s keeps the first folders it names.
     if (entering && bases.size < 64) for (const target of targets) bases.add(target);
     entering = false;

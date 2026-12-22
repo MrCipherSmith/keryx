@@ -28,6 +28,11 @@
 // question without option buttons. The offered verbs and option ids are kept with the record, and callbacks.ts refuses
 // any other verb, and an option whose id changed, before anything is written.
 //
+// With the `approvalCard` switch on, a permission card reads Approve / Reject and has an Ask button, and a card for an
+// edit shows what it changes: files, counts and the diff (diff-summary.ts). Such a card may keep Approve although the
+// diff was cut, when the summary names every file the patch touches and the card says what was cut (owner decision,
+// p5-plan Q5). Which buttons appear follows from those facts and never from the text of the diff.
+//
 // The whole phase is suggest-only. Nothing here writes an allow or a deny: the provider's outcome is
 // read for its suggestion and its reason, and an `answer` arm (A2) is ignored. What reaches the session
 // is decided by a verified button press in callbacks.ts, and by nothing else.
@@ -60,7 +65,9 @@
 // `assistant-chat` and no suggested answer, and it sits in the floor (`self-request`), so it is never
 // answered by the assistant.
 
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { CARD_CHOICE_LABEL_MAX } from "../lib/operator-card";
@@ -69,10 +76,13 @@ import { copyTextButton, isBotApiError, type BotApi, type InlineButtonStyle, typ
 import { redactSensitiveText } from "../security/service";
 import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest } from "./broker";
+import { type EditBody, patchArgs, renderEditBody, renderPathsBody, summarizeEdit } from "./diff-summary";
+import { shortenFolders } from "./digest";
 import { dropOrphaned, isOrphaned } from "./stale";
 import { processIsAlive } from "./telegram-runtime";
 import { journalDropped, journalEscalation, journalUndelivered, type DecisionBase } from "./journal";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
+import type { LimitChoice } from "./limit-card";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToTopics } from "./telegram-topic";
@@ -88,9 +98,9 @@ export type TelegramEventSink = (kind: string, detail: string) => void;
  * (`ast:opt:<index>:<requestId>`), and the record keeps the option ids the buttons offered, so a press answers the
  * option the button showed or nothing. `alt` is a card's second yes (`AssistantRequest.cardChoice`).
  */
-export type CallbackVerb = "allow" | "deny" | "other" | "opt" | "alt";
-/** The buttons of a card that is a registry request of its own (done-card.ts): their id is the record's, not an inbox row's. */
-export type CardVerb = "continue" | "dismiss" | "finish" | "cancel";
+export type CallbackVerb = "allow" | "deny" | "ask" | "other" | "opt" | "alt";
+/** The buttons of a card that is a registry request of its own (done-card.ts, errand-publisher.ts and limit-card.ts): their id is the record's, not an inbox row's. */
+export type CardVerb = "continue" | "dismiss" | "finish" | "cancel" | LimitChoice;
 export const CALLBACK_PREFIX = "ast";
 /** Telegram's limit for `callback_data`. */
 export const CALLBACK_DATA_MAX_BYTES = 64;
@@ -105,8 +115,8 @@ export function callbackData(verb: CallbackVerb | CardVerb, requestId: string, i
   return data;
 }
 
-const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|alt|continue|dismiss|finish|cancel)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
-const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other", "opt", "alt"];
+const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "ask", "other", "opt", "alt"];
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|ask|other|alt|continue|dismiss|finish|cancel|once|raise|stop|resume)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
 
 // ---------------------------------------------------------------------------------------------
 // What each request kind can use. Shared by the message (escalation.ts), the press (callbacks.ts) and
@@ -186,7 +196,7 @@ function flattenLines(text: string): string {
 
 /** The request holds a character that changes what the operator reads (see `markHidden`). */
 export function requestHasHiddenChars(request: AssistantRequest): boolean {
-  return hasHiddenChars(fullRequestText(request));
+  return request.edit?.hidden === true || hasHiddenChars(fullRequestText(request));
 }
 
 export type AllowTarget = { ok: true; option: AskRowOption } | { ok: false; reason: string };
@@ -209,7 +219,12 @@ export function askAllowTarget(request: AssistantRequest): AllowTarget {
 
 /** The verbs a request kind can use at all, before anything about the message is known. */
 export function kindVerbs(request: AssistantRequest): CallbackVerb[] {
-  if (!isAskRow(request)) return requestHasHiddenChars(request) ? ["deny"] : ["allow", "deny", ...(request.cardChoice === undefined ? [] : ["alt" as const])];
+  if (!isAskRow(request)) {
+    // Ask goes to the assistant chat, so a request of that chat itself has none.
+    const ask: CallbackVerb[] = isAssistantChatRequest(request) ? [] : ["ask"];
+    const alt: CallbackVerb[] = request.cardChoice === undefined ? [] : ["alt"];
+    return requestHasHiddenChars(request) ? ["deny", ...ask] : ["allow", "deny", ...ask, ...alt];
+  }
   // A named option is the operator's explicit choice: offered for every class, floor classes included (owner decision
   // 2026-12-18), whenever the options can be shown whole.
   const opt: CallbackVerb[] = optionButtonsWithheld(request) === undefined ? ["opt"] : [];
@@ -292,6 +307,12 @@ export interface EscalationRecord {
    * row's option `i` still has that id. Absent: no option button was offered.
    */
   options?: string[];
+  /** The card's buttons read Approve and Reject, and so does its outcome. Absent: Allow and Deny. */
+  words?: "approve";
+  /** The request as the card showed it (`requestDigest`). An Allow for a row that reads otherwise is refused. */
+  digest?: string;
+  /** When Ask was pressed: one question per card. */
+  askedAt?: string;
   /**
    * The row's deadline in ms when the message was posted: the one its session stamped when it asked, or the one
    * config.json held at the post when shorter or when the row carries none (review r2 F-020). A press is judged by
@@ -348,7 +369,7 @@ export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
 /** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
 export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs" | "options">): CallbackVerb[] {
   const kind = kindVerbs(request);
-  const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow" && verb !== "opt" && verb !== "alt");
+  const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow" && verb !== "opt" && verb !== "ask" && verb !== "alt");
   return kind.filter((verb) => recorded.includes(verb) && (verb !== "opt" || (record.options !== undefined && record.options.length > 0)));
 }
 
@@ -360,6 +381,15 @@ export function pressedOption(request: AssistantRequest, record: Pick<Escalation
   const offered = record.options?.[index];
   const option = askArgsOf(request)?.options[index];
   return offered !== undefined && option !== undefined && option.id === offered ? option : undefined;
+}
+
+/**
+ * What a yes approves, as one value: the call, where it runs, the summary the card was made from, what the second yes
+ * adds, and whether the card warned about outside text.
+ */
+export function requestDigest(request: AssistantRequest): string {
+  const { tool, args, project, sessionId, edit, cardChoice, untrustedOrigin } = request;
+  return createHash("sha256").update(JSON.stringify([tool, args, project, sessionId, edit ?? null, cardChoice ?? null, untrustedOrigin ?? null])).digest("hex");
 }
 
 function escalationFile(requestId: string, dir?: string): string {
@@ -382,6 +412,9 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
     if (value.headline !== undefined && typeof value.headline !== "string") return undefined;
     if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
     if (value.options !== undefined && (!Array.isArray(value.options) || value.options.length > OPTION_BUTTONS_MAX || !value.options.every((id) => typeof id === "string"))) return undefined;
+    if (value.words !== undefined && value.words !== "approve") return undefined;
+    if (value.digest !== undefined && typeof value.digest !== "string") return undefined;
+    if (value.askedAt !== undefined && typeof value.askedAt !== "string") return undefined;
     if (value.closedAt !== undefined && typeof value.closedAt !== "string") return undefined;
     if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) return undefined;
     if (value.closeOutcome !== undefined && !(CLOSE_OUTCOMES as readonly unknown[]).includes(value.closeOutcome)) return undefined;
@@ -585,8 +618,11 @@ export function requestSummary(request: Pick<AssistantRequest, "tool" | "args">,
 }
 
 /** `<b>project</b> · what`: the line a closed message is cut to. */
-export function headlineOf(request: AssistantRequest): string {
-  return `<b>${escapeHtml(projectTitle(request))}</b> · ${escapeHtml(requestSummary(request))}`;
+export function headlineOf(request: AssistantRequest, home?: string): string {
+  const { main } = readableArgs(request.args);
+  // Only a path is shortened: a command must read as it runs.
+  const path = home !== undefined && request.kind === "edit" && main !== "" ? oneLine(shortPath(main, request.project, home), SUMMARY_MAX) : undefined;
+  return `<b>${escapeHtml(projectTitle(request))}</b> · ${escapeHtml(path ?? requestSummary(request))}`;
 }
 
 /** The project's folder name; the assistant's own chat is named as itself. */
@@ -622,6 +658,8 @@ export function escalationReasonText(reason: string): string {
 export interface EscalationView {
   reason: string;
   suggestion?: { verdict: string; reason: string };
+  /** The `approvalCard` switch is on: Approve / Reject / Ask, and what an edit changes. `home` is shown as `~`. */
+  approvalCard?: { readonly home: string };
 }
 
 /** Cut `text` at `max` UTF-16 units without splitting a surrogate pair. */
@@ -671,7 +709,9 @@ export interface RenderedEscalation {
   hiddenChars: boolean;
 }
 
-const BUTTON_TEXT: Record<Exclude<CallbackVerb, "opt" | "alt">, string> = { allow: "✅ Allow", deny: "❌ Deny", other: "✏️ Other answer" };
+const BUTTON_TEXT: Record<Exclude<CallbackVerb, "opt" | "alt">, string> = { allow: "✅ Allow", deny: "❌ Deny", ask: "💬 Ask", other: "✏️ Other answer" };
+/** The words of a permission card with the `approvalCard` switch on (owner decision, p5-plan Q3). The second yes keeps its own label. */
+const APPROVE_TEXT: Partial<Record<CallbackVerb, string>> = { allow: "✅ Approve", deny: "❌ Reject" };
 const CANCEL_QUESTION_TEXT = "❌ Cancel question";
 const BUTTON_STYLE: Partial<Record<CallbackVerb, InlineButtonStyle>> = { allow: "success", deny: "danger" };
 /** Telegram's copy_text limit, in characters. */
@@ -732,12 +772,34 @@ function renderAskBody(args: AskRowArgs, shownText: (text: string) => string): A
   return { blocks, questionCut, descriptionsCut: list.cut };
 }
 
+/** A file's path from the project folder, or from `~`. Only the start of the path is replaced, so it still names one file. */
+function shortPath(path: string, project: string, home: string): string {
+  if (project.length > 1 && path.startsWith(`${project}/`) && !path.startsWith(`${project}//`)) return path.slice(project.length + 1);
+  return home.length > 1 && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+/** What an edit changes, for its approval card. Undefined for any other request, and for one that cannot be summarised. */
+function editBody(request: AssistantRequest, home: string): EditBody | undefined {
+  if (request.kind !== "edit" || isAskRow(request)) return undefined;
+  const shown = (text: string): string => markHidden(redactSensitiveText(text));
+  // A patch is shown as it is, its paths and its text: a path in it counts from the project folder, so there is nothing to
+  // shorten, and a changed line must read as it is written.
+  const show = { text: shown, path: (path: string): string => shown(flattenLines(path)) };
+  const summary = request.edit ?? summarizeEdit(request.tool, request.args, hasHiddenChars);
+  if (summary === undefined) return renderPathsBody(request.args, { ...show, path: (path) => show.path(shortPath(path, request.project, home)) }, DETAIL_MAX);
+  return renderEditBody(summary, request.edit === undefined ? patchArgs(request.args) : undefined, show, DETAIL_MAX);
+}
+
 /** The message text (Telegram HTML), the buttons and the verbs they offer. Pure. */
 export function renderEscalation(request: AssistantRequest, view: EscalationView): RenderedEscalation {
   const session = request.sessionName?.trim() ?? "";
-  const task = oneLine(request.sessionTask ?? "", TASK_MAX);
+  const approval = isAskRow(request) ? undefined : view.approvalCard;
+  const allowWord = approval === undefined ? "Allow" : "Approve";
+  /** Prose about the request, with this machine's folders shortened. */
+  const short = (text: string): string => (approval === undefined ? text : shortenFolders(text, { projects: [request.project], home: approval.home }));
+  const task = oneLine(short(request.sessionTask ?? ""), TASK_MAX);
   const raw = fullRequestText(request);
-  const hiddenChars = hasHiddenChars(raw);
+  const hiddenChars = requestHasHiddenChars(request);
   const shownText = (text: string): string => markHidden(redactSensitiveText(text));
   const full = shownText(raw);
   const askArgs = askArgsOf(request);
@@ -745,7 +807,8 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const cutBySession = askArgs?.truncated === true;
   const askBody = askArgs === undefined ? undefined : renderAskBody(askArgs, shownText);
   // A question always shows its whole option list; only its own text may be cut. Anything else is cut as one block.
-  const fitsHere = askBody === undefined ? full.length <= DETAIL_MAX : !askBody.questionCut && !askBody.descriptionsCut;
+  const edit = approval === undefined ? undefined : editBody(request, approval.home);
+  const fitsHere = edit !== undefined ? edit.whole : askBody === undefined ? full.length <= DETAIL_MAX : !askBody.questionCut && !askBody.descriptionsCut;
   const fullyShown = fitsHere && !cutBySession;
   const ask = isAskRow(request);
   // Option buttons: one per option, for any class, when every option is shown whole (`optionButtonsWithheld`).
@@ -753,7 +816,8 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here. With option
   // buttons a question needs no Allow: the recommended option has its own (★) button.
   const verbs = kindVerbs(request).filter((verb) => {
-    if (verb === "allow" || verb === "alt") return fullyShown && !hiddenChars && optionIds.length === 0;
+    if (verb === "allow" || verb === "alt") return (fullyShown || edit?.enough === true) && !hiddenChars && optionIds.length === 0;
+    if (verb === "ask") return approval !== undefined;
     if (verb === "opt") return optionIds.length > 0;
     // A question's Other answer is an own answer; without option buttons it also takes an option id or label.
     if (verb === "other" && ask) return askArgs?.allowFreeform === true || optionIds.length === 0;
@@ -765,6 +829,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const isShell = request.tool === "shell_exec" && !ask;
   const blocks: string[] = [];
   if (askBody !== undefined) blocks.push(...askBody.blocks);
+  else if (edit !== undefined) blocks.push(...edit.blocks);
   else if (!fitsHere) blocks.push(block(`${clipSafe(full, DETAIL_MAX)}…`));
   else if (full.length === 0) blocks.push(block(request.tool));
   else {
@@ -775,7 +840,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const shownCommand = shownText(main);
   const copyable = isShell && fitsHere && !hiddenChars && shownCommand.length >= 1 && Array.from(shownCommand).length <= COPY_MAX;
   const lines = [
-    `${ask ? "❓ <b>Question</b>" : "🔐 <b>Allow?</b>"} · <b>${escapeHtml(projectTitle(request))}</b>${session.length === 0 ? "" : ` · ${escapeHtml(oneLine(session, FIELD_MAX))}`}`,
+    `${ask ? "❓ <b>Question</b>" : `🔐 <b>${allowWord}?</b>`} · <b>${escapeHtml(projectTitle(request))}</b>${session.length === 0 ? "" : ` · ${escapeHtml(oneLine(session, FIELD_MAX))}`}`,
     escapeHtml(wantText(request)),
     ...blocks,
     // The context, the reason and the suggestion are secondary: one fold, plain text only (entities cannot nest in a quote).
@@ -784,21 +849,23 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
       `<b>Why you are asked</b>: ${escapeHtml(escalationReasonText(view.reason))}`,
       ...(view.suggestion === undefined
         ? []
-        : [`<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`)}`]),
+        : [`<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(short(view.suggestion.reason), REASON_MAX)}`)}`]),
     ].join("\n")}</blockquote>`,
   ];
   if (askBody !== undefined) {
     if (askBody.questionCut) lines.push(`<b>Not shown in full</b>: ${escapeHtml("the question text is longer than this message can show; every option is listed whole.")}`);
     else if (askBody.descriptionsCut) lines.push(`<b>Not shown in full</b>: ${escapeHtml("option descriptions are shortened here; every option id and label is listed whole.")}`);
     if (cutBySession) lines.push(`<b>Cut by the session</b>: ${escapeHtml("the session cut the question before it reached the assistant.")}`);
+  } else if (edit?.cut !== undefined) {
+    lines.push(`<b>Not shown in full</b>: ${escapeHtml(`${edit.cut}${edit.enough ? "" : ` ${allowWord} is not offered here.`}`)}`);
   } else if (!fitsHere) {
-    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).")}`);
+    lines.push(`<b>Not shown in full</b>: ${escapeHtml(`the request is longer than this message can show, so ${allowWord} is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).`)}`);
   } else if (cutBySession) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).")}`);
   }
   if (request.untrustedOrigin === true) lines.push(`⚠️ <b>After outside text</b>: ${escapeHtml(UNTRUSTED_ORIGIN_WARNING)}`);
   if (hiddenChars) {
-    lines.push(`<b>Hidden characters</b>: ${escapeHtml(`the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so ${ask ? "no option button is" : "Allow is not"} offered here.`)}`);
+    lines.push(`<b>Hidden characters</b>: ${escapeHtml(`the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so ${ask ? "no option button is" : `${allowWord} is not`} offered here.`)}`);
   }
   if (ask) {
     if (optionIds.length > 0) {
@@ -819,9 +886,12 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
       lines.push(`<b>Other answer</b>: ${escapeHtml(optionIds.length > 0 ? "reply with your own answer." : "reply with an option id or label, or your own answer if the question takes one.")}`);
     }
   }
-  lines.push(`<i>${escapeHtml(`${effectiveClass(request)} · ${oneLine(request.project, FIELD_MAX)}`)}</i>`);
+  if (verbs.includes("ask")) lines.push(`<b>Ask</b>: ${escapeHtml("the assistant chat finds out what this does; the request stays open.")}`);
+  const folder = approval === undefined ? request.project : shortenFolders(request.project, { projects: [], home: approval.home });
+  lines.push(`<i>${escapeHtml(`${effectiveClass(request)} · ${oneLine(folder, FIELD_MAX)}`)}</i>`);
   const button = (verb: Exclude<CallbackVerb, "opt">) => ({
-    text: verb === "alt" ? `✅ ${oneLine(request.cardChoice?.label ?? "", CHOICE_BUTTON_LABEL_MAX)}` : verb === "deny" && ask ? CANCEL_QUESTION_TEXT : BUTTON_TEXT[verb],
+    text: verb === "alt" ? `✅ ${oneLine(request.cardChoice?.label ?? "", CHOICE_BUTTON_LABEL_MAX)}`
+      : verb === "deny" && ask ? CANCEL_QUESTION_TEXT : ((approval === undefined ? undefined : APPROVE_TEXT[verb]) ?? BUTTON_TEXT[verb]),
     callback_data: callbackData(verb, request.id),
     ...(BUTTON_STYLE[verb] === undefined ? {} : { style: BUTTON_STYLE[verb] }),
   });
@@ -849,7 +919,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
  * the request could not be recorded, it was cancelled). Only an answer given elsewhere reads "Answered in the app";
  * a card closed without any answer never claims one.
  */
-function outcomeOf(label: string, closing: string): { icon: string; word: string } {
+function outcomeOf(label: string, closing: string, words?: "approve"): { icon: string; word: string } {
   if (label === "Expired") return { icon: "⏰", word: "Expired" };
   // The words a registry record gives (registry-closure.ts): the place is in the label itself.
   if (label.startsWith("Answered in ")) return { icon: "↩️", word: label };
@@ -858,8 +928,8 @@ function outcomeOf(label: string, closing: string): { icon: string; word: string
   if (label.startsWith("Denied in ")) return { icon: "❌", word: label };
   if (label === "Closed without an answer") return { icon: "⏹️", word: label };
   if (label === "Answered") {
-    if (/^allowed by you/.test(closing)) return { icon: "✅", word: "Allowed" };
-    if (/^(denied|dismissed) by you/.test(closing)) return { icon: "❌", word: "Denied" };
+    if (/^allowed by you/.test(closing)) return { icon: "✅", word: words === undefined ? "Allowed" : "Approved" };
+    if (/^(denied|dismissed) by you/.test(closing)) return { icon: "❌", word: words === undefined ? "Denied" : "Rejected" };
     if (/^answered by you/.test(closing)) return { icon: "✅", word: "Answered" };
     return { icon: "↩️", word: "Answered in the app" };
   }
@@ -869,13 +939,13 @@ function outcomeOf(label: string, closing: string): { icon: string; word: string
 }
 
 /** The closed message: the outcome, the headline and the reason, no buttons. `closing` is plain text. */
-export function finalText(record: Pick<EscalationRecord, "text" | "headline">, label: string, closing: string): string {
-  const { icon, word } = outcomeOf(label, closing);
+export function finalText(record: Pick<EscalationRecord, "text" | "headline" | "words">, label: string, closing: string): string {
+  const { icon, word } = outcomeOf(label, closing, record.words);
   const detail = oneLine(closing, REASON_MAX);
   const reason = /^(allowed|denied|dismissed) by you$/.test(detail) ? "" : `\n<i>${escapeHtml(detail)}</i>`;
   if (record.headline !== undefined) return `${icon} <b>${word}</b> · ${record.headline}${reason}`;
   // No headline kept: the posted card's own header line takes the outcome.
-  const swapped = record.text.replace(/^(🔐 <b>Allow\?<\/b>|❓ <b>Question<\/b>)/, `${icon} <b>${word}</b>`);
+  const swapped = record.text.replace(/^(🔐 <b>(?:Allow|Approve)\?<\/b>|❓ <b>Question<\/b>)/, `${icon} <b>${word}</b>`);
   return swapped === record.text ? `${swapped}\n\n${icon} <b>${word}</b>${reason}` : `${swapped}${reason}`;
 }
 
@@ -898,6 +968,10 @@ export interface EscalationDeps {
   /** The assistant was asked to stop. Checked between rows. */
   isStopped?: () => boolean;
   onEvent?: TelegramEventSink;
+  /** The `approvalCard` switch (switches.ts): Approve / Reject / Ask, and what an edit changes. */
+  approvalCard?: boolean;
+  /** Test seam: the home folder a card shows as `~`. */
+  home?: string;
 }
 
 export interface EscalationReport {
@@ -965,6 +1039,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
   const now = deps.now ?? Date.now;
   const rightsVersion = deps.rightsVersion ?? (() => currentRightsVersion(deps.dir));
   const event = deps.onEvent ?? (() => undefined);
+  const home = deps.approvalCard === true ? (deps.home ?? homedir()) : undefined;
   /** A journal that cannot be written is reported, never allowed to stop the loop. */
   const journal = (id: string, write: () => unknown): void => {
     try {
@@ -1033,7 +1108,9 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     const reason = outcome.kind === "escalate" ? outcome.reason : "suggest-only";
     const suggestion = outcome.kind === "escalate" ? outcome.suggestion : undefined;
     const model = outcome.kind === "escalate" ? (outcome.model ?? null) : null;
-    const rendered = renderEscalation(row, { reason, ...(suggestion === undefined ? {} : { suggestion }) });
+    const rendered = renderEscalation(row, { reason, ...(suggestion === undefined ? {} : { suggestion }), ...(home === undefined ? {} : { approvalCard: { home } }) });
+    const headline = headlineOf(row, home);
+    const words = home === undefined || isAskRow(row) ? {} : { words: "approve" as const };
 
     let sent: { messageId: number; threadId: number };
     let copies: EscalationCopy[] = [];
@@ -1086,7 +1163,9 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           messageId: sent.messageId,
           sentAt: new Date(now()).toISOString(),
           text: rendered.text,
-          headline: headlineOf(row),
+          headline,
+          ...words,
+          digest: requestDigest(row),
           reason,
           model,
           rightsVersion: base.rightsVersion,
@@ -1110,7 +1189,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
         event("record-failed-already-closed", `${row.id}: ${closed.reason}`);
       }
       await editCardMessages(deps.bot, { chatId: deps.telegram.chatId, messageId: sent.messageId, copies }, {
-        text: finalText({ text: rendered.text, headline: headlineOf(row) }, "Closed", "this request could not be recorded; answer it where the session asks"),
+        text: finalText({ text: rendered.text, headline }, "Closed", "this request could not be recorded; answer it where the session asks"),
         parseMode: "HTML",
       }).catch(() => undefined);
       continue;

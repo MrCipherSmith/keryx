@@ -29,12 +29,13 @@ import { chmodSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { chatListening, queueMirror } from "../assistant/chat-mailbox";
+import type { LimitGate, LimitPass } from "../assistant/limit-guard";
 import { ensureAssistantDir } from "../assistant/paths";
 import { processIsAlive } from "../assistant/telegram-runtime";
 import { removeServiceState, SERVICE_PARENT_ENV, serviceChatPath, type ServiceChildState, writeServiceState } from "../assistant/service-state";
 import { SESSION_LEASE_STALE_MS } from "../session/lease";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
-import { ACP_AGENT_METHODS, ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE } from "./protocol";
+import { ACP_AGENT_METHODS, ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE, SYSTEM_NOTE_META } from "./protocol";
 
 type Id = string | number;
 
@@ -89,6 +90,8 @@ const DEFAULT_LEASE_RETRY_MS = 1_000;
 /** A crashed process's session lease reads live until its last heartbeat is this old; twice that covers it. */
 const DEFAULT_LEASE_WAIT_MS = 2 * SESSION_LEASE_STALE_MS;
 const DEFAULT_DESKTOP_WAIT_POLL_MS = 1_000;
+/** How often a queue the daily limit holds looks again on its own: a new day, or a limit changed on the command line. */
+const DEFAULT_LIMIT_RETRY_MS = 5_000;
 /** The error a request gets when the child ended before answering it. */
 const CONNECTION_LOST = -32099;
 /** ACP's "resource not found": the answer to a load of a session the service does not host. */
@@ -116,6 +119,12 @@ export interface AssistantServiceOptions {
   readonly leaseRetryMs?: number;
   readonly leaseWaitMs?: number;
   readonly desktopWaitPollMs?: number;
+  /**
+   * The daily spend limit (ADR-0006 §3): asked before each turn. A turn it holds stays first in the queue, and every
+   * waiting text, an app's too, is kept on disk until it runs. Absent: no turn is ever held.
+   */
+  readonly limits?: LimitGate;
+  readonly limitRetryMs?: number;
   /** Whether a chat Desktop spawned is open now (it reads the inbox): the service then waits. `chatListening` otherwise. */
   readonly desktopChatOpen?: () => boolean;
   readonly logError?: (line: string) => void;
@@ -140,13 +149,15 @@ export interface AssistantService {
   idle(): Promise<void>;
   /** Attach an app in this process (the socket listener uses the same). */
   attach(app: AttachedApp): Attachment;
+  /** Shows a line of keryx's own in every app that has the chat open; false when none has. */
+  notice(text: string): boolean;
   stop(): Promise<void>;
 }
 
 interface ChatState {
   sessionId?: string;
   queue: string[];
-  /** The text of the Telegram turn running now; still here on start means the last run ended inside that turn. */
+  /** The text of the turn running now, a Telegram one or one the daily limit had held; still here on start means the last run ended inside that turn. */
   running?: string;
 }
 
@@ -154,6 +165,8 @@ interface ChatState {
 interface Turn {
   readonly text: string;
   readonly from?: { readonly app: number; readonly id: Id; readonly params: Record<string, unknown> };
+  /** The daily limit made it wait, maybe for hours: until it runs, an app's text is kept on disk like a Telegram one. */
+  held?: boolean;
 }
 
 interface App {
@@ -227,8 +240,13 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   const chat = readChatState(dir);
   /** The queue: Telegram turns from the file first, apps' prompts join it as they come. */
   const queue: Turn[] = chat.queue.map((text) => ({ text }));
+  /** The daily limit holds the queue: no turn starts. */
+  let limitHeld = false;
+  /** The limit is reached, also while the one turn the owner allowed runs: a message that joins now waits behind it. */
+  let overLimit = false;
+  const keptOnDisk = (turn: Turn): boolean => turn.from === undefined || (turn.held === true && turn.text.trim() !== "");
   const persist = (): void => {
-    chat.queue = queue.filter((turn) => turn.from === undefined).map((turn) => turn.text);
+    chat.queue = queue.filter(keptOnDisk).map((turn) => turn.text);
     try {
       writeOwnerOnlyFileAtomic(serviceChatPath(dir), `${JSON.stringify(chat)}\n`);
     } catch (error) {
@@ -258,6 +276,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   /** A turn is running (a Telegram one, or an app's). */
   let turnRunning = false;
   let busyTimer: ReturnType<typeof setTimeout> | undefined;
+  let limitTimer: ReturnType<typeof setTimeout> | undefined;
   let idleWaiters: Array<() => void> = [];
   /** The child's `initialize` answer, given to every app that attaches. */
   let initResult: unknown;
@@ -339,16 +358,48 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     for (const resolve of waiters) resolve();
   };
 
+  /** Whether the next turn may start. A held queue looks again when the owner answers the card, and now and then. */
+  const passLimit = (): LimitPass | undefined => {
+    if (options.limits === undefined) return undefined;
+    clearTimeout(limitTimer);
+    let pass: LimitPass;
+    try {
+      pass = options.limits.check(queue.length);
+    } catch (error) {
+      // A check that broke says nothing about the spend, so nothing runs on it.
+      logError(`assistant service: the daily limit could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+      pass = { go: false };
+    }
+    const wasHeld = limitHeld;
+    limitHeld = !pass.go;
+    overLimit = !pass.go || pass.how === "allowed";
+    if (overLimit && queue.some((turn) => turn.held !== true)) {
+      for (const turn of queue) turn.held = true;
+      persist();
+    }
+    if (pass.go) return pass;
+    if (!wasHeld) {
+      event("limit-held", `${queue.length} waiting`);
+    }
+    limitTimer = setTimeout(drain, options.limitRetryMs ?? DEFAULT_LIMIT_RETRY_MS);
+    limitTimer.unref?.();
+    return pass;
+  };
+  // Not from inside the registry's own notification: a turn that starts there would write to it again.
+  const stopListening = options.limits?.onAnswer(() => void setTimeout(drain, 0));
+
   const drain = (): void => {
     if (!ready || turnRunning || stopping.signal.aborted || chat.sessionId === undefined) return;
+    const pass = queue.length === 0 ? undefined : passLimit();
+    if (pass?.go === false) return;
     const turn = queue.shift();
     if (turn === undefined) {
       settleIdle();
       return;
     }
     turnRunning = true;
-    // At most once: a Telegram text is the running one from here, and a run that ends inside it does not run it again.
-    if (turn.from === undefined) chat.running = turn.text;
+    // At most once: a text kept on disk is the running one from here, and a run that ends inside it does not run it again.
+    if (keptOnDisk(turn)) chat.running = turn.text;
     persist();
     const sessionId = chat.sessionId;
     // The apps that did not type it are shown the line that began the turn.
@@ -358,11 +409,14 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         (app) => app.no !== turn.from?.app,
       );
     }
+    /** The limit was checked here: the turn may start, and `allowed` is the one turn that runs over it to its end. */
+    const limit = pass === undefined || pass.how === "unlimited" ? {} : { limit: pass.how === "allowed" ? "allowed" : "checked" };
+    const appMeta = turn.from?.params["_meta"] as { keryx?: Record<string, unknown> } | undefined;
     const params =
       turn.from === undefined
         ? // A turn nobody watches in an app: a card in it waits the permission/question wait, then is declined (ADR-0002, 2).
-          { sessionId, prompt: [{ type: "text", text: turn.text }], _meta: { keryx: { unwatched: true } } }
-        : { ...turn.from.params, sessionId };
+          { sessionId, prompt: [{ type: "text", text: turn.text }], _meta: { keryx: { unwatched: true, ...limit } } }
+        : { ...turn.from.params, sessionId, ...("limit" in limit ? { _meta: { ...appMeta, keryx: { ...appMeta?.keryx, ...limit } } } : {}) };
     void request(ACP_AGENT_METHODS.sessionPrompt, params).then((reply) => {
       turnRunning = false;
       // A stop leaves a Telegram turn's text in the file: the next start tells the owner it was dropped.
@@ -371,6 +425,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       if (condition === "session-busy") {
         // A turn the server started itself (a project's reply) holds the session: this one goes first once it ends.
         queue.unshift(turn);
+        if (pass?.how === "allowed") pass.undo();
         delete chat.running;
         persist();
         busyTimer = setTimeout(drain, options.busyRetryMs ?? DEFAULT_BUSY_RETRY_MS);
@@ -379,7 +434,8 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       }
       delete chat.running;
       persist();
-      if (turn.from !== undefined) {
+      // The app that typed it is told; one the limit held may outlive its app, and then the owner is.
+      if (turn.from !== undefined && (turn.held !== true || apps.has(turn.from.app))) {
         toApp(turn.from.app, { ...reply, id: turn.from.id });
       } else if (reply.error?.code === CONNECTION_LOST) {
         tellOwner(interruptedNote(turn.text));
@@ -394,6 +450,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
 
   const enqueue = (turn: Turn): void => {
     if (turn.from === undefined && turn.text.trim() === "") return;
+    if (overLimit) turn.held = true;
     queue.push(turn);
     persist();
     drain();
@@ -647,10 +704,10 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         }
         case ACP_AGENT_METHODS.sessionPrompt: {
           const params = { ...(frame.params ?? {}) };
-          // Only the service marks a turn unwatched; an app's prompt is watched by that app.
+          // Only the service marks a turn unwatched, or says the limit let it through; an app's prompt is watched by that app.
           const meta = params["_meta"] as { keryx?: Record<string, unknown> } | undefined;
-          if (meta?.keryx?.["unwatched"] !== undefined) {
-            const { unwatched: _dropped, ...keryx } = meta.keryx;
+          if (meta?.keryx?.["unwatched"] !== undefined || meta?.keryx?.["limit"] !== undefined) {
+            const { unwatched: _dropped, limit: _limit, ...keryx } = meta.keryx;
             params["_meta"] = { ...meta, keryx };
           }
           enqueue({ text: promptText(params["prompt"]), from: { app: no, id: frame.id as Id, params } });
@@ -680,6 +737,14 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     }
     // A notification (`session/cancel`, Desktop's project list): to the child, on the hosted session.
     if (typeof frame.method === "string") {
+      // While the limit holds the queue, a stop is also about this app's own waiting messages.
+      if (frame.method === ACP_AGENT_METHODS.sessionCancel && limitHeld && !turnRunning) {
+        for (const turn of queue.filter((waiting) => waiting.from?.app === no)) {
+          queue.splice(queue.indexOf(turn), 1);
+          toApp(no, { id: turn.from?.id, result: { stopReason: "cancelled" } });
+        }
+        persist();
+      }
       send({ method: frame.method, ...(frame.params === undefined ? {} : { params: "sessionId" in frame.params ? { ...frame.params, sessionId: chat.sessionId } : frame.params }) });
     }
   };
@@ -704,8 +769,14 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       },
       detach() {
         if (!apps.delete(app.no)) return;
-        // Its prompts still in the queue are dropped (nobody gets their answer); a running one finishes.
-        for (let i = queue.length - 1; i >= 0; i -= 1) if (queue[i]?.from?.app === app.no) queue.splice(i, 1);
+        // Its prompts still in the queue are dropped (nobody gets their answer); a running one finishes. One the daily
+        // limit holds is kept: the owner wrote it and may close the app long before they answer the card.
+        for (let i = queue.length - 1; i >= 0; i -= 1) {
+          const turn = queue[i];
+          if (turn?.from?.app !== app.no) continue;
+          if (keptOnDisk(turn)) queue[i] = { text: turn.text };
+          else queue.splice(i, 1);
+        }
         for (const [key, route] of forwarded) if (route.app === app.no && !route.load) forwarded.delete(key);
         if (loadingFor === app.no) {
           loadingFor = undefined;
@@ -782,10 +853,20 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         settleIdle();
       }),
     attach,
+    notice(text) {
+      if (chat.sessionId === undefined || ![...apps.values()].some((app) => app.ready)) return false;
+      toApps(
+        { method: ACP_CLIENT_METHODS.sessionUpdate, params: { sessionId: chat.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${text}\n` }, _meta: SYSTEM_NOTE_META } } },
+        (app) => app.ready,
+      );
+      return true;
+    },
     async stop() {
       if (stopping.signal.aborted) return;
       stopping.abort();
+      stopListening?.();
       clearTimeout(busyTimer);
+      clearTimeout(limitTimer);
       if (listener !== undefined) {
         const closing = listener;
         await new Promise<void>((resolve) => {

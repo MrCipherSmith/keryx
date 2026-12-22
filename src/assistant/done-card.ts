@@ -331,7 +331,7 @@ function refusalWords(dir: string | undefined, card: DoneCard, refusal: NotConti
   }
   return refusal.why === "client-too-old"
     ? "this Keryx Desktop cannot send to one named session. Update it, or write to the session there."
-    : "Keryx Desktop did not hand it to the session.";
+    : "it was not handed to the session.";
 }
 
 /**

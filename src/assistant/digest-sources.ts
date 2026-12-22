@@ -30,6 +30,8 @@ import { isDoneRecord } from "./done-card";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
 import { readSessionTopics } from "./session-topics";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
+import { isLimitRecord } from "./limit-card";
+import { limitVerdict, limitWords } from "./limits";
 import { assistantSpendWords, readSpend } from "./spend";
 import { spendLedgerOn } from "./spend-ledger";
 import { listRequestIds, readRequest } from "./store";
@@ -231,8 +233,11 @@ function collectRequests(options: DigestSourceOptions, relayOn: boolean, problem
 
   const isAlive = options.isAlive ?? processIsAlive;
   // A done card (done-card.ts) offers a choice about work that ended: nothing waits on it, and it is in Telegram already.
-  const open = registry.list({ state: "open" }).filter((record) => !isDoneRecord(record));
-  const lapsed = registry.list({ state: "expired" }).filter((record) => !isDoneRecord(record) && inWindow(record.history.at(-1)?.at ?? ""));
+  // An errand's "Still working on it?" (errand-publisher.ts) has the same source and the same reason: it holds nothing up.
+  // The daily limit's card is keryx's own question, not a session's request: the limit has its own line.
+  const counts = (record: RequestRecord): boolean => !isDoneRecord(record) && !isLimitRecord(record);
+  const open = registry.list({ state: "open" }).filter(counts);
+  const lapsed = registry.list({ state: "expired" }).filter((record) => counts(record) && inWindow(record.history.at(-1)?.at ?? ""));
   // The inbox keeps every row, answered ones too, so it is read only when there is something to look up in it.
   const relayed = new Set<string>();
   if (relayOn && [...open, ...lapsed].some((record) => record.source.kind !== "assistant-chat")) {
@@ -317,6 +322,7 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
   if (journal.problem !== undefined) problems.missing("shell-audit", journal.problem, "shell audit journal", "it cannot be read, so shell commands may be missing here");
   else if (audit.problems.length > 0) problems.damage("shell-audit", audit.problems.join("\n"), "shell audit journal", "it is damaged, so shell commands may be missing here");
   const commands = audit.records.filter((record) => inWindow(record.startedAt));
+  const limit = limitWords(limitVerdict({ dir: options.dir, dataDir: options.dataDir, env: options.env, now: () => until }));
   let spend: DigestInput["spend"];
   try {
     spend = await (options.spend ?? ledgerSpend(options, problems))({ since, until });
@@ -342,6 +348,7 @@ export async function collectDigest(options: DigestSourceOptions): Promise<Diges
     shell: { commands: commands.length, failed: commands.filter((record) => record.end?.isError === true).length },
     problems: problems.list,
     ...(spend === undefined ? {} : { spend }),
+    ...(limit === undefined ? {} : { limit }),
   };
 }
 
