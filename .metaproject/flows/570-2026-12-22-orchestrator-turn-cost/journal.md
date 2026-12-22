@@ -42,3 +42,9 @@
 - See `baseline.md`. The largest lever is the context size, not the mechanical steps. T8 stays open until the owner picks the steps; no skill is changed before that.
 - CI on pull request 1740 at 5345026af: 16 checks passed, the first run of the new tests.
 - 2026-12-22T14:39:33.875Z - task-attempt: T8: started (attempt 1) — baseline measured, owner choice pending
+
+## 2026-12-22 Owner's choice (T8)
+- The owner picked candidate A first, as a trial: one real review round in a fresh context ("Да, пробный раунд"). B, C and D are not chosen yet. No skill changes before the trial's result.
+- Trial: pull request 1740 at 5345026af, one round of `review-orchestrator` in a new session that starts from the files on disk. No fixes and nothing published.
+- Measures, fixed before the run: orchestrator turns, median context, spend per round and per dispatched reviewer, against past rounds; required reviewers, coverage and gates kept; findings by severity after verification.
+- Limit known in advance: one round shows whether it works and roughly what it costs. It cannot prove equal quality without a control round on the same head.
