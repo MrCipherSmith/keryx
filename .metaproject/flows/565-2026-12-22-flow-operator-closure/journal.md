@@ -38,3 +38,7 @@
 - 2026-12-22T08:17:10.912Z - owner-set: not set -> MrCipherSmith (Operator explicitly designated themselves as flow owner)
 - 2026-12-22T08:19:13Z - T11 (565-T11) DONE_WITH_CONCERNS: docs/agent rules done; closure-docs and related docs tests 115 pass; 1 fail in src/gdskills/install.test.ts (read-only retired rule in rules/core) not related to edited files, unverified on a clean tree -> CI. Description template Statuses line not changed (snapshot risk). Owner set to MrCipherSmith by operator request.
 - 2026-12-22T08:19:19.166Z - task-done: T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)
+- 2026-12-22T09:00:47.847Z - task-added: T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test
+- 2026-12-22T09:00:48.107Z - task-attempt: T13: started (attempt 1) — 565-T13 CI run 51010177502
+- 2026-12-22T09:05:47Z - T13 DONE: CI run 51010177502 fixes — close/reopen added to GROUP_SUBCOMMANDS; 3 new facade bypasses routed through flow/service and governance/service (ratchet not raised); flow --help pinned lines extended; keryx-query scenario fingerprint refreshed (tool set gained flow_close/flow_reopen; recording unchanged). Worker-run: tsc clean, targeted tests green.
+- 2026-12-22T09:05:50.702Z - task-done: T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test

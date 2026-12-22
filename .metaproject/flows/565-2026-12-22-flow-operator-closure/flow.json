@@ -11,7 +11,7 @@
   "title": "Flow operator closure and local flow packages",
   "status": "in-progress",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T08:19:19.166Z",
+  "updatedAt": "2026-12-22T09:05:50.702Z",
   "source": {
     "type": "description",
     "ref": null
@@ -268,6 +268,27 @@
       "acRefs": [],
       "evidenceRefs": [],
       "budget": {}
+    },
+    {
+      "id": "T13",
+      "title": "Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T09:00:48.107Z",
+            "outcome": "started",
+            "detail": "565-T13 CI run 51010177502"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -418,6 +439,21 @@
       "at": "2026-12-22T08:19:19.166Z",
       "event": "task-done",
       "detail": "T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)"
+    },
+    {
+      "at": "2026-12-22T09:00:47.847Z",
+      "event": "task-added",
+      "detail": "T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test"
+    },
+    {
+      "at": "2026-12-22T09:00:48.107Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 565-T13 CI run 51010177502"
+    },
+    {
+      "at": "2026-12-22T09:05:50.702Z",
+      "event": "task-done",
+      "detail": "T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test"
     }
   ],
   "acKinds": {
