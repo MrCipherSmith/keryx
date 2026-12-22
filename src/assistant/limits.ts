@@ -14,6 +14,7 @@
 
 import { statSync } from "node:fs";
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
+import { switchIsOn } from "../lib/switch-value";
 import { assistantLimitsPath, assistantLimitsStatePath } from "./paths";
 import { DRIVEN_LIST, dayWindow, readAssistantSpend, unpricedWords } from "./spend";
 import { localDay, SPEND_LEDGER_ENV, spendLedgerOn } from "./spend-ledger";
@@ -26,7 +27,7 @@ const EPSILON = 1e-9;
 type Env = Readonly<Record<string, string | undefined>>;
 
 export function limitsOn(env: Env = process.env): boolean {
-  return env[LIMITS_ENV]?.trim() === "1";
+  return switchIsOn(env[LIMITS_ENV]);
 }
 
 /** `limits.json`, version 1. */

@@ -49,6 +49,7 @@ import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest, type EditSummary } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
+import { switchIsOn } from "../lib/switch-value";
 import { toolKindFor } from "./agent-io";
 import type { AcpProfile } from "./profile";
 
@@ -70,6 +71,8 @@ export interface AcpAssistantOptions {
   /** Test seam: how long a leg waits. The assistant's configured deadline otherwise. */
   readonly deadlineMs?: number;
   readonly pollMs?: number;
+  /** Test seam: whether the pid in `assistant.pid` is a running assistant process. */
+  readonly processIsAlive?: (pid: number) => boolean;
   /**
    * Set by the server for the `assistant` profile only (`assistantSeamOptionsFor`): the session is the
    * assistant's own chat. Builds the relay seam without the flag; every row carries this asker.
@@ -181,8 +184,7 @@ export function assistantSeamOptionsFor(profile: AcpProfile, options: AcpAssista
 }
 
 export function assistantOptedIn(env: Record<string, string | undefined>): boolean {
-  const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
-  return value === "1" || value === "true" || value === "on";
+  return switchIsOn(env[ASSISTANT_ENV_FLAG]);
 }
 
 /** `KERYX_ASSISTANT=0`: this process relays nothing, whatever the setting says. */

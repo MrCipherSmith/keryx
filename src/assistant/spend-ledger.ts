@@ -15,6 +15,7 @@ import path from "node:path";
 import type { NormalizedUsage } from "../harness/provider/types";
 import { estimateTurnCostUsd } from "../harness/routing/turn-cost";
 import { appendPrivateRecord, ensureKeryxSubdir, keryxDataDir } from "../lib/config-dir";
+import { switchIsOn } from "../lib/switch-value";
 import { assistantDrivenPath, ensureAssistantDir } from "./paths";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -86,7 +87,7 @@ export interface SpendLedgerOptions {
 
 /** Whether this process writes the ledger. */
 export function spendLedgerOn(env: Env = process.env): boolean {
-  return env[SPEND_LEDGER_ENV]?.trim() === "1";
+  return switchIsOn(env[SPEND_LEDGER_ENV]);
 }
 
 /** `<data>/spend`, not created. */
