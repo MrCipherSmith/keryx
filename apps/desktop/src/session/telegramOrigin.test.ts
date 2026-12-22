@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FORWARDED_TAG } from "../../../../src/assistant/forwarded-message";
+import { FORWARDED_TAG } from "../../../../src/assistant/forwarded-tag";
 import { parseTelegramOrigin } from "./telegramOrigin";
 
 const VOICE = "[Voice note from Telegram, transcribed. A short spoken recap of your reply is sent back as a voice note automatically: answer in text as usual and do not say you cannot reply by voice.]";
