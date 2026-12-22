@@ -139,7 +139,7 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function usageOf(raw: unknown): TokenUsage | undefined {
+export function usageOf(raw: unknown): TokenUsage | undefined {
   const usage = asObject(raw);
   if (usage === undefined) return undefined;
   const lifetimes = asObject(usage.cache_creation);
@@ -242,6 +242,15 @@ interface RawTurn {
   readonly calls: Map<string, RawCall>;
 }
 
+/** One transcript line as an object; `undefined` for a cut or damaged one. */
+export function parseEntry(line: string): Json | undefined {
+  try {
+    return asObject(JSON.parse(line));
+  } catch {
+    return undefined; // the caller counts or skips it
+  }
+}
+
 class TraceBuilder {
   private readonly turns = new Map<string, RawTurn>();
   private readonly results = new Map<string, number>();
@@ -253,12 +262,7 @@ class TraceBuilder {
 
   add(line: string): void {
     if (line.trim() === "") return;
-    let entry: Json | undefined;
-    try {
-      entry = asObject(JSON.parse(line));
-    } catch {
-      entry = undefined; // counted below
-    }
+    const entry = parseEntry(line);
     if (entry === undefined) {
       this.damagedLines += 1;
       return;

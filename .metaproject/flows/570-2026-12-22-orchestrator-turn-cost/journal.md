@@ -79,3 +79,18 @@
 - Beyond the findings: `${...}`, `$'...'`, a line break after `|`, more text filters, `perl` as a script program.
 - Baseline measured at the same time point: runs, turns and spend are identical (18 / 358 / 500.9M and 15 / 457 / 524.7M), step shares moved by about 3%.
 - No test was run locally: CI is the first run of the new rows.
+
+## 2026-12-23 Owner's choice after the trial (T8, T9)
+- Pull request 1740 is merged (`132b2d8bd`). The owner chose candidate A as a permanent change, starting with `review-orchestrator` ("Да, начинай A"). B, C, D and G are not chosen. `flow-orchestrator` waits for pull request 1721, which owns its skill file.
+- Measured before the design (one-off script, main sessions of the last 21 days): 60 rounds in 20 sessions, context at the start of a round 465k at the median (quartiles 368k / 465k / 628k); 50 of 60 started above 300k. A fresh session needs about 208k. Starting fresh would have saved about 39% of the rounds' orchestrator spend before the cost of the start itself, about a third after it, which matches the trial.
+- Cause: the skill already says that a round starts with a clean context, but only as a rule about what may be used. The earlier conversation stays in the session and is read again on every turn, and nothing measures it.
+- Decision: a read-only command measures the session's context before a round, and the skill asks the operator once when it is over the limit: a new session (recommended) or here. No refusal, no session started without the operator's yes, and an unattended run continues with one line in the report.
+- 2026-12-22T20:28:07.104Z - task-done: T8: Baseline for both orchestrators; owner picks the steps (AC7)
+- 2026-12-22T20:28:07.613Z - task-attempt: T9: started (attempt 1) — 570-T9
+
+## 2026-12-23 T9, candidate A for review-orchestrator
+- `keryx review session-context` measures the running Claude Code session (about 0.5 s on a 62 MB transcript); Preflight 1a of the skill runs it before a round and asks once when the context is over 250k tokens.
+- Changed by the orchestrator after the worker's report: only Claude Code runs the check. In keryx shell it always answered `unknown`, so it would have cost a turn and possibly a permission prompt for nothing.
+- Known: a target with spaces, `?` or `#` is refused, and the skill then goes on without the check.
+- Not verified: no test was run locally (CI is the first run), and the question has not been tried in a live round. The gain is an estimate until real rounds are measured (AC10).
+- 2026-12-22T20:34:28.019Z - task-done: T9: review-orchestrator: approved steps, after flows 566 and 567 (AC8)

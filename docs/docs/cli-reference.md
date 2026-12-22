@@ -5879,6 +5879,19 @@ count and a warning. Without a local review store the list is empty and no store
 created. An existing store is opened for writing, so a store that predates Reviews is
 migrated (attempts placed into Reviews and rounds) by the first list read.
 
+`keryx review session-context [--limit <tokens>] [--target <pull request URL or ref>] [--json]`
+measures the context of the Claude Code session that runs it, before a review round starts
+there. It reads the end of that session's transcript (`CLAUDE_CODE_SESSION_ID`, under
+`CLAUDE_CONFIG_DIR` or `~/.claude`): input, cache read and cache write tokens of the last
+model turn. It writes nothing and prints nothing from the transcript but that number.
+The verdict is `small` (at or under `--limit`, 250000 by default), `large` (over it) or
+`unknown`, with a `reason`: `no-session-id` (not a Claude Code session),
+`invalid-session-id`, `no-transcript`, `no-usage` or `unreadable`. For `large` with
+`--target` it also prints a prompt for a new session, made of the target and the checkout
+path. `--json` prints `{ schemaVersion: 1, verdict, tokens, limit, reason, handoff }`,
+with `null` where a field does not apply. All three verdicts exit 0; refused arguments
+exit 1. The `review-orchestrator` skill runs it before each round (Preflight 1a).
+
 A round is one answer to the author: until it is published or skipped, a new head is a
 new **pass** of the same round (`catch-up`); after that, a new head or a new review request
 opens the next round (`advance`). A move of the base alone is not a new revision.
@@ -6171,6 +6184,7 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `publish` | Post a package to its pull request as a GitHub review (`keryx review publish <review-id-or-path> [--event COMMENT\|REQUEST_CHANGES\|APPROVE] [--partial] [--yes]`). It refuses a package that is not READY. `--partial` posts it anyway under a "Partial review" header and never approves. The keryx shell guard refuses a raw `gh pr review` or `gh api` review post for a package that is not READY; a publisher outside the keryx shell (CI, another agent, a script file) is not stopped. |
 | `report-parity` | Print the Markdown to paste into `report.md` so the leftovers of a round are named (`keryx review report-parity <review-id-or-path>`): a `## Review parity` block with one line each for `Not run: <n> candidates`, `Held severity:` and `Not verified:`; with nothing to carry it says so and prints no block. It reads the package and writes nothing. `review complete` adds a warning, never a refusal, for each kind of leftover the report does not name (a line that opens with `Not run`, `Held severity` or `Not verified`, or one that mentions the mutant or obligation id). `/review parity` in the shell, the readline `/reviews` and the sidebar show the same counts from the same projection. In an automatic review, `report-parity <this review>` runs without a prompt. |
 | `complete` | Validate the package, record what became of its findings, write the learning note for anything dismissed as incorrect, and mark it complete only when required artifacts exist. See below. |
+| `session-context` | How large the current Claude Code session's context is, before a round starts in it. Read-only. See above. |
 | `lightweight` | Confirm report-only mode; creates no managed artifacts. |
 | `scope` | Build the bounded review scope deterministically. See below. |
 | `floor` | Report the edits in a diff that lower the bar: a threshold moved the weakening way, a disabled test, a test region that checks fewer things, a new suppression. Exits 1 when it finds any. See below. |

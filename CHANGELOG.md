@@ -7,6 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- `keryx review session-context` measures the context of the Claude Code session that runs it (`small`, `large` or `unknown`, against 250,000 tokens) and, for a large one, prints a prompt that starts the review in a new session. In Claude Code `review-orchestrator` now runs it before every round and, when the context is large, asks once: a new session or here. No session is started without your yes, and an unattended run goes on and says so in the report. Run `keryx skills install` in a project to update its review instructions.
 - `keryx skills cost <skill>` shows what the runs of a bundled skill spend, step by step, from this project's Claude Code transcripts: turns, share of spend, which steps code or batching could take over, and with `--subagents` the same per subagent role. A session changed in the last hour is left out as still running. It is read-only and prints no text from a transcript.
 - A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once. From a plain terminal, `--run` needs `KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL` and says so once if they are missing; its reviewers' sessions are temporary and their token use is counted in the round's spend.
 
