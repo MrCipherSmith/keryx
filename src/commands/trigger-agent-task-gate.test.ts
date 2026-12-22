@@ -412,10 +412,10 @@ describe("flow 562 fix round: the gate's state, its place in the run, and its te
     const reason = record.agentTask?.gate?.reason ?? "";
     expect(reason).toContain("API said");
     expect(reason).toContain("nope");
-    expect(reason).not.toMatch(/[\p{Cc}‮​]/u);
+    expect(reason).not.toMatch(/[\p{Cc}\u202e\u200b]/u);
     expect(reason).not.toContain("[31m");
     const wire = JSON.stringify(provider.requests[0]);
-    expect(wire).not.toContain("‮");
+    expect(wire).not.toContain("\u202e");
     expect(wire).not.toContain("\\u001b");
     expect(wire).not.toContain("[31m");
   });
