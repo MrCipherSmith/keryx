@@ -38,7 +38,7 @@ function Preview({ text, label = "Review comment preview" }: { text: string; lab
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 
-export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = reviewPublish, onAccessLost, onDecision, onUpdateReview, updateDisabled = false, onClose }: {
+export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = reviewPublish, onAccessLost, onDecision, onCatchUp, catchUpDisabled = false, onClose }: {
   cwd: string;
   target: DeskRunKey;
   id: string;
@@ -46,10 +46,13 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   command?: typeof reviewPublish | undefined;
   onAccessLost?: ((message: string) => void) | undefined;
   onDecision?: (() => void) | undefined;
-  /** Starts an update round on the current head it is given; offered only while the head has moved. */
-  onUpdateReview?: ((currentHead: string) => void) | undefined;
-  /** The update round cannot start now, because another action of the same review is in flight. */
-  updateDisabled?: boolean | undefined;
+  /**
+   * «Catch up round»: a new pass of the same, unpublished round on the current head it is given (flow 566, R1/R3);
+   * offered, as the primary action, only while the head has moved.
+   */
+  onCatchUp?: ((currentHead: string) => void) | undefined;
+  /** The catch-up cannot start now, because another action of the same review is in flight. */
+  catchUpDisabled?: boolean | undefined;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<PublicationState>();
@@ -75,7 +78,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   const verdictName = useId();
   const answerName = useId();
   const headMovedNotice = useId();
-  const updateReasonId = useId();
+  const catchUpReasonId = useId();
 
   const send = useCallback(async (initialRequest: PublicationRequest) => {
     if (activeRequest.current) {
@@ -184,33 +187,43 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
   // Merged at the reviewed commit: the review is a Comment only, so the verdict is not a choice.
   const merged = !!draft?.merged;
   const verdictFixed = !!headMoved || merged;
-  // The update round is the primary action while it is offered; publishing as is becomes the alternative.
-  const updateOffered = !!headMoved && !!onUpdateReview && !posted;
+  // Catching the round up is the primary action while the preview offers it (R3: an unpublished round whose pull request
+  // moved past it, rewritten history included); publishing as is becomes the alternative.
+  const catchUpHead = draft?.catchUp?.headSha;
+  const catchUpOffered = !!catchUpHead && !!onCatchUp && !posted;
+  const laterPass = draft?.laterPass;
   // The current head comes from the latest preview: a preview in flight or out of date may name an intermediate head.
-  const updateReason = updateDisabled ? "Another action of this review is still running. Update review is available when it finishes."
-    : busy ? "The preview is updating." : previewStale ? "Refresh the preview to update this review." : undefined;
-  const publishButton = <Button type="button" variant={updateOffered ? "default" : "primary"}
+  const catchUpReason = catchUpDisabled ? "Another action of this review is still running. Catch up round is available when it finishes."
+    : busy ? "The preview is updating." : previewStale ? "Refresh the preview to catch this round up." : undefined;
+  const publishButton = <Button type="button" variant={catchUpOffered ? "default" : "primary"}
     disabled={!canUsePreview || !draft.canSubmit || unanswered > 0}
     onClick={() => { if (canUsePreview && draft.canSubmit && !unanswered) void send({ kind: "submit", id, settings: outgoing(settings), digest: draft.digest }); }}>
     {headMoved ? <>Publish as is for <code>{shortSha(headMoved.reviewedHead)}</code></> : merged ? "Publish comment" : "Submit review"}</Button>;
+  const skipButton = !draft?.skipped && <Button type="button" disabled={busy || !draft}
+    onClick={() => void send({ kind: "skip", id })}>Skip publication</Button>;
+  const saveButton = <Button type="button" disabled={!canUsePreview}
+    onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings: outgoing(settings) }); }}>Save locally</Button>;
 
   return createPortal(<Dialog title="Publish to GitHub" width={780} focusRoot
     onClose={writing ? null : onClose} footer={
+      // A moved head lists its choices in the order the operator weighs them (R3): catch the round up, publish as is
+      // for the reviewed commit, save locally, skip; Close last. Otherwise the primary action ends the row.
       <div className="review-publish-footer">
-        {/* The two head-moved alternatives stay next to each other, so a wrapping footer keeps them on one row. */}
-        {updateOffered && headMoved && onUpdateReview && <>
-          <Button type="button" variant="primary" disabled={!!updateReason} title={updateReason}
-            aria-describedby={updateReason && !busy ? updateReasonId : undefined}
-            onClick={() => { if (!updateReason) onUpdateReview(headMoved.currentHead); }}>Update review to <code>{shortSha(headMoved.currentHead)}</code></Button>
+        {(headMoved || catchUpOffered) && !posted ? <>
+          {catchUpOffered && onCatchUp && catchUpHead && <Button type="button" variant="primary" disabled={!!catchUpReason} title={catchUpReason}
+            aria-describedby={catchUpReason && !busy ? catchUpReasonId : undefined}
+            onClick={() => { if (!catchUpReason) onCatchUp(catchUpHead); }}>Catch up round to <code>{shortSha(catchUpHead)}</code></Button>}
           {publishButton}
-        </>}
-        <Button type="button" disabled={writing} onClick={onClose}>Close</Button>
-        {!posted && <>
-          {!draft?.skipped && <Button type="button" disabled={busy || !draft}
-            onClick={() => void send({ kind: "skip", id })}>Skip publication</Button>}
-          <Button type="button" disabled={!canUsePreview}
-            onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings: outgoing(settings) }); }}>Save locally</Button>
-          {!updateOffered && publishButton}
+          {saveButton}
+          {skipButton}
+          <Button type="button" disabled={writing} onClick={onClose}>Close</Button>
+        </> : <>
+          <Button type="button" disabled={writing} onClick={onClose}>Close</Button>
+          {!posted && <>
+            {skipButton}
+            {saveButton}
+            {publishButton}
+          </>}
         </>}
       </div>
     }>
@@ -234,7 +247,11 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
           changes are not available on a merged pull request.
         </span></Banner>}
         {/* While the preview updates, its progress line below already says so. */}
-        {updateOffered && updateReason && !busy && <p id={updateReasonId} className="review-detail-muted">{updateReason}</p>}
+        {catchUpOffered && catchUpReason && !busy && <p id={catchUpReasonId} className="review-detail-muted">{catchUpReason}</p>}
+        {laterPass && <Banner tone="warn" role="status"><span>
+          Pass {laterPass.pass} of this round {laterPass.status === "running" ? "is still running" : laterPass.status === "ready" ? "has a result" : "has no result"}.
+          A round publishes its last pass, so publish from that pass (attempt <code title={laterPass.attemptId}>{laterPass.attemptId.slice(0, 8)}</code>).
+        </span></Banner>}
         <div className="review-publish-settings">
           <fieldset disabled={writing} aria-describedby={headMoved ? headMovedNotice : undefined}>
             <legend>Include in the review</legend>

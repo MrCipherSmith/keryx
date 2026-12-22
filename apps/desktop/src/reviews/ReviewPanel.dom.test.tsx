@@ -726,7 +726,7 @@ test("a moved head locks the dialog to the as-is Comment for the reviewed commit
   const command = async (_cwd: string, _target: unknown, request: PublicationRequest): Promise<PublicationState> => {
     requests.push(request);
     return { version: 1, settings, body: `Reviewed commit \`${reviewedHead}\`.`, inlineCount: 0, questions: [],
-      overlayAvailable: false, canSubmit: true, digest: "d".repeat(64), headMoved: { reviewedHead, currentHead } };
+      overlayAvailable: false, canSubmit: true, digest: "d".repeat(64), headMoved: { reviewedHead, currentHead }, catchUp: { headSha: currentHead } };
   };
   await show(async () => ({ version: 1, runs: [{ ...complete, round: 3 }] }), { ...pr, number: 47 }, { publishCommand: command });
   await click("View review result");
@@ -752,8 +752,8 @@ test("a moved head locks the dialog to the as-is Comment for the reviewed commit
   }
   expect(input("General comment").matches(":disabled")).toBe(false);
   expect(() => btn("Submit review")).toThrow("Missing button");
-  // The panel offers the update round as the first footer action.
-  expect(dialog.querySelector(".review-publish-footer button")?.textContent).toBe("Update review to ccccccc");
+  // The panel offers catching the round up as the first footer action.
+  expect(dialog.querySelector(".review-publish-footer button")?.textContent).toBe("Catch up round to ccccccc");
   await click("Publish as is for bbbbbbb");
   expect(requests.at(-1)).toMatchObject({ kind: "submit", digest: "d".repeat(64) });
   await click("Close");
@@ -763,16 +763,16 @@ test("a moved head locks the dialog to the as-is Comment for the reviewed commit
   let updates = 0;
   await act(async () => root.render(React.createElement(ReviewPublishDialog, {
     cwd: "/project", target: { repo: "owner/repo", viewer: "tester", repositoryId: "node", number: 47 }, id: complete.id,
-    command, onUpdateReview: () => { updates++; }, onClose() {},
+    command, onCatchUp: () => { updates++; }, onClose() {},
   })));
   const footer = document.querySelector(".review-publish-footer")!;
-  expect(footer.querySelector("button")?.textContent).toBe("Update review to ccccccc");
-  await click("Update review to ccccccc");
+  expect(footer.querySelector("button")?.textContent).toBe("Catch up round to ccccccc");
+  await click("Catch up round to ccccccc");
   expect(updates).toBe(1);
   await act(async () => root.render(null));
 });
 
-test("Update review is offered only while the head has moved and the review is unpublished", async () => {
+test("Catch up round is offered only while the head has moved and the review is unpublished", async () => {
   const React = await import("react");
   const { ReviewPublishDialog } = await import("../review/ReviewPublishDialog");
   const reviewedHead = "b".repeat(40);
@@ -788,10 +788,10 @@ test("Update review is offered only while the head has moved and the review is u
   for (const [state, rendered] of states) {
     await act(async () => root.render(React.createElement(ReviewPublishDialog, {
       cwd: "/project", target: { repo: "owner/repo", viewer: "tester", repositoryId: "node", number: 47 }, id: complete.id,
-      command: async () => state, onUpdateReview: () => {}, onClose() {},
+      command: async () => state, onCatchUp: () => {}, onClose() {},
     })));
     expect(document.querySelector(".dialog")?.textContent).toContain(rendered);
-    expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Update review to");
+    expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Catch up round to");
     await act(async () => root.render(null));
   }
 });
@@ -810,7 +810,7 @@ function headMovedFixture(number: number, extraOptions: Partial<DeskReviewOption
   const command: typeof reviewRun = async (_cwd, key, action) => {
     expect(key).toEqual({ ...target, number });
     actions.push(action);
-    if (action.kind === "advance") {
+    if (action.kind === "catch-up") {
       started = true;
       return { version: 1, runs: [next, reviewed], startedRunId: next.id };
     }
@@ -819,7 +819,7 @@ function headMovedFixture(number: number, extraOptions: Partial<DeskReviewOption
   const publishCommand = async (): Promise<PublicationState> => ({ version: 1, settings: { inline: false, general: true,
     keryxTemplate: true, overlay: false, verdict: "comment", verdictOverride: "comment", answers: {} }, body: "Draft",
     inlineCount: 0, questions: [], overlayAvailable: false, canSubmit: true, digest: "d".repeat(64),
-    headMoved: { reviewedHead, currentHead } });
+    headMoved: { reviewedHead, currentHead }, catchUp: { headSha: currentHead } });
   return { reviewedHead, currentHead, options, reviewed, next, actions, command, publishCommand };
 }
 
@@ -838,7 +838,7 @@ function deferred<T = void>() {
   return { promise, resolve };
 }
 
-test("Update review is disabled while another review action runs, and nothing starts or refreshes the board", async () => {
+test("Catch up round is disabled while another review action runs, and nothing starts or refreshes the board", async () => {
   const { reviewedHead, reviewed, publishCommand } = headMovedFixture(52);
   const other: DeskRun = { ...running, id: "attempt-other", headSha: "x".repeat(40) };
   const actions: ReviewRunAction[] = [];
@@ -852,53 +852,53 @@ test("Update review is disabled while another review action runs, and nothing st
   await click("Stop review");
   expect(actions.at(-1)).toEqual({ kind: "cancel", id: other.id });
   await publishFromHistory(reviewed.id, reviewedHead);
-  expect(btn("Update review to ccccccc").disabled).toBe(true);
-  await click("Update review to ccccccc");
-  expect(actions.some(action => action.kind === "start" || action.kind === "advance")).toBe(false);
+  expect(btn("Catch up round to ccccccc").disabled).toBe(true);
+  await click("Catch up round to ccccccc");
+  expect(actions.some(action => action.kind === "start" || action.kind === "catch-up")).toBe(false);
   expect(document.querySelector(".review-publish-footer")).not.toBeNull();
   expect(refreshed).toBe(0);
   await act(async () => cancel.resolve());
-  expect(btn("Update review to ccccccc").disabled).toBe(false);
+  expect(btn("Catch up round to ccccccc").disabled).toBe(false);
   await act(() => root.render(null));
 });
 
-test("a failed Update review start shows its error and does not refresh the board", async () => {
+test("a failed Catch up round start shows its error and does not refresh the board", async () => {
   const { reviewedHead, reviewed, publishCommand } = headMovedFixture(53);
   let refreshed = 0;
   await show(async (_cwd, _key, action) => {
-    if (action.kind === "advance") throw new Error("The selected Keryx CLI refused the start.");
+    if (action.kind === "catch-up") throw new Error("The selected Keryx CLI refused the start.");
     return { version: 1, runs: [reviewed] };
   }, { ...pr, number: 53, headSha: reviewedHead }, { publishCommand, onRefreshBoard: () => { refreshed++; } });
   await click("Publish to GitHub");
-  await click("Update review to ccccccc");
+  await click("Catch up round to ccccccc");
   expect(document.body.textContent).toContain("The selected Keryx CLI refused the start.");
   expect(refreshed).toBe(0);
   await act(() => root.render(null));
 });
 
-test("a refused Update review that says stale: is shown, but never as a moved range and never as lost access", async () => {
+test("a refused Catch up round that says stale: is shown, but never as a moved range and never as lost access", async () => {
   const { reviewedHead, reviewed, publishCommand } = headMovedFixture(65);
   let lost = 0;
   await show(async (_cwd, _key, action) => {
-    if (action.kind === "advance") throw new Error("stale: A later round of this Review already exists. Refresh the Review and update from its latest round.");
+    if (action.kind === "catch-up") throw new Error("stale: A later round of this Review already exists. Refresh the Review and update from its latest round.");
     return { version: 1, runs: [reviewed] };
   }, { ...pr, number: 65, headSha: reviewedHead }, { publishCommand, onAccessLost: () => { lost++; } });
   await click("Publish to GitHub");
-  await click("Update review to ccccccc");
+  await click("Catch up round to ccccccc");
   expect(document.body.textContent).toContain("A later round of this Review already exists");
   expect(document.body.textContent).not.toContain("The PR revision changed. Refresh to load the latest range.");
   expect(lost).toBe(0);
   await act(() => root.render(null));
 });
 
-test("an Update review refused because the pull request moved again asks for a board refresh", async () => {
+test("an Catch up round refused because the pull request moved again asks for a board refresh", async () => {
   const { reviewedHead, reviewed, publishCommand } = headMovedFixture(67);
   await show(async (_cwd, _key, action) => {
-    if (action.kind === "advance") throw new Error("stale: The pull request revision has changed. Refresh the board to review its current range.");
+    if (action.kind === "catch-up") throw new Error("stale: The pull request revision has changed. Refresh the board to review its current range.");
     return { version: 1, runs: [reviewed] };
   }, { ...pr, number: 67, headSha: reviewedHead }, { publishCommand });
   await click("Publish to GitHub");
-  await click("Update review to ccccccc");
+  await click("Catch up round to ccccccc");
   expect(document.body.textContent).toContain("The PR revision changed. Refresh to load the latest range.");
   await act(() => root.render(null));
 });
@@ -931,7 +931,7 @@ test("an inline review attempt opens its originating session from the panel", as
   await act(() => root.render(null));
 });
 
-test("Update review does not start when the current head already has a failed attempt, whatever the board shows", async () => {
+test("Catch up round does not start when the current head already has a failed attempt, whatever the board shows", async () => {
   for (const [number, boardHead] of [[54, "c".repeat(40)], [55, "b".repeat(40)]] as const) {
     const { currentHead, reviewedHead, reviewed, publishCommand } = headMovedFixture(number);
     const failed: DeskRun = { ...running, id: "attempt-failed", headSha: currentHead, state: "failed", phase: "Failed",
@@ -944,8 +944,8 @@ test("Update review does not start when the current head already has a failed at
       return { version: 1, runs: [reviewed, failed] };
     }, { ...pr, number, headSha: boardHead }, { publishCommand, onRefreshBoard: () => { refreshed++; } });
     await publishFromHistory(reviewed.id, reviewedHead);
-    await click("Update review to ccccccc");
-    expect(actions.some(action => action.kind === "start" || action.kind === "advance")).toBe(false);
+    await click("Catch up round to ccccccc");
+    expect(actions.some(action => action.kind === "start" || action.kind === "catch-up")).toBe(false);
     // A board behind the push is re-read once, so the panel follows the head the attempt covers.
     expect(refreshed).toBe(boardHead === currentHead ? 0 : 1);
     // The attempt that already covers the current head is shown instead.
@@ -956,7 +956,7 @@ test("Update review does not start when the current head already has a failed at
   }
 });
 
-test("Update review starts a round when the only attempt on the current head is archived or imported", async () => {
+test("Catch up round starts a round when the only attempt on the current head is archived or imported", async () => {
   const archive = { action: "archive" as const, reason: "Superseded by hand", at: time };
   for (const [number, covering] of [[61, { decision: archive }], [62, { source: "existing" as const }]] as const) {
     const { currentHead, reviewedHead, reviewed, next, publishCommand } = headMovedFixture(number);
@@ -966,18 +966,18 @@ test("Update review starts a round when the only attempt on the current head is 
     let started = false;
     await show(async (_cwd, _key, action) => {
       actions.push(action);
-      if (action.kind === "advance") started = true;
-      return { version: 1, runs: started ? [next, reviewed, other] : [reviewed, other], ...(action.kind === "advance" && { startedRunId: next.id }) };
+      if (action.kind === "catch-up") started = true;
+      return { version: 1, runs: started ? [next, reviewed, other] : [reviewed, other], ...(action.kind === "catch-up" && { startedRunId: next.id }) };
     }, { ...pr, number, headSha: currentHead }, { publishCommand });
     await publishFromHistory(reviewed.id, reviewedHead);
-    await click("Update review to ccccccc");
-    expect(actions.filter(action => action.kind === "advance")).toHaveLength(1);
+    await click("Catch up round to ccccccc");
+    expect(actions.filter(action => action.kind === "catch-up")).toHaveLength(1);
     expect(toastTitles()).not.toContain("Commit ccccccc already has a review attempt");
     await act(() => root.render(null));
   }
 });
 
-test("Update review shows the running attempt on the current head rather than a failed one", async () => {
+test("Catch up round shows the running attempt on the current head rather than a failed one", async () => {
   const { currentHead, reviewedHead, reviewed, publishCommand } = headMovedFixture(63);
   const failed: DeskRun = { ...running, id: "attempt-failed", headSha: currentHead, state: "failed", phase: "Failed",
     reason: "Reviewer crashed", finishedAt: time };
@@ -988,8 +988,8 @@ test("Update review shows the running attempt on the current head rather than a 
     return { version: 1, runs: [reviewed, failed, live] };
   }, { ...pr, number: 63, headSha: currentHead }, { publishCommand });
   await publishFromHistory(reviewed.id, reviewedHead);
-  await click("Update review to ccccccc");
-  expect(actions.some(action => action.kind === "start" || action.kind === "advance")).toBe(false);
+  await click("Catch up round to ccccccc");
+  expect(actions.some(action => action.kind === "start" || action.kind === "catch-up")).toBe(false);
   // The running attempt is the panel's latest attempt: no dialog opens on the failed one.
   expect(document.querySelector(".dialog")).toBeNull();
   expect(document.querySelector('article[aria-label="Review attempt attempt-live"]')).not.toBeNull();
@@ -997,7 +997,7 @@ test("Update review shows the running attempt on the current head rather than a 
   await act(() => root.render(null));
 });
 
-test("an Update review that raced another action does not start, refresh the board or stay silent", async () => {
+test("an Catch up round that raced another action does not start, refresh the board or stay silent", async () => {
   const { reviewedHead, reviewed, publishCommand } = headMovedFixture(64);
   const other: DeskRun = { ...running, id: "attempt-other", headSha: "x".repeat(40) };
   const actions: ReviewRunAction[] = [];
@@ -1010,50 +1010,50 @@ test("an Update review that raced another action does not start, refresh the boa
     return { version: 1, runs: [other, reviewed] };
   }, { ...pr, number: 64, headSha: reviewedHead }, { publishCommand, onRefreshBoard: () => { refreshed++; } });
   await publishFromHistory(reviewed.id, reviewedHead);
-  expect(btn("Update review to ccccccc").disabled).toBe(false);
+  expect(btn("Catch up round to ccccccc").disabled).toBe(false);
   // Both clicks land before the panel re-renders, so the Update button is still enabled for the second one.
   await act(async () => {
     btn("Stop review").click();
-    btn("Update review to ccccccc").click();
+    btn("Catch up round to ccccccc").click();
   });
   expect(actions.filter(action => action.kind !== "status")).toEqual([{ kind: "cancel", id: other.id }]);
   expect(refreshed).toBe(0);
-  expect(toastTitles()).toContain("Update review did not start");
+  expect(toastTitles()).toContain("Catch-up did not start");
   await act(async () => cancel.resolve());
   await act(() => root.render(null));
 });
 
-test("Update review sends no settings: keryx review advance takes the reviewed attempt's, without automatic publication", async () => {
+test("Catch up round sends no settings: keryx review catch-up takes the round's, without automatic publication", async () => {
   const { currentHead, reviewed, options, actions, command, publishCommand } = headMovedFixture(56, { autoPublish: true });
   expect(options.autoPublish).toBe(true);
   await show(command, { ...pr, number: 56, headSha: currentHead }, { publishCommand });
   await click("Publish to GitHub");
-  await click("Update review to ccccccc");
-  // The CLI drops autoPublish (src/review/review-advance.test.ts); the panel cannot add settings to an update round.
-  expect(actions.filter(action => action.kind === "advance")).toEqual([{ kind: "advance", id: reviewed.id, baseSha: "base", headSha: currentHead }]);
+  await click("Catch up round to ccccccc");
+  // The CLI drops autoPublish (R6, src/review/round-continuation.ts); the panel cannot add settings to a pass.
+  expect(actions.filter(action => action.kind === "catch-up")).toEqual([{ kind: "catch-up", id: reviewed.id, baseSha: "base", headSha: currentHead }]);
   expect(actions.some(action => action.kind === "start")).toBe(false);
   await act(() => root.render(null));
 });
 
-test("Update review closes the publish dialog before the start answers", async () => {
+test("Catch up round closes the publish dialog before the start answers", async () => {
   const { currentHead, reviewed, next, publishCommand } = headMovedFixture(57);
   const start = deferred();
   await show(async (_cwd, _key, action) => {
-    if (action.kind === "advance") {
+    if (action.kind === "catch-up") {
       await start.promise;
       return { version: 1, runs: [next, reviewed], startedRunId: next.id };
     }
     return { version: 1, runs: [reviewed] };
   }, { ...pr, number: 57, headSha: currentHead }, { publishCommand });
   await click("Publish to GitHub");
-  await click("Update review to ccccccc");
+  await click("Catch up round to ccccccc");
   expect(document.querySelector(".review-publish-footer")).toBeNull();
   await act(async () => start.resolve());
   expect(document.querySelector(`article[aria-label="Review attempt ${next.id}"]`)).not.toBeNull();
   await act(() => root.render(null));
 });
 
-test("Update review is disabled while a publication write is in flight", async () => {
+test("Catch up round is disabled while a publication write is in flight", async () => {
   const React = await import("react");
   const { ReviewPublishDialog } = await import("../review/ReviewPublishDialog");
   const { publishCommand } = headMovedFixture(58);
@@ -1065,49 +1065,49 @@ test("Update review is disabled while a publication write is in flight", async (
       if (request.kind === "submit") await submit.promise;
       return publishCommand();
     },
-    onUpdateReview: () => { updates++; }, onClose() {},
+    onCatchUp: () => { updates++; }, onClose() {},
   })));
-  expect(btn("Update review to ccccccc").disabled).toBe(false);
+  expect(btn("Catch up round to ccccccc").disabled).toBe(false);
   await click("Publish as is for bbbbbbb");
-  expect(btn("Update review to ccccccc").disabled).toBe(true);
-  await click("Update review to ccccccc");
+  expect(btn("Catch up round to ccccccc").disabled).toBe(true);
+  await click("Catch up round to ccccccc");
   expect(updates).toBe(0);
   await act(async () => submit.resolve());
-  expect(btn("Update review to ccccccc").disabled).toBe(false);
+  expect(btn("Catch up round to ccccccc").disabled).toBe(false);
   await act(async () => root.render(null));
 });
 
-test("Update review waits for the latest preview, and a disabled Update review says why", async () => {
+test("Catch up round waits for the latest preview, and a disabled Catch up round says why", async () => {
   const React = await import("react");
   const { ReviewPublishDialog } = await import("../review/ReviewPublishDialog");
   const { publishCommand } = headMovedFixture(65);
   let preview = deferred();
   let updates = 0;
-  const render = (updateDisabled: boolean) => act(async () => root.render(React.createElement(ReviewPublishDialog, {
+  const render = (catchUpDisabled: boolean) => act(async () => root.render(React.createElement(ReviewPublishDialog, {
     cwd: "/project", target: { ...target, number: 65 }, id: complete.id,
     command: async (_cwd, _key, request) => {
       if (request.kind === "preview" && !request.refresh) await preview.promise;
       return publishCommand();
     },
-    onUpdateReview: () => { updates++; }, updateDisabled, onClose() {},
+    onCatchUp: () => { updates++; }, catchUpDisabled, onClose() {},
   })));
   await render(false);
-  expect(btn("Update review to ccccccc").disabled).toBe(false);
-  expect(btn("Update review to ccccccc").getAttribute("aria-describedby")).toBeNull();
+  expect(btn("Catch up round to ccccccc").disabled).toBe(false);
+  expect(btn("Catch up round to ccccccc").getAttribute("aria-describedby")).toBeNull();
   // A settings change sends a preview: the dialog's head is not confirmed until it answers.
   const general = [...document.querySelectorAll("label")].find(node => node.textContent?.trim() === "General comment")!.querySelector("input")!;
   await act(async () => general.click());
-  expect(btn("Update review to ccccccc").disabled).toBe(true);
-  await click("Update review to ccccccc");
+  expect(btn("Catch up round to ccccccc").disabled).toBe(true);
+  await click("Catch up round to ccccccc");
   expect(updates).toBe(0);
   await act(async () => preview.resolve());
-  expect(btn("Update review to ccccccc").disabled).toBe(false);
+  expect(btn("Catch up round to ccccccc").disabled).toBe(false);
   await act(async () => root.render(null));
 
   // Another action of the review is in flight: the reason is visible text the button points at.
   preview = deferred();
   await render(true);
-  const update = btn("Update review to ccccccc");
+  const update = btn("Catch up round to ccccccc");
   expect(update.disabled).toBe(true);
   const reason = document.getElementById(update.getAttribute("aria-describedby") ?? "");
   expect(reason?.textContent).toContain("Another action of this review is still running.");
@@ -1120,19 +1120,25 @@ test("the primary footer action follows the dialog state, and the head-moved alt
   const { ReviewPublishDialog } = await import("../review/ReviewPublishDialog");
   const { publishCommand } = headMovedFixture(59);
   const current = async (): Promise<PublicationState> => {
+    const { headMoved: _moved, catchUp: _catchUp, ...state } = await publishCommand();
+    return state;
+  };
+  // History rewritten (flow 566 T6): the round can be caught up, but there is no as-is variant of the reviewed commit.
+  const rewritten = async (): Promise<PublicationState> => {
     const { headMoved: _moved, ...state } = await publishCommand();
     return state;
   };
   const cases: Array<[typeof publishCommand, boolean, string, string[]]> = [
-    [publishCommand, true, "Update review to ccccccc",
-      ["Update review to ccccccc", "Publish as is for bbbbbbb", "Close", "Skip publication", "Save locally"]],
-    [publishCommand, false, "Publish as is for bbbbbbb", ["Close", "Skip publication", "Save locally", "Publish as is for bbbbbbb"]],
+    [publishCommand, true, "Catch up round to ccccccc",
+      ["Catch up round to ccccccc", "Publish as is for bbbbbbb", "Save locally", "Skip publication", "Close"]],
+    [publishCommand, false, "Publish as is for bbbbbbb", ["Publish as is for bbbbbbb", "Save locally", "Skip publication", "Close"]],
     [current, true, "Submit review", ["Close", "Skip publication", "Save locally", "Submit review"]],
+    [rewritten, true, "Catch up round to ccccccc", ["Catch up round to ccccccc", "Submit review", "Save locally", "Skip publication", "Close"]],
   ];
   for (const [command, offerUpdate, primary, order] of cases) {
     await act(async () => root.render(React.createElement(ReviewPublishDialog, {
       cwd: "/project", target: { ...target, number: 59 }, id: complete.id, command,
-      ...(offerUpdate && { onUpdateReview: () => {} }), onClose() {},
+      ...(offerUpdate && { onCatchUp: () => {} }), onClose() {},
     })));
     const footer = [...document.querySelectorAll<HTMLButtonElement>(".review-publish-footer button")];
     expect(footer.map(node => node.textContent)).toEqual(order);
@@ -1141,14 +1147,14 @@ test("the primary footer action follows the dialog state, and the head-moved alt
   }
 });
 
-test("a session publication target alone offers no Update review: the session card adds it", async () => {
+test("a session publication target alone offers no Catch up round: the session card adds it", async () => {
   const React = await import("react");
   const { ReviewRunDialog } = await import("../review/ReviewRunDialog");
   const { sessionReviewPublication } = await import("../review/SessionReviewActivity");
   const { reviewed, publishCommand } = headMovedFixture(60);
   const key = { ...target, number: 60 };
   const publication = sessionReviewPublication("/project", key);
-  expect("onUpdateReview" in publication).toBe(false);
+  expect("onCatchUp" in publication).toBe(false);
   await act(async () => root.render(React.createElement(ReviewRunDialog, {
     run: reviewed, card: { number: 60, baseSha: reviewed.baseSha, headSha: reviewed.headSha },
     publication: { ...publication, publishCommand }, working: false,
@@ -1156,43 +1162,45 @@ test("a session publication target alone offers no Update review: the session ca
     onClose() {}, onRefresh() {}, onAnswer() {}, onCancel() {}, loadAttempt: async () => reviewed,
   })));
   await click("Publish to GitHub");
-  expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Update review to");
+  expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Catch up round to");
   expect(btn("Publish as is for bbbbbbb").classList.contains("btn-primary")).toBe(true);
   await act(async () => root.render(null));
 });
 
-test("Update review in a head-moved dialog starts the next round of the same Review on the current head", async () => {
+test("Catch up round in a head-moved dialog starts the next round of the same Review on the current head", async () => {
   const { currentHead, next, actions, command, publishCommand } = headMovedFixture(49);
   let refreshed = 0;
   await show(command, { ...pr, number: 49, headSha: currentHead }, { publishCommand, onRefreshBoard: () => { refreshed++; } });
   // A keyboard user opens the dialog from the reviewed attempt's button, which the new attempt replaces.
   btn("Publish to GitHub").focus();
   await click("Publish to GitHub");
-  await click("Update review to ccccccc");
+  await click("Catch up round to ccccccc");
   // Focus moves to the Latest review heading instead of falling to the page body.
   expect(document.activeElement?.matches(".desk-runs h3")).toBe(true);
   expect(document.activeElement?.textContent).toBe("Latest review");
-  // The same PR and account, the PR's current range, and the reviewed attempt's settings.
-  expect(actions.filter(action => action.kind === "advance")).toEqual([{ kind: "advance", id: "attempt-reviewed", baseSha: "base", headSha: currentHead }]);
+  // The same PR and account and the PR's current range; the round's settings are the runner's (R6).
+  expect(actions.filter(action => action.kind === "catch-up")).toEqual([{ kind: "catch-up", id: "attempt-reviewed", baseSha: "base", headSha: currentHead }]);
   expect(document.querySelector(".dialog")).toBeNull();
   expect(document.querySelector(`article[aria-label="Review attempt ${next.id}"]`)).not.toBeNull();
   expect(refreshed).toBe(0);
   await act(() => root.render(null));
 });
 
-test("Update review from a board that has not seen the push starts on the dialog's head and refreshes the board", async () => {
-  const { reviewedHead, currentHead, actions, command, publishCommand } = headMovedFixture(50);
+test("Catch up round from a board that has not seen the push starts on the dialog's head and refreshes the board", async () => {
+  const { reviewedHead, actions, command, publishCommand } = headMovedFixture(50);
   let refreshed = 0;
   await show(command, { ...pr, number: 50, headSha: reviewedHead }, { publishCommand, onRefreshBoard: () => { refreshed++; } });
   await click("Publish to GitHub");
-  await click("Update review to ccccccc");
-  expect(actions.filter(action => action.kind === "advance")).toEqual([{ kind: "advance", id: "attempt-reviewed", baseSha: "base", headSha: currentHead }]);
+  await click("Catch up round to ccccccc");
+  // The board has not seen the head, so its base is unknown here: no range goes, and the CLI takes the PR's current
+  // one, never the reviewed attempt's base (C2).
+  expect(actions.filter(action => action.kind === "catch-up")).toEqual([{ kind: "catch-up", id: "attempt-reviewed" }]);
   expect(document.querySelector(".dialog")).toBeNull();
   expect(refreshed).toBe(1);
   await act(() => root.render(null));
 });
 
-test("Update review from an earlier attempt does not start a second attempt when the current head already has one", async () => {
+test("Catch up round from an earlier attempt does not start a second attempt when the current head already has one", async () => {
   const { currentHead, actions, publishCommand, command } = headMovedFixture(51);
   const current: DeskRun = { ...complete, id: "attempt-current", headSha: currentHead,
     result: { ...complete.result!, reviewed: { baseSha: "base", headSha: currentHead } } };
@@ -1210,8 +1218,8 @@ test("Update review from an earlier attempt does not start a second attempt when
     .find(node => node.textContent?.includes("bbbbbbbbb"))!.click());
   const session = document.querySelector('article[aria-label="Review attempt attempt-reviewed"]')!;
   await act(async () => [...session.querySelectorAll("button")].find(node => node.textContent === "Publish to GitHub")!.click());
-  await click("Update review to ccccccc");
-  expect(actions.some(action => action.kind === "start" || action.kind === "advance")).toBe(false);
+  await click("Catch up round to ccccccc");
+  expect(actions.some(action => action.kind === "start" || action.kind === "catch-up")).toBe(false);
   expect(document.querySelector(".dialog")).toBeNull();
   expect(document.querySelector('article[aria-label="Review attempt attempt-reviewed"]')).toBeNull();
   // The attempt on the current head is the one shown, and the toast says why nothing started.
@@ -1232,7 +1240,7 @@ test("the current head keeps the dialog's verdict choice and Submit review", asy
   expect(dialog.querySelector(".review-publish-head-moved")).toBeNull();
   expect([...dialog.querySelectorAll<HTMLInputElement>("input")].some(node => node.matches(":disabled"))).toBe(false);
   expect(btn("Submit review").disabled).toBe(false);
-  expect([...dialog.querySelectorAll("button")].some(node => /^(Publish as is|Update review)/.test(node.textContent ?? ""))).toBe(false);
+  expect([...dialog.querySelectorAll("button")].some(node => /^(Publish as is|Catch up round|Update review)/.test(node.textContent ?? ""))).toBe(false);
   await click("Close");
 });
 
@@ -1664,4 +1672,87 @@ test("an interrupted session review offers Restart beside Resume; a moved pull r
   await showSession({ ...stopped, card: { ...pr, headSha: "moved" } }, { onResumeReview: async () => {}, onRestartReview: async () => {} });
   expect(labels()).not.toContain("Restart review");
   await act(() => root.render(null));
+});
+
+test("AC13 the Review panel's primary action follows the round: Catch up round, Publish, Awaiting author, New round", async () => {
+  const id = "0d6f1c4e-5a3b-4c2d-9e8f-7a6b5c4d3e2f";
+  const attempt = (head: string, extra: Partial<ReviewAttemptSummary> = {}): ReviewAttemptSummary => ({
+    id, round: 1, previousRunId: null, state: "completed", source: "session", baseSha: "base", headSha: head,
+    reviewed: { baseSha: "base", headSha: head }, coverage: "complete", findings: { blocker: 0, major: 1, minor: 0, info: 0 }, verdict: "comment",
+    publication: "pending", decision: null, flowId: null, tokens: null, awaitingAnswer: false, archived: false, createdAt: time, finishedAt: time, ...extra,
+  });
+  const review = (state: ReviewSummary["state"], publication: ReviewSummary["publication"], behind: boolean): ReviewSummary => ({
+    ...summary(pr), state, publication,
+    freshness: behind ? { kind: "behind", commits: 2, rewritten: false } : { kind: "current" },
+    rounds: [{ number: 1, baseSha: "base", headSha: "reviewed", previousRunId: null, attempts: [attempt("reviewed", { publication })] }],
+  });
+  const actions: ReviewRunAction[] = [];
+  const command: typeof reviewRun = async (_cwd, _key, action) => {
+    actions.push(action);
+    return { version: 1, runs: [] };
+  };
+  const step = () => document.querySelector('[role="group"][aria-label="Next step"]');
+  const cases: Array<[ReviewSummary, string | null, string]> = [
+    [review("ready", "pending", true), "Catch up round", "not published yet"],
+    [review("ready", "pending", false), "Publish", "reviews the current head"],
+    [review("published", "published", false), null, "Awaiting author"],
+    [review("published", "published", true), "New round", "after the round was published"],
+  ];
+  for (const [shown, button, text] of cases) {
+    await act(() => root.render(null));
+    await renderComponent({ cwd: "/project", target, review: shown, runCommand: command, onRefresh() {}, onClose() {} });
+    expect(step()?.textContent).toContain(text);
+    const buttons = [...step()!.querySelectorAll("button")].map(node => node.textContent);
+    expect(buttons).toEqual(button ? [button] : []);
+  }
+  // Update review as a new-round action is gone.
+  expect(document.body.textContent).not.toContain("Update review");
+
+  await act(() => root.render(null));
+  await renderComponent({ cwd: "/project", target, review: cases[0]![0], runCommand: command, onRefresh() {}, onClose() {} });
+  await act(async () => { [...step()!.querySelectorAll("button")][0]!.click(); });
+  expect(actions.filter(action => action.kind === "catch-up")).toEqual([{ kind: "catch-up", id, baseSha: "base", headSha: "head" }]);
+  await act(() => root.render(null));
+  await renderComponent({ cwd: "/project", target, review: cases[3]![0], runCommand: command, onRefresh() {}, onClose() {} });
+  await act(async () => { [...step()!.querySelectorAll("button")][0]!.click(); });
+  expect(actions.filter(action => action.kind === "advance")).toEqual([{ kind: "advance", id, baseSha: "base", headSha: "head" }]);
+  // A base-only move keeps the round current (R2): no catch-up, and nothing for a merged pull request.
+  await act(() => root.render(null));
+  await renderComponent({ cwd: "/project", target, review: { ...review("ready", "pending", false), card: { ...pr, state: "merged" } }, runCommand: command, onRefresh() {}, onClose() {} });
+  expect(step()).toBeNull();
+  await act(() => root.render(null));
+});
+
+test("a round lists its passes, one per head it reviewed before publication", async () => {
+  const attempt = (id: string, head: string, at: string, coverage: "complete" | "partial"): ReviewAttemptSummary => ({
+    id, round: 2, prRound: 2, previousRunId: null, state: "completed", source: "manual", baseSha: "base", headSha: head,
+    reviewed: { baseSha: "base", headSha: head }, coverage, findings: null, verdict: null, publication: "pending", decision: null, flowId: null,
+    tokens: null, awaitingAnswer: false, archived: false, createdAt: at, finishedAt: at, settings: { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } },
+  });
+  const rounds = [{ number: 2, prRound: 2, baseSha: "base", headSha: "b".repeat(40), previousRunId: null,
+    attempts: [attempt("p2", "c".repeat(40), "2026-11-20T00:00:00Z", "partial"), attempt("p1", "b".repeat(40), "2026-11-19T00:00:00Z", "complete")] }];
+  await act(() => root.render(null));
+  await renderComponent({ cwd: "/project", target, review: { ...summary(pr), state: "interrupted", rounds }, runCommand: async () => ({ version: 1, runs: [] }), onRefresh() {}, onClose() {} });
+  const round = document.querySelector(".review-round")!;
+  expect(round.querySelector(".review-round-head")?.textContent).toContain("Round 2 · pass 2");
+  expect(round.querySelector(".review-round-head")?.textContent).toContain("base → ccccccc");
+  const passes = [...round.querySelectorAll('[aria-label="Passes of round 2"] > li')].map(node => node.textContent);
+  expect(passes).toEqual(["Pass 1base → bbbbbbbAutoCoverage complete", "Pass 2base → cccccccAutoCoverage partial"]);
+  await act(() => root.render(null));
+});
+
+test("an earlier pass's publish dialog names the round's later pass to publish from", async () => {
+  const React = await import("react");
+  const { ReviewPublishDialog } = await import("../review/ReviewPublishDialog");
+  const { publishCommand } = headMovedFixture(70);
+  await act(async () => root.render(React.createElement(ReviewPublishDialog, {
+    cwd: "/project", target: { ...target, number: 70 }, id: complete.id, onClose() {},
+    command: async () => {
+      const { headMoved: _moved, catchUp: _catchUp, ...state } = await publishCommand();
+      return { ...state, canSubmit: false, laterPass: { pass: 2, status: "ready" as const, attemptId: "a1b2c3d4-0000-4000-8000-000000000002" } };
+    },
+  })));
+  expect(document.querySelector(".dialog")?.textContent).toContain("Pass 2 of this round has a result.");
+  expect(document.querySelector(".dialog")?.textContent).toContain("publish from that pass (attempt a1b2c3d4)");
+  await act(async () => root.render(null));
 });

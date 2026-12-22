@@ -885,7 +885,7 @@ test("board and list expose GitHub state and pending requests separately and run
   expect(starts).toEqual([105, 105]);
 });
 
-test("an outdated review's work-row link starts a new review in board and list", async () => {
+test("a review behind the head: its work-row link starts the next review of the head in board and list", async () => {
   const outdated = { ...pr, localReview: { active: false, ready: false, outdated: { headSha: "abcdef0123456", state: "completed" as const } } };
   for (const mode of ["Board", "List"]) {
     const calls: string[] = [];
@@ -894,7 +894,7 @@ test("an outdated review's work-row link starts a new review in board and list",
         headSha: pr.headSha, fetchedAt: pr.updatedAt, comments: [], reviews: [], threads: [], checks: [], warnings: [] }),
       async (_cwd, _key, action) => { calls.push(action.kind); return { version: 1, runs: [] }; });
     await click(button(mode));
-    await click(button("Review · outdated for #101"));
+    await click(button("Review · behind for #101"));
     expect(calls).toContain("start");
   }
 });
@@ -997,7 +997,7 @@ test("with Reviews wired, a start action stays in the PR panel; without it, a vi
     await render(async () => snapshot([card]), "/project", ++renderKey, undefined, detail,
       async (_cwd, _key, action) => { calls.push(action.kind); return { version: 1, runs: [] }; }, watcherDisabled, undefined,
       { onOpenInReviews: (target, intent) => { opened.push([target, intent]); } });
-    await click(button((card.localReview ? "Review · outdated" : "Run review") + " for #101"));
+    await click(button((card.localReview ? "Review · behind" : "Run review") + " for #101"));
     expect(opened).toEqual([]);
     expect(document.body.querySelector(".review-detail-panel")).not.toBeNull();
     expect(calls).toContain("start");

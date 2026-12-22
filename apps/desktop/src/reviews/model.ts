@@ -246,3 +246,42 @@ export function groupByColumn(reviews: readonly ReviewSummary[], showClosed: boo
   for (const review of reviews) groups[reviewColumn(review)].push(review);
   return (Object.keys(COLUMNS) as ReviewColumn[]).filter(column => column !== "closed" || showClosed).map(column => [column, groups[column]]);
 }
+
+/**
+ * The Review's primary action for the pull request's current head (flow 566, «Экраны»): «Catch up round» while the
+ * latest round is unpublished and the head moved past it (R1), «Publish» while it is current and waits on a publication
+ * decision, «Awaiting author» with no action once it was published (or skipped) and the head has not moved (R4), and
+ * «New round» once the author pushed after publication. A base-only move keeps the round current (R2: `freshness` reads
+ * heads only). Null when there is nothing to do here: a closed, archived or running Review, or an unreadable pull request.
+ * A review re-request after publication is an author answer too, but the Reviews list does not carry it: only a new
+ * head shows «New round» here.
+ */
+export type ReviewNextAction = "catch-up" | "publish" | "awaiting-author" | "new-round";
+export function reviewNextAction(review: Pick<ReviewSummary, "state" | "freshness" | "publication" | "card" | "archived">): ReviewNextAction | null {
+  if (review.archived || review.card?.state !== "open" || (review.state !== "ready" && review.state !== "published")) return null;
+  const closed = review.publication === "published" || review.publication === "skipped";
+  const moved = isBehind(review.freshness);
+  if (closed) return moved ? "new-round" : "awaiting-author";
+  if (moved) return "catch-up";
+  return review.publication === "pending" ? "publish" : null;
+}
+
+/** One pass of a round in the Rounds list: the attempts that reviewed one head. */
+export interface RoundPassView { pass: number; baseSha: string; headSha: string; coverage: ReviewAttemptSummary["coverage"]; mode: string | null; attempts: number }
+
+/**
+ * The passes of a round (flow 566), oldest first: its attempts grouped by the head they reviewed. The pass number is the
+ * attempt's own `pass` when the Reviews list carries it, else the order of the round's heads. Coverage and mode are the
+ * pass's newest attempt's (mode: its launch settings' review mode, when recorded).
+ */
+export function roundPasses(attempts: readonly ReviewAttemptSummary[]): RoundPassView[] {
+  const oldestFirst = [...attempts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const heads = new Map<string, ReviewAttemptSummary[]>();
+  for (const attempt of oldestFirst) heads.set(attempt.headSha, [...heads.get(attempt.headSha) ?? [], attempt]);
+  return [...heads.values()].map((list, index) => {
+    const newest = list.at(-1)!;
+    const recorded = (list.find(item => typeof (item as { pass?: unknown }).pass === "number") as { pass?: number } | undefined)?.pass;
+    return { pass: recorded ?? index + 1, baseSha: newest.baseSha, headSha: newest.headSha, coverage: newest.coverage,
+      mode: newest.settings?.mode ?? null, attempts: list.length };
+  });
+}

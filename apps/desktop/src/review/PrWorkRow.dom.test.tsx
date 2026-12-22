@@ -172,13 +172,19 @@ test("an idle held review is interrupted in both PR surfaces, and worker-only re
   expect(routed).toHaveLength(1);
 });
 
-test("an outdated review's slot title names the round it follows and offers a new review round", async () => {
-  const outdated = (round?: number): ReviewCard => ({ ...pr, localReview: { active: false, ready: false,
-    outdated: { headSha: "abcdef0123456", state: "completed", ...(round !== undefined && { round }) } } });
+test("a review behind a new head names its round: behind before publication, author response after it", async () => {
+  const outdated = (round?: number, published = false): ReviewCard => ({ ...pr, localReview: { active: false, ready: false,
+    outdated: { headSha: "abcdef0123456", state: "completed", ...(round !== undefined && { round }), ...(published && { published: {} }) } } });
   await render([outdated(2)]);
-  expect(button("Review · outdated for #101").title).toBe("Round 2 · Outdated review · abcdef0 — New review round");
+  expect(button("Review · round 2 · behind for #101").title).toBe("Round 2 · Outdated review · abcdef0 — Catch up round");
   await render([outdated()]);
-  expect(button("Review · outdated for #101").title).toBe("Outdated review · abcdef0 — New review round");
+  expect(button("Review · behind for #101").title).toBe("Outdated review · abcdef0 — Catch up round");
+  // A board that reports the round's publication on the outdated head (flow 566) shows the author's answer.
+  await render([outdated(1, true)]);
+  expect(button("Review · round 1 · published · author response for #101").title).toBe("Round 1 · Outdated review · abcdef0 — New round");
+  // Only the base moved: the review is not behind the head (R2).
+  await render([{ ...pr, localReview: { active: false, ready: false, outdated: { headSha: pr.headSha, state: "completed", round: 1 } } }]);
+  expect(button("Review · outdated for #101").title).toContain("predates base update");
 });
 
 test("empty slots offer Run review, Create Flow and Open in session", async () => {
