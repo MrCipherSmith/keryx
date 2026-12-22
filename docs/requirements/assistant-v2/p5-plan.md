@@ -1,6 +1,6 @@
 # P5 plan: phone-first operator (AV-5.1 – AV-5.5)
 
-Status: plan, no code. Written 2026-12-22 against `feat/assistant-v2-rest` at `7c1299e26`. Requirements live on branch `docs/assistant-v2`
+Status: plan, no code; owner decisions Q1–Q9 recorded in §4. Written 2026-12-22 against `feat/assistant-v2-rest` at `7c1299e26`. Requirements live on branch `docs/assistant-v2`
 (`docs/requirements/assistant-v2/`): `prd.md` §P5, `specification.md` §P5, `open-questions.md` Q5,
 `competitor-comparison.md` ("keep P5 before P6, move AV-6.2 into P5", the owner decides). They are not on this branch yet, so they are named, not linked.
 
@@ -56,7 +56,9 @@ Each slice is one small PR into `main` behind its own switch (assistant `switche
 
 D first (alone, tiny) → A and C in parallel → B after the parallel lane merges. A before B because Continue and Ask share the new `callbacks.ts` verb plumbing.
 
-## 4. Questions for the owner
+## 4. Questions for the owner — decided 2026-12-22: all recommendations accepted
+
+The owner took the recommended option (marked **Recommended**) for Q1–Q9, including the sub-questions of Q5 and Q6. The slices in §3 are written to those choices and are ready to start. Q2 stays conditional on the record-ownership check named in §5.
 
 Each has a recommendation; none changes a decided item (Q1–Q5 of `open-questions.md`).
 
