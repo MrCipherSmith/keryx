@@ -8,7 +8,8 @@
 // Desktop read the same answer.
 import { readDeskOptionsJson, type DeskReviewOptions } from "./desk-run-options";
 import type { DeskRun } from "./desk-run-types";
-import { closuresOf, lastPassOf, passesOf, roundClosure, type ReviewRecord, type ReviewRound, type RoundClosureEntry } from "./review-state";
+import type { ReviewRecord, ReviewRound, RoundClosureEntry } from "./review-state";
+import { closuresOf, lastPassOf, passesOf, roundClosure } from "./review-state-rounds";
 import { passOf } from "./update-round";
 
 /**

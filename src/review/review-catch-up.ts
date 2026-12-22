@@ -106,11 +106,3 @@ export async function catchUpReview(args: CatchUpArgs, deps: AdvanceDeps): Promi
   const snapshot = await deps.start(key, current, options);
   return { version: 1, ok: true, action: "started", ...info, ...(options && { options }), snapshot };
 }
-
-/** The review.json records of one pull request and account in a project, for R6 settings and a session's publication. */
-export async function pullRequestRecords(projectRoot: string, key: Pick<DeskRunKey, "repo" | "number" | "viewer">): Promise<ReviewRecord[]> {
-  const { listReviewStates } = await import("./review-state");
-  const listing = await listReviewStates(projectRoot);
-  return listing.reviews.filter((record) => record.pr.repo.toLowerCase() === key.repo.toLowerCase() && record.pr.number === key.number &&
-    (record.viewer === null || record.viewer.toLowerCase() === key.viewer.toLowerCase()));
-}
