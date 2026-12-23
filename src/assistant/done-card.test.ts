@@ -72,6 +72,14 @@ describe("the post", () => {
     });
   }
 
+  test("a secret on the line after its label is masked, and the lines around it stay", async () => {
+    const value = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+    const card = queue({ text: `Set up.\n\n**Password:**\n\`${value}\`\n\nAPI key:\n\n${value}\n\nThe token\nlimit was reached in \`sum.js\`.` });
+    expect(card.summary).toBe("Set up.\n\n**Password:**\n`[REDACTED:entropy]`\n\nAPI key:\n\n[REDACTED:entropy]\n\nThe token\nlimit was reached in `sum.js`.");
+    await processNow().flush();
+    expect(api.sent[0]?.text).not.toContain(value);
+  });
+
   test("a restart between the end and the post loses nothing, and one after the post repeats nothing", async () => {
     const card = queue();
     await processNow().flush();

@@ -25,7 +25,7 @@ import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { checkTelegramHtml, escapeHtml, isNotModified, renderTelegramHtml } from "../remote/format-html";
 import { type BotApi, type InlineKeyboard, isBotApiError } from "../remote/types";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines, redactSensitiveText } from "../security/service";
 import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_SUMMARY_MAX, defangLinks, sanitiseNotifyText } from "../trigger/run-report";
 import { queueIncoming } from "./chat-mailbox";
 import { shortenFolders } from "./digest";
@@ -133,7 +133,7 @@ const defangOutsideCode = (line: string): string =>
 /** As `clean`, with the line breaks and the code kept. Redacted whole first: a secret may run over several lines. */
 function cleanLines(text: string, max: number): string {
   let fenced = false;
-  const lines = redactSensitiveText(text)
+  const lines = redactSensitiveLines(text)
     .split(/\r?\n/)
     .map((line) => {
       const fence = FENCE_LINE.test(line);
