@@ -86,3 +86,12 @@
 - The owner merged it by hand: auto mode blocked the lane's combined `gh pr ready && gh pr merge` command. A blocked merge is the operator's to decide: the lane reports it and waits, and does not look for a form of the command that passes.
 - `flow task plan` stores the model record on the task and `flow status` shows it; the resolver is injected from the command layer and all three tiers are resolved before the flow lock, reading the provider catalogue at most once. The hand trial used flow number 573.
 - Not verified: nothing calls `flow task plan` from inside the keryx shell process today, so `host: "keryx-shell"` is never passed directly.
+- 2026-12-23T13:11:52.317Z - task-done: T10: Skill mode file, input contract, conduct rule, evals (AC8, AC9)
+
+## 2026-12-23 T10 landed, wave 3 complete
+- T10 landed through pull request 1779, merge commit `1f1fcfa0b`, all checks green on head `2abf8a8a3`. Three rounds with four, four and three reviewers: 6 `major` and 11 `minor` in round 1, one `major` left in round 2 (the first fix used a command that did nothing), one `minor` in round 3; all fixed. The architecture, core-boundaries, degradation, highload and performance reviewers and the verifier, premise and mutation passes were skipped; the two later merges from the flow branch had no reviewer.
+- `task-lanes.md` holds the mode; `SKILL.md` points to it once and went from 393 to 392 lines. `delivery` is a typed field and `task-prs` needs its own `delivery_confirmed`.
+- Not verified: landing a real task by the new file (that is T12), the evals against a model, the chained merge commands and the restored-worktree step (read only).
+- Follow-ups, not fixed: `flow start` accepts the repository's default branch as the flow branch when the recorded base is another branch (`src/flow/delivery.ts:105`); `keryx review start --flow` is accepted and ignored; `keryx review loop --task` does not filter rounds by task; `attempts.count` counts `started` and `failed` separately, so a lane uses up five attempts too fast; no command reads `flow.max_task_workers`; the mode file does not say to stop and ask the operator when the merge command is blocked (given to T11).
+- Lane worktrees are left in place: each holds an uncommitted review package and regenerated graph and wiki files.
+- 2026-12-23T13:12:04.362Z - task-attempt: T11: started (attempt 1) — 571-T11, lane session
