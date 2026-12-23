@@ -49,13 +49,14 @@ interface AttachedProjectApp {
   projects?: Record<string, unknown>;
 }
 
+type RequestKind = "send" | "stop" | "model" | "ask";
+
 interface OpenRequest {
   readonly app: number;
+  readonly kind: RequestKind;
   readonly project: string;
   /** It carries a text whose turn may be answered with a reply. */
   readonly text: boolean;
-  /** It only reads (`project_session_ask`). */
-  readonly ask: boolean;
   /** Its reply came before its answer. */
   replied?: boolean;
   /** The chat process that asked has ended: the owner is told how it went, there is nobody else to tell. */
@@ -75,6 +76,30 @@ export interface ProjectAppsPort {
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
+const kindOf = (params: Record<string, unknown>): RequestKind =>
+  params["ask"] === true ? "ask" : params["stop"] === true ? "stop" : params["setModel"] === true ? "model" : "send";
+
+/** What was under way, by kind, as the owner reads it. An ask only reads, so it is never told. */
+const DOING = { send: "giving work to", stop: "stopping work in", model: "switching the model in" } as const;
+
+/** What answer `frame` says was done; "unknown" when it does not say, undefined when nothing was. */
+function doneBy({ kind, text }: OpenRequest, frame: ServiceFrame): string | undefined {
+  if (frame.error !== undefined) return frame.error.code === OUTCOME_UNKNOWN_CODE ? "unknown" : undefined;
+  const answer = record(frame.result);
+  if (answer["opened"] === false) return undefined;
+  if (answer["opened"] !== true) return "unknown";
+  if (kind === "model") {
+    const applied = record(answer["model"])["applied"];
+    return applied === true ? "The model was switched" : applied === false ? undefined : "unknown";
+  }
+  const arrived = text && answer["sent"] !== false;
+  if (kind !== "stop") return arrived ? "The text reached its session" : undefined;
+  const stopped = record(answer["stop"])["stopped"];
+  if (typeof stopped !== "boolean") return "unknown";
+  if (!stopped) return arrived ? "No turn was running there, and the text reached its session" : undefined;
+  return !text ? "The running turn was stopped" : arrived ? "The running turn was stopped and the text reached its session" : "The running turn was stopped, but the text did not reach its session";
+}
+
 export class ProjectApps {
   /** In the order they attached. */
   private readonly apps = new Map<number, AttachedProjectApp>();
@@ -84,6 +109,7 @@ export class ProjectApps {
   private readonly awaited = new Map<string, { readonly app: number; readonly projectSessionId?: string }>();
   /** The project list the chat is given: the project app's, or the last any app stated. */
   private projects: Record<string, unknown> | undefined;
+  private stopped = false;
 
   constructor(private readonly port: ProjectAppsPort) {}
 
@@ -137,9 +163,16 @@ export class ProjectApps {
     }
   }
 
+  /** The service stops: it hears no answer any more, so the owner is told that how the open requests end is unknown. */
+  serviceStopping(): void {
+    this.stopped = true;
+    for (const request of this.open.values()) this.tellOwner(request, "unknown", "stopped");
+    this.open.clear();
+  }
+
   /** A `send_to_project` request of the chat. */
   request(frame: ServiceFrame): void {
-    if (this.current === undefined) {
+    if (this.current === undefined || this.stopped) {
       this.port.toChild({ id: frame.id, result: { opened: false, reason: NO_APP } });
       return;
     }
@@ -148,7 +181,7 @@ export class ProjectApps {
       app: this.current,
       project: String(params["project"] ?? ""),
       text: typeof params["text"] === "string" && params["text"].trim() !== "",
-      ask: params["ask"] === true,
+      kind: kindOf(params),
     });
     this.port.toApp(this.current, frame);
   }
@@ -168,12 +201,12 @@ export class ProjectApps {
     if (request === undefined) return false;
     if (request.app !== no) return true;
     this.open.delete(id);
-    const answer = record(frame.result);
-    const took = answer["opened"] === true && answer["sent"] !== false;
     if (request.orphan === true) {
-      this.tellOrphan(request, took ? "was" : frame.error?.code === OUTCOME_UNKNOWN_CODE ? "may have been" : undefined);
+      this.tellOwner(request, doneBy(request, frame));
       return true;
     }
+    const answer = record(frame.result);
+    const took = answer["opened"] === true && answer["sent"] !== false;
     if (took && request.text && request.replied !== true && this.apps.get(no)?.flags?.[ASSISTANT_PROJECT_REPLIES_CAPABILITY] === true) {
       this.awaited.set(id, { app: no, ...(typeof answer["sessionId"] === "string" ? { projectSessionId: answer["sessionId"] } : {}) });
       for (const oldest of this.awaited.keys()) {
@@ -201,7 +234,7 @@ export class ProjectApps {
     for (const [id, request] of this.open) {
       if (request.app !== no) continue;
       this.open.delete(id);
-      if (request.orphan === true) this.tellOrphan(request, "may have been");
+      if (request.orphan === true) this.tellOwner(request, "unknown");
       else this.port.toChild({ id, error: { code: OUTCOME_UNKNOWN_CODE, message: APP_LEFT } });
     }
     for (const [requestId, { app, projectSessionId }] of this.awaited) {
@@ -230,9 +263,11 @@ export class ProjectApps {
     this.port.toChild({ method: KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects, params });
   }
 
-  private tellOrphan(request: OpenRequest, how: "was" | "may have been" | undefined): void {
-    if (how === undefined || request.ask) return;
+  /** The chat process that asked is not there to hear how `request` ended: the owner is told what was `done`. */
+  private tellOwner(request: OpenRequest, done: string | undefined, why: "restarted" | "stopped" = "restarted"): void {
+    if (done === undefined || request.kind === "ask") return;
     const name = sanitizeForDisplay(path.basename(request.project) || request.project);
-    this.port.tellOwner(`⚠️ The assistant restarted while it was giving work to ${name}. That ${how} carried out, so check ${name} before you ask for it again.`);
+    const outcome = done === "unknown" ? "Whether that was carried out is unknown" : done;
+    this.port.tellOwner(`⚠️ The assistant ${why} while it was ${DOING[request.kind]} ${name}. ${outcome}, so check ${name} before you ask for it again.`);
   }
 }

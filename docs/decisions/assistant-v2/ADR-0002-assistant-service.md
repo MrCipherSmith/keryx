@@ -228,7 +228,9 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
     sent again, even when the same Desktop is back a second later.
 18. **A withdrawn request stays with its app until it is answered.** The withdrawal goes to that app only, and a late
     answer still reaches the child, which reports it in the chat. When the child ends with a send open, the app is told
-    to withdraw it. If the app then answers that the text did go out, the owner gets a note in Telegram.
+    to withdraw it. If the app then answers that something was done, the owner gets a note in Telegram that says what: the
+    text arrived, the turn stopped, or the model changed. When the service itself stops with a request open, the note
+    says that the outcome is unknown.
 19. **A reply is taken only from the app that took the text.** When that app leaves first, the service sends the child a
     `project_reply` with `status: "closed"` and the reason that Desktop left, so the chat tells the owner. The service
     keeps this record across a child restart, so an errand's reply still arrives. A restart of the service itself loses

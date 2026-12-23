@@ -207,12 +207,56 @@ test("a restarted chat process knows the app and its projects from the start; an
   answer(app, "taken", { opened: true, sessionId: "a-1" });
   answer(app, "asked", { opened: true, sessionId: "a-1" });
   expect(mirrored().filter((text) => text.includes("giving work to"))).toEqual([
-    "⚠️ The assistant restarted while it was giving work to alpha. That was carried out, so check alpha before you ask for it again.",
+    "⚠️ The assistant restarted while it was giving work to alpha. The text reached its session, so check alpha before you ask for it again.",
   ]);
   expect(s.answers("taken")).toEqual([]);
   // An errand's reply outlives the process that sent the text.
   app.attachment.receive({ jsonrpc: "2.0", method: M.assistantProjectReply, params: { requestId: "earlier", status: "answered", text: "Done." } });
   expect(s.replies().map((r) => r["requestId"])).toEqual(["earlier"]);
+}, T);
+
+test("after a restart the owner hears what a late answer says was done, by the kind of request, and nothing when nothing was", async () => {
+  const s = await scripted();
+  const app = await desktop(DESKTOP);
+  const STOP = { text: "", stop: true, projectSessionId: "a-1" };
+  const MODEL = { text: "", setModel: true, projectSessionId: "a-1", model: "p/m" };
+  const cases: Array<[id: string, params: Record<string, unknown>, result: Record<string, unknown>, told?: string]> = [
+    ["switched", MODEL, { opened: true, model: { value: "p/m", applied: true } }, "switching the model in alpha. The model was switched, so"],
+    ["not-switched", MODEL, { opened: true, model: { value: "p/m", applied: false, reason: "no key" } }],
+    ["model-unsaid", MODEL, { opened: true }, "switching the model in alpha. Whether that was carried out is unknown, so"],
+    ["stopped", STOP, { opened: true, stop: { stopped: true } }, "stopping work in alpha. The running turn was stopped, so"],
+    ["not-stopped", STOP, { opened: true, stop: { stopped: false } }],
+    ["stop-unsaid", STOP, { opened: true }, "stopping work in alpha. Whether that was carried out is unknown, so"],
+    ["stopped-sent", { ...STOP, text: "next" }, { opened: true, stop: { stopped: true } }, "stopping work in alpha. The running turn was stopped and the text reached its session, so"],
+    ["stopped-not-sent", { ...STOP, text: "next" }, { opened: true, sent: false, stop: { stopped: true } }, "stopping work in alpha. The running turn was stopped, but the text did not reach its session, so"],
+    ["only-sent", { ...STOP, text: "next" }, { opened: true, stop: { stopped: false } }, "stopping work in alpha. No turn was running there, and the text reached its session, so"],
+    ["neither", { ...STOP, text: "next" }, { opened: true, sent: false, stop: { stopped: false } }],
+    ["not-opened", {}, { opened: false, reason: "cancelled" }],
+  ];
+  for (const [id, params] of cases) s.ask(id, params);
+  await until(() => sends(app).length === cases.length, "the requests");
+  s.child().conn.kill();
+  await until(() => s.children.length === 2 && service!.status().state === "running", "the new process");
+  for (const [id, , result, told] of cases) {
+    const before = mirrored();
+    answer(app, id, result);
+    const added = mirrored().filter((text) => !before.includes(text));
+    expect([id, added]).toEqual([id, told === undefined ? [] : [`⚠️ The assistant restarted while it was ${told} check alpha before you ask for it again.`]]);
+  }
+}, T);
+
+test("the service stops with a request open: the owner hears once that its outcome is unknown, and nothing about an ask", async () => {
+  const s = await scripted();
+  const app = await desktop(DESKTOP);
+  s.ask("open");
+  s.ask("asked", { text: "", ask: true, question: "how far?" });
+  await until(() => sends(app).length === 2, "the requests");
+  await service!.stop();
+  answer(app, "open", { opened: true, sessionId: "a-1" });
+  app.attachment.detach();
+  expect(mirrored().filter((text) => text.includes("alpha"))).toEqual([
+    "⚠️ The assistant stopped while it was giving work to alpha. Whether that was carried out is unknown, so check alpha before you ask for it again.",
+  ]);
 }, T);
 
 test("the project list is the project app's: another app's does not replace it, and the last one stays when the app leaves", async () => {
