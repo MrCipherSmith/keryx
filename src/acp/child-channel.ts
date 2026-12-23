@@ -58,7 +58,7 @@ import type { ExternalEvent } from "../harness/external/types";
 import type { NormalizedUsage } from "../harness/provider/types";
 import type { ExternalRunSpend } from "../harness/run-external-factory";
 import { TurnLimit } from "../harness/external/turn-limit";
-import { alwaysAsks, joinOrigins, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
+import { beganOutside, joinOrigins, modeForOrigin, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { redactSensitiveText } from "../security/service";
 import {
   boundedStderrTail,
@@ -138,8 +138,8 @@ export function managedStartModeRefusal(mode: PermissionMode): Refused | undefin
  * for an agent of `tier`, or undefined. Read, like {@link managedStartModeRefusal}, before the approval too.
  */
 export function agentOriginRefusal(agentId: string, tier: ChildTierName | undefined, origin: WorkOrigin): Refused | undefined {
-  return tier === "restricted" && alwaysAsks(origin)
-    ? refused("agent-cannot-ask", `${agentId} has no way to ask for permission, and work that began with a Telegram or Team Hub message, or whose beginning is not recorded, asks before every action; start a claude-cli or codex-cli child for it`)
+  return tier === "restricted" && beganOutside(origin)
+    ? refused("agent-cannot-ask", `${agentId} has no way to ask for permission, and work that began with a Telegram or Team Hub message, or whose beginning is not recorded, has to ask its owner; start a claude-cli or codex-cli child for it`)
     : undefined;
 }
 
@@ -772,7 +772,7 @@ export class ChildChannel {
     // on with work that did and was never answered. Kept in the registry until the answer, so a restart does not lose it.
     const origin = joinOrigins(startedFrom(record), start.origin, record.unfinishedFrom ?? "session");
     child.turnOrigin = origin;
-    if (alwaysAsks(origin)) record.unfinishedFrom = origin;
+    if (beganOutside(origin)) record.unfinishedFrom = origin;
     this.emitUpsert(child);
     await this.persist();
 
@@ -813,7 +813,7 @@ export class ChildChannel {
           limit: turnLimit,
           ...(record.model !== undefined ? { model: record.model } : {}),
           env: this.childEnv(record.agent),
-          ...(alwaysAsks(origin) ? { asksForEdits: true } : {}),
+          ...(beganOutside(origin) ? { asksForEdits: true } : {}),
         },
         {
           spawn: this.spawn,
@@ -984,7 +984,7 @@ export class ChildChannel {
     // Reported done: what comes next is new work, unless a queued message that must ask has already changed the criteria.
     // Any other end (a question, a block, a failure, an unreadable report) leaves the work open, so what continues it asks.
     const done = outcome.kind === "turn" && report?.valid === true && (report.report.status === "DONE" || report.report.status === "DONE_WITH_CONCERNS");
-    const criteriaWait = child.queue.some((queued) => alwaysAsks(queued.origin) && queued.message.acceptance_criteria !== undefined);
+    const criteriaWait = child.queue.some((queued) => beganOutside(queued.origin) && queued.message.acceptance_criteria !== undefined);
     if (done && !criteriaWait) delete record.unfinishedFrom;
     switch (decision.next.action) {
       case "repair":
@@ -1016,7 +1016,7 @@ export class ChildChannel {
           runId: record.runId,
           agent: record.agent,
           worktree: record.worktree,
-          mode: alwaysAsks(origin) ? "ask" : this.host.permissionMode(),
+          mode: modeForOrigin(origin, this.host.permissionMode()),
           origin,
           approvalTimeoutMs: this.approvalWait(managed, origin),
           signal,
@@ -1211,7 +1211,7 @@ export class ChildChannel {
       this.applyCriteria(child, message);
       child.queue.push({ message, origin: workOrigin });
       // The criteria are the child's from now on, so a turn that starts before this message is sent already works on them.
-      if (alwaysAsks(workOrigin) && message.acceptance_criteria !== undefined) {
+      if (beganOutside(workOrigin) && message.acceptance_criteria !== undefined) {
         record.unfinishedFrom = joinOrigins(record.unfinishedFrom ?? "session", workOrigin);
         void this.persist();
       }

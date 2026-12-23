@@ -871,6 +871,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     `${ask ? "❓ <b>Question</b>" : `🔐 <b>${allowWord}?</b>`} · <b>${escapeHtml(projectTitle(request))}</b>${session.length === 0 ? "" : ` · ${escapeHtml(oneLine(session, FIELD_MAX))}`}`,
     escapeHtml(wantText(request)),
     ...blocks,
+    ...(request.ownerRisk === undefined ? [] : [`⚠️ <b>It ${escapeHtml(oneLine(shownText(request.ownerRisk), REASON_MAX))}</b>, so only you answer it.`]),
     // The context, the reason and the suggestion are secondary: one fold, plain text only (entities cannot nest in a quote).
     `<blockquote expandable>${[
       ...(task.length === 0 ? [] : [`<b>Working on</b>: ${escapeHtml(task)}`]),

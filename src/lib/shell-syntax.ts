@@ -420,6 +420,23 @@ function endOfWord(text: string, from: number): number {
  * word (`sh <<< 'cmd'` runs it), and text inside a substitution is left alone.
  */
 export function withoutRedirections(raw: string): string {
+  return cutRedirections(raw, []);
+}
+
+/** One redirection of a simple command: its operator without the descriptor number, and the word it names, quotes stripped. */
+export interface Redirection {
+  readonly operator: string;
+  readonly target: string;
+}
+
+/** The redirections {@link withoutRedirections} takes out of `raw`, in order. */
+export function redirectionsOf(raw: string): Redirection[] {
+  const found: Redirection[] = [];
+  cutRedirections(raw, found);
+  return found;
+}
+
+function cutRedirections(raw: string, found: Redirection[]): string {
   let out = "";
   let quote: '"' | "'" | undefined;
   let wordStart = true;
@@ -466,7 +483,9 @@ export function withoutRedirections(raw: string): string {
     if (operator !== undefined) {
       let target = i + descriptor.length + operator.length;
       while (target < raw.length && /\s/.test(raw[target]!)) target++;
-      i = endOfWord(raw, target) - 1;
+      const end = endOfWord(raw, target);
+      found.push({ operator, target: splitWords(raw.slice(target, end))[0] ?? "" });
+      i = end - 1;
       out += " ";
       wordStart = true;
       continue;

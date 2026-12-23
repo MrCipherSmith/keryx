@@ -96,7 +96,7 @@ Work that began with a Telegram message asks to its end, whatever the mode of th
 - **The turn that reads the child's answer,** and whatever that turn starts.
 - **A `keryx shell` it opens** in the Desktop terminal: it opens in Ask mode.
 
-The same holds for a message to the assistant's own bot that the assistant passes on to a project session: see [Work that starts from Telegram](assistant-chat.md#work-that-starts-from-telegram).
+A message to the assistant's own bot follows another rule: routine work follows the session's mode, and only what can do harm asks. See [Work that starts from Telegram](assistant-chat.md#work-that-starts-from-telegram).
 
 The questions are cards in Desktop and in the [topic](#approve-from-the-topic). They wait as long as the questions of the Telegram message itself, five minutes by default, and are then denied. If you allowed the assistant to relay Desktop requests, its Telegram card has the same question, and the first answer counts. A request the card cannot show whole has only **Reject** or **Deny** there, so you approve it in Desktop: that is any request over about 1,500 characters. With **Show what an edit changes in Telegram** on in the assistant's settings, a longer edit keeps its yes button when the card lists every file it touches. The time a child waits for your answer does not count against the time limit of its turn, up to an hour for one turn.
 

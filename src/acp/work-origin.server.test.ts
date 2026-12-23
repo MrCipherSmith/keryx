@@ -3,10 +3,12 @@
 // command; Telegram is a fake binding. The Hub's half is in `child-channel-hub-share.test.ts`.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { listPending, resolveRequest } from "../assistant/broker";
+import { assistantRightsPath, ensureAssistantDir } from "../assistant/paths";
+import { assistantMayAnswer } from "../assistant/request-answer";
 import type { PermissionMode } from "../commands/permission-mode";
 import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
 import type { InboundMeta, PressedApproval } from "../remote/client";
@@ -38,6 +40,13 @@ const shell = (command: string): Call => ["shell_exec", { command }];
 const STATUS = "git status --short";
 const ranStatus = (frames: readonly Frame[]): boolean => callsOf(frames, "shell_exec").updates.some((update) => update.status === "completed");
 
+/** The words that have a subagent make `call`: its task reaches the model inside keryx's own text. */
+const doing = (call: Call): string => `DO(${Buffer.from(JSON.stringify(call)).toString("base64")})`;
+const calledIn = (said: string): Call | undefined => {
+  const found = /DO\(([\w+/=]+)\)/.exec(said)?.[1];
+  return found === undefined ? undefined : (JSON.parse(Buffer.from(found, "base64").toString("utf8")) as Call);
+};
+
 /**
  * A model that answers by what it was just told, so the order in which turns interleave does not matter: a line in
  * `script` gets its call, a child's message gets `onChild`, a tool result gets a closing word.
@@ -53,7 +62,7 @@ function scriptedModel(script: Readonly<Record<string, Script>>, onChild: (nth: 
     if (last?.role !== "user") [call, ...rest] = rest;
     else if (said.includes("<child-message")) call = onChild(messages++);
     else {
-      const next = script[said.trim()];
+      const next = script[said.trim()] ?? calledIn(said);
       [call, ...rest] = next === undefined ? [] : isCall(next) ? [next] : next;
     }
     return call === undefined ? textRound("ok") : toolRound(`call-${++calls}`, call[0], call[1]);
@@ -77,7 +86,8 @@ async function connect(input: {
   script: Readonly<Record<string, Script>>;
   onChild?: (nth: number) => Call | undefined;
   assistant?: AcpServerOptions["assistant"];
-  /** The child asks to write this file instead of running a command. */
+  /** The command the child asks for; `touch child-<turn>` when absent. */
+  childRuns?: string;
   /** The child writes a file where it would run a command; with `edits`, it replaces that text in it. */
   childWrites?: { file: string; content: string; edits?: string };
   /** The topic can ask approval questions; without it, the background service is an older one. */
@@ -92,11 +102,14 @@ async function connect(input: {
     if (childWrites === undefined || message.type !== "control_request") return line;
     return JSON.stringify({ ...message, request: { ...message.request, ...(childWrites.edits === undefined ? { tool_name: "Write", input: { file_path: path.join(cwd, childWrites.file), content: childWrites.content } } : { tool_name: "Edit", input: { file_path: path.join(cwd, childWrites.file), old_string: childWrites.edits, new_string: childWrites.content } }) } });
   };
-  const spawn = interactiveClaude((call, n) => ({ transform: asWrite(call.cwd), lines: claudeAsking(claudeSessionOf(call.argv) ?? "s", [`touch child-${n + 1}`], JSON.stringify(report("DONE"))) }));
+  const spawn = interactiveClaude((call, n) => ({ transform: asWrite(call.cwd), lines: claudeAsking(claudeSessionOf(call.argv) ?? "s", [input.childRuns ?? `touch child-${n + 1}`], JSON.stringify(report("DONE"))) }));
   const h = shellHarness({
     storedMode: input.mode,
     clientCapabilities: { _meta: { keryx: { managedChildren: true, terminal: true, terminalResults: true } } },
     serverOptions: {
+      // A provider keryx routes subagents to, named only: no call leaves the process.
+      providerId: "ollama",
+      modelId: "fixture",
       provider: scriptedModel(input.script, input.onChild ?? (() => undefined)),
       ...(input.assistant === undefined ? {} : { assistant: input.assistant }),
       childChannelDeps: { spawn, env: { PATH: process.env.PATH ?? "" }, gate: async () => ({ ok: true, config: testConfig({ isolation: "shared" }) }) },
@@ -323,6 +336,122 @@ for (const mode of ["trust", "auto"] as const) {
     }, T);
   });
 }
+
+// ---- work the owner asked the assistant for from Telegram: what risks something asks, the rest follows the mode ---------
+
+const patchOf = (file: string): Call => ["apply_patch", { patch: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-old\n+new\n` }];
+const ROUTINE: readonly Call[] = [shell("touch x"), patchOf("a.ts"), shell("bun test")];
+/** What raises a card, and what the card says it does. */
+const RISKY: readonly (readonly [Call, string])[] = [
+  [shell("rm x"), "deletes files"],
+  [shell("git push"), "pushes to git"],
+  [shell("cat .env"), "touches credentials"],
+  [["read_file", { path: ".env" }], "touches credentials"],
+  [patchOf("package.json"), "decides what a package manager"],
+  [shell("claude -p x"), "starts another agent"],
+];
+const reasonsOf = (ask: Frame): Record<string, unknown> => (ask.params as { toolCall: { _meta: { keryx: { reasons: Record<string, unknown> } } } }).toolCall._meta.keryx.reasons;
+
+async function begunByAssistant(mode: PermissionMode, over: Partial<Parameters<typeof connect>[0]> = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-owner-risk-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const script: Record<string, Script> = { ...over.script };
+  const calls = [...ROUTINE, ...RISKY.map(([call]) => call)];
+  calls.forEach((call, i) => { script[`own ${i}`] = call; script[`sub ${i}`] = ["spawn_subagent", { task: doing(call), label: "helper", mode: "general" }]; });
+  const c = await connect({ ...over, mode, script, assistant: { env: { KERYX_ASSISTANT: "1" }, dir, pollMs: 5, deadlineMs: 10_000 } });
+  for (const file of ["a.ts", "package.json", ".env"]) writeFileSync(path.join(c.h.projectDir, file), "old\n");
+  return { ...c, dir };
+}
+
+for (const mode of ["trust", "auto"] as const) {
+  for (const route of ["own", "sub"] as const) {
+    test(`${mode}, ${route === "own" ? "the session's own calls" : "an in-process subagent's calls"}: routine work raises no card, each risky call raises one only the owner answers`, async () => {
+      const c = await begunByAssistant(mode);
+      for (const i of ROUTINE.keys()) await c.marked(`${route} ${i}`, { source: "assistant", workOrigin: "assistant" }).done;
+      expect(c.asks()).toEqual([]);
+      for (const [i, [, why]] of RISKY.entries()) {
+        const turn = c.marked(`${route} ${ROUTINE.length + i}`, { source: "assistant", workOrigin: "assistant" });
+        const ask = await c.nextAsk();
+        expect(reasonsOf(ask)).toMatchObject({ startedFrom: "assistant", ownerRisk: expect.stringContaining(why) });
+        await until(() => listPending(c.dir).length === 1);
+        const row = listPending(c.dir)[0]!;
+        expect(row.operatorOnly).toBe(true);
+        expect(row.ownerRisk).toContain(why);
+        expect(assistantMayAnswer(row, undefined, c.dir)).toMatchObject({ ok: false, reason: expect.stringContaining(why) });
+        c.answer(ask, "reject_once");
+        await turn.done;
+        await until(() => listPending(c.dir).length === 0);
+      }
+      expect(c.asks()).toHaveLength(RISKY.length);
+      expect(existsSync(path.join(c.h.projectDir, "x"))).toBe(true);
+    }, T);
+  }
+
+  for (const [what, over, card] of [
+    ["touch x", { childRuns: "touch x" }, undefined],
+    ["bun test", { childRuns: "bun test" }, undefined],
+    ["a source edit", { childWrites: { file: "a.ts", edits: "old", content: "new" } }, undefined],
+    ["rm x", { childRuns: "rm x" }, "deletes files"],
+    ["cat .env", { childRuns: "cat .env" }, "touches credentials"],
+    ["claude -p x", { childRuns: "claude -p x" }, "starts another agent"],
+    ["an edit of package.json", { childWrites: { file: "package.json", edits: "old", content: "new" } }, "decides what a package manager"],
+  ] as const) {
+    test(`${mode}, a managed child: its start raises a card, and ${what} ${card === undefined ? "none" : "one"}`, async () => {
+      const c = await begunByAssistant(mode, { ...over, script: { "start a child": managed() } });
+      const turn = c.marked("start a child", { source: "assistant", workOrigin: "assistant" });
+      const started = await c.nextAsk();
+      expect(reasonsOf(started)).toMatchObject({ ownerRisk: "starts another agent" });
+      c.answer(started, "allow_once");
+      await turn.done;
+      if (card !== undefined) {
+        const ask = await c.nextAsk();
+        expect(reasonsOf(ask)).toMatchObject({ ownerRisk: expect.stringContaining(card) });
+        await until(() => listPending(c.dir).length === 1);
+        expect(assistantMayAnswer(listPending(c.dir)[0]!, undefined, c.dir).ok).toBe(false);
+        c.answer(ask, "reject_once");
+      }
+      expect(await c.childTold(0)).toBe(card === undefined ? "allow" : "deny");
+      expect(c.asks()).toHaveLength(card === undefined ? 1 : 2);
+    }, T);
+  }
+
+  test(`${mode}: the same calls written in the session's own topic ask for every change`, async () => {
+    const c = await begunByAssistant(mode);
+    for (const i of [...ROUTINE.keys(), ...[0, 1, 2, 4, 5].map((n) => n + ROUTINE.length)]) {
+      const turn = c.telegram(`own ${i}`);
+      const ask = await c.nextAsk();
+      expect(reasonsOf(ask)).toMatchObject({ startedFrom: "telegram" });
+      c.answer(ask, "reject_once");
+      await turn.done;
+    }
+    expect(existsSync(path.join(c.h.projectDir, "x"))).toBe(false);
+  }, T);
+}
+
+test("in a session set to ask, work the assistant passed on asks as typed work does, and the assistant may answer what it may answer", async () => {
+  const c = await begunByAssistant("ask", { script: { tests: shell("bun test") } });
+  const turn = c.marked("tests", { source: "assistant", workOrigin: "assistant" });
+  const ask = await c.nextAsk();
+  await until(() => listPending(c.dir).length === 1);
+  const row = listPending(c.dir)[0]!;
+  expect(row.operatorOnly).toBeUndefined();
+  expect(assistantMayAnswer(row, undefined, c.dir)).toEqual({ ok: true });
+  c.answer(ask, "reject_once");
+  await turn.done;
+}, T);
+
+test("a rights file that keeps a kind of request for the owner wins over Trust", async () => {
+  const c = await begunByAssistant("trust");
+  ensureAssistantDir(c.dir);
+  writeFileSync(assistantRightsPath(c.dir), JSON.stringify({ version: 1, classes: { "project-shell": "never" } }), { mode: 0o444 });
+  const turn = c.marked("own 0", { source: "assistant", workOrigin: "assistant" });
+  const ask = await c.nextAsk();
+  expect(reasonsOf(ask)).toMatchObject({ ownerRisk: expect.stringContaining("your rights file") });
+  c.answer(ask, "reject_once");
+  await turn.done;
+  await c.marked("own 1", { source: "assistant", workOrigin: "assistant" }).done;
+  expect(c.asks()).toHaveLength(1);
+}, T);
 
 test("in a session set to ask a managed start is refused before anyone is asked, as it was", async () => {
   const c = await connect({ mode: "ask", script: { "start a child": managed() } });

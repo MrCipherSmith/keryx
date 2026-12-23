@@ -56,12 +56,14 @@ export function permissionReasons(meta: unknown): PermissionReasons {
   for (const k of ["untrustedOrigin", "credentials", "destructive", "publishLease", "hcLaunch", "hookAsk", "alwaysAsk"] as const) {
     if (r[k] === true) out[k] = true;
   }
-  if (r.startedFrom === "telegram" || r.startedFrom === "hub" || r.startedFrom === "unknown") out.startedFrom = r.startedFrom;
+  if (r.startedFrom === "assistant" || r.startedFrom === "telegram" || r.startedFrom === "hub" || r.startedFrom === "unknown") out.startedFrom = r.startedFrom;
+  if (typeof r.ownerRisk === "string" && r.ownerRisk.trim()) out.ownerRisk = r.ownerRisk;
   if (typeof r.publishLeaseDetail === "string" && r.publishLeaseDetail.trim()) out.publishLeaseDetail = r.publishLeaseDetail;
   return out;
 }
 
 const STARTED_FROM: Readonly<Record<NonNullable<PermissionReasons["startedFrom"]>, string>> = {
+  assistant: "You asked the assistant for this work from Telegram.",
   telegram: "This work started from a Telegram message, so keryx asks in every mode.",
   hub: "This work started from a Team Hub message, so keryx asks in every mode.",
   unknown: "keryx cannot tell where this work started, so it asks in every mode.",
@@ -70,6 +72,7 @@ const STARTED_FROM: Readonly<Record<NonNullable<PermissionReasons["startedFrom"]
 /** The sentences that say why keryx asks; untrustedOrigin has its own banner. */
 export function reasonLines(r: PermissionReasons): string[] {
   const out: string[] = [];
+  if (r.ownerRisk) out.push(`It ${visibleProse(r.ownerRisk)}, so keryx asks you in every mode.`);
   if (r.startedFrom) out.push(STARTED_FROM[r.startedFrom]);
   if (r.destructive) out.push("It can delete or overwrite data, which cannot be undone.");
   if (r.credentials) out.push("It touches credentials or secrets.");
