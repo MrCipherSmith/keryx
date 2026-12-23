@@ -166,6 +166,13 @@ test("an operator's stored tier places a model whose name carries no size", asyn
   expect((await taskTierModelHere(input)).record.model).toBe("acme-nova");
 });
 
+test("an embedding, speech or free-variant model never takes a tier, whatever size its name carries", async () => {
+  const reported = ["text-embedding-9-large", "acme-large-6:free", "acme-large-5", "acme-medium-3", "acme-mini-2", "acme-9-nano-tts"];
+  const at = async (tier: "deep" | "standard" | "light") =>
+    (await taskTierModelHere({ tier, env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: reported }] })).record.model;
+  expect([await at("deep"), await at("standard"), await at("light")]).toEqual(["acme-large-5", "acme-medium-3", "acme-mini-2"]);
+});
+
 test("without a catalogue the models are discovered live", async () => {
   globalThis.fetch = (async () => Response.json({ models: [{ name: "acme-large-5" }, { name: "acme-mini-2" }] })) as unknown as typeof fetch;
   const { record } = await taskTierModelHere({

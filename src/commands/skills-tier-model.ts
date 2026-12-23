@@ -7,7 +7,7 @@
 import { readClaudeSubagentAliasesConfig } from "../agents/service";
 import { MODEL_TIERS, parseModelTier, type DiscoveredProvider, type ModelTier, type SessionModelContext } from "../gdskills/model-tier";
 import { resolveTaskTierModel, TASK_TIER_HOSTS, type TaskTierHost, type TaskTierModel } from "../gdskills/task-tier-model";
-import { loadRankHints } from "../harness/routing/model-profile";
+import { isFreeVariantModelId, isNonChatModelId, loadRankHints } from "../harness/routing/model-profile";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
 import { detectReviewHost } from "../review/host-profile";
@@ -48,6 +48,14 @@ export function detectTaskTierHost(env: Env = process.env): TaskTierHost {
   return host === "claude-code" || host === "keryx-shell" ? host : "other";
 }
 
+/**
+ * The models a worker can be given without the operator naming them: the routing table's own rule, since a size word
+ * says nothing about the kind of model (`text-embedding-3-large` is large and cannot do a task).
+ */
+function dispatchable(catalog: readonly DiscoveredProvider[]): DiscoveredProvider[] {
+  return catalog.map((row) => ({ ...row, models: row.models.filter((id) => !isNonChatModelId(id) && !isFreeVariantModelId(id)) }));
+}
+
 /** Resolve `tier` for the session and host this process runs in. A failed discovery is a reason in the record, never a throw. */
 export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<TaskTierModelHere> {
   const env = input.env ?? process.env;
@@ -70,6 +78,7 @@ export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<
   if (host === "keryx-shell" && session.providerId !== "" && session.modelId !== "") {
     try {
       catalog = await (input.discover ?? ((s) => discoverSessionCatalogue(s, { env, configDir: input.configDir })))(session);
+      catalog = dispatchable(catalog);
     } catch (error) {
       discoveryError = error instanceof Error ? error.message : String(error);
     }
