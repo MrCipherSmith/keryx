@@ -6,7 +6,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import path from "node:path";
 import { operatorConfirmTool } from "../commands/operator-confirm-tools";
 import * as configDir from "../lib/config-dir";
-import { commitChannelRecord, disconnectChannelRecord, loadChannelRecord, migrateLegacyChannelRecord, remoteAllowedUserIds } from "./channel-record";
+import { checkDistinctBot } from "./bot-identity";
+import { OLDER_FILES_NOT_ERASED, commitChannelRecord, disconnectChannelRecord, finishDisconnect, loadChannelRecord, migrateLegacyChannelRecord, remoteAllowedUserIds } from "./channel-record";
+import { desktopTelegramChannel } from "./desktop-telegram-channel";
 import { stageChannelToken } from "./channel-staging";
 import { ChannelsClient } from "./channels-client";
 import { saveBotToken, saveRemoteConfig } from "./config";
@@ -112,6 +114,69 @@ test("an old file that cannot be erased is reported, and the bot is disconnected
   expect(await new ChannelsClient({ dir: rig.dir }).disconnectRevisioned(revision as number)).toMatchObject({ ok: false, reason: expect.stringContaining("could not be erased") });
   expect(loadChannelRecord(rig.dir)).toMatchObject({ ok: true, value: { state: "disconnected" } });
   expect(rig.notices.at(-1)).toContain("remove it by hand");
+});
+
+test("a channel.json that cannot be written leaves the bot connected, held and disconnectable again without a restart", async () => {
+  rig = makeRig();
+  legacyToken();
+  await serve();
+  const { revision } = await status();
+  const write = configDir.writeOwnerOnlyFileAtomic;
+  let full = true;
+  const disk = spyOn(configDir, "writeOwnerOnlyFileAtomic").mockImplementation((file, text) => {
+    if (full && file.endsWith("channel.json")) throw new Error("ENOSPC: no space left on device");
+    write(file, text);
+  });
+  try {
+    const client = new ChannelsClient({ dir: rig.dir });
+    expect(await client.disconnectRevisioned(revision as number)).toMatchObject({ ok: false });
+    // Nothing was given up: the record, the old files and the bot's identity stay as they were.
+    expect(loadChannelRecord(rig.dir)).toMatchObject({ ok: true, value: { state: "connected", revision } });
+    expect(leftovers()).toEqual([true, true]);
+    expect(checkDistinctBot("assistant", TOKEN, rig.dir).ok).toBe(false);
+    full = false;
+    expect(await client.disconnectRevisioned(revision as number)).toMatchObject({ ok: true });
+  } finally { disk.mockRestore(); }
+  expect(loadChannelRecord(rig.dir)).toMatchObject({ ok: true, value: { state: "disconnected" } });
+  expect(leftovers()).toEqual([false, false]);
+  expect(checkDistinctBot("assistant", TOKEN, rig.dir).ok).toBe(true);
+});
+
+test("a crash between the record and the erase is finished at the next start", async () => {
+  rig = makeRig({ configured: false });
+  expect((await commitChannelRecord(null, { token: TOKEN, bot: await rig.api.getMe(), config: testConfig() }, rig.dir)).ok).toBe(true);
+  expect((await disconnectChannelRecord(1, rig.dir)).ok).toBe(true);
+  // What is on disk when the process died after writing the record: the files are there, the identity still held.
+  legacyToken();
+  expect(saveRemoteConfig(testConfig(), rig.dir).ok).toBe(true);
+  expect(leftovers()).toEqual([true, true]);
+  await serve();
+  expect(leftovers()).toEqual([false, false]);
+  expect((await status()).telegram.state).toBe("not-connected");
+  expect(checkDistinctBot("assistant", TOKEN, rig.dir).ok).toBe(true);
+});
+
+test("finishing a disconnect leaves a connected record and its files alone", async () => {
+  rig = makeRig({ configured: false });
+  expect((await commitChannelRecord(null, { token: TOKEN, bot: null, config: testConfig() }, rig.dir)).ok).toBe(true);
+  legacyToken();
+  expect(saveRemoteConfig(testConfig(), rig.dir).ok).toBe(true);
+  await finishDisconnect(rig.dir);
+  expect(leftovers()).toEqual([true, true]);
+});
+
+test("Desktop is told which old file to remove by hand, in fixed words without any id", async () => {
+  rig = makeRig();
+  legacyToken();
+  await serve();
+  const { revision } = await status();
+  rmSync(botTokenPath(rig.dir));
+  mkdirSync(botTokenPath(rig.dir));
+  const answer = await desktopTelegramChannel({ action: "disconnect", expectedRevision: revision }, new ChannelsClient({ dir: rig.dir }));
+  expect(answer).toEqual({ ok: false, code: "unavailable", reason: OLDER_FILES_NOT_ERASED });
+  expect(OLDER_FILES_NOT_ERASED).toContain("bot-token");
+  expect(OLDER_FILES_NOT_ERASED).toContain("config.json");
+  expect(OLDER_FILES_NOT_ERASED).not.toMatch(/\d{5,}/);
 });
 
 test("a saved bot whose token Telegram refuses is not tried again, and the status says why", async () => {

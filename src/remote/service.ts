@@ -31,7 +31,7 @@ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { checkDistinctBot, recordBotIdentity } from "./bot-identity";
 import { loadBotToken, parseRemoteConfig } from "./config";
 import { createHttpBotApi } from "./bot-api-http";
-import { commitChannelRecord, disconnectChannelRecord, hasLegacyChannelFiles, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
+import { OLDER_FILES_NOT_ERASED, commitChannelRecord, disconnectChannelRecord, eraseOlderChannelFiles, finishDisconnect, hasLegacyChannelFiles, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
 import { telegramFailure } from "./bot-probe";
 import { RemoteHub } from "./hub";
 import { openBotApi, openRemoteHub, type OpenRemoteHubOptions } from "./bootstrap";
@@ -204,6 +204,11 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
     }
   };
 
+  /** Only after a switch succeeded: an older Keryx would start the previous bot from these. Never after a rollback. */
+  const eraseSwitchedFiles = (): void => {
+    if (!eraseOlderChannelFiles(options.dir)) (options.onNotice ?? (() => undefined))("The channel was switched, but an old file in the remote folder of the Keryx config (bot-token or config.json) could not be erased; remove it by hand.");
+  };
+
   const startHubFromDisk = async (notice: (message: string) => void = options.onNotice ?? (() => undefined)): Promise<RemoteStartResult> => {
     if (hub !== undefined) {
       return { ok: true };
@@ -222,6 +227,8 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       committed = verified;
     }
     if (committed.value?.state === "disconnected") {
+      await finishDisconnect(options.dir).catch(() => undefined);
+      if (hasLegacyChannelFiles(options.dir)) notice(OLDER_FILES_NOT_ERASED);
       hubReason = "Telegram is not connected on this machine";
       surface.detach(hubReason);
       return { ok: false, reason: hubReason, notConnected: true };
@@ -413,10 +420,10 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
         const removed = await disconnectChannelRecord(expectedRevision, options.dir);
         if (!removed.ok) {
           if (active !== undefined) await stopHubNow("Telegram disconnect revision changed");
-          return { ok: false, code: "conflict" as const, reason: removed.reason };
+          return { ok: false, code: "code" in removed ? "conflict" as const : "unavailable" as const, reason: removed.reason };
         }
         surface.detach("Telegram was disconnected");
-        const leftover = hasLegacyChannelFiles(options.dir) ? `Telegram was disconnected, but an old bot token or config in ${remoteDirPath(options.dir)} could not be erased; remove it by hand.` : undefined;
+        const leftover = hasLegacyChannelFiles(options.dir) ? OLDER_FILES_NOT_ERASED : undefined;
         if (leftover !== undefined) notice(leftover);
         if (active === undefined) hubReason = "Telegram is not connected on this machine";
         if (active === undefined && leftover !== undefined) return { ok: false, code: "unavailable" as const, reason: leftover };
@@ -482,6 +489,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
               hubReason = undefined;
               surface.attach(staged);
               recordBotIdentity("hub", candidate.token, options.dir);
+              eraseSwitchedFiles();
               return { ok: true, revision: committedRevision };
             } catch {
               await staged.stop().catch(() => undefined);
@@ -517,6 +525,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
           });
           if (result.ok && committedRevision !== undefined) {
             surface.attach(running);
+            eraseSwitchedFiles();
             return { ok: true, revision: committedRevision };
           }
           if (!result.ok && result.recovered && hub === running) surface.attach(running);
@@ -568,6 +577,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
           hubReason = undefined;
           surface.attach(staged);
           recordBotIdentity("hub", candidate.token, options.dir);
+          eraseSwitchedFiles();
           return { ok: true, revision: committed.value.revision };
         } catch {
           await staged.stop().catch(() => undefined);

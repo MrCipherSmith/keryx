@@ -4,8 +4,8 @@ import { statSync } from "node:fs";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/fs";
 import { releaseBotIdentity } from "./bot-identity";
-import { isBotTokenShape, loadBotToken, loadRemoteConfig, parseRemoteConfig, removeBotToken, removeRemoteConfig, type Loaded, type RemoteConfig } from "./config";
-import { botTokenPath, ensureRemoteDir, remoteConfigPath, remoteDirPath } from "./paths";
+import { eraseBotTokenFile, isBotTokenShape, loadBotToken, loadRemoteConfig, parseRemoteConfig, removeRemoteConfig, type Loaded, type RemoteConfig } from "./config";
+import { BOT_TOKEN_FILE, REMOTE_CONFIG_FILE, botTokenPath, ensureRemoteDir, remoteConfigPath, remoteDirPath } from "./paths";
 
 export interface ChannelBotIdentity { id: number; username?: string }
 export interface ChannelCandidate { token: string; bot: ChannelBotIdentity | null; config: RemoteConfig; bindingId?: string }
@@ -13,6 +13,9 @@ export type ChannelRecord =
   | ({ schemaVersion: 1; revision: number; state: "connected" } & ChannelCandidate)
   | { schemaVersion: 1; revision: number; state: "disconnected" };
 export type ChannelMutationResult = Loaded<ChannelRecord> | { ok: false; code: "conflict"; currentRevision: number | null; reason: string };
+
+/** Fixed words, no path, token or id: Desktop shows them as they are. */
+export const OLDER_FILES_NOT_ERASED = `Telegram was disconnected, but an old file in the remote folder of the Keryx config (${BOT_TOKEN_FILE} or ${REMOTE_CONFIG_FILE}) could not be erased; remove it by hand.`;
 
 export function channelRecordPath(dir?: string): string { return path.join(remoteDirPath(dir), "channel.json"); }
 
@@ -102,7 +105,21 @@ export async function commitChannelRecord(expectedRevision: number | null, candi
   });
 }
 
-/** Also erases the files of an older Keryx: it would start the old bot from them. `hasLegacyChannelFiles` tells whether that worked. */
+/**
+ * Erases the files an older Keryx would start the old bot from. The config goes first: without it the token alone is a
+ * setup that was never finished, so a half-done erase cannot start anything. Leaves the bot's identity alone.
+ */
+export function eraseOlderChannelFiles(dir?: string): boolean {
+  const config = removeRemoteConfig(dir);
+  const token = eraseBotTokenFile(dir);
+  return config && token;
+}
+
+/**
+ * Writes the disconnected record first, then erases the old files, then releases the bot's identity. A write that fails
+ * touches nothing, so the record still says connected and Disconnect can be tried again. A crash after the write
+ * leaves files that `finishDisconnect` erases at the next start. `hasLegacyChannelFiles` tells whether the erase worked.
+ */
 export async function disconnectChannelRecord(expectedRevision: number | null, dir?: string): Promise<ChannelMutationResult> {
   return locked(dir, () => {
     const current = loadChannelRecord(dir);
@@ -111,12 +128,21 @@ export async function disconnectChannelRecord(expectedRevision: number | null, d
     if (revision !== expectedRevision) return conflict(revision);
     if (revision === Number.MAX_SAFE_INTEGER) return { ok: false, reason: "channel revision exhausted" };
     const record: ChannelRecord = { schemaVersion: 1, revision: (revision ?? 0) + 1, state: "disconnected" };
-    // The files first: a crash in between leaves a connection that can be disconnected again.
-    removeBotToken(dir);
-    removeRemoteConfig(dir);
-    write(record, dir);
+    try { write(record, dir); } catch { return { ok: false, reason: "The channel record could not be written; nothing was disconnected." }; }
+    eraseOlderChannelFiles(dir);
     releaseBotIdentity("hub", dir);
     return { ok: true, value: record };
+  });
+}
+
+/** After a crash between the steps of a disconnect: erase what the disconnected record left behind. */
+export async function finishDisconnect(dir?: string): Promise<void> {
+  await locked(dir, () => {
+    const current = loadChannelRecord(dir);
+    if (!current.ok || current.value?.state !== "disconnected") return;
+    if (!hasLegacyChannelFiles(dir)) return;
+    eraseOlderChannelFiles(dir);
+    releaseBotIdentity("hub", dir);
   });
 }
 

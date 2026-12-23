@@ -1,3 +1,4 @@
+import { OLDER_FILES_NOT_ERASED } from "./channel-record";
 import { ChannelsClient } from "./channels-client";
 
 /** Private stdin contract for the bundled native bridge. Credentials never enter argv or HTTP. */
@@ -25,7 +26,9 @@ export async function desktopTelegramChannel(value: unknown, client = new Channe
   if ((request.action === "test" || request.action === "disconnect" || request.action === "group-link") && keys.length === 2) {
     const result = await (request.action === "test" ? client.testRevisioned(revision)
       : request.action === "group-link" ? client.groupLinkRevisioned(revision) : client.disconnectRevisioned(revision));
-    return result.ok ? result : { ok: false, code: result.code };
+    if (result.ok) return result;
+    // The bot is disconnected but an old file stayed: the one reason Desktop gets, as fixed words that name the file.
+    return request.action === "disconnect" && result.reason === OLDER_FILES_NOT_ERASED ? { ok: false, code: result.code, reason: OLDER_FILES_NOT_ERASED } : { ok: false, code: result.code };
   }
   return { ok: false, code: "invalid" };
 }
