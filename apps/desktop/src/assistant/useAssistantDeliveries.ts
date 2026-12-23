@@ -39,8 +39,8 @@ export interface DeliveryHost {
   /** The operator typed or attached something for `sessionId` in the composer (App's composer handle). */
   hasComposerDraft?(sessionId: string): boolean;
   canStartTurn(sessionId: string): boolean;
-  sendPrompt(text: string, target?: string): boolean;
-  queuePrompt(text: string, sessionId: string): boolean;
+  sendPrompt(text: string, target?: string, workOrigin?: string): boolean;
+  queuePrompt(text: string, sessionId: string, workOrigin?: string): boolean;
   queuePaused(sessionId: string): boolean;
   /** Every session the view has, by id: the turn a delivered text starts is watched here, so its reply goes back. */
   convs?: Readonly<Record<string, ConvState>>;
@@ -49,7 +49,7 @@ export interface DeliveryHost {
   /** Stops a held session's turn (useAcpSession's `interruptSession`): `pauseQueue` as Stop does; false when not held. */
   interruptForAssistant?(sessionId: string, pauseQueue: boolean): boolean;
   /** Puts an assistant text first in a held session's queue, unpaused (useAcpSession's `queueAssistantFirst`). */
-  queueAssistantFirst?(text: string, sessionId: string): boolean;
+  queueAssistantFirst?(text: string, sessionId: string, workOrigin?: string): boolean;
 }
 
 /** A held session's state for the assistant's ask or stop, from the view's own state; null when the view does not hold it. */
@@ -117,10 +117,10 @@ export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) =
       return ask ? ask(sessionId, question) : Promise.reject(new Error("this project view cannot ask its session"));
     },
     interrupt: (sessionId, pauseQueue) => host().interruptForAssistant?.(sessionId, pauseQueue) ?? false,
-    queueFirst: (text, sessionId) => host().queueAssistantFirst?.(text, sessionId) ?? false,
+    queueFirst: (text, sessionId, workOrigin) => host().queueAssistantFirst?.(text, sessionId, workOrigin) ?? false,
     canStartTurn: (sessionId) => host().canStartTurn(sessionId),
-    sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
-    queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),
+    sendPrompt: (text, sessionId, workOrigin) => host().sendPrompt(text, sessionId, workOrigin),
+    queuePrompt: (text, sessionId, workOrigin) => host().queuePrompt(text, sessionId, workOrigin),
     queuePaused: (sessionId) => host().queuePaused(sessionId),
     stillWanted: wanted,
   };

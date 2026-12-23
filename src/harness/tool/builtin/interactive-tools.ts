@@ -111,7 +111,7 @@ export interface InteractiveToolContext {
   toolCallId?: string;
   /**
    * Where the turn this call runs in began (`keryx acp`, `work-origin.ts`): a tool that starts work outliving the call
-   * (a managed child, a message to one, a nested shell) hands it on, so that work asks as its turn does.
+   * (a managed child, a message to one, a nested shell, a text for a project's session) hands it on, so that work asks as its turn does.
    */
   workOrigin?: WorkOriginRef;
   /**
@@ -169,6 +169,7 @@ export interface InteractiveTool {
    */
   confirmation?: (
     input: Record<string, unknown>,
+    ctx?: Pick<InteractiveToolContext, "workOrigin">,
   ) => Promise<
     | {
         readonly card: readonly string[];

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { listIncoming, queueIncoming } from "../assistant/chat-mailbox";
+import { listIncoming, queueIncoming, removeIncoming } from "../assistant/chat-mailbox";
 import { createChatBridge, type ChatBridge, type DeliveryAttempt } from "./assistant-chat-bridge";
 import type { AcpClientRequestOutcome } from "./client-requests";
 
@@ -82,5 +82,52 @@ describe("the hand-off of a topic message is bounded", () => {
     });
     await until(() => texts().length === 0, "the message taken");
     expect(signal?.aborted).toBe(false);
+  });
+});
+
+describe("which turn a message of the topic started", () => {
+  async function handOver(text: string, answer: () => Promise<AcpClientRequestOutcome>, timeoutMs = 5_000): Promise<string> {
+    queueIncoming(dir, text, Date.now());
+    let id: string | undefined;
+    bridge = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 5, incomingDeliverTimeoutMs: timeoutMs });
+    bridge.listen((message) => {
+      id ??= message.id;
+      return answer();
+    });
+    await until(() => id !== undefined, "the hand-off");
+    return id!;
+  }
+
+  test("by its id or its text, once; the same text typed later is typed", async () => {
+    await handOver("run the tests", async () => ACCEPTED);
+    expect(bridge!.startedByTopic("something else")).toBe(false);
+    expect(bridge!.startedByTopic(" run the tests ")).toBe(true);
+    expect(bridge!.startedByTopic("run the tests")).toBe(false);
+  });
+
+  test("an id keryx does not know, after a restart, is still a message of the topic, and it uses up the text", async () => {
+    const id = await handOver("run the tests", async () => ACCEPTED);
+    expect(bridge!.startedByTopic("run the tests", "from-before")).toBe(true);
+    expect(bridge!.startedByTopic("run the tests")).toBe(false);
+    expect(bridge!.startedByTopic("run the tests", id)).toBe(true);
+  });
+
+  test("a message whose hand-off timed out is the topic's all the same; one the app did not take is nobody's", async () => {
+    await handOver("slow", () => new Promise(() => undefined), 20);
+    await Bun.sleep(60);
+    expect(bridge!.startedByTopic("slow")).toBe(true);
+    bridge!.close();
+    for (const waiting of listIncoming(dir, Date.now())) removeIncoming(dir, waiting.id);
+
+    await handOver("refused", async () => ({ kind: "error", error: { code: -1, message: "no" } }) as AcpClientRequestOutcome);
+    await until(() => texts().length === 0, "the refusal");
+    expect(bridge!.startedByTopic("refused")).toBe(false);
+  });
+
+  test("a message the app gave back is not waited for", async () => {
+    const id = await handOver("later", async () => ACCEPTED);
+    await until(() => texts().length === 0, "the message taken");
+    bridge!.undelivered(id);
+    expect(bridge!.startedByTopic("later")).toBe(false);
   });
 });

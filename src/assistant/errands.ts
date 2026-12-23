@@ -73,6 +73,8 @@ export interface ErrandSend {
   /** The task the session's requests carry (`sessionTaskField`), which tells them from the owner's own turns. */
   readonly task?: string;
   readonly at: string;
+  /** Where the work of the send began (`work-origin.ts`). Absent on a record written before it: not known, so it asks. */
+  readonly origin?: string;
 }
 
 export interface ErrandSessionLink {
@@ -466,7 +468,7 @@ export interface LinkSendInput {
   /** When the send was made. */
   readonly at: string;
   /** The send whose reply is still to come; absent when none will. */
-  readonly send?: { readonly requestId: string; readonly task?: string | undefined };
+  readonly send?: { readonly requestId: string; readonly task?: string | undefined; readonly origin?: string };
 }
 
 /** A send for errand `id` reached a session: link it, and keep the send until its turn ends. */
@@ -477,7 +479,7 @@ export function linkErrandSend(id: string, input: LinkSendInput, deps: ErrandDep
     const ended = endedReason(errand);
     if (ended !== undefined) return no(ended);
     const known = errand.links.sessions.find((link) => link.sessionId === input.sessionId);
-    const send: ErrandSend[] = input.send === undefined ? [] : [{ requestId: input.send.requestId, at: input.at, ...(input.send.task === undefined ? {} : { task: input.send.task }) }];
+    const send: ErrandSend[] = input.send === undefined ? [] : [{ requestId: input.send.requestId, at: input.at, ...(input.send.task === undefined ? {} : { task: input.send.task }), ...(input.send.origin === undefined ? {} : { origin: input.send.origin }) }];
     const stillHasIt = known !== undefined && !others.some((other) => last(other) >= last(known));
     const link: ErrandSessionLink = {
       ...(known ?? { sessionId: input.sessionId, linkedAt: input.at }),

@@ -333,7 +333,7 @@ describe("each assistant tool marks what came from outside", () => {
 });
 
 describe("the turns keryx starts for a project session", () => {
-  const wait = { sessionId: "chat", project: "/work/alpha" };
+  const wait = { sessionId: "chat", project: "/work/alpha", origin: "session" as const };
 
   test("a request the assistant may not answer: the reason quotes the command, so it is inside the boundary", () => {
     const request = { id: "r1", sessionId: "s1", project: "/work/alpha", class: "project-shell", kind: "permission", tool: "shell_exec", args: "x", raisedAt: "2026-12-22T00:00:00.000Z" } as unknown as AssistantRequest;

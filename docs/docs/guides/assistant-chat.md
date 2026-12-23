@@ -238,7 +238,7 @@ The Assistant view's **Status** panel lists every pending request as a card: the
 
 While the background assistant runs with Telegram set up, the chat is mirrored into the machine topic of its group: what you type in the app, and the assistant's reply, split into several messages when long (a very long reply ends with "the rest is in the app"). Secrets are redacted first, as for other outgoing text. **The chat's text then leaves the machine for Telegram.** Stop the assistant process, or start the app with `KERYX_ASSISTANT=0`, to stop that.
 
-It works the other way too. A message an allowed user writes in that topic is sent into the same chat as if typed there, shows in the app, and is answered in the topic. It runs under the chat's current permission mode, and approvals come with buttons as usual.
+It works the other way too. A message an allowed user writes in that topic is sent into the same chat as if typed there, shows in the app, and is answered in the topic. The chat itself stays in its permission mode, and approvals come with buttons as usual; what it makes a project session do [asks you](#work-that-starts-from-telegram).
 
 - By default Keryx Desktop must be running with the Assistant view opened at least once since it started. Otherwise the bot says the chat is not open, and nothing is queued for later. To get answers with the app closed, [run the chat in the background](#run-the-chat-in-the-background).
 - While a turn runs, the message joins the chat's queue. When a turn keryx starts by itself (a project session's reply coming back) takes the chat first, the app sends the message again as soon as that turn ends, for up to 6 minutes (longer than the 5-minute approval wait of such a turn). A reply or request that comes back from a project also waits a moment after a turn ends, so a queued message goes first. If the message still cannot be sent, the app says so and the topic gets "Not delivered, send it again." quoting it. If another window takes the chat while the message waits, the message goes back to the queue of the window it was in, paused.
@@ -254,6 +254,19 @@ It works the other way too. A message an allowed user writes in that topic is se
 The assistant's replies, voice notes and recaps in Telegram are threaded as replies to your message, or to its "You · in the app" copy, instead of quoting the topic's first message. A spoken recap that only repeats the reply is not quoted again.
 
 Each turn mirrored to Telegram also gets a live status message, sent as a reply to your message and pinned while the turn runs. It reads `⏳ 12s · ↓ 2.5k 🧠`: elapsed time, output tokens and the phase (thinking, running a tool or writing). Below it, folded, are the last steps: shell commands, file reads and the first line of the reasoning. It is edited at most every 3 seconds and backs off when Telegram limits the rate. When the turn ends it shows ✅, ❌ or ⏹ with the time, tokens and number of tool calls, and the answer follows.
+
+### Work that starts from Telegram
+
+When a message you send the assistant in Telegram makes a project session work, that work asks you before every action, also in a session set to **trust** or **auto**:
+
+- **A text the assistant passes on** (`project_session_send`), also to a new session, and one that waits in the session's queue. The same goes for a text that follows a stop.
+- **What follows from it.** When the session answers and the assistant sends it more, that asks too. So do the child agents and the `keryx shell` the work starts, also when the assistant chat starts them itself.
+- **Errands.** Each send of an errand keeps where it began, over a restart too. **Continue** and **Raise its limit** pressed on a card count as a message from Telegram.
+- **Schedules.** `schedule_create` and `schedule_run` are refused for a schedule in **trust** or **auto**, because nobody can be asked during its run. A schedule in **ask** can be made and run. Schedules you made before keep their own rules.
+
+The questions come as cards from the assistant, in Desktop and in Telegram, and wait five minutes by default; then they are denied. The card in Desktop says that the work started from a Telegram message. Only you answer them: the assistant does not, whatever [rights](#rights) it has. The assistant's own calls in the chat follow the chat's mode as before, so its routine reads raise no questions, and `project_session_ask` starts no work and asks nothing.
+
+A message you type in the assistant chat in Desktop is not from Telegram: the session's mode decides. When Keryx cannot tell where a text began, as when Keryx Desktop or the background service is older than the other, the session asks. The daily digest only posts a message and starts no work.
 
 ### Session topics, voice and reactions
 

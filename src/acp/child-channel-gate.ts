@@ -43,7 +43,7 @@ import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-fil
 import { withoutPlainReads } from "../assistant/shell-answerable";
 import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { splitWords, stripAssignments, structuralCommands, withoutRedirections } from "../lib/shell-syntax";
-import { ACP_PERMISSION_OPTION_IDS, approvalFromPermissionResponse } from "./permission";
+import { ACP_PERMISSION_OPTION_IDS, approvalFromPermissionResponse, startedFromReason } from "./permission";
 import type { AcpPermissionOption, AcpRequestPermissionRequest, AcpRequestPermissionResponse, AcpToolKind } from "./protocol";
 
 // ---------------------------------------------------------------------------
@@ -52,6 +52,16 @@ import type { AcpPermissionOption, AcpRequestPermissionRequest, AcpRequestPermis
 
 /** What kind of action a request is, as the adapter read it from the vendor's own description. */
 export type ChildRequestKind = "execute" | "edit" | "read" | "fetch" | "other";
+
+/** One file of an edit request, for a vendor that lists its changes. */
+export interface ChildEditChange {
+  readonly path: string;
+  /** The vendor's word for it (`add`, `delete`, `update`). */
+  readonly kind: string;
+  /** The vendor's text of the change. */
+  readonly diff?: string;
+  readonly movedTo?: string;
+}
 
 /** One permission request of a child, normalized by its adapter. */
 export interface ChildPermissionRequest {
@@ -62,6 +72,8 @@ export interface ChildPermissionRequest {
   readonly command?: string;
   /** Every path the request names (absolute, or relative to `cwd`). */
   readonly paths: readonly string[];
+  /** What an `edit` request changes, when the vendor lists it (codex). */
+  readonly changes?: readonly ChildEditChange[];
   /** Where the command runs, when the vendor says (codex); the worktree otherwise. */
   readonly cwd?: string;
   /** The vendor's input as it came, shown to the human as `rawInput.request`. */
@@ -496,7 +508,7 @@ async function askHuman(
       _meta: {
         keryx: {
           child: { name: ctx.name, runId: ctx.runId, agent: ctx.agent },
-          reasons: { untrustedOrigin: true, ...(classification.destructive ? { destructive: true } : {}), ...(classification.credentials ? { credentials: true } : {}), ...(classification.hcAgentLaunch ? { hcLaunch: true } : {}) },
+          reasons: { untrustedOrigin: true, ...startedFromReason(ctx.origin), ...(classification.destructive ? { destructive: true } : {}), ...(classification.credentials ? { credentials: true } : {}), ...(classification.hcAgentLaunch ? { hcLaunch: true } : {}) },
           notes: classification.reasons,
         },
       },

@@ -71,6 +71,8 @@ class FakeAssistant {
   holdPrompts = false;
   /** The next this many prompts are refused as busy, as keryx does while a turn it started itself runs. */
   refusePrompts = 0;
+  /** `_meta` of each prompt taken. */
+  promptMeta: unknown[] = [];
   /** A turn keryx started by itself (a project's reply) runs: every prompt is refused as busy until it ends. */
   projectTurn: { sessionId: string; turnId: string } | null = null;
   /** Prompts refused as busy. */
@@ -328,6 +330,7 @@ class FakeAssistant {
         const prompt = p.prompt as Array<{ text?: string }>;
         const text = prompt.map((b) => b.text ?? "").join("");
         this.prompts.push(text);
+        this.promptMeta.push(p._meta);
         this.promptSessions.push(sessionId);
         const history = this.sessions.get(sessionId) ?? [];
         const answer = `You said: ${text}`;
@@ -1152,6 +1155,9 @@ test("a message from the Telegram topic is sent like a typed one and shows in th
   await waitFor(() => fake.answers.length > 0);
   expect(text(view.el)).toContain("list my projects");
   expect(fake.answers.at(-1)).toMatchObject({ result: { accepted: true } });
+  // keryx is told which message it is; one typed here names none.
+  await waitFor(() => fake.promptMeta.length === 1);
+  expect(fake.promptMeta).toEqual([{ keryx: { incomingId: "1" } }]);
 });
 
 test("a send refused as busy (keryx's own turn took the chat first) goes again and runs", async () => {

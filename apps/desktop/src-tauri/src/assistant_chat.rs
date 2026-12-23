@@ -300,7 +300,14 @@ pub struct DeliveryRequest {
     /// turn ends; `text`, when not empty, goes next (Send now).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stop: bool,
+    /// Where the work of `text` began, in keryx's word: the view sends it to the project's keryx with the prompt, which
+    /// decides by it whether the turn asks before every action. Absent: an older keryx did not say, and the turn asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_origin: Option<String>,
 }
+
+/// The words keryx has for where work began (`work-origin.ts`). Another is not passed on.
+const WORK_ORIGINS: [&str; 4] = ["session", "telegram", "hub", "unknown"];
 
 /// The model a new session the assistant opened was asked to run on, and whether it does: `applied: false` with
 /// `reason` when the project could not run it, and the session stays on the project's default model.
@@ -824,7 +831,7 @@ impl ChatInner {
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
         waiting.push_back(Delivery {
-            request: DeliveryRequest { id, text, new_session, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false },
+            request: DeliveryRequest { id, text, new_session, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false, work_origin: None },
             reply,
             taken_by: None,
         });
@@ -846,6 +853,14 @@ impl ChatInner {
         let Some(waiting) = self.deliveries.get_mut(target) else { return };
         if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
             delivery.request.target_session = session;
+        }
+    }
+
+    /// The work of delivery `id`'s text to `target` began in `origin`.
+    fn set_delivery_origin(&mut self, target: &str, id: u64, origin: Option<String>) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            delivery.request.work_origin = origin.filter(|origin| WORK_ORIGINS.contains(&origin.as_str()));
         }
     }
 
@@ -1438,6 +1453,7 @@ pub async fn assistant_send_to_project(
     ask: Option<bool>,
     question: Option<String>,
     stop: Option<bool>,
+    work_origin: Option<String>,
     request_id: Value,
 ) -> Result<bool, String> {
     let key = request_id.to_string();
@@ -1452,10 +1468,10 @@ pub async fn assistant_send_to_project(
     let Some(generation) = claimed else { return Ok(false) };
     let (ask, stop) = (ask.unwrap_or(false), stop.unwrap_or(false));
     let answer = if ask || stop {
-        control_claimed(&app, &key, project, text, ask, question, stop, target_session).await
+        control_claimed(&app, &key, project, text, ask, question, stop, target_session, work_origin).await
     } else {
         let (switch, only) = if set_model.unwrap_or(false) { (Some(target_session), None) } else { (None, target_session) };
-        send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch, only).await
+        send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch, only, work_origin).await
     };
     answer_keryx(&app, &key, generation, &answer).await;
     Ok(true)
@@ -1504,6 +1520,7 @@ async fn send_claimed(
     model: Option<String>,
     switch: Option<Option<String>>,
     only: Option<String>,
+    work_origin: Option<String>,
 ) -> SendAnswer {
     let only = match check_target(only.as_deref(), new_session) {
         Ok(only) => only,
@@ -1536,6 +1553,7 @@ async fn send_claimed(
                 None => {
                     inner.set_delivery_mode(&target, *id, mode, model);
                     inner.set_delivery_target(&target, *id, only);
+                    inner.set_delivery_origin(&target, *id, work_origin);
                 }
             }
         }
@@ -1567,6 +1585,7 @@ async fn control_claimed(
     question: Option<String>,
     stop: bool,
     target_session: Option<String>,
+    work_origin: Option<String>,
 ) -> SendAnswer {
     let control = match check_control(&project, ask, question.as_deref(), stop, target_session.as_deref()) {
         Ok(control) => control,
@@ -1585,6 +1604,7 @@ async fn control_claimed(
         let queued = inner.queue_send(key, &target, text, false);
         if let Ok((id, _)) = &queued {
             inner.set_delivery_control(&target, *id, &control);
+            inner.set_delivery_origin(&target, *id, work_origin);
         }
         queued
     };
@@ -1992,7 +2012,7 @@ mod tests {
         assert_eq!(inner.take_delivery("project-4", PAGE), None, "another view gets nothing");
         assert_eq!(
             inner.take_delivery("project-3", PAGE),
-            Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false })
+            Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false, work_origin: None })
         );
         let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false, model: None };
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
@@ -2001,6 +2021,21 @@ mod tests {
         let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, paused: None, model: None, reason: None, control: None });
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-9" }));
+    }
+
+    #[test]
+    fn a_delivery_says_where_its_work_began_in_one_of_keryx_words_or_not_at_all() {
+        let mut inner = ChatInner::default();
+        for (said, kept) in [(Some("telegram"), Some("telegram")), (Some("session"), Some("session")), (Some("desktop"), None), (Some(""), None), (None, None)] {
+            let (id, _waiter) = inner.queue_delivery("project-3", "run the tests".into(), false).unwrap();
+            inner.set_delivery_origin("project-3", id, said.map(str::to_owned));
+            let taken = inner.take_delivery("project-3", PAGE).unwrap();
+            assert_eq!(serde_json::to_value(&taken).unwrap().get("workOrigin").and_then(Value::as_str), kept);
+            // What the view has already is not rewritten.
+            inner.set_delivery_origin("project-3", id, Some("session".into()));
+            assert_eq!(inner.deliveries["project-3"].back().unwrap().request.work_origin.as_deref(), kept);
+            assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s".into(), queued: false, paused: false, model: None }));
+        }
     }
 
     #[test]

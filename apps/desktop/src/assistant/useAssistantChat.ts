@@ -633,7 +633,12 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     l.turn = true;
     dispatch({ t: "userSent", sessionId, sendId, text });
     dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
-    const prompt = () => client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
+    const prompt = () => client.request<{ stopReason?: string }>("session/prompt", {
+      sessionId,
+      prompt: buildUserPrompt(text, []),
+      // keryx tells a Telegram message from one typed here by it: work passed on from the first asks before every action.
+      ...(incomingId === undefined ? {} : { _meta: { keryx: { incomingId } } }),
+    });
     void (async () => {
       try {
         let r: { stopReason?: string } | undefined;

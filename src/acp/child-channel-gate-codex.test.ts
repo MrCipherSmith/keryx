@@ -90,7 +90,7 @@ describe("codex app-server: the wire (D-18)", () => {
       cwd: "/w",
       input: { command: "/bin/zsh -lc 'git add notes.txt'", cwd: "/w", reason: "why" },
     } satisfies ChildPermissionRequest);
-    expect(codexFileChangeRequest({ grantRoot: "/elsewhere" }, ["a.txt"]).paths).toEqual(["a.txt", "/elsewhere"]);
+    expect(codexFileChangeRequest({ grantRoot: "/elsewhere" }, [{ path: "a.txt", kind: "add", diff: "a\n" }]).paths).toEqual(["a.txt", "/elsewhere"]);
   });
 
   test("AC40 write admission: workspace-write only on a write-verified or admitted codex version; any other is held read-only", () => {

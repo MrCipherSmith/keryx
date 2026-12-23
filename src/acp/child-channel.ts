@@ -57,6 +57,7 @@ import type { ExternalRunHandle, ExternalSpawnPort } from "../harness/external/s
 import type { ExternalEvent } from "../harness/external/types";
 import type { NormalizedUsage } from "../harness/provider/types";
 import type { ExternalRunSpend } from "../harness/run-external-factory";
+import { TurnLimit } from "../harness/external/turn-limit";
 import { alwaysAsks, joinOrigins, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { redactSensitiveText } from "../security/service";
 import {
@@ -81,6 +82,9 @@ import {
 import { ChildReviewFloor, type ReviewedRangeSource, type ReviewGitRunner } from "./child-channel-review";
 import { ChildStore, type ChildRecordLine, type ChildState, type StoredChild } from "./child-channel-store";
 import { logEntryFor } from "./shell-delegate";
+
+/** The most time, over one turn, a child's time limit stands still for questions; one question may take its whole wait. */
+const QUESTIONS_WAIT_PER_TURN_MS = 60 * 60_000;
 
 // ---------------------------------------------------------------------------
 // Refusals (§9)
@@ -360,6 +364,8 @@ interface LiveChild {
   turnAbort?: AbortController;
   /** Permission questions of the running turn now waiting for a human (§2.3 `approval`). */
   humanWaits?: number;
+  /** The running turn's time limit, which stands still while `humanWaits` is above 0. */
+  turnLimit?: TurnLimit;
 }
 
 export interface ManagedStartRequest {
@@ -790,6 +796,8 @@ export class ChildChannel {
     const turnAbort = new AbortController();
     child.turnAbort = turnAbort;
     const permissions = adapter.tier === "gated" ? this.permissionsFor(child, managed, turnAbort.signal, origin) : undefined;
+    const turnLimit = new TurnLimit(config.defaultTimeoutMs, Math.max(QUESTIONS_WAIT_PER_TURN_MS, this.approvalWait(managed, origin)));
+    child.turnLimit = turnLimit;
     let processStarted = false;
     let usage: NormalizedUsage | undefined;
     let result: AdapterTurnResult;
@@ -802,6 +810,7 @@ export class ChildChannel {
           ...(assigned !== undefined ? { assignedSessionRef: assigned } : {}),
           reportSchema,
           timeoutMs: config.defaultTimeoutMs,
+          limit: turnLimit,
           ...(record.model !== undefined ? { model: record.model } : {}),
           env: this.childEnv(record.agent),
           ...(alwaysAsks(origin) ? { asksForEdits: true } : {}),
@@ -824,6 +833,7 @@ export class ChildChannel {
     }
     delete child.handle;
     delete child.turnAbort;
+    delete child.turnLimit;
     child.humanWaits = 0;
     const durationMs = this.now().getTime() - startedAt;
     if (result.sessionRef !== null) record.sessionRef = result.sessionRef;
@@ -1008,7 +1018,7 @@ export class ChildChannel {
           worktree: record.worktree,
           mode: alwaysAsks(origin) ? "ask" : this.host.permissionMode(),
           origin,
-          approvalTimeoutMs: this.host.approvalWaitMs?.(origin) ?? managed.approvalTimeoutMs,
+          approvalTimeoutMs: this.approvalWait(managed, origin),
           signal,
           onHumanWait: (waiting) => this.humanWait(child, waiting),
         });
@@ -1019,9 +1029,14 @@ export class ChildChannel {
     };
   }
 
+  private approvalWait(managed: ManagedChildrenConfig, origin: WorkOrigin): number {
+    return this.host.approvalWaitMs?.(origin) ?? managed.approvalTimeoutMs;
+  }
+
   /** §2.3: `approval` while a question of the running turn waits for a human, `working` again when none does. */
   private humanWait(child: LiveChild, waiting: boolean): void {
     child.humanWaits = Math.max(0, (child.humanWaits ?? 0) + (waiting ? 1 : -1));
+    child.turnLimit?.setWaiting(child.humanWaits > 0);
     const state = child.record.state;
     if (state !== "working" && state !== "approval") return;
     const next: ChildState = child.humanWaits > 0 ? "approval" : "working";

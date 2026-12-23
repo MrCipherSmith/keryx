@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { MANAGED_CHILDREN_DEFAULTS } from "../commands/external-agent-gates";
 import { joinOrigins, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
-import { BRIEF, claudeSessionOf, gate, harness, report, tempRepo, testConfig } from "./child-channel.test-helpers";
+import { BRIEF, claudeSessionOf, gate, harness, report, scriptedSpawn, tempRepo, testConfig } from "./child-channel.test-helpers";
 import { claudeAsking, interactiveClaude, type FakePort } from "./child-channel-gate.test-helpers";
 import type { ChildGateContext, ChildPermissionGate } from "./child-channel-gate";
 
@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 /** The end of a fake turn: a report of that status, text that is no report (keryx asks for one), or a process that dies. */
-type End = "DONE" | "DONE with AC3" | "NEEDS_CONTEXT" | "unreadable" | "dies";
+type End = "DONE" | "DONE_WITH_CONCERNS" | "DONE with AC3" | "NEEDS_CONTEXT" | "unreadable" | "dies";
 
 /** No fake turn changes a file, so "nothing changed" must not end the turns keryx adds. */
 const CONFIG = testConfig({ isolation: "shared", escalation: { ...MANAGED_CHILDREN_DEFAULTS.escalation, noChangeTurns: 50 } });
@@ -178,6 +178,85 @@ test("a child from a registry that does not say where it began asks", async () =
   await say(again, "session");
   await again.channel.settled();
   expect(modes()).toEqual(["trust", "ask"]);
+}, T);
+
+test("a report that is done with concerns ends the Telegram work, like one that is done", async () => {
+  const { h, modes } = await setup(["DONE", "DONE_WITH_CONCERNS", "DONE"]);
+  await start(h, "session");
+  await h.channel.settled();
+  await say(h, "telegram");
+  await h.channel.settled();
+  await say(h, "session");
+  await h.channel.settled();
+  expect(modes()).toEqual(["trust", "ask", "trust"]);
+}, T);
+
+test("a Telegram message that arrives while the turn is ending starts the next turn, and that turn asks", async () => {
+  const { root, spawn, permissions, modes } = await setup(["DONE", "DONE"]);
+  let sent: ReturnType<typeof say> | undefined;
+  // The parent is told after the turn has looked at its queue, and before the child is free again.
+  const h = harness(root, { spawn, permissions, config: CONFIG }, { onInboxMessage: () => { sent ??= say(h, "telegram"); } });
+  await start(h, "session");
+  await until(() => permissions.seen.length === 2);
+  await h.channel.settled();
+  expect(await sent).toMatchObject({ queued: true });
+  expect(modes()).toEqual(["trust", "ask"]);
+}, T);
+
+test("a queued Telegram message a failed child never got is reported as Telegram's", async () => {
+  const { root, permissions } = await setup([]);
+  const held = gate();
+  // codex names its session itself: one that dies first leaves nothing to continue.
+  const spawn = scriptedSpawn(() => ({ stdout: [], exitCode: 1, hold: held.promise }));
+  const h = harness(root, { spawn, permissions, config: CONFIG });
+  await start(h, "session", "codex-cli");
+  await until(() => spawn.calls.length === 1);
+  expect(await h.channel.send("@codex-1", { contract_version: "1.0.0", kind: "continue", body: "go on" }, "parent", "telegram")).toMatchObject({ queued: true });
+  held.open();
+  await h.channel.settled();
+  expect((await h.channel.list())[0]).toMatchObject({ state: "failed", queued: 0 });
+  expect(h.channel.pendingOrigin()).toBe("telegram");
+}, T);
+
+test("a registry whose unfinished work has an unreadable origin asks for what continues it, once", async () => {
+  const { root, h, open, modes } = await setup(["DONE", "NEEDS_CONTEXT", "DONE", "DONE"]);
+  await start(h, "session");
+  await h.channel.settled();
+  await say(h, "telegram");
+  await h.channel.settled();
+  await h.channel.release();
+  const file = new Bun.Glob("**/registry.json").scanSync({ cwd: root, dot: true, absolute: true }).next().value as string;
+  const stored = readFileSync(file, "utf8");
+  const broken = stored.replace(/"unfinishedFrom":\s*"telegram"/, '"unfinishedFrom": 7');
+  expect(broken).not.toBe(stored);
+  writeFileSync(file, broken);
+  const again = open();
+  for (let n = 0; n < 2; n += 1) {
+    await say(again, "session");
+    await again.channel.settled();
+  }
+  expect(modes()).toEqual(["trust", "ask", "ask", "trust"]);
+}, T);
+
+test("the time a question waits for a person does not count against the child's turn", async () => {
+  const { root, spawn } = await setup(["DONE"]);
+  const asked: ChildGateContext[] = [];
+  const permissions: ChildPermissionGate = {
+    decide: async (_request, ctx) => {
+      asked.push(ctx);
+      ctx.onHumanWait?.(true);
+      await Bun.sleep(1_500);
+      ctx.onHumanWait?.(false);
+      return { allow: true, by: "human", message: "" };
+    },
+  };
+  const h = harness(root, { spawn, permissions, config: { ...CONFIG, defaultTimeoutMs: 700 } });
+  await start(h, "session");
+  await h.channel.settled();
+  expect(asked).toHaveLength(1);
+  expect(h.channel.drain()).toBeDefined();
+  expect((await h.channel.list())[0]).toMatchObject({ state: "idle", turns: 1 });
+  expect(readFileSync(new Bun.Glob("**/events.jsonl").scanSync({ cwd: root, dot: true, absolute: true }).next().value as string, "utf8")).toContain('"status":"DONE"');
 }, T);
 
 test("what waits for the parent says where the work began", async () => {

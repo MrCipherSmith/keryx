@@ -33,6 +33,7 @@ import type { AskUserRequest } from "../lib/ask-user-contract";
 import { redactSensitiveText } from "../security/service";
 import type { AssistantAnswer } from "../assistant/types";
 import { isAssistantChatRequest, type AssistantRequest } from "../assistant/types";
+import { joinOrigins, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import type { ProjectReplyWait } from "./assistant-project-replies";
 import { isPlainId } from "./assistant-outside-text";
@@ -59,8 +60,14 @@ export interface ProjectRequestNotice {
 interface DrivenSession {
   readonly wait: ProjectReplyWait;
   readonly since: number;
-  /** The sends whose turns are watched, by send request id, with the `sessionTask` their rows carry (undefined: not known). */
-  readonly sends: Map<string, string | undefined>;
+  /** The sends whose turns are watched, by send request id. */
+  readonly sends: Map<string, WatchedSend>;
+}
+
+/** One watched send: the `sessionTask` its turn's rows carry (undefined: not known), and where its work began. */
+interface WatchedSend {
+  readonly task: string | undefined;
+  readonly origin: WorkOrigin;
 }
 
 /** A project session an assistant session sent to: whose it is, and the tasks of the turns its sends started. */
@@ -137,8 +144,8 @@ export class DrivenSessions {
     this.remember(projectSessionId, wait, task);
     const existing = this.driven.get(projectSessionId);
     const entry =
-      existing !== undefined && existing.wait.sessionId === wait.sessionId ? existing : { wait, since: this.now(), sends: new Map<string, string | undefined>() };
-    entry.sends.set(sendRequestId, task);
+      existing !== undefined && existing.wait.sessionId === wait.sessionId ? existing : { wait, since: this.now(), sends: new Map<string, WatchedSend>() };
+    entry.sends.set(sendRequestId, { task, origin: wait.origin });
     this.driven.delete(projectSessionId);
     this.driven.set(projectSessionId, entry);
     while (this.driven.size > DRIVEN_SESSIONS_MAX) {
@@ -167,10 +174,15 @@ export class DrivenSessions {
    * Take back a session an errand linked before this process started (ADR-0006): its rows since `since` are the chat's to
    * list, and it is watched again for the sends whose turns had not ended. Both start their time limit now.
    */
-  restore(projectSessionId: string, wait: ProjectReplyWait, since: number, sends: readonly { readonly requestId: string; readonly task?: string }[]): void {
+  restore(
+    projectSessionId: string,
+    wait: Pick<ProjectReplyWait, "sessionId" | "project">,
+    since: number,
+    sends: readonly { readonly requestId: string; readonly task?: string; readonly origin?: unknown }[],
+  ): void {
     if (this.sent.get(projectSessionId)?.assistantSessionId === wait.sessionId) return;
     this.remember(projectSessionId, wait);
-    for (const { requestId, task } of sends) this.drive(projectSessionId, requestId, wait, task);
+    for (const { requestId, task, origin } of sends) this.drive(projectSessionId, requestId, { ...wait, origin: storedOrigin(origin) }, task);
     const known = this.sent.get(projectSessionId);
     if (known !== undefined) this.sent.set(projectSessionId, { ...known, firstAt: since });
   }
@@ -188,10 +200,10 @@ export class DrivenSessions {
   release(sendRequestId: string): void {
     for (const [id, entry] of this.driven) {
       if (!entry.sends.has(sendRequestId)) continue;
-      const task = entry.sends.get(sendRequestId);
+      const task = entry.sends.get(sendRequestId)?.task;
       entry.sends.delete(sendRequestId);
       if (entry.sends.size === 0) this.driven.delete(id);
-      const stillSent = [...entry.sends.values()].includes(task);
+      const stillSent = [...entry.sends.values()].some((send) => send.task === task);
       const known = this.sent.get(id);
       if (task !== undefined && !stillSent && known !== undefined && known.assistantSessionId === entry.wait.sessionId) known.tasks.delete(task);
     }
@@ -274,11 +286,15 @@ export class DrivenSessions {
       const raised = Date.parse(request.raisedAt);
       if (!Number.isFinite(raised)) continue;
       // A row from before the watch began counts only when its task names one of the chat's sends.
-      const ownTask = request.sessionTask !== undefined && [...entry.sends.values()].some((task) => task !== undefined && taskMatches(request.sessionTask as string, task));
+      const sends = [...entry.sends.values()];
+      const raisedBy = sends.filter(({ task }) => task !== undefined && request.sessionTask !== undefined && taskMatches(request.sessionTask, task));
+      const ownTask = raisedBy.length > 0;
       if (raised < entry.since - RAISED_SKEW_MS && !ownTask) continue;
       if (this.ownerOf(request, entry.wait.sessionId) !== "chat") continue;
       this.deliver(request.id, entry.wait.sessionId);
-      found.push({ wait: entry.wait, request });
+      // The session may work on several sends: the request is of the one its task names, else of any of them.
+      const origin = joinOrigins(...(ownTask ? raisedBy : sends).map((send) => send.origin));
+      found.push({ wait: { ...entry.wait, origin }, request });
     }
     return found;
   }

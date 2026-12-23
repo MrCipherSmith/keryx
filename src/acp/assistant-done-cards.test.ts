@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 const followUp = (reply: Partial<ProjectReply> = {}): ProjectFollowUp => ({
-  wait: { sessionId: CHAT, project: "/work/alpha" },
+  wait: { sessionId: CHAT, project: "/work/alpha", origin: "session" },
   reply: { requestId: "acp-agent-1", status: "answered", projectSessionId: "alpha-s1", text: "All tests pass.", ...reply },
 });
 

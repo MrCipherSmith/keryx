@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { isApprovalFor, type ApprovalMeta } from "../commands/agent";
 import {
   ACP_PERMISSION_OPTION_IDS,
+  acpPermissionReasons,
   approvalFromPermissionResponse,
   permissionIsEscalated,
   permissionOptionsFor,
@@ -135,4 +136,10 @@ describe("the outcome mapping (context.md F-2)", () => {
     // `true` is the historical contract and `isApprovalFor` accepts it.
     expect(approvalFromPermissionResponse(selected(ACP_PERMISSION_OPTION_IDS.allowAlways), options)).toBe(true);
   });
+});
+
+test("work from outside is a reason to ask; work of the session's own prompt is none", () => {
+  expect(acpPermissionReasons(undefined, "session")).toEqual({});
+  expect(acpPermissionReasons(undefined)).toEqual({});
+  expect(acpPermissionReasons({ fingerprint: "f", destructive: true }, "hub")).toEqual({ startedFrom: "hub", destructive: true });
 });

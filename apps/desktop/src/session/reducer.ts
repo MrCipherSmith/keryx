@@ -186,6 +186,8 @@ export interface QueuedPrompt {
   resumeIssueQuestions?: true;
   /** The assistant chat sent this text (flow 542, review r1 F-024); dropped when the operator rewords it. */
   source?: "assistant";
+  /** Beside `source`: where the work of the text began, sent to keryx with it. */
+  workOrigin?: string;
   /** The assistant chat: the Telegram message this text came from, so its topic can be told if it never goes out. */
   incomingId?: string;
   /**
@@ -829,7 +831,7 @@ export type Action =
   | { t: "terminalUnsent"; sessionId: string }
   | { t: "command"; sessionId: string; card: Omit<CommandItem, "kind" | "id">; replaceId?: number }
   /** `front`: the prompt goes first and is sent even from a paused queue, whose pause holds the rest (the assistant's stop with a text). */
-  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant"; incomingId?: string; front?: true }
+  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant"; workOrigin?: string; incomingId?: string; front?: true }
   | { t: "queueEdit"; sessionId: string; id: number; edit: QueueEdit }
   | { t: "queueRemove"; sessionId: string; index: number }
   | { t: "queuePause"; sessionId: string; paused: boolean }
@@ -1038,7 +1040,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
       return withConv(state, a.sessionId, c => {
         if (!a.text.trim() || (a.issueLaunchId && c.queue.some(prompt => prompt.issueLaunchId === a.issueLaunchId)) || (a.resumeIssueQuestions && c.queue.some(prompt => prompt.resumeIssueQuestions))) return c;
         const prompt: QueuedPrompt = { id: c.nextId, text: a.text, ...(a.issueLaunchId ? { issueLaunchId: a.issueLaunchId } : {}), ...(a.resumeIssueQuestions ? { resumeIssueQuestions: true as const } : {}),
-          ...(a.source ? { source: a.source } : {}), ...(a.incomingId ? { incomingId: a.incomingId } : {}) };
+          ...(a.source ? { source: a.source } : {}), ...(a.source && a.workOrigin !== undefined ? { workOrigin: a.workOrigin } : {}), ...(a.incomingId ? { incomingId: a.incomingId } : {}) };
         if (a.front) return { ...c, nextId: c.nextId + 1, queue: [{ ...prompt, skipsPause: true }, ...c.queue] };
         return { ...c, nextId: c.nextId + 1, queue: [...c.queue, prompt] };
       });
@@ -1058,7 +1060,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
           else if (a.edit === "cancel") queue[index] = original;
           else if (editDraft.trim()) {
             // Reworded by the operator, the text is no longer the assistant's: its mark goes.
-            const { source: _assistant, ...operator } = original;
+            const { source: _assistant, workOrigin: _origin, ...operator } = original;
             queue[index] = editDraft === original.text ? original : { ...operator, text: editDraft };
           }
           else return c;

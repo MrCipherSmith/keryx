@@ -19,6 +19,7 @@ import type { FlowService, FlowServiceDeps, TrackerAdapter } from "../flow/types
 import { EXTERNAL_WRITE_DECISION_FILE, type WriteLandDeps } from "../harness/external/write-land";
 import { EXTERNAL_WRITE_PATCH_FILE, EXTERNAL_WRITE_RUN_FILE, type ExternalWriteRunRecord } from "../harness/external/write-run";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { withoutGitDiscoveryOverrides } from "../lib/git-env";
 import { createAcceptCapability } from "../learning/accept-capability";
 import { readDecisions } from "../learning/decisions";
@@ -659,9 +660,15 @@ describe("schedule tools", () => {
     // Confirming a schedule creates the per-machine signing key: keep it out of the real home.
     process.env["HOME"] = keyHome;
     process.env["XDG_DATA_HOME"] = path.join(keyHome, ".local", "share");
+    await add("check-github");
+    hostCalls = [];
+  });
+
+  async function add(name: string, permissionMode?: "trust"): Promise<void> {
     const drafted = await draftSchedule(
       {
-        name: "check-github",
+        name,
+        ...(permissionMode === undefined ? {} : { permissionMode }),
         cadence: "every 4 hours",
         prompt: "Check open PRs and summarise what needs my attention",
         provider: "anthropic",
@@ -681,8 +688,8 @@ describe("schedule tools", () => {
     );
     if (!drafted.ok) throw new Error(drafted.problems.join("; "));
     await confirmSchedule(root, drafted.draft, host());
-    hostCalls = [];
-  });
+  }
+
   afterEach(async () => {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
@@ -708,6 +715,14 @@ describe("schedule tools", () => {
     expect(text).toContain("anthropic/claude-x");
     expect(text).toContain("ceiling $0.5");
     expect(card.card.at(-1)).toBe("subject: schedule check-github");
+  });
+
+  test("run: work from outside may not start a schedule that acts unasked; one that asks, and one typed here, may", async () => {
+    const cardFor = async (name: string, origin: WorkOrigin) => tool("run", async () => {}).confirmation!({ name }, { workOrigin: { current: () => origin, join: () => undefined } });
+    await add("unasked", "trust");
+    expect(await cardFor("check-github", "telegram")).not.toHaveProperty("error");
+    for (const origin of ["telegram", "hub", "unknown"] as const) expect(await cardFor("unasked", origin)).toMatchObject({ error: expect.stringContaining("an unattended run in trust mode acts without asking") });
+    expect(await cardFor("unasked", "session")).not.toHaveProperty("error");
   });
 
   test("pause: no changes nothing, yes disables the entry and its timer, a second pause is refused", async () => {

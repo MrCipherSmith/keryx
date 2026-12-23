@@ -364,6 +364,8 @@ export interface PermissionReasons {
   hcLaunch?: boolean;
   hookAsk?: boolean;
   alwaysAsk?: boolean;
+  /** The work began outside this session's own prompt, so keryx asks whatever the mode is. */
+  startedFrom?: "telegram" | "hub" | "unknown";
 }
 
 /** Whether this keryx keeps every session of a connection alive (`liveSessions`), wherever it advertises it. */

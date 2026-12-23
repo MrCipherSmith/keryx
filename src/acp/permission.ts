@@ -27,6 +27,7 @@
 //
 // Pure: importing this reads nothing and spawns nothing.
 
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import type { ApprovalMeta, ApprovalResponse } from "../commands/agent";
 import type {
   AcpPermissionOption,
@@ -136,6 +137,8 @@ export interface AcpPermissionReasons {
   alwaysAsk?: true;
   /** The linked-project folder a subagent's call runs in (`ApprovalMeta.foreignRoot`). */
   foreignRoot?: string;
+  /** The work began outside this session's own prompt, so it asks whatever the mode is (`work-origin.ts`). */
+  startedFrom?: Exclude<WorkOrigin, "session">;
 }
 
 /**
@@ -144,9 +147,14 @@ export interface AcpPermissionReasons {
  */
 export const CARD_CHOICE_OPTION_ID = "allow_once_choice";
 
+/** The reason `origin` gives for asking: none for work of the session's own prompt. */
+export function startedFromReason(origin: WorkOrigin | undefined): Pick<AcpPermissionReasons, "startedFrom"> {
+  return origin === undefined || origin === "session" ? {} : { startedFrom: origin };
+}
+
 /** The escalation reasons `meta` carries — the same fields {@link permissionIsEscalated} reads. */
-export function acpPermissionReasons(meta?: ApprovalMeta): AcpPermissionReasons {
-  const reasons: AcpPermissionReasons = {};
+export function acpPermissionReasons(meta?: ApprovalMeta, origin?: WorkOrigin): AcpPermissionReasons {
+  const reasons: AcpPermissionReasons = startedFromReason(origin);
   if (meta === undefined) return reasons;
   if (meta.untrustedOrigin === true) reasons.untrustedOrigin = true;
   if (meta.credentials === true) reasons.credentials = true;

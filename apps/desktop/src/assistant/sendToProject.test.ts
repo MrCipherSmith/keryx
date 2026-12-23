@@ -60,6 +60,33 @@ describe("answerSendToProject (the assistant chat's side)", () => {
     expect(calls).toHaveLength(1);
   });
 
+  test("where the work began goes to the host with every text, and a word that is none of keryx's shape is dropped", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    const send = { project: "/p", text: "go", workOrigin: "telegram" };
+    await answerSendToProject(send, 1, forward);
+    await answerSendToProject({ ...send, newSession: true, mode: "trust", model: "a/b" }, 2, forward);
+    await answerSendToProject({ ...send, projectSessionId: "s-7" }, 3, forward);
+    await answerSendToProject({ ...send, stop: true, projectSessionId: "s-7" }, 4, forward);
+    expect(calls.map((args) => (args[7] as { workOrigin?: string }).workOrigin)).toEqual(["telegram", "telegram", "telegram", "telegram"]);
+    expect(calls[1]).toEqual(["/p", "go", true, 2, "trust", "a/b", undefined, { workOrigin: "telegram" }]);
+    for (const workOrigin of [7, "", "Telegram", "a b", "x".repeat(21)]) expect("workOrigin" in parseSendToProject({ ...send, workOrigin })).toBe(false);
+  });
+
+  test("a text sent at once, to a new session or behind a turn says where its work began", async () => {
+    const said: unknown[] = [];
+    const take = (_text: string, _sessionId: string, workOrigin?: string): boolean => (said.push(workOrigin), true);
+    const delivery = { id: 1, text: "go", newSession: false, workOrigin: "telegram" };
+    await deliverToSession(delivery, surface({ sendPrompt: take }));
+    await deliverToSession({ ...delivery, newSession: true }, surface({ sendPrompt: take }));
+    await deliverToSession(delivery, surface({ canStartTurn: () => false, queuePrompt: take }));
+    await deliverToSession({ ...delivery, newSession: true }, surface({ canStartTurn: () => false, queuePrompt: take }));
+    expect(said).toEqual(["telegram", "telegram", "telegram", "telegram"]);
+  });
+
   test("a host error before it took the request becomes opened: false naming it, never a rejection", async () => {
     const answer = own(await answerSendToProject({ project: "/work/app", text: "x" }, 1, async () => {
       throw "The assistant chat is open in another view";
