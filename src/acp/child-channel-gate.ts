@@ -41,6 +41,7 @@ import { confineToRoot } from "../harness/tool/builtin/interactive-tools";
 import { hcAgentLaunchesOf, isDestructiveCommand, isPublishCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../lib/command-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { withoutPlainReads } from "../assistant/shell-answerable";
+import type { JudgedCall } from "../assistant/owner-risk";
 import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { splitWords, stripAssignments, structuralCommands, withoutRedirections } from "../lib/shell-syntax";
 import { ACP_PERMISSION_OPTION_IDS, approvalFromPermissionResponse, startedFromReason } from "./permission";
@@ -129,6 +130,8 @@ export interface ChildGateClientPort {
    * the time itself ({@link keepsTime}) got no answer in it.
    */
   ask(request: AcpRequestPermissionRequest, onSent: (requestId: string) => void, asked: ChildAsked): Promise<AcpRequestPermissionResponse | "expired" | undefined>;
+  /** What `call` risks, for a turn the owner asked the assistant for (`assistant/owner-risk.ts`); `folder` is the worktree. */
+  ownerRisk?(call: JudgedCall, folder: string, cwd?: string): string | undefined;
   /** The port ends this question itself, after `approvalTimeoutMs` and when `signal` aborts, everywhere it was shown. */
   keepsTime?(context: ChildGateContext): boolean;
   /** Withdraws a request still open on the client. */
@@ -380,6 +383,8 @@ export interface ChildRequestClassification {
   readonly credentials: boolean;
   readonly sacReviewConfirmation: boolean;
   readonly hcAgentLaunch: boolean;
+  /** What it risks, for work the owner asked the assistant for: asked in every mode (`ApprovalMeta.ownerRisk`). */
+  readonly ownerRisk?: string;
   /** Why, in operator words, for the prompt and the record. */
   readonly reasons: readonly string[];
 }
@@ -429,6 +434,7 @@ export function classifyChildRequest(request: ChildPermissionRequest, worktree: 
 /** The decision for a classified request under the session's mode: a floor denies, else `resolveApprovalDecision` (AC17). */
 export function decideChildRequest(classification: ChildRequestClassification, mode: PermissionMode): ApprovalGateDecision {
   if (classification.floor !== undefined) return "deny";
+  if (classification.ownerRisk !== undefined) return "ask";
   return resolveApprovalDecision({
     mode,
     risk: classification.risk,
@@ -464,13 +470,22 @@ export function childRequestTitle(name: string, request: ChildPermissionRequest)
   return `@${name}: ${line.length > 200 ? `${line.slice(0, 200)}…` : line}`;
 }
 
+/**
+ * What a card outside the app shows of a child's command: the command, the folder it runs in, and every other argument the
+ * vendor sent with it (a timeout, "run in the background", "without the sandbox").
+ */
+export function childCommandArgs(request: ChildPermissionRequest, worktree: string): Record<string, unknown> {
+  const input = typeof request.input === "object" && request.input !== null && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
+  return { ...input, command: request.command ?? "", cwd: request.cwd === undefined ? worktree : path.resolve(worktree, request.cwd) };
+}
+
 let requestSeq = 0;
 
 /** The gate (§2.4). `client` is the server's `session/request_permission` and its withdrawal. */
 export function createChildPermissionGate(client: ChildGateClientPort): ChildPermissionGate {
   return {
     async decide(request, ctx) {
-      const classification = classifyChildRequest(request, ctx.worktree);
+      const classification = withOwnerRisk(client, classifyChildRequest(request, ctx.worktree), request, ctx);
       const decision = decideChildRequest(classification, ctx.mode);
       if (decision === "deny") {
         return {
@@ -483,6 +498,24 @@ export function createChildPermissionGate(client: ChildGateClientPort): ChildPer
       return askHuman(client, request, classification, ctx);
     },
   };
+}
+
+/** `classification` with what the request risks, when the owner asked the assistant for this work from Telegram. */
+function withOwnerRisk(client: ChildGateClientPort, classification: ChildRequestClassification, request: ChildPermissionRequest, ctx: ChildGateContext): ChildRequestClassification {
+  if (ctx.origin !== "assistant" || classification.floor !== undefined) return classification;
+  const call: JudgedCall =
+    request.kind === "execute"
+      ? { tool: "shell_exec", kind: "execute", input: { command: request.command ?? "" } }
+      : // A child names its own tools: an edit is judged as one whatever it calls it.
+        { tool: request.kind === "edit" ? "apply_patch" : request.tool, kind: request.kind, input: { paths: [...request.paths] } };
+  let risk: string | undefined;
+  try {
+    risk = client.ownerRisk === undefined ? "could not be judged by keryx" : client.ownerRisk(call, ctx.worktree, request.cwd);
+    if (risk === undefined && request.changes?.some((change) => /^(delete|remove)/i.test(change.kind)) === true) risk = "deletes files";
+  } catch {
+    risk = "could not be judged by keryx";
+  }
+  return risk === undefined ? classification : { ...classification, ownerRisk: risk };
 }
 
 async function askHuman(
@@ -508,7 +541,7 @@ async function askHuman(
       _meta: {
         keryx: {
           child: { name: ctx.name, runId: ctx.runId, agent: ctx.agent },
-          reasons: { untrustedOrigin: true, ...startedFromReason(ctx.origin), ...(classification.destructive ? { destructive: true } : {}), ...(classification.credentials ? { credentials: true } : {}), ...(classification.hcAgentLaunch ? { hcLaunch: true } : {}) },
+          reasons: { untrustedOrigin: true, ...startedFromReason(ctx.origin), ...(classification.destructive ? { destructive: true } : {}), ...(classification.credentials ? { credentials: true } : {}), ...(classification.hcAgentLaunch ? { hcLaunch: true } : {}), ...(classification.ownerRisk === undefined ? {} : { ownerRisk: classification.ownerRisk }) },
           notes: classification.reasons,
         },
       },

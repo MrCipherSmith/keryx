@@ -4,6 +4,7 @@ import { detectSecrets } from "./detect/secrets";
 import { detectPii } from "./detect/pii";
 import { detectExfil } from "./detect/exfil";
 import { detectEntropy } from "./detect/entropy";
+import { detectPasswordArguments } from "./detect/password-arguments";
 
 export function maskFor(match: DetectorMatch): string {
   return `[REDACTED:${match.mask ?? "sensitive"}]`;
@@ -50,6 +51,7 @@ export function redactDisplayText(text: string, includeEntropy = true): string {
     ...detectSecrets(text),
     ...detectPii(text),
     ...detectExfil(text),
+    ...detectPasswordArguments(text),
     // F-REG-F3 (flow 355 review round): honours `backends.entropy.enabled`,
     // the same gate `keryx security scan` already applies — see
     // `entropy-gate.ts`'s header for why this is a cache, not a config load.
