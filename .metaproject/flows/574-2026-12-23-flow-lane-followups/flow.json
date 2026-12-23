@@ -11,7 +11,7 @@
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
   "status": "in-progress",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T17:10:14.199Z",
+  "updatedAt": "2026-12-23T17:31:30.411Z",
   "source": {
     "type": "description",
     "ref": null
@@ -511,7 +511,7 @@
       "id": "T10",
       "title": "Changelog and CLI reference for the five commands",
       "kind": "docs",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5",
         "T6",
@@ -520,8 +520,24 @@
         "T9"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 3,
+        "log": [
+          {
+            "at": "2026-12-23T17:10:40.841Z",
+            "outcome": "started",
+            "detail": "Lane fix/flow-lane-followups-t10"
+          },
+          {
+            "at": "2026-12-23T17:17:09.724Z",
+            "outcome": "failed",
+            "detail": "Review round 1 on 42ba42395: sample order of next --ready (minor), one changelog sentence too broad (info)"
+          },
+          {
+            "at": "2026-12-23T17:17:13.649Z",
+            "outcome": "started",
+            "detail": "Fix round 1, same lane"
+          }
+        ]
       },
       "acRefs": [
         "AC6"
@@ -535,28 +551,34 @@
         "docs/docs/guides/review-with-a-record.md"
       ],
       "tier": {
-        "value": "standard",
+        "value": "deep",
         "reasons": [
           "kind:docs",
           "files:4",
           "dependants:0 (4 file(s) not in the graph)",
           "criteria:none-sensitive",
-          "attempt:1",
-          "base:standard"
+          "attempt:2",
+          "base:standard",
+          "raise:fix-attempt"
         ]
       },
       "model": {
-        "tier": "standard",
+        "tier": "deep",
         "host": "claude-code",
         "provider": "anthropic",
-        "model": "sonnet",
+        "model": "opus",
         "inherit": false,
         "source": "host-alias",
         "reason_id": "host-alias",
-        "reason": "Claude Code takes its own class word: tier standard is \"sonnet\", which the host resolves to its newest model of that class",
+        "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
         "excluded": [],
         "placement": null
-      }
+      },
+      "lane": {
+        "branch": "fix/flow-lane-followups-t10",
+        "pr": "https://github.com/MrCipherSmith/keryx/pull/1790"
+      },
+      "disposition": "completed"
     },
     {
       "id": "T11",
@@ -1045,6 +1067,46 @@
       "at": "2026-12-23T17:10:14.199Z",
       "event": "task-planned",
       "detail": "T10: tier standard, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T17:10:40.841Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — Lane fix/flow-lane-followups-t10"
+    },
+    {
+      "at": "2026-12-23T17:10:41.490Z",
+      "event": "task-lane-set",
+      "detail": "T10: fix/flow-lane-followups-t10"
+    },
+    {
+      "at": "2026-12-23T17:14:13.560Z",
+      "event": "task-lane-set",
+      "detail": "T10: fix/flow-lane-followups-t10 -> https://github.com/MrCipherSmith/keryx/pull/1790"
+    },
+    {
+      "at": "2026-12-23T17:17:09.724Z",
+      "event": "task-attempt",
+      "detail": "T10: failed (attempt 1) — Review round 1 on 42ba42395: sample order of next --ready (minor), one changelog sentence too broad (info)"
+    },
+    {
+      "at": "2026-12-23T17:17:13.007Z",
+      "event": "task-planned",
+      "detail": "T10: tier deep, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T17:17:13.649Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 2) — Fix round 1, same lane"
+    },
+    {
+      "at": "2026-12-23T17:31:24.892Z",
+      "event": "task-lane-set",
+      "detail": "T10: fix/flow-lane-followups-t10 -> https://github.com/MrCipherSmith/keryx/pull/1790"
+    },
+    {
+      "at": "2026-12-23T17:31:30.411Z",
+      "event": "task-done",
+      "detail": "T10: Changelog and CLI reference for the five commands"
     }
   ],
   "acKinds": {

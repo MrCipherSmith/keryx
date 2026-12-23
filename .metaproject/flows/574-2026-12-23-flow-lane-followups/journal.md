@@ -174,3 +174,22 @@
 - T10 gets one more file, `docs/docs/guides/flow-task-lanes.md`: it says keryx refuses only the recorded base, which T5 made wrong.
 - 2026-12-23T17:10:14.199Z - task-planned: T10: tier standard, 4 file(s)
 - With four files the tier of T10 is standard/sonnet; the accepted plan had light/haiku with three. The computed tier is used.
+- 2026-12-23T17:10:40.841Z - task-attempt: T10: started (attempt 1) — Lane fix/flow-lane-followups-t10
+- 2026-12-23T17:10:41.490Z - task-lane-set: T10: fix/flow-lane-followups-t10
+- 2026-12-23T17:14:13.560Z - task-lane-set: T10: fix/flow-lane-followups-t10 -> https://github.com/MrCipherSmith/keryx/pull/1790
+- 2026-12-23T17:17:09.724Z - task-attempt: T10: failed (attempt 1) — Review round 1 on 42ba42395: sample order of next --ready (minor), one changelog sentence too broad (info)
+- 2026-12-23T17:17:13.007Z - task-planned: T10: tier deep, 4 file(s)
+- 2026-12-23T17:17:13.649Z - task-attempt: T10: started (attempt 2) — Fix round 1, same lane
+
+## 2026-12-23 First-green question answered
+- The question of Phase 3 step 4 was put to the owner in the orchestrator session of flow 571 and relayed here at 17:24Z. Answer, word for word: «Стандартное ревью (Recommended)».
+- Meaning as offered: review the whole flow branch, verify, open the final draft pull request into `feat/flow-task-lanes`, report. The deferred Desktop finding stays a follow-up. The final pull request is not merged.
+- 2026-12-23T17:31:24.892Z - task-lane-set: T10: fix/flow-lane-followups-t10 -> https://github.com/MrCipherSmith/keryx/pull/1790
+- 2026-12-23T17:31:30.411Z - task-done: T10: Changelog and CLI reference for the five commands
+
+## 2026-12-23 Lane landed: T10 (AC6)
+- Pull request https://github.com/MrCipherSmith/keryx/pull/1790, merge commit 37ad9eb38, 17:31:28Z.
+- Tier and model: standard/sonnet, raised to deep/opus on the fix (two lines of text). The accepted plan had light/haiku.
+- Rounds: 2. Round 1: one minor (sample order), one info. Round 2 clean on 380934698.
+- Commits without a round: none.
+- Not run in any round: mutation pass (no code changed), local tests.
