@@ -135,10 +135,27 @@ describe("a press is single-use (AC5)", () => {
     await until(() => current(message.messageId).text.includes("Chosen: Beta"), "the edit");
     const edited = current(message.messageId);
     expect(edited.inlineKeyboard).toBeUndefined();
-    expect(edited.text).toContain(`user ${OWNER_ID}`);
+    expect(edited.text).toContain("(you, ");
     expect(edited.text).toContain("Pick a model");
     expect(textsIn(threadId)).toHaveLength(sentBefore);
     await until(() => rig.api.answeredCallbacks.length >= 1, "the press is answered");
+  });
+
+  test("with several allowed people the message names who pressed, and never shows an id", async () => {
+    rig = makeRig({ config: { allowedUserIds: [OWNER_ID, 77, 78] } });
+    await rig.startServe();
+    const { client, threadId } = await session("sess-pk-0014", "release");
+    for (const [question, fromId, firstName, shown] of [["First?", 77, "Ann <b>", "(Ann &lt;b&gt;, "], ["Second?", 78, undefined, "(an allowed user, "]] as const) {
+      const pending = client.requestChoice(question, [["Alpha"], ["Beta"]], 5_000);
+      await until(() => rig.api.sent.some((message) => message.text.includes(question)), "the question");
+      const message = rig.api.sent.find((sent) => sent.text.includes(question))!;
+      const data = (message.inlineKeyboard ?? []).flat()[0]?.callback_data ?? "";
+      rig.api.pushCallback({ fromId, ...(firstName === undefined ? {} : { firstName }), data, threadId, messageId: message.messageId });
+      expect(await pending).toBe(0);
+      await until(() => current(message.messageId).text.includes("Chosen: Alpha"), "the edit");
+      expect(current(message.messageId).text).toContain(shown);
+      expect(current(message.messageId).text).not.toContain(String(fromId));
+    }
   });
 
   test("a replayed press changes nothing and is answered", async () => {

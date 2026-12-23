@@ -96,12 +96,12 @@ describe("an approval raised in the shell", () => {
     rig.api.pushCallback({ fromId: OWNER_ID, data: prompt.allow, threadId, messageId: prompt.message.messageId });
     const answer = await asked;
     expect(answer.decision).toBe("allow");
-    await until(() => current(prompt.message.messageId).text.includes("Allowed by user"), "the edit");
+    await until(() => current(prompt.message.messageId).text.includes("Allowed by you"), "the edit");
 
     // The shell closes its dock after the topic won: that must not rewrite the final state.
     abort.abort("shell");
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(current(prompt.message.messageId).text).toContain("Allowed by user");
+    expect(current(prompt.message.messageId).text).toContain("Allowed by you");
     expect(current(prompt.message.messageId).text).not.toContain("Answered in the shell");
   });
 

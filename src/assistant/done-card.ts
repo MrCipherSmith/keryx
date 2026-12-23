@@ -26,7 +26,7 @@ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { checkTelegramHtml, escapeHtml, isNotModified, renderTelegramHtml } from "../remote/format-html";
 import { type BotApi, type InlineKeyboard, isBotApiError } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
-import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_SUMMARY_MAX, sanitiseNotifyText } from "../trigger/run-report";
+import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_SUMMARY_MAX, defangLinks, sanitiseNotifyText } from "../trigger/run-report";
 import { queueIncoming } from "./chat-mailbox";
 import { shortenFolders } from "./digest";
 import { callbackData, type TelegramEventSink } from "./escalation";
@@ -119,11 +119,26 @@ const cardsDir = (dir: string | undefined): string => path.join(assistantDirPath
 const cardFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.json`);
 const clean = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveText);
 
-/** As `clean`, with the line breaks kept. Redacted whole first: a secret may run over several lines. */
+/** A bare name of a source file (`src/sum.js`), not part of a link: shown as code, so that Telegram makes no link of it. */
+const FILE_NAME = /(?<![\w./:@~?=&%-])(?:~\/|\.{1,2}\/)?(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts|json|md|py|rs|go|rb|sh|java|kt|swift|css|html|toml|yaml|yml|txt|sql)(?![\w/:@?=&%-]|\.\w)/g;
+/** Links made unclickable, except inside `code`, where Telegram makes none. */
+const defangOutsideCode = (line: string): string =>
+  line
+    .split(/(`[^`]+`)/)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(FILE_NAME, "`$&`").split(/(`[^`]+`)/).map((piece, j) => (j % 2 === 1 ? piece : defangLinks(piece))).join("")))
+    .join("");
+
+/** As `clean`, with the line breaks and the code kept. Redacted whole first: a secret may run over several lines. */
 function cleanLines(text: string, max: number): string {
+  let fenced = false;
   const lines = redactSensitiveText(text)
     .split(/\r?\n/)
-    .map((line) => `${/^[ \t]*/.exec(line)?.[0] ?? ""}${clean(line, max)}`.trimEnd());
+    .map((line) => {
+      const fence = /^\s*```/.test(line);
+      if (fence) fenced = !fenced;
+      const shown = sanitiseNotifyText(line, max, redactSensitiveText, fenced || fence ? (inside) => inside : defangOutsideCode);
+      return `${/^[ \t]*/.exec(line)?.[0] ?? ""}${shown}`.trimEnd();
+    });
   const points = Array.from(lines.join("\n").replace(/\n{3,}/g, "\n\n").trim());
   return points.length <= max ? points.join("") : `${points.slice(0, max - 1).join("")}…`;
 }
@@ -288,6 +303,9 @@ function cardLabel(card: Pick<DoneCard, "project" | "sessionId" | "task">): stri
 /** The session's message as a reply is shown: folded in a quote, unless it holds code or a quote, which cannot nest there. */
 function summaryHtml(summary: string): string {
   const html = renderTelegramHtml(summary);
+  // What was left as it is because it is code must have come out as code (a cut may have taken a closing mark).
+  const outside = html.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]*>/g, " ");
+  if (defangLinks(outside) !== outside) return `<blockquote>${escapeHtml(defangLinks(summary))}</blockquote>`;
   const shown = /<pre|<blockquote/.test(html) ? html : `<blockquote>${html}</blockquote>`;
   return checkTelegramHtml(shown).ok ? shown : `<blockquote>${escapeHtml(summary)}</blockquote>`;
 }

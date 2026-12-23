@@ -513,8 +513,8 @@ turn was stopped.
 **Approval answers are confirmed by the shell.** When you press Allow or Deny,
 `serve` writes the answer to the shell's stream and waits 5 seconds for the shell
 to post `approval-ack`. The ack says whether the answer was applied to a question the
-shell was still waiting on. With an applied ack, the message ends "Allowed by user N at ..." or
-"Denied by user N at ..." and the short reply is "Approval granted." or "Approval
+shell was still waiting on. With an applied ack, the message ends "Allowed by you at ..." or
+"Denied by you at ..." (the person's first name when several people may answer) and the short reply is "Approval granted." or "Approval
 denied.". If the shell had no question waiting for that id (it timed out, or the
 session reconnected), the ack says so and the message ends "Not applied at <time>: the
 shell was no longer waiting for this question, so the Allow from user N changed

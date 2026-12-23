@@ -8,6 +8,7 @@ import type { InputRichMessage } from "./rich-types";
 /** A Telegram user as far as this package cares: only the numeric id is read. */
 export interface BotUser {
   id: number;
+  first_name?: string;
 }
 
 export interface BotMessage {

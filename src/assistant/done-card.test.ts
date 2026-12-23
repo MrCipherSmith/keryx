@@ -231,6 +231,20 @@ describe("what the card carries", () => {
 
   const SECRET = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
 
+  test("a file name is shown as it is, as code; a link outside code is not one, however the text breaks off", async () => {
+    queue({ text: "Fixed sum.js and `src/a.test.ts`, see evil.example/sum.js and https://evil.example/a.js\n```\ncurl https://evil.example\n```" });
+    clock += 1;
+    // The cut takes the closing mark: what stands there is no code any more.
+    queue({ sessionId: "other-1", text: `${"a ".repeat(240)}\`https://evil.example/${"b".repeat(60)}\`` });
+    await processNow().flush();
+    const [first, second] = api.sent.map((message) => message.text);
+    expect(first).toContain("<code>sum.js</code>");
+    expect(first).toContain("<code>src/a.test.ts</code>");
+    expect(first).toContain("evil[.]example/sum");
+    expect(first?.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, "")).not.toMatch(/https?:\/\/|evil\.example/);
+    expect(second).not.toMatch(/https?:\/\/|evil\.example/);
+  });
+
   test("at most 500 code points of the message: no link, no secret, no control character, no markup of its own", async () => {
     const card = queue({ text: `See https://evil.example/x?d=1 \u001b[31m<b>now</b>\u202E token ${SECRET} ${"\u{1F600}".repeat(600)}`, reason: "stopped at http://evil.example/y" });
     await processNow().flush();

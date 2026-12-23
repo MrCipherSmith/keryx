@@ -1412,7 +1412,7 @@ export class RemoteHttpSurface {
       this.awaiting.set(id, {
         sessionId,
         decision: approval.decision,
-        who: `user ${callback.fromId}`,
+        who: callback.by ?? "you",
         sentAt: when,
         ...(entry.inDesktop === true ? { inDesktop: true } : {}),
         ...(messageId === undefined ? {} : { messageId }),
@@ -1498,7 +1498,7 @@ export class RemoteHttpSurface {
         return;
       }
       this.finishApproval(id, sessionId, entry.messageId, entry.text, {
-        result: `Chosen: ${entry.labels[choice.index]} (user ${callback.fromId}, ${when}).`,
+        result: `Chosen: ${entry.labels[choice.index]} (${callback.by ?? "you"}, ${when}).`,
         shortReply: `Chosen: ${entry.labels[choice.index]}.`,
       });
       return;
@@ -1609,7 +1609,7 @@ export class RemoteHttpSurface {
       entry.text,
       {
         result: told
-          ? `Own answer (user ${meta.fromId}, ${when}).`
+          ? `Own answer (${meta.by ?? "you"}, ${when}).`
           : `Not delivered at ${when}: the shell is not connected, so nothing changed.`,
         shortReply: told ? "Your own answer was sent." : "Not delivered: the shell is not connected, so nothing changed.",
       },
