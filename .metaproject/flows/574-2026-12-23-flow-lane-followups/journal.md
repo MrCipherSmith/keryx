@@ -193,3 +193,13 @@
 - Rounds: 2. Round 1: one minor (sample order), one info. Round 2 clean on 380934698.
 - Commits without a round: none.
 - Not run in any round: mutation pass (no code changed), local tests.
+- 2026-12-23T17:32:24.090Z - task-attempt: T11: started (attempt 1) — Whole-branch review round 1 on 26498425c
+- 2026-12-23T17:37:09.371Z - task-attempt: T11: failed (attempt 1) — Branch round 1 on 26498425c: one minor, five places still say the flow branch is only never the base branch
+- 2026-12-23T17:37:09.883Z - task-added: T13: Say in help, schema and types that the default branch is refused too
+- 2026-12-23T17:37:12.748Z - task-planned: T13: tier deep, 5 file(s)
+- 2026-12-23T17:37:13.280Z - task-depends-set: T12: dependsOn T11, T13 (was T5, T6, T7, T8, T9, T10) — The branch review added T13; verification runs after it
+
+## 2026-12-23 Branch review round 1 (T11), on 26498425c
+- Eight reviewers. One defect, minor, found by five of them: since T5 the flow branch may not be the default branch either, but the help line of `flow branch set`, the test that pins it, the flow schema, its published copy and a type comment still name the base branch only. No defect in how the five changes work together.
+- Fixed as T13 in its own lane; T12 now waits for it. The regression reviewer read two other results, so its agreement is not independent.
+- Not run: mutation pass, local tests.
