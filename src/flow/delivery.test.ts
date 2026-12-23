@@ -512,6 +512,38 @@ describe("the flow branch", () => {
   );
 
   test(
+    "with another recorded base, `flow start` and `flow branch set` still refuse the default branch",
+    async () => {
+      const root = await repo("main");
+      const id = await ready(root, "--delivery", "task-prs", "--base", "release/2");
+      const set = (branch: string) => keryx(root, "flow", "branch", "set", id, "--branch", branch, "--reason", "r");
+
+      for (const refused of [await keryx(root, "flow", "start", id), await set("main")]) {
+        expect(refused.code).toBe(1);
+        expect(refused.out).toContain('"main" is the default branch');
+        expect(refused.out).not.toContain("recorded base");
+        expect(refused.out).not.toContain("keryx flow base set");
+      }
+      expect((await record(root)).status).toBe("ready");
+      expect((await record(root)).branch).toBeUndefined();
+
+      const base = await set("release/2");
+      expect(base.code).toBe(1);
+      expect(base.out).toContain('"release/2" is the recorded base branch');
+      expect(base.out).toContain("keryx flow base set");
+
+      expect((await set("feat/other")).code).toBe(0);
+      expect((await record(root)).branch).toBe("feat/other");
+
+      // With `origin/HEAD` set, it alone names the default branch.
+      await git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+      expect((await set("trunk")).out).toContain('"trunk" is the default branch');
+      expect((await set("main")).code).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
     "`flow start` re-checks a stored branch, and reports a wrong status before any branch problem",
     async () => {
       const root = await repo("main");

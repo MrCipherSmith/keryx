@@ -232,13 +232,27 @@ describe("flow task lane (AC6)", () => {
   test.each([
     [FLOW_BRANCH, "is the flow branch"],
     [`refs/heads/${FLOW_BRANCH}`, "is the flow branch"],
-    ["main", "is the base branch"],
+    ["main", "is the default branch"],
     ["HEAD", "is not a local branch name"],
     ["two words", "is not a local branch name"],
   ])("refuses %s as a lane branch", async (branch, why) => {
     const s = await started();
     expect(await refusal(lane(s, { branch }))).toContain(why);
     expect((await s.task()).lane).toBeUndefined();
+  });
+
+  test("with another recorded base, refuses the default branch and the base, each by its own name", async () => {
+    const s = await started();
+    await s.patch((flow) => {
+      flow.baseBranch = "release/2";
+    });
+    const main = await refusal(lane(s, { branch: "main" }));
+    expect(main).toContain('"main" is the default branch');
+    expect(main).not.toContain("base branch");
+    expect(await refusal(lane(s, { branch: "release/2" }))).toContain('"release/2" is the recorded base branch');
+    expect((await s.task()).lane).toBeUndefined();
+    await lane(s);
+    expect((await s.task()).lane).toEqual({ branch: LANE });
   });
 
   test("refuses an unknown task and a task that is already done", async () => {

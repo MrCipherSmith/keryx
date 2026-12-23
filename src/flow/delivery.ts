@@ -91,22 +91,10 @@ export async function isFlowBranch(cwd: string, flow: Pick<FlowState, "branch">,
   return flow.branch !== undefined && (await meanings(cwd, base, await remoteNames(cwd))).includes(flow.branch);
 }
 
-/**
- * The branches that count as the base: the recorded one, or — when none was
- * recorded — the remote's default branch, falling back to `main` and `master`.
- * Without the fallback a flow with no recorded base could take `main` as its
- * own branch, and task pull requests would merge straight into it.
- */
-async function baseBranches(
-  cwd: string,
-  recorded: string | undefined,
-  remotes: readonly string[],
-): Promise<{ names: string[]; recorded: boolean }> {
-  if (recorded !== undefined) return { names: await meanings(cwd, recorded, remotes), recorded: true };
+/** The remote's default branch, falling back to `main` and `master` when `origin/HEAD` is not set. */
+async function defaultBranches(cwd: string): Promise<string[]> {
   const head = await git(cwd, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-  const names =
-    head.code === 0 && head.out !== "" ? [head.out.replace(/^refs\/remotes\/origin\//, "")] : ["main", "master"];
-  return { names, recorded: false };
+  return head.code === 0 && head.out !== "" ? [head.out.replace(/^refs\/remotes\/origin\//, "")] : ["main", "master"];
 }
 
 /** `branch` as the plain name of a local branch, or a throw. `command` prefixes the message. */
@@ -126,9 +114,21 @@ export async function localBranchName(cwd: string, branch: string, command: stri
   return name;
 }
 
-/** Whether a local branch name is the flow's base branch. */
-export async function isBaseBranch(cwd: string, flow: Pick<FlowState, "baseBranch">, name: string): Promise<boolean> {
-  return (await baseBranches(cwd, flow.baseBranch, await remoteNames(cwd))).names.includes(name);
+/**
+ * What a local branch name is, when a flow or a lane may not take it: the
+ * flow's recorded base, else the default branch, in the words of a refusal.
+ * A recorded base does not free the default branch: task pull requests would
+ * then merge straight into it.
+ */
+export async function baseBranchRole(
+  cwd: string,
+  flow: Pick<FlowState, "baseBranch">,
+  name: string,
+): Promise<"the recorded base branch" | "the default branch" | undefined> {
+  if (flow.baseBranch !== undefined && (await meanings(cwd, flow.baseBranch, await remoteNames(cwd))).includes(name)) {
+    return "the recorded base branch";
+  }
+  return (await defaultBranches(cwd)).includes(name) ? "the default branch" : undefined;
 }
 
 /**
@@ -142,13 +142,13 @@ export async function checkFlowBranch(
   command: string,
 ): Promise<string> {
   const name = await localBranchName(cwd, branch, command);
-  const base = await baseBranches(cwd, flow.baseBranch, await remoteNames(cwd));
-  if (base.names.includes(name)) {
+  const role = await baseBranchRole(cwd, flow, name);
+  if (role !== undefined) {
     throw new Error(
-      `${command}: "${name}" is ${base.recorded ? "the recorded base branch" : "the default branch"} of flow ${flow.id}, ` +
+      `${command}: "${name}" is ${role} of flow ${flow.id}, ` +
         "and the flow branch cannot be the base branch. Switch to a branch of its own " +
         `(git switch -c <branch>) and retry, or name one with \`keryx flow branch set ${flow.id} --branch <branch> --reason "<why>"\`` +
-        `${base.recorded ? `; if the recorded base is wrong, change it with \`keryx flow base set ${flow.id}\`` : ""}.`,
+        `${role === "the recorded base branch" ? `; if the recorded base is wrong, change it with \`keryx flow base set ${flow.id}\`` : ""}.`,
     );
   }
   return name;

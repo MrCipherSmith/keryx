@@ -6,7 +6,7 @@
  * completion gates already use. Every path that cannot establish a fact refuses
  * and names the cause: an unread pull request is never taken as a merged one.
  */
-import { git, isBaseBranch, localBranchName, readDelivery } from "./delivery";
+import { baseBranchRole, git, localBranchName, readDelivery } from "./delivery";
 import type { FlowState, FlowTask, TaskDisposition, TrackerAdapter } from "./types";
 
 export type TaskLane = {
@@ -178,8 +178,9 @@ export async function resolveLane(
   if (branch === flow.branch) {
     throw new Error(`${command}: "${branch}" is the flow branch; a lane needs a branch of its own.`);
   }
-  if (await isBaseBranch(cwd, flow, branch)) {
-    throw new Error(`${command}: "${branch}" is the base branch of flow ${flow.id}; a lane needs a branch of its own.`);
+  const role = await baseBranchRole(cwd, flow, branch);
+  if (role !== undefined) {
+    throw new Error(`${command}: "${branch}" is ${role} of flow ${flow.id}; a lane needs a branch of its own.`);
   }
   // Two tasks on one branch would both close on one merge, whichever of them it held.
   const holder = flow.tasks.find((other) => other !== task && other.lane?.branch === branch);
