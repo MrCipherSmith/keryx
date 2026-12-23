@@ -580,8 +580,11 @@ export async function raceWithAssistant<D>(options: {
   desktop: Promise<D>;
   assistant: (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
   cancelDesktop: () => void;
-  /** Whether the desktop's outcome is an answer (not a cancel or an error); the leg is told so (`DESKTOP_ANSWERED`). */
-  desktopAnswered?: (value: D) => boolean;
+  /**
+   * Whether the desktop's outcome is an answer (not a cancel or an error); the leg is told so (`DESKTOP_ANSWERED`).
+   * Undefined: the question was answered elsewhere, and the desktop's request ended because of that.
+   */
+  desktopAnswered?: (value: D) => boolean | undefined;
 }): Promise<AssistantRace<D>> {
   const controller = new AbortController();
   let settledBy: string | undefined;
@@ -596,7 +599,8 @@ export async function raceWithAssistant<D>(options: {
       // The desktop request settles as cancelled; its late result is dropped.
       void desktop.catch(() => undefined);
     } else if (options.desktopAnswered !== undefined) {
-      settledBy = options.desktopAnswered(first.value) ? DESKTOP_ANSWERED : DESKTOP_UNANSWERED;
+      const answered = options.desktopAnswered(first.value);
+      settledBy = answered === undefined ? undefined : answered ? DESKTOP_ANSWERED : DESKTOP_UNANSWERED;
     }
     return first;
   } finally {

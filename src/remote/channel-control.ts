@@ -1,4 +1,4 @@
-// Disabled until activation, rollback and compatible clients are implemented.
+// The revisioned channel actions of `keryx serve`: pairing, switching, testing and disconnecting the bot.
 import { checkDistinctBot } from "./bot-identity";
 import { createHttpBotApi } from "./bot-api-http";
 import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_ORPHAN_MS, DEFAULT_REMOTE_PERMISSION_MODE, DEFAULT_RUN_TIMEOUT_MS, REMOTE_CONFIG_SCHEMA_VERSION, type RemoteConfig } from "./config";
@@ -87,7 +87,7 @@ export class ChannelControl {
     }
     if (doc.action === "begin") {
       if (Object.keys(doc).some((key) => !["version", "action", "expectedRevision", "stagingId"].includes(key)) || typeof doc.stagingId !== "string") return fail(400, "invalid-request", "A staging id is required.");
-      const migration = await migrateLegacyChannelRecord(this.options.dir);
+      const migration = await migrateLegacyChannelRecord(this.options.dir).catch(() => ({ ok: false as const, reason: "The saved Telegram connection could not be read or written." }));
       if (!migration.ok) return fail(503, "unavailable", migration.reason);
       if (this.pending?.activating) return fail(409, "conflict", "A channel operation is active.");
       const opened = this.fence.begin(revision);

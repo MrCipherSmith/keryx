@@ -309,14 +309,14 @@ export function parseChoiceCallback(data: string): { promptId: string; index: nu
 
 // ---- own answers (flow 401) ---------------------------------------------------------------
 //
-// A prompt asked with `own: true` carries one more button, "✍ Свой ответ", whose callback is
+// A prompt asked with `own: true` carries one more button, "✍ Other answer", whose callback is
 // `pk:<id>:own`. Pressing it (same message, same person, before the prompt expires) makes serve send
 // a ForceReply message and remember its message id. Only a reply TO THAT MESSAGE, from the person who
 // pressed, before the window closes, is the answer: it is never "the next message in the topic", and
 // it never starts a turn. Approvals have no such path.
 
 /** The label of the own-answer button. */
-export const OWN_ANSWER_BUTTON_LABEL = "✍ Свой ответ";
+export const OWN_ANSWER_BUTTON_LABEL = "✍ Other answer";
 /** How long an own answer may take after the button is pressed. At least five minutes, whatever the options' own timeout. */
 export const OWN_ANSWER_WINDOW_MS = 5 * 60_000;
 /**
@@ -507,10 +507,14 @@ export interface PromptBody {
   /** Only this Telegram user may answer. */
   forUserId?: number;
   /**
-   * Flow 401: add the "✍ Свой ответ" button after the rows. Serve builds it (the shell sends no label)
+   * Flow 401: add the "✍ Other answer" button after the rows. Serve builds it (the shell sends no label)
    * and counts it against the button limit. Absent: the prompt is exactly what it was.
    */
   own?: boolean;
+  /** Desktop only: the question stays open in Keryx Desktop when these buttons go, and the message says so. An older serve ignores it. */
+  openInDesktop?: true;
+  /** The question is a Desktop session's: when the connection to it is lost, it stays open in Keryx Desktop. */
+  inDesktop?: true;
 }
 
 /** The shell closes a prompt it no longer needs (flow 401): the answer came from the dock, or the turn stopped. */

@@ -546,7 +546,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     name: "decisions",
     group: "Automation",
     summary:
-      "Recommendation journal: record each agent question with options and its recommendation, the human's choice, and report how often they agree (a third are asked blind). A question also takes your own text: the last row \"Свой ответ…\" in the shell, the \"✍ Свой ответ\" button in Telegram, and Tab after an option adds a typed reason.",
+      "Recommendation journal: record each agent question with options and its recommendation, the human's choice, and report how often they agree (a third are asked blind). A question also takes your own text: the last row \"Свой ответ…\" in the shell, the \"✍ Other answer\" button in Telegram, and Tab after an option adds a typed reason.",
   },
   {
     kind: "cli",
@@ -649,7 +649,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     kind: "slash",
     name: "/remote-control",
     group: "Automation",
-    summary: "Drive this session from a Telegram topic: send lines, get replies, answer approvals and questions (an option button, or \"✍ Свой ответ\" and a reply with your own text). Off by default; [name|off|status]. Also takes the review cards (review_confirm_plan, review_decide_premise, review_waive_readiness, review_waive_coverage, review_complete): each pending one shows with its age and the time left of its 1-hour token, and who pressed. To share this full-screen shell and its recent conversation with Team Hub, use /remote-control hub on|off|status.",
+    summary: "Drive this session from a Telegram topic: send lines, get replies, answer approvals and questions (an option button, or \"✍ Other answer\" and a reply with your own text). Off by default; [name|off|status]. Also takes the review cards (review_confirm_plan, review_decide_premise, review_waive_readiness, review_waive_coverage, review_complete): each pending one shows with its age and the time left of its 1-hour token, and who pressed. To share this full-screen shell and its recent conversation with Team Hub, use /remote-control hub on|off|status.",
   },
   {
     kind: "slash",

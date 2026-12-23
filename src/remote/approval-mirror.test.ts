@@ -171,6 +171,19 @@ describe("an approval of a Desktop session", () => {
     expect(text).not.toContain("denied");
   });
 
+  test("a question whose connection ends says that it may still be open in Desktop", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-dsk-0006");
+    void client.askChoice("Which way?", [["Left"], ["Right"]], 10_000, { inDesktop: true });
+    const find = (): FakeSentMessage | undefined => rig.api.sentTo(threadId).find((message) => message.inlineKeyboard !== undefined);
+    await until(() => find() !== undefined, "the question");
+    const id = find()!.messageId;
+    await client.close();
+    await until(() => current(id).text.includes("Closed at "), "the closed question");
+    expect(current(id).text).toContain("If the question is still open, answer it in Keryx Desktop.");
+  });
+
   test("buttons that expire approve nothing and send the reader to Desktop, where the request is still open", async () => {
     rig = makeRig();
     await rig.startServe();
@@ -184,5 +197,47 @@ describe("an approval of a Desktop session", () => {
     rig.api.pushCallback({ fromId: OWNER_ID, data: prompt.allow, threadId, messageId: prompt.message.messageId });
     await until(() => rig.api.answeredCallbacks.length > 0, "the late press to be answered");
     expect(current(prompt.message.messageId).text).toBe(before);
+  });
+
+  test("a lost connection does not say that the request was denied: it may still be open in Desktop", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-dsk-0008");
+    void client.askApproval("Run it?", 10_000, { openInDesktop: true });
+    const prompt = await untilPrompt(threadId);
+    await client.drop();
+    await until(() => current(prompt.message.messageId).text.includes("If the request is still open, answer it in Keryx Desktop."), "the closed buttons");
+    expect(current(prompt.message.messageId).text).not.toContain("denied");
+  });
+});
+
+describe("a question of a Desktop session", () => {
+  const asked = async (id: string, ms: number, signal?: AbortSignal) => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session(id);
+    const answer = client.askChoice("Which way?", [["1. Left"], ["2. Right"]], ms, { openInDesktop: true, ...(signal === undefined ? {} : { signal }) });
+    const find = (): FakeSentMessage | undefined => rig.api.sentTo(threadId).find((message) => message.inlineKeyboard !== undefined);
+    await until(() => find() !== undefined, "the question");
+    return { client, answer, messageId: find()!.messageId };
+  };
+
+  test("an answer given elsewhere is named", async () => {
+    const abort = new AbortController();
+    const { messageId } = await asked("sess-dsk-0005", 10_000, abort.signal);
+    abort.abort("desktop");
+    await until(() => current(messageId).text.includes("Answered in Keryx Desktop at "), "where it was answered");
+  });
+
+  test("buttons that expire send the reader to Desktop, where the question is still open", async () => {
+    const { messageId } = await asked("sess-dsk-0006", 150);
+    await until(() => current(messageId).text.includes("nothing was chosen. Answer it in Keryx Desktop."), "the expiry");
+  });
+
+  test("a lost connection does not say that the question is cancelled", async () => {
+    const { client, answer, messageId } = await asked("sess-dsk-0007", 10_000);
+    await client.drop();
+    expect(await answer).toEqual({ kind: "none" });
+    await until(() => current(messageId).text.includes("If the question is still open, answer it in Keryx Desktop."), "the closed buttons");
   });
 });

@@ -52,7 +52,7 @@ export interface ChannelsHost {
 export interface ChannelsOptions {
   host: ChannelsHost;
   now?: () => number;
-  experimentalControl?: boolean;
+  revisionedControl?: boolean;
   /** Test seam: the clock and the time limit of the background check. */
   probe?: BotProbeOptions;
   pairing?: Pick<PairingOptions, "ttlMs" | "code" | "timers" | "pollTimeoutSec" | "pollBackoffMs" | "pollSleep">;
@@ -82,12 +82,12 @@ export class ChannelsController {
   }
 
   handle(route: ChannelsRoute, _request: Request): Promise<Response> {
-    if (this.options.experimentalControl === true && ["channels-pair", "channels-cancel", "channels-reload", "channels-disconnect"].includes(route)) {
+    if (this.options.revisionedControl === true && ["channels-pair", "channels-cancel", "channels-reload", "channels-disconnect"].includes(route)) {
       return Promise.resolve(fail(409, "upgrade-required", "Update this client to change the revisioned Telegram channel."));
     }
     switch (route) {
       case "channels-control":
-        if (this.options.experimentalControl !== true) return Promise.resolve(fail(503, "activation-unavailable", "Revisioned channel control is not available yet."));
+        if (this.options.revisionedControl !== true) return Promise.resolve(fail(503, "activation-unavailable", "Revisioned channel control is not available yet."));
         this.control ??= new ChannelControl({ dir: this.host.dir, onTested: (result) => this.tested(result), hasActiveHub: () => this.host.hub() !== undefined, ...(this.host.updateConfig === undefined ? {} : { updateConfig: this.host.updateConfig }), ...(this.host.channelAction === undefined ? {} : { channelAction: this.host.channelAction }), ...(this.host.openCandidate === undefined ? {} : { openCandidate: this.host.openCandidate }), ...(this.host.activateCandidate === undefined ? {} : { activate: this.host.activateCandidate }), ...(this.options.pairing === undefined ? {} : { pairing: this.options.pairing }) });
         return this.control.handle(_request);
       case "channels-status":
@@ -107,6 +107,11 @@ export class ChannelsController {
     }
   }
 
+  /** A bot is being paired or switched: another poller on its token would break that. */
+  changing(): boolean {
+    return this.control?.pendingOperation() !== undefined;
+  }
+
   /** Serve is stopping: nothing may keep polling. */
   async stop(): Promise<void> {
     this.generation += 1;
@@ -121,7 +126,7 @@ export class ChannelsController {
   }
 
   private configured(): boolean {
-    if (this.options.experimentalControl === true) {
+    if (this.options.revisionedControl === true) {
       const record = loadChannelRecord(this.host.dir);
       if (!record.ok) return true;
       if (record.value !== null) return record.value.state === "connected";
@@ -152,7 +157,7 @@ export class ChannelsController {
     if (hub !== undefined && typeof hub.renderingStatus === "function") {
       return hub.renderingStatus();
     }
-    const record = this.options.experimentalControl === true ? loadChannelRecord(this.host.dir) : undefined;
+    const record = this.options.revisionedControl === true ? loadChannelRecord(this.host.dir) : undefined;
     if (record !== undefined && (!record.ok || record.value?.state === "disconnected")) return undefined;
     const config = record?.ok === true && record.value?.state === "connected" ? { ok: true as const, value: record.value.config } : loadRemoteConfig(this.host.dir);
     return config.ok ? { mode: config.value.rendering ?? DEFAULT_RENDER_MODE } : undefined;
@@ -202,7 +207,7 @@ export class ChannelsController {
   private status(): Response {
     const { state, reason } = this.state();
     const rendering = this.rendering();
-    const record = this.options.experimentalControl === true ? loadChannelRecord(this.host.dir) : undefined;
+    const record = this.options.revisionedControl === true ? loadChannelRecord(this.host.dir) : undefined;
     if (record !== undefined && !record.ok) return fail(503, "channel-record-invalid", record.reason);
     const pendingOperation = this.control?.pendingOperation();
     const lastActivationFailure = this.control?.lastActivationFailure();

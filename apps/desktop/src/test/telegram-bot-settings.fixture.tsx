@@ -6,6 +6,7 @@ let capability = false;
 let pending = false;
 let connected = false;
 let nextError: string | null = null;
+let nextReason: string | undefined;
 let copyFails = true;
 let openFails = true;
 let onOpen: (() => void) | undefined;
@@ -38,7 +39,7 @@ mockIPC((command, args) => {
   }
   if (command === "telegram_channel_action") {
     const request = (args as { request: { action: string } }).request;
-    if (nextError) { const code = nextError; nextError = null; return { ok: false, code }; }
+    if (nextError) { const code = nextError; nextError = null; return { ok: false, code, ...(nextReason === undefined ? {} : { reason: nextReason }) }; }
     if (request.action === "test") return { ok: true, value: { delivered: true } };
     if (request.action === "disconnect") { connected = false; return { ok: true, value: { deleted: 1, remaining: 0, revision: 2 } }; }
     if (request.action === "cancel") { pending = false; return { ok: true, value: { schemaVersion: "1", operationId, revision: null, state: "cancelled" } }; }
@@ -137,6 +138,17 @@ try {
   await act(async () => { button("Disconnect bot")?.click(); });
   const disconnectRequest = calls.find(({ command, args }) => command === "telegram_channel_action" && (args as { request: { action: string } }).request.action === "disconnect");
   assert.deepEqual(disconnectRequest?.args, { request: { action: "disconnect", expectedRevision: 1 } });
+  // The bot is disconnected but an old file stayed: the owner reads which one, not a generic failure.
+  connected = true;
+  await mount();
+  await act(() => button("Disconnect")?.click());
+  nextError = "unavailable";
+  nextReason = "Telegram was disconnected, but an old file in the remote folder of the Keryx config (bot-token or config.json) could not be erased; remove it by hand.";
+  await act(async () => { button("Disconnect bot")?.click(); });
+  nextReason = undefined;
+  assert.match(host.textContent ?? "", /bot-token or config\.json.*remove it by hand/);
+  assert.doesNotMatch(host.textContent ?? "", /could not be completed/);
+  connected = false;
   pending = true;
   pairing = { state: "expired", code: "ABCDEFGH", expiresAt: 0, problems: [] };
   await mount();

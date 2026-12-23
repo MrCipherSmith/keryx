@@ -342,6 +342,21 @@ for (const mode of ["trust", "auto"] as const) {
   });
 }
 
+test("a child's brief that does not validate is refused before anyone is asked, and the corrected call is asked once", async () => {
+  const [tool, good] = managed();
+  const call = (acceptance: unknown): Call => [tool, { ...(good as object), brief: { ...BRIEF, acceptance_criteria: acceptance } }];
+  const c = await connect({ mode: "trust", script: { "start a child": [call([]), call([{ id: "AC1", text: "a" }, { id: "AC1", text: "b" }]), managed()] } });
+  const turn = c.telegram("start a child");
+  c.answer(await c.nextAsk(), "reject_once");
+  await turn.done;
+  const refused = callsOf(c.h.frames, "spawn_subagent").updates.filter((update) => update.status === "failed").map((update) => JSON.stringify(update));
+  // The two invalid ones, then the one the owner refused.
+  expect(refused).toHaveLength(3);
+  expect(refused[0]).toContain("invalid-brief");
+  expect(refused[1]).toContain("id AC1 is used by more than one criterion");
+  expect(c.asks()).toHaveLength(1);
+}, T);
+
 // ---- work the owner asked the assistant for from Telegram: what risks something asks, the rest follows the mode ---------
 
 const patchOf = (file: string): Call => ["apply_patch", { patch: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-old\n+new\n` }];

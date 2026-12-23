@@ -142,6 +142,11 @@ describe("the post", () => {
     expect(listDoneCards(dir)).toEqual([]);
   });
 
+  test("a code block shows its lines without the fence, and a file name in it still cannot become a link", () => {
+    expect(queue({ text: "Created:\n\n```text\nnotes.txt\n```\nDone." }).summary).toBe("Created: notes[.]txt Done.");
+    expect(queue({ text: "~~~\r\na\r\n~~~\r\nand ```inline``` stays" }).summary).toBe("a and ```inline``` stays");
+  });
+
   test("the project and home folders are shortened: an absolute path would name the owner's account", async () => {
     const card = queue({ status: "failed", text: `Edited ${ALPHA}/src/app and ${homedir()}/.zshrc`, reason: `no ${homedir()}/x` });
     await processNow().flush();

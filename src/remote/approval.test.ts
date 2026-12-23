@@ -12,7 +12,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { FakeSentMessage } from "./fake-bot-api";
 import { formatReply } from "./format";
 import { checkTelegramHtml, renderTelegramHtml } from "./format-html";
-import { asCodeBlock } from "./http-surface";
+import { asCodeBlock } from "./code-block";
 import { approvalCallbackData, parseApprovalCallback } from "./protocol";
 import { call, makeRig, type Rig } from "./remote.http.test-helpers";
 import { OWNER_ID, settle, STRANGER_ID, until } from "./remote.test-helpers";

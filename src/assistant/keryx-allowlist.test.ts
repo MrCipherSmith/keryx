@@ -37,6 +37,10 @@ describe("checkKeryxQuery: the reads it runs", () => {
       ["schedule", "list"],
       ["schedule", "show", "nightly"],
       ["assistant", "pending", "--json"],
+      ["assistant", "spend"],
+      ["assistant", "spend", "--day", "2026-12-23", "--by", "session", "--json"],
+      ["assistant", "spend", "--since", "24h"],
+      ["assistant", "spend", "--days", "7"],
       ["openspec", "list", "--kind", "spec"],
       ["openspec", "show", "openspec/specs/x/spec.md", "--json"],
       ["openspec", "search", "lease", "--scope", "spec"],
@@ -85,6 +89,8 @@ describe("checkKeryxQuery: fail closed", () => {
     expect(refused(["gdgraph", "affected", "src/a.ts", "--data-dir", "elsewhere"])).toContain("does not take --data-dir");
     expect(refused(["flow", "list", "--out", "x.json"])).toContain("does not take --out");
     expect(refused(["assistant", "pending", "--dir", "x"])).toContain("does not take --dir");
+    expect(refused(["assistant", "spend", "--dir", "x"])).toContain("does not take --dir");
+    expect(refused(["assistant", "spend", "--by", "key"])).toContain('does not take "key"');
     expect(refused(["flow", "list", "--json", "--json"])).toContain("given twice");
     expect(refused(["flow", "list", "--json=yes"])).toContain("takes no value");
     expect(refused(["gdgraph", "affected", "a.ts", "--depth", "deep"])).toContain('does not take "deep"');

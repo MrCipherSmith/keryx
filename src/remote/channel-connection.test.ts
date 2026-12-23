@@ -35,7 +35,7 @@ async function pairedRig(config: Parameters<typeof testConfig>[0] = {}): Promise
 }
 
 const serve = (made: Rig, probe?: { now?: () => number; timeoutMs?: number }): Promise<ServeInstance> =>
-  made.startServe({ service: { experimentalChannelControl: true, pollTimeoutSec: 0, ...(probe === undefined ? {} : { probe }) } });
+  made.startServe({ service: { revisionedChannelControl: true, pollTimeoutSec: 0, ...(probe === undefined ? {} : { probe }) } });
 
 async function status(made: Rig): Promise<ChannelsStatusResponse> {
   const result = await new ChannelsClient({ dir: made.dir }).status();
@@ -147,7 +147,7 @@ test("a hub that lost its token to another poller is a conflict before it has st
   const made = await pairedRig();
   let state = "running";
   const controller = new ChannelsController({
-    experimentalControl: true,
+    revisionedControl: true,
     host: {
       dir: made.dir, machine: "studio", hub: () => ({ list: () => [], pollerStatus: () => ({ state }) }) as unknown as RemoteHub, hubReason: () => undefined,
       startHub: async () => ({ ok: true }), stopHub: async () => undefined, settle: async () => undefined, openApi: () => ({ ok: false, reason: "not used" }),

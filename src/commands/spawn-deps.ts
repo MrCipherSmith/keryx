@@ -48,6 +48,8 @@ export interface SessionSpawnDepsInput {
   readonly startManagedChild?: SpawnSubagentToolDeps["startManagedChild"];
   /** D-11: why a managed start cannot run now, read before its approval. */
   readonly managedStartRefusal?: SpawnSubagentToolDeps["managedStartRefusal"];
+  /** Why a managed child cannot take a brief, read before its approval. */
+  readonly managedBriefRefusal?: SpawnSubagentToolDeps["managedBriefRefusal"];
   /** Why a one-shot external run cannot start from a turn of the given origin, asked before the call's approval. */
   readonly externalStartRefusal?: SpawnSubagentToolDeps["externalStartRefusal"];
 }
@@ -110,6 +112,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : {}),
     ...(input.startManagedChild !== undefined ? { startManagedChild: input.startManagedChild } : {}),
     ...(input.managedStartRefusal !== undefined ? { managedStartRefusal: input.managedStartRefusal } : {}),
+    ...(input.managedBriefRefusal !== undefined ? { managedBriefRefusal: input.managedBriefRefusal } : {}),
     ...(input.externalStartRefusal !== undefined ? { externalStartRefusal: input.externalStartRefusal } : {}),
   };
 }

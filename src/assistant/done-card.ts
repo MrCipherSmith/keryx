@@ -50,6 +50,8 @@ const MAX_CLOSE_ATTEMPTS = 5;
 const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const LABEL_MAX = 160;
+/** A line that opens or closes a code block, its language word included. */
+const FENCE_LINE = /^[ \t]*(?:`{3,}|~{3,})[ \t]*[\w+#.-]*[ \t]*\r?$/gm;
 /** How long a continued card is kept after the press, for the word that its send was refused after all. */
 export const CONTINUE_WATCH_MS = 60 * 60_000;
 
@@ -231,7 +233,8 @@ export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now
     project: input.project,
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     chatSession: input.chatSession,
-    summary: clean(short(input.text), RUN_REPORT_SUMMARY_MAX),
+    // The card is one run of text, so a code block's fence lines would only show as backticks.
+    summary: clean(short(input.text.replace(FENCE_LINE, "")), RUN_REPORT_SUMMARY_MAX),
     ...(reason === "" ? {} : { reason }),
   };
   // Before the card: the assistant process must never see it without its hold.

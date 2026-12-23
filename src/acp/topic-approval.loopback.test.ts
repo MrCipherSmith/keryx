@@ -1,12 +1,12 @@
-// A Desktop session's approval questions in its hub topic, end to end: the real ACP server and its real Telegram client,
+// A Desktop session's approval requests and questions in its hub topic, end to end: the real ACP server and its real Telegram client,
 // a real background service over loopback, and the fake Bot API in front of Telegram.
 
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { listPending, resolveRequest } from "../assistant/broker";
-import { approvalCallbackData, parseApprovalCallback } from "../remote/protocol";
+import { listPending, requestStatus, resolveRequest } from "../assistant/broker";
+import { approvalCallbackData, OWN_ANSWER_BUTTON_LABEL, parseApprovalCallback } from "../remote/protocol";
 import type { FakeSentMessage } from "../remote/fake-bot-api";
 import { makeRig, type Rig } from "../remote/remote.http.test-helpers";
 import { OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
@@ -24,6 +24,7 @@ afterEach(async () => {
 });
 
 const isAsk = (frame: Frame): boolean => frame.method === ACP_CLIENT_METHODS.sessionRequestPermission;
+const isQuestion = (frame: Frame): boolean => frame.method === "_keryx/ask_user";
 const buttonsOf = (message: FakeSentMessage): string[] => (message.inlineKeyboard ?? []).flat().map((button) => button.text);
 
 async function attached(input: { rounds?: readonly Round[]; serverOptions?: Partial<AcpServerOptions> }) {
@@ -32,6 +33,7 @@ async function attached(input: { rounds?: readonly Round[]; serverOptions?: Part
   await rig.startServe();
   const h = shellHarness({
     ...(input.rounds === undefined ? {} : { rounds: input.rounds }),
+    clientCapabilities: { _meta: { keryx: { askUser: true } } },
     serverOptions: {
       // The client the server makes itself, without the pairing its opt-in asks for.
       telegramBindingTestOnly: { create: ({ topicName: _topicName, ...binding }) => rig.makeClient(binding) },
@@ -52,6 +54,9 @@ async function attached(input: { rounds?: readonly Round[]; serverOptions?: Part
   return {
     rig, h, sessionId, threadId, card,
     ask: () => h.waitFor(isAsk),
+    question: () => h.waitFor(isQuestion),
+    /** What the model was told the operator answered. */
+    toldModel: (text: string): boolean => h.frames.some((frame) => frame.params?.update?.sessionUpdate === "tool_call_update" && JSON.stringify(frame.params.update).includes(text)),
     run: () => {
       const id = h.prompt(sessionId, "go");
       return h.waitFor((frame) => frame.id === id && frame.method === undefined);
@@ -216,6 +221,122 @@ test("a card the topic never got: the topic is told that the request waits, and 
   c.h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
   await turn;
   expect(c.file("undelivered.txt")).toBe(true);
+}, T);
+
+const WAY = { question: "Which way, [here](http://x.test)?", options: [{ id: "left-id", label: "Left", description: "the short one" }, { id: "right-id", label: "Right", description: "", recommended: true }] };
+const asking = (input: Record<string, unknown> = {}): Round[] => [toolRound("q", "ask_user", { ...WAY, ...input }), textRound("Done.")];
+const asPosted = (card: FakeSentMessage): FakeSentMessage => ({ ...card, inlineKeyboard: card.inlineKeyboard?.map((row) => [...row]) }) as FakeSentMessage;
+
+test("an option pressed in the topic answers the question once and closes the Desktop card; nobody else can press", async () => {
+  const c = await attached({ rounds: asking() });
+  const turn = c.run();
+  const ask = await c.question();
+  const card = asPosted(await c.card());
+  // Shown whole and as literal text: a link in it hides nothing.
+  expect(card.text).toContain("Which way, [here](http://x.test)?");
+  expect(card.text).toContain("1. Left - the short one");
+  expect(buttonsOf(card)).toEqual(["1. Left", "2. Right"]);
+
+  c.press(card, "1. Left", STRANGER_ID);
+  await Bun.sleep(60);
+  expect(c.withdrawn(ask)).toBe(false);
+
+  c.press(card, "2. Right");
+  await turn;
+  expect(c.toldModel("right-id")).toBe(true);
+  expect(c.withdrawn(ask)).toBe(true);
+  await until(() => c.textOf(card).includes("Chosen: 2. Right"), "the choice on the card");
+  expect(c.keysOf(card)).toBeUndefined();
+}, T);
+
+test("an answer in Desktop closes the question in the topic and says where it was given", async () => {
+  const c = await attached({ rounds: asking() });
+  const turn = c.run();
+  const ask = await c.question();
+  const card = asPosted(await c.card());
+  c.h.respond(ask.id, { result: { outcome: "answered", answers: ["Left"] } });
+  await turn;
+  await until(() => c.textOf(card).includes("Answered in Keryx Desktop at "), "where it was answered");
+  c.press(card, "2. Right");
+  await until(() => c.rig.api.answeredCallbacks.length > 0, "the late press to be answered");
+  expect([c.toldModel("left-id"), c.toldModel("right-id")]).toEqual([true, false]);
+}, T);
+
+test("a declined question closes in the topic as no longer open", async () => {
+  const c = await attached({ rounds: asking() });
+  const turn = c.run();
+  const ask = await c.question();
+  const card = await c.card();
+  c.h.respond(ask.id, { result: { outcome: "cancelled" } });
+  await turn;
+  await until(() => c.textOf(card).includes("the question is no longer open"), "the closed question");
+}, T);
+
+test("a question that takes free text says how to answer it, and the reply is the answer", async () => {
+  const c = await attached({ rounds: asking({ allow_freeform: true }) });
+  const turn = c.run();
+  await c.question();
+  const card = await c.card();
+  expect(card.text).toContain("To answer in your own words, press");
+  c.press(card, OWN_ANSWER_BUTTON_LABEL);
+  const box = (): FakeSentMessage | undefined => c.rig.api.sentTo(c.threadId).find((message) => message.forceReply !== undefined);
+  await until(() => box() !== undefined, "the reply box");
+  c.rig.api.pushMessage({ fromId: OWNER_ID, text: "Straight ahead", threadId: c.threadId, replyToMessageId: box()!.messageId });
+  await turn;
+  expect(c.toldModel("Straight ahead")).toBe(true);
+}, T);
+
+test("a question about a credential stays in Desktop: the topic says so and never what it asks", async () => {
+  const c = await attached({ rounds: asking({ question: "What is the password of harbour-db?", allow_freeform: true }) });
+  const turn = c.run();
+  const ask = await c.question();
+  await until(() => c.said("A question waits in Keryx Desktop. It is about credentials."), "the line about it");
+  c.h.respond(ask.id, { result: { outcome: "answered", answers: ["Left"] } });
+  await turn;
+  expect(c.said("harbour-db")).toBe(false);
+}, T);
+
+test("the assistant's copy of a question and the topic's settle together, whichever is answered", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-topic-question-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const c = await attached({
+    rounds: [toolRound("one", "ask_user", { ...WAY, question: "First?" }), toolRound("two", "ask_user", { ...WAY, question: "Second?" }), textRound("Done.")],
+    serverOptions: { assistant: { env: { KERYX_ASSISTANT: "1" }, dir, pollMs: 5, deadlineMs: 10_000 } },
+  });
+  const turn = c.run();
+  const one = await c.card();
+  await until(() => listPending(dir).length === 1, "the assistant's copy");
+  const first = listPending(dir)[0]!.id;
+  c.press(one, "1. Left");
+  await until(() => JSON.stringify(requestStatus(first, dir)).includes("\"dropped\""), "the assistant's copy to close");
+  expect(requestStatus(first, dir)).toMatchObject({ status: "dropped", resolution: { reason: "settled-by-session" } });
+
+  await until(() => listPending(dir).length === 1, "the second question");
+  const second = (): FakeSentMessage | undefined => c.rig.api.sentTo(c.threadId).find((message) => message.text.includes("Second?"));
+  await until(() => second() !== undefined, "its card");
+  resolveRequest(listPending(dir)[0]!.id, { status: "answered", answer: { decision: "other", text: "right-id" }, decidedBy: "operator" }, dir);
+  await turn;
+  await until(() => c.textOf(second()!).includes("Answered through the assistant at "), "where it was answered");
+  expect([c.toldModel("left-id"), c.toldModel("right-id")]).toEqual([true, true]);
+}, T);
+
+test("a question the topic never got: the topic is told that it waits, and Desktop still answers it", async () => {
+  const said: string[] = [];
+  const asked: { ms: number; openInDesktop: boolean | undefined }[] = [];
+  const c = await attached({
+    rounds: asking(),
+    serverOptions: { telegramBindingTestOnly: { create: () => ({
+      start: async () => ({ ok: true, threadId: 7 }), close: async () => {}, reply: async (text) => { said.push(text); return true; },
+      askChoice: async (_text, _rows, ms, { openInDesktop }) => { asked.push({ ms, openInDesktop }); return { kind: "none", refusal: "too many" }; },
+    }) } },
+  });
+  const turn = c.run();
+  const ask = await c.question();
+  await until(() => said.includes("A question waits in Keryx Desktop. It could not be shown here."), "the line about it");
+  expect(asked).toEqual([{ ms: 3_600_000, openInDesktop: true }]);
+  c.h.respond(ask.id, { result: { outcome: "answered", answers: ["Left"] } });
+  await turn;
+  expect(c.toldModel("left-id")).toBe(true);
 }, T);
 
 test("Detach with an open request: its buttons approve nothing any more, and Desktop still can", async () => {

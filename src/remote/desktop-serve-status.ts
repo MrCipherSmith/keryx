@@ -34,7 +34,7 @@ export async function desktopServeStatus(
       const value = result.value;
       if (value.capabilities?.desktopTelegram !== 1) return {
         state: "blocked",
-        reason: "The running local service is incompatible with Desktop Telegram. Stop it from the terminal or service that started it. Restart a compatible Keryx with KERYX_DESKTOP_TELEGRAM_PREVIEW=1, then choose Retry.",
+        reason: "The running local service is from an older Keryx and cannot share Desktop sessions. Stop it from the terminal or service that started it, update Keryx, start it again, then choose Retry.",
       };
       const sessions = value.telegram.sessions;
       return { state: "running", pid: endpoint.value.pid, ...(Number.isSafeInteger(sessions) && sessions >= 0 ? { activeSessions: sessions } : {}) };

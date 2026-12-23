@@ -270,74 +270,6 @@ test("trusted host gate alone does not advertise capability to other clients", a
   } finally { await h.end(); }
 });
 
-test("Desktop opt-in projects only the vetted question and Telegram resolves the same request once", async () => {
-  let ask!: import("../lib/ask-user-contract").AskUserFn;
-  let claim!: (index: number, fromId: number) => boolean;
-  let questionSignal!: AbortSignal;
-  let finish!: () => void;
-  const wait = new Promise<void>((resolve) => { finish = resolve; });
-  let started!: () => void;
-  const entered = new Promise<void>((resolve) => { started = resolve; });
-  const provider = {
-    describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
-    stream: (_request: unknown, opts: { attemptId: string }) => (async function* () { started(); await wait; yield { sequence: 0, attemptId: opts.attemptId, kind: "model_end" }; })(),
-  } as unknown as ProviderPort;
-  const h = harness({ profile: "shell", provider, buildShellRoster: (input) => { if (input.askUser) ask = input.askUser; return []; }, telegramBindingTestOnly: { create: () => ({
-    start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true,
-    askChoice: async (question, rows, _timeout, options) => { expect(question).toBe("Which response format do you prefer?"); expect(rows).toEqual([["Concise"], ["Detailed"]]); claim = options.claim; questionSignal = options.signal; return new Promise(() => {}); },
-  }) } });
-  try {
-    const init = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { _meta: { keryx: { askUser: true } } } });
-    await h.waitFor((f) => f.id === init);
-    const create = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
-    const sessionId = String((await h.waitFor((f) => f.id === create)).result?.sessionId);
-    const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
-    await h.waitFor((f) => f.id === attach);
-    const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hello" }] });
-    await entered;
-    const answer = ask({ question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "private ignored" }, { id: "long", label: "Detailed", description: "private ignored" }] });
-    const question = await h.waitFor((f) => f.method === "_keryx/ask_user");
-    expect((question.params as unknown as { _meta?: { keryx?: { telegramProjectable?: boolean } } })._meta?.keryx?.telegramProjectable).toBe(true);
-    const project = h.request("_keryx/telegram/project-question", { sessionId, requestId: question.id });
-    expect((await h.waitFor((f) => f.id === project)).result).toEqual({ projected: true });
-    expect(claim(1, 0)).toBe(false);
-    expect(claim(1, 42)).toBe(true);
-    expect(await answer).toBe("long");
-    expect(claim(0, 42)).toBe(false);
-    // The Desktop card closes on the registry's one update: answered by the owner in Telegram.
-    const close = await h.waitFor((f) => f.method === "session/update" && f.params?.update?.sessionUpdate === "_keryx/request");
-    expect(close.params?.update).toMatchObject({ requestId: String(question.id), request: { kind: "question", state: "answered", settled: { to: "answered", by: "owner", where: "telegram" } } });
-    h.respond(question.id, { result: { outcome: "answered", answers: ["Concise"] } });
-    const secondAnswer = ask({ question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "" }, { id: "long", label: "Detailed", description: "" }] });
-    const second = await h.waitFor((f) => f.method === "_keryx/ask_user" && f.id !== question.id);
-    const secondProject = h.request("_keryx/telegram/project-question", { sessionId, requestId: second.id });
-    expect((await h.waitFor((f) => f.id === secondProject)).result).toEqual({ projected: true });
-    h.respond(second.id, { result: { outcome: "answered", answers: ["Concise"] } });
-    expect(await secondAnswer).toBe("brief");
-    expect(questionSignal.aborted).toBe(true);
-    expect(claim(1, 42)).toBe(false);
-    const unsafeAnswer = ask({ question: "Publish the release?", options: [{ id: "yes", label: "Yes", description: "" }, { id: "no", label: "No", description: "" }], irreversible: true });
-    const unsafe = await h.waitFor((f) => f.method === "_keryx/ask_user" && f.id !== question.id && f.id !== second.id);
-    expect((unsafe.params as unknown as { _meta?: { keryx?: { telegramProjectable?: boolean } } })._meta?.keryx?.telegramProjectable).toBeUndefined();
-    const refused = h.request("_keryx/telegram/project-question", { sessionId, requestId: unsafe.id });
-    expect((await h.waitFor((f) => f.id === refused)).result).toEqual({ projected: false });
-    h.respond(unsafe.id, { result: { outcome: "answered", answers: ["No"] } });
-    expect(await unsafeAnswer).toBe("no");
-    const detachedAnswer = ask({ question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "" }, { id: "long", label: "Detailed", description: "" }] });
-    const detachedQuestion = await h.waitFor((f) => f.method === "_keryx/ask_user" && f.id !== question.id && f.id !== second.id && f.id !== unsafe.id);
-    const thirdProject = h.request("_keryx/telegram/project-question", { sessionId, requestId: detachedQuestion.id });
-    expect((await h.waitFor((f) => f.id === thirdProject)).result).toEqual({ projected: true });
-    const detach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "detach", sessionId });
-    await h.waitFor((f) => f.id === detach);
-    expect(questionSignal.aborted).toBe(true);
-    expect(claim(1, 42)).toBe(false);
-    h.respond(detachedQuestion.id, { result: { outcome: "answered", answers: ["Concise"] } });
-    expect(await detachedAnswer).toBe("brief");
-    finish();
-    await h.waitFor((f) => f.id === prompt);
-  } finally { finish(); await h.end(); }
-});
-
 test("the Telegram client of a desktop session reads the Hub link from that session's own directory, each time it asks", async () => {
   let reader: (() => string | undefined) | undefined;
   const h = harness({ profile: "shell", provider: {} as ProviderPort, telegramBindingTestOnly: { create: (input) => {
@@ -360,43 +292,6 @@ test("the Telegram client of a desktop session reads the Hub link from that sess
     writeSessionSyncStop(dir, { code: "session-deleted", message: "gone" });
     expect(reader?.()).toBeUndefined();
   } finally { await h.end(); }
-});
-
-test("the vetted question is matched by label: in another order (a shuffled journal arm) the Telegram poll still picks by name", async () => {
-  let ask!: import("../lib/ask-user-contract").AskUserFn;
-  let claim!: (index: number, fromId: number) => boolean;
-  let finish!: () => void;
-  const wait = new Promise<void>((resolve) => { finish = resolve; });
-  let started!: () => void;
-  const entered = new Promise<void>((resolve) => { started = resolve; });
-  const provider = {
-    describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
-    stream: (_request: unknown, opts: { attemptId: string }) => (async function* () { started(); await wait; yield { sequence: 0, attemptId: opts.attemptId, kind: "model_end" }; })(),
-  } as unknown as ProviderPort;
-  const h = harness({ profile: "shell", provider, buildShellRoster: (input) => { if (input.askUser) ask = input.askUser; return []; }, telegramBindingTestOnly: { create: () => ({
-    start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true,
-    askChoice: async (_question, rows, _timeout, options) => { expect(rows).toEqual([["Concise"], ["Detailed"]]); claim = options.claim; return new Promise(() => {}); },
-  }) } });
-  try {
-    const init = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { _meta: { keryx: { askUser: true } } } });
-    await h.waitFor((f) => f.id === init);
-    const create = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
-    const sessionId = String((await h.waitFor((f) => f.id === create)).result?.sessionId);
-    const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
-    await h.waitFor((f) => f.id === attach);
-    const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hello" }] });
-    await entered;
-    const answer = ask({ question: "Which response format do you prefer?", options: [{ id: "long", label: "Detailed", description: "" }, { id: "brief", label: "Concise", description: "" }] });
-    const question = await h.waitFor((f) => f.method === "_keryx/ask_user");
-    const project = h.request("_keryx/telegram/project-question", { sessionId, requestId: question.id });
-    expect((await h.waitFor((f) => f.id === project)).result).toEqual({ projected: true });
-    // The poll's first row is "Concise", whatever position that option has in the question.
-    expect(claim(0, 42)).toBe(true);
-    expect(await answer).toBe("brief");
-    h.respond(question.id, { result: { outcome: "answered", answers: ["Concise"] } });
-    finish();
-    await h.waitFor((f) => f.id === prompt);
-  } finally { finish(); await h.end(); }
 });
 
 test("a forwarded line reaches the model as outside text, is no command, and is shown and replayed with its mark", async () => {
