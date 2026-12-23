@@ -60,11 +60,22 @@ const CREDENTIALS = [
   "What should DB_PASSWORD be?", "Paste the value of OPENAI_API_KEY", "Paste your GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "What is dbPassword set to?", "Set apiKey?", "Set APIKey?",
   "Enter the verification code from the SMS", "What is the PIN?", "What passwd should I use?", "Paste the connection string for the database", "Введите код из СМС", "Какой ПИН-код?",
 ];
-/** Not a named credential, but the answer could be one: closed only where it may be typed. */
-const MAYBE = ["What is your OpenAI key?", "Paste STRIPE_KEY", "Paste the code you received", "Enter the value of FOO", "What is the code?", "Дай ключ OpenAI", "Пришлите код"];
+/** Hand something over, or only may be a secret: option buttons stay, a typed answer never. */
+const NO_TYPED = [
+  "What is your OpenAI key?", "Paste STRIPE_KEY", "Enter the value of FOO", "What is the code?", "Дай ключ OpenAI", "Пришлите код",
+  "Paste the service account JSON key", "Enter the map key", "What should DB_PASS be?", "What is DB_PW?", "Which PAT should I use?", "Paste the .env file", "Paste the contents of id_rsa",
+  "Paste your .npmrc contents", "Paste the Authorization header", "What are the login details for staging?", "Which code did you receive?", "Пришли креды", "Какой пасс?", "Скинь содержимое .env", "Какой код пришёл?",
+  "Send the report to which team?", "Share the build output", "Напиши название ветки",
+];
+/** Shown with options; typed text is offered too where the question takes it. */
 const ORDINARY = [
   "How many tokens may a turn use?", "Which token limit?", "Raise MAX_TOKEN_LIMIT?", "Which key binding?", "Which key binding opens the list?", "Which primary key?", "What is the key difference?",
   "Which code path first?", "Which code style?", "Should I pin the dependency?", "Which value is the default?", "Is the keyboard layout right?", "Какой ключевой экран первым?", "Какой лимит токенов?", "Какой стиль кода?",
+];
+/** Shown with options, with or without a typed answer. */
+const SHOWN = [
+  "Which key should sort the table?", "What are the key requirements?", "What is the exit code?", "What is the commit hash?", "По какому ключу сортировать?", "Which password hashing library?", "Which secret scanner should CI use?",
+  "Which key binding?", "Which token limit?", "Which code style?",
 ];
 
 test("a question about a credential stays in Desktop, in English and in Russian, also when only options answer it", () => {
@@ -72,17 +83,30 @@ test("a question about a credential stays in Desktop, in English and in Russian,
   expect(why({ options: options("Use the .env secret", "Right") })).toBe("It is about credentials.");
 });
 
-test("a question that asks for a key, a code or a bare value is never answered with typed text in the topic", () => {
-  for (const question of MAYBE) {
-    expect([question, why({ question, allowFreeform: true })]).toEqual([question, "It is about credentials."]);
-    const shown = ask({ question });
-    expect([question, shown.kind === "card" && shown.own]).toEqual([question, false]);
-    expect([question, shown.kind]).toEqual([question, "card"]);
+test("a question that asks to hand something over, or only may ask for a secret, keeps its buttons and loses the typed answer", () => {
+  for (const question of NO_TYPED) {
+    const shown = ask({ question, allowFreeform: true });
+    if (shown.kind === "card") {
+      expect([question, shown.own, shown.rows.length]).toEqual([question, false, 2]);
+      expect([question, shown.text.includes(OWN_ANSWER_BUTTON_LABEL)]).toEqual([question, false]);
+    } else expect(shown.why).toBe("It is about credentials.");
   }
+  // Doubtful, not clear: the buttons are shown.
+  for (const question of ["What is your OpenAI key?", "Enter the map key", "Which PAT should I use?", "What should DB_PASS be?", "Send the report to which team?"]) expect([question, ask({ question }).kind]).toEqual([question, "card"]);
+  // A verb in an option is not a request.
+  const send = ask({ question: "Ship it?", options: options("Send now", "Later"), allowFreeform: true });
+  expect(send.kind === "card" && send.own).toBe(true);
 });
 
-test("ordinary questions about keys, tokens and code are shown", () => {
-  for (const question of ORDINARY) expect([question, why({ question, allowFreeform: true })]).toEqual([question, "shown"]);
+test("ordinary questions about keys, tokens and code are shown, with the typed answer when the question takes it", () => {
+  for (const question of ORDINARY) {
+    const shown = ask({ question, allowFreeform: true });
+    expect([question, shown.kind === "card" && shown.own]).toEqual([question, true]);
+  }
+  for (const question of SHOWN) for (const allowFreeform of [true, false]) expect([question, ask({ question, allowFreeform }).kind]).toEqual([question, "card"]);
   // An ordinary phrase beside a credential hides nothing.
   expect(why({ question: "Key bindings done. Which key name holds the password?" })).toBe("It is about credentials.");
+  // After a verb that hands something over, an ordinary phrase does not apply.
+  const sorted = ask({ question: "Paste the sort key", allowFreeform: true });
+  expect(sorted.kind === "card" && sorted.own).toBe(false);
 });
