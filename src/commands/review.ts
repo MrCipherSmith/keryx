@@ -6046,8 +6046,8 @@ Usage:
   keryx review decide-premise --package <dir> --finding <id> --answer uphold|dismiss --reason "<why>"
                                                                      (terminal; card review_decide_premise)
   keryx review verify-run --package <dir> --finding <id> -- <command…>
-  keryx review session-context [--limit <tokens>] [--target <pull request URL or ref>] [--json]
-                                 (how large the current Claude Code session's context is, before a round; writes nothing)
+  keryx review session-context [--limit <tokens>] [--target <pull request URL or ref> | --flow <id>] [--json]
+                                 (how large the current Claude Code session's context is, before a round or a flow step; writes nothing)
   keryx review checkouts [--remove] [--include-open] [--include-remnants] [--idle-days <n>] [--json] | --schedule daily [--idle-days <n>] | --unschedule
   keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>]
                       [--research <ledger.json>] [--review-id <id>] [--automatic]
