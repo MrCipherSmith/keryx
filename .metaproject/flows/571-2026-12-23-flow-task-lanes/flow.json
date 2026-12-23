@@ -11,7 +11,7 @@
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
   "status": "in-progress",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T11:06:51.127Z",
+  "updatedAt": "2026-12-23T11:36:02.043Z",
   "source": {
     "type": "description",
     "ref": null
@@ -146,7 +146,7 @@
       "id": "T7",
       "title": "Model per task: tier resolution, Claude Code aliases, named fallback (AC3, AC4)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -160,7 +160,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR 1767 merged into feat/flow-task-lanes as e093a6c2d, all checks green; round 5 fixes unreviewed, accepted by the owner"
     },
     {
       "id": "T8",
@@ -366,6 +368,11 @@
       "at": "2026-12-23T11:06:51.127Z",
       "event": "task-done",
       "detail": "T6: flow task plan: files, tier signals, override, status (AC2, AC10)"
+    },
+    {
+      "at": "2026-12-23T11:36:02.043Z",
+      "event": "task-done",
+      "detail": "T7: Model per task: tier resolution, Claude Code aliases, named fallback (AC3, AC4)"
     }
   ],
   "acKinds": {

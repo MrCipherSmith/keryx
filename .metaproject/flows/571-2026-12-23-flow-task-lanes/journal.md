@@ -44,3 +44,12 @@
 - Added beyond the task: `flow task plan --ac AC1,AC2` links criteria to a task so a sensitive one raises its tier.
 - Found, predates the flow: `flow delivery set`, `flow branch set` and `flow owner set` are missing from the flow commands refused to unattended runs (`src/trigger/unattended.ts`). T9 edits the same line.
 - The app refused to start wave 2 sessions inside their lane worktrees; they started in the orchestrator's checkout and `cd` into their lane per command.
+- 2026-12-23T11:36:02.043Z - task-done: T7: Model per task: tier resolution, Claude Code aliases, named fallback (AC3, AC4)
+
+## 2026-12-23 T7 landed
+- T7 landed through pull request 1767, merge commit `e093a6c2d`, all checks green on head `3517baa87`. Five review rounds: 8, 1, 0, 0, 0 `major` and 9, 9, 8, 6, 4 `minor`; every one fixed.
+- Gate exception, owner's decision: the fifth and last allowed round still found three `minor`; they were fixed and merged without a sixth round. Those fixes had CI and no reviewer.
+- Not wired: T6's `resolveTaskModel` does not call `taskTierModelHere` yet. It goes in its own pull request with its own review; an attempt to fold it into the T7 merge was refused as outside the owner's waiver.
+- Why `keryx review tier` showed an empty candidate list: it passes a hard-coded empty list to its reporting step, and a test pins that. Credentials are not the cause. Left alone.
+- `keryx review plan` posted a "review started" comment on pull request 1767 although nothing was to be published; the owner chose to keep it. A lane's review round must be started so that it does not post.
+- Five rounds on one task is the cost the mode's trial (T12) has to report: each round found new `minor` in the previous round's fixes.
