@@ -38,6 +38,8 @@ const JS: readonly RegExp[] = [
   /(^|[\s;(=])\$`/,
   /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bimport\s*\(\s*['"]https?:|\batob\s*\(|fromCharCode|,\s*['"]base64['"]|\bvm\b.*\brun/,
   /\bmethod\s*:|\bsendBeacon\b|\bhttps?\.request\b|require\(\s*['"](node:)?(net|dgram|tls|repl)['"]\s*\)|process\.kill\s*\(/,
+  // An HTTP DELETE: fetch with its method quoted or in a variable, axios and its like.
+  /\bmethod['"]?\s*[:=]\s*['"`]delete['"`]|\baxios(['"]\s*\))?(\.default)?\.delete\s*\(|\.delete\s*\(\s*['"`]https?:/i,
 ];
 const PYTHON: readonly RegExp[] = [
   /\bos\.(system|popen|exec\w*|spawn\w*|remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|kill|killpg|chmod|chown|symlink|link|putenv)\b|\bsubprocess\b|\bshutil\b|\bpty\b|\bctypes\b|\bsend2trash\b/,

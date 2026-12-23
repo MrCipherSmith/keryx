@@ -275,11 +275,13 @@ function publishRisk(words: readonly string[]): Risk | undefined {
   if ((name === "make" || name === "just" || name === "task" || name === "mage") && operands.some((word) => DEPLOY_WORD.test(word))) return publishes;
   if (name === "aws" && operands.some((word) => /^(deploy|delete-.*|rm|mv|sync|put-.*|create-.*|update-.*|terminate-.*)$/.test(word))) return publishes;
   if (name !== "gh" && name !== "glab") return undefined;
-  const [area, action] = operands;
+  // `gh pr -R owner/repo close 5`: the repository is no part of the command.
+  const [area, action] = operandsOf(words.filter((_word, i) => !/^(-R|--repo)$/.test(words[i - 1] ?? "")));
   if (area === "release" && action !== "list" && action !== "view" && action !== "download") return publishes;
   if ((area === "pr" || area === "mr") && action === "merge") return { kind: "publish", reason: "merges a pull request" };
+  if ((area === "pr" || area === "mr" || area === "issue") && action === "close") return { kind: "publish", reason: "closes a pull request or an issue" };
   if (area === "gist" && action !== "list" && action !== "view") return publishes;
-  const changes = (area === "repo" && !["view", "list", "clone"].includes(action ?? "")) || (area === "workflow" && !["view", "list"].includes(action ?? "")) || action === "delete" || (area === "api" && words.some((word) => /^(-X.*|--method.*|-f|-F|--field.*|--raw-field.*|--input.*)$/.test(word)));
+  const changes = (area === "repo" && !["view", "list", "clone"].includes(action ?? "")) || (area === "workflow" && !["view", "list"].includes(action ?? "")) || (area !== "search" && /^([a-z]+-)?delete$/.test(action ?? "")) || (area === "api" && words.some((word) => /^(-X.*|--method.*|-f|-F|--field.*|--raw-field.*|--input.*)$/.test(word)));
   return changes ? { kind: "publish", reason: "changes something on GitHub" } : undefined;
 }
 
@@ -378,11 +380,25 @@ function fetchedInto(words: readonly string[]): string[] {
 const LOCAL_HOST = /^(?:[a-z]+:\/\/)?(?:[^@/]*@)?(?:localhost|127\.[\d.]+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|[\w.-]+\.(?:localhost|local|test))(?:[:/?#]|$)/i;
 const SENDS: Risk = { kind: "sends", reason: "sends a file to another machine" };
 
+/** Programs that send mail. A script given to osascript, Mail and Messages included, asks as code (`codeRisk`). */
+const MAILERS: ReadonlySet<string> = new Set(["mail", "mailx", "sendmail"]);
+
+/** `curl -X DELETE`, `wget --method=DELETE`: something on a server is deleted. */
+function deletesOverHttp(words: readonly string[]): boolean {
+  const name = base(words[0]);
+  if (name !== "curl" && name !== "wget") return false;
+  const method = name === "curl" ? /^(-[A-Za-z]*X|--request=)(.*)$/ : /^(--method=)(.*)$/;
+  const args = words.slice(1);
+  return args.some((word, i) => /^delete$/i.test(method.exec(word)?.[2] ?? "") || (/^delete$/i.test(word) && /^(-[A-Za-z]*X|--request|--method)$/.test(args[i - 1] ?? "")));
+}
+
 /** A file sent to a host that is not this machine. */
 function sendRisk(words: readonly string[], input: Input): Risk | undefined {
   const name = base(words[0]);
   const args = words.slice(1);
   const operands = operandsOf(words);
+  if (MAILERS.has(name)) return args.length > 0 && args.every((word) => ONLY_SAYS.has(word)) ? undefined : { kind: "sends", reason: "sends a mail" };
+  if (deletesOverHttp(words)) return { kind: "sends", reason: "sends a DELETE request to a server" };
   if (name === "nc" || name === "ncat" || name === "netcat") return input.file !== undefined && !short(args, "l") && !operands.some((word) => LOCAL_HOST.test(word)) ? SENDS : undefined;
   if (name !== "curl" && name !== "wget") return undefined;
   const sends = name === "wget"
@@ -689,6 +705,8 @@ function simpleRisks(read: SimpleCommandRead, folders: readonly string[], line: 
     if (wordNamesCredential(target)) found.push({ kind: "credentials", reason: "touches credentials" });
     else if (operator !== "<" && operator !== "<&") found.push(writeRisk(target, folders, line, operator.includes(">>")));
   }
+  // `command -v mail` only says where the program is.
+  if (rawWords[0] === "command" && /^-[vV]$/.test(rawWords[1] ?? "")) return found.filter((risk) => risk !== undefined);
   if (rawWords.length > 1 && RUN_ASSIGNMENT.test(rawWords[0] ?? "")) found.push({ kind: "unreadable", reason: "changes which program a command runs" });
   const inner = read.inner ?? split;
   if (inner !== undefined) {

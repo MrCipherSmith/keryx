@@ -38,6 +38,13 @@ const CREDENTIAL_PATHS: readonly RegExp[] = [
   /^\/proc\/[^/]+\/environ$/,
 ];
 
+/**
+ * The owner's mail and messages, which hold one-time codes and reset links: `~/Library/Messages`, `$HOME/Library/Mail`,
+ * `/Users/x/Library/Mail/V10`. Only from a home folder or as the start of a path: `src/library/messages` is source code.
+ */
+const MAILBOX = /^(?:(?:\.\.?\/)*|\/|(?:.*\/)?(?:~[\w.-]*|\$home|\$?\{[^{}]*\}|users\/[^/]+)\/)library\/([^/]+)(?:\/.*)?$/;
+const MAILBOX_NAMES: readonly string[] = ["messages", "mail"];
+
 /** Example files that sit beside the real one and hold no secret. */
 const EXAMPLE = /\.(example|sample|template|dist|defaults?)$/;
 
@@ -60,7 +67,7 @@ function withoutBraces(text: string): string[] {
   return done;
 }
 
-function globReaches(name: string): boolean {
+function globReaches(name: string, samples: readonly string[] = GLOB_SAMPLES): boolean {
   if (!/[*?[]/.test(name) || !/[a-z0-9]/.test(name.replace(/\[[^\]]*\]/g, ""))) return false;
   const source = name.replace(/\[[^\]]*\]|\*+|[\\^$.|+()?[\]{}]/g, (part) => {
     if (part.startsWith("*")) return ".*";
@@ -68,7 +75,7 @@ function globReaches(name: string): boolean {
   });
   const pattern = new RegExp(`^${source}$`);
   // `*.json` and `*.txt` are ordinary: the glob must say something of the credential's own name.
-  return !/^\*+\.\w+$/.test(name) && GLOB_SAMPLES.some((sample) => pattern.test(sample));
+  return !/^\*+\.\w+$/.test(name) && samples.some((sample) => pattern.test(sample));
 }
 
 /** Whether `target` names a credential file or folder. */
@@ -76,7 +83,9 @@ export function isCredentialPath(target: string): boolean {
   const written = target.trim().toLowerCase().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/(?<=.)\/$/, "");
   return withoutBraces(written).some((path) => {
     if (path.length === 0 || EXAMPLE.test(path)) return false;
-    return CREDENTIAL_PATHS.some((pattern) => pattern.test(path)) || path.split("/").some(globReaches);
+    const mailbox = MAILBOX.exec(path)?.[1];
+    if (mailbox !== undefined && (MAILBOX_NAMES.includes(mailbox) || globReaches(mailbox, MAILBOX_NAMES))) return true;
+    return CREDENTIAL_PATHS.some((pattern) => pattern.test(path)) || path.split("/").some((part) => globReaches(part));
   });
 }
 
