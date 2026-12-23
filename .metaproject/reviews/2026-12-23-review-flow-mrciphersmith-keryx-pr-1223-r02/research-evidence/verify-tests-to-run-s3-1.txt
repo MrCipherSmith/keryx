@@ -1,0 +1,292 @@
+# keryx review verify-run
+finding: tests-to-run-s3
+command: bun test --timeout 20000 src/acp/assistant-mentions.server.test.ts src/acp/assistant-service.test.ts src/acp/child-channel-server.test.ts src/acp/hub-sessions-cancel.server.test.ts src/acp/restore-origin-note-nonce.server.test.ts src/acp/restored-system-line.server.test.ts src/acp/server-models.test.ts src/acp/server-side.test.ts src/acp/session.test.ts src/acp/telegram-session.server.test.ts src/acp/unanswered-message.server.test.ts src/cli.test.ts src/commands/agent-approval-context-p0.test.ts src/commands/agent-commands.confusable.test.ts src/commands/agent-destructive-gate.test.ts src/commands/agent-hooks.test.ts src/commands/agent-orchestrator-log.test.ts src/commands/agent-plan-notes.test.ts src/commands/agent-review-gate.test.ts src/commands/agent-tool-call-budget.test.ts src/commands/agent.context-guard.test.ts src/commands/agent.overflow-retry.test.ts src/commands/agent.restore-note.test.ts src/commands/agent.working-memory.test.ts src/commands/agents-external-run.test.ts src/commands/agents-external.test.ts src/commands/goal-command.test.ts src/commands/interactive-agent-tools.test.ts src/commands/operator-confirm-rosters.test.ts src/commands/review-agents.test.ts src/commands/schedule-tools.test.ts src/commands/shell-bus.test.ts src/commands/shell-cli-validation.test.ts src/commands/shell-headless-sigint.test.ts src/commands/shell-lease.process.test.ts src/commands/shell-pty-launch.smoke.test.ts src/commands/shell-session-sync.test.ts src/commands/shell-startup-exit.test.ts src/commands/shell-subscription-selection.test.ts src/commands/shell.test.ts src/commands/trigger-agent-task.test.ts src/harness/probe/native-turn.test.ts src/harness/tool/builtin/reviewer-deadline.test.ts src/harness/tool/builtin/spawn-subagent-backstop.test.ts src/harness/tool/builtin/spawn-subagent-cwd.test.ts src/harness/tool/builtin/spawn-subagent-lifecycle.test.ts src/harness/tool/builtin/spawn-subagent-parallel-hang.test.ts src/harness/tool/builtin/spawn-subagent-tool.hooks.test.ts src/harness/tool/builtin/spawn-subagent-tool.test.ts src/lib/hub-machine/bridge.network.test.ts src/lib/phase-trace.test.ts src/metrics/skill-runs/step-table.test.ts src/review/agents/native-adapter.test.ts src/security/web-taint-durable-boundary.test.ts src/session/commands/reasoning.test.ts src/session/host.test.ts src/session/native-runtime.analysis.test.ts src/session/native-runtime.plan-notes.test.ts src/session/store.test.ts src/session/sync/restore-note.test.ts src/session/sync/uploader.test.ts src/tui/diag-command.test.ts src/tui/tui-session-lease.test.ts
+cwd: /home/user/keryx
+time: 2026-12-23T09:58:42.130Z
+exit: 1
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+Usage: keryx shell [options] [prompt]
+
+  prompt                        Submit this as the first turn of the session (quote it; use -- before one starting with -;
+                                a bare -r takes the next word as the session, so put the prompt first or after --)
+
+  --help, -h                    Show this help without starting a session
+  --provider <name>             Use this provider (otherwise choose interactively)
+  --model <name>                Use this model
+  --base-url <url>              Override the provider endpoint
+  --agent | --chat              Choose agent (default) or chat mode
+  --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
+  --continue, -c                Continue the most recent session no other shell has open
+  --resume, -r [id-or-title]     Resume a session, or open the session picker
+  --fork                        With -r <id>: continue in a fork of that session
+  --take-over                   With -r <id>: take the session from a stale holder
+  --name <name>                 Join the agent bus under this name (lowercase, digits, -; not all/cli/system)
+  --permission-mode <mode>      Agent permissions: ask, trust or auto
+  --deny-tools <a,b>            Withhold these tools from the session entirely
+  --ask | --trust | --auto       Permission shortcuts; last flag wins
+  --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
+                                (the review's own approval questions are answered automatically;
+                                destructive, credential, publish and hook-tightened calls still ask)
+  --print, -p <prompt>          Run one agent turn on this prompt and exit
+  --events-file <path>          Append an NDJSON transcript (turns, tools, usage)
+  --events-max-field <n>        Per-field character cap in that transcript (default 4000)
+  --debug                       Log the session (input, keys, dialogs, tools) and start a watcher
+                                that re-arms terminal input if it stops; see debug/latest.txt
+  --guard                       Turn on the turn guard for this session (TUI only; default off — /guard on|off persists it)
+
+Session continuation and resume are mutually exclusive. Permission flags
+are ignored in chat mode. Without a TTY, resume without an ID uses the latest
+session no other shell has open. A session open in another shell is refused;
+--fork and --take-over (stale holders only) need an explicit -r <id> and
+cannot be combined with each other or with --continue.
+
+A shell that stops reacting to keys can be recovered from another terminal
+with: kill -USR2 <keryx pid>
+
+Example: keryx shell --provider ollama --model llama3.1:latest
+Usage: keryx shell [options] [prompt]
+
+  prompt                        Submit this as the first turn of the session (quote it; use -- before one starting with -;
+                                a bare -r takes the next word as the session, so put the prompt first or after --)
+
+  --help, -h                    Show this help without starting a session
+  --provider <name>             Use this provider (otherwise choose interactively)
+  --model <name>                Use this model
+  --base-url <url>              Override the provider endpoint
+  --agent | --chat              Choose agent (default) or chat mode
+  --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
+  --continue, -c                Continue the most recent session no other shell has open
+  --resume, -r [id-or-title]     Resume a session, or open the session picker
+  --fork                        With -r <id>: continue in a fork of that session
+  --take-over                   With -r <id>: take the session from a stale holder
+  --name <name>                 Join the agent bus under this name (lowercase, digits, -; not all/cli/system)
+  --permission-mode <mode>      Agent permissions: ask, trust or auto
+  --deny-tools <a,b>            Withhold these tools from the session entirely
+  --ask | --trust | --auto       Permission shortcuts; last flag wins
+  --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
+                                (the review's own approval questions are answered automatically;
+                                destructive, credential, publish and hook-tightened calls still ask)
+  --print, -p <prompt>          Run one agent turn on this prompt and exit
+  --events-file <path>          Append an NDJSON transcript (turns, tools, usage)
+  --events-max-field <n>        Per-field character cap in that transcript (default 4000)
+  --debug                       Log the session (input, keys, dialogs, tools) and start a watcher
+                                that re-arms terminal input if it stops; see debug/latest.txt
+  --guard                       Turn on the turn guard for this session (TUI only; default off — /guard on|off persists it)
+
+Session continuation and resume are mutually exclusive. Permission flags
+are ignored in chat mode. Without a TTY, resume without an ID uses the latest
+session no other shell has open. A session open in another shell is refused;
+--fork and --take-over (stale holders only) need an explicit -r <id> and
+cannot be combined with each other or with --continue.
+
+A shell that stops reacting to keys can be recovered from another terminal
+with: kill -USR2 <keryx pid>
+
+Example: keryx shell --provider ollama --model llama3.1:latest
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-disconnected
+bridge notice machine-request-aborted
+bridge notice machine-stopping
+bridge notice machine-disconnected
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice project-context-setup-required
+bridge notice machine-stopping
+bridge notice quota-exceeded
+bridge notice recovery-required
+--- stderr ---
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-test-config-IHy9Np/keryx/diagnostics/06986d0e-d7c3-43f9-a2ff-0d0585915b5e.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-test-config-IHy9Np/keryx/diagnostics/32014258-309f-49e9-a413-e6dd0a2d52ef.events.ndjson
+
+src/commands/shell-cli-validation.test.ts:
+usage: keryx shell --debug-watcher --pid <pid> --dir <debug run dir>
+
+src/commands/agents-external.test.ts:
+Unknown external agent "not-an-agent". Known: codex-cli, claude-cli, antigravity-cli, grok-build, gemini-acp
+Provide an agent id: keryx agents external probe <id> [--json]
+Unknown agents external command: frobnicate
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-4DYmAR/diagnostics/0d7ee5ba-2d76-428c-bb9e-c0ba3258219c.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-4DYmAR/diagnostics/b823b8c0-c84c-4556-9c53-1c0d3399c504.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-wF3EdM/diagnostics/dd222a3a-8ca7-46dc-aa8f-712dc389c7d9.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-pq9VGJ/diagnostics/96c41ce7-7734-4d52-b0ad-baf88eef4906.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-ZL8NSN/diagnostics/e5a09a9a-e4c6-4236-a2e8-fb20c979fb1c.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-m32zeR/diagnostics/6fa60120-04ed-4826-aa42-a31353be582d.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-XMLGnT/diagnostics/b663557f-d2d8-416a-98d5-3c3d108640e5.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-RdNyCA/diagnostics/eee90e75-92ca-4e96-80fa-2dde5cb1740c.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-2k6Qi2/diagnostics/760e11e3-852e-4870-a8b1-8dfe49d68735.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: continuous diagnostics -> /tmp/keryx-test-config-IHy9Np/keryx/diagnostics/4bbc0697-7e52-4e00-bfc7-6e0894e7723b.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/commands/agents-external-run.test.ts:
+
+src/security/web-taint-durable-boundary.test.ts:
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] done · components/src-alpha.md (draft)
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] failed · components/src-alpha.md (draft)
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] done · components/src-alpha.md (draft)
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] failed · components/src-alpha.md (draft)
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/lib/hub-machine/bridge.network.test.ts:
+29 |  const policy:Control['LocalMachinePolicy']={version:2,hubId,enabled:true,maxConcurrentRuns:2,checkouts:[{projectId:f.project.id,checkoutId:'checkout',localBindingId:'binding',path:cwd,profileIds:['fixture']}],allowAdHocSessions:true,allowedCandidateIds:['scripted:m'],profiles:[{profileId:'fixture',allowAdHocTurns:true,consentVersion:1,allowedCandidateIds:['scripted:m']}]};
+30 |  return {root,cwd,configDir,hubId,machine,policy};
+31 | }
+32 | // Real processes and sockets under a loaded parallel run can take seconds to settle. Every wait expects success, so the budget is time-based and generous; a passing wait still returns on the first matching read.
+33 | setDefaultTimeout(30_000);
+34 | async function wait<T>(read:()=>Promise<T>,done:(value:T)=>boolean,attempts=150):Promise<T>{const deadline=Date.now()+Math.max(attempts*10,10_000);for(;;){const value=await read();if(done(value))return value;if(Date.now()>=deadline)throw new Error('bridge observation timeout');await Bun.sleep(10);}}
+                                                                                                                                                                                                                                                       ^
+error: bridge observation timeout
+      at wait (/home/user/keryx/src/lib/hub-machine/bridge.network.test.ts:34:243)
+      at async <anonymous> (/home/user/keryx/src/lib/hub-machine/bridge.network.test.ts:142:23)
+(fail) actual supervised cancellation retains the earlier owned patch as an honest partial result [10653.32ms]
+
+ 1249 pass
+ 8 skip
+ 1 fail
+ 9693 expect() calls
+Ran 1258 tests across 63 files. [259.71s]

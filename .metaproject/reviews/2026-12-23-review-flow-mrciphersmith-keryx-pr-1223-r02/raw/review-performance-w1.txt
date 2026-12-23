@@ -1,0 +1,36 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "No performance finding in the agent loop, both readline loops or the ACP wiring. The new per-call work is in-memory string building; the new disk writes are a few rows per turn or round.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## Performance review, wave 1
+
+Findings: none (blocker 0, major 0, minor 0, info 0). No timing was run (exec budget 0); everything below is from reading the code and counting.
+
+Checked, no finding:
+- Agent loop (`src/commands/agent.ts`): no turn-trace call per stream event. A single tool call adds four phase changes (`call.exec`, `call.result`, `call.persist`, `call.accepted`), all in memory. A round adds one journal row (`batch.end`), or three with a parallel spawn batch; a turn adds `turn.begin` and `turn.end`.
+- `noteDetachedOutput` runs per call, but returns on a flag, a missing slate ref or a live ref, with no added disk work of its own.
+- `keryx acp`: the watcher now makes the existing `call.begin`/`call.stage`/`call.end` rows synchronous small appends in the process that serves the sessions, as `keryx shell` already does. Each append is a handful of short file calls. No input or load that makes this noticeable was found, so it is not reported. An idle process also writes one snapshot row every 30 s (about 120 bytes, roughly 350 KB a day by estimate), bounded by the 1 MB rotation with one `.1` copy; the timer is unref'd and cleared in `finally`.
+- Readline loops (`src/commands/shell.ts`): the lease check runs once per submitted line, not per keystroke, and only for lines that qualify, because `canPersist` is passed as a function.
+- `operator.wait` and `tasks.wait` add no polling, timer or listener.
+
+Observation, not a finding: in a round with one tool call, `batch.end` is one row for that call, so "no journal row per tool call" holds per phase, not as a ratio. The call registry already writes at least two rows for the same call.
+
+Not checked: measured cost of the async context (`inTurn`) on provider streams, or of the journal on a slow or network config directory. The settled `acp-*` file cleanup limit was not re-raised.
+
+Routing: graph_used yes, wiki_used yes (nothing relevant), ctx_used yes, raw_rg_used: yes (plain `grep` on files already identified).

@@ -1,0 +1,31 @@
+# keryx review verify-run
+finding: probe-chat-agent-message
+command: cd /home/user/keryx/.claude/worktrees/review-1223-probe && bun test --timeout 20000 src/commands/shell-lease.test.ts
+cwd: /home/user/keryx
+time: 2026-12-23T10:04:36.359Z
+exit: 1
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+--- stderr ---
+
+src/commands/shell-lease.test.ts:
+527 |     const notices = system.filter((line) => line.includes("was taken over by"));
+528 |     expect(notices).toHaveLength(1);
+529 |     expect(notices[0]).toContain(`(pid ${process.pid})`);
+530 |     expect(notices[0]).toContain("--fork to keep your turns");
+531 |     // Each message sent after the loss is answered as not saved; the one before it and `/compact` are not.
+532 |     expect(system.filter((line) => line === LOST_LEASE_INPUT_NOTICE)).toHaveLength(2);
+                                                                            ^
+error: expect(received).toHaveLength(expected)
+
+Expected length: 2
+Received length: 3
+
+      at <anonymous> (/home/user/keryx/.claude/worktrees/review-1223-probe/src/commands/shell-lease.test.ts:532:71)
+(fail) a shell that lost its lease stops saving (review F1) > runShell: after a take-over no turn is persisted, and the operator is told once [20.29ms]
+
+ 27 pass
+ 1 fail
+ 125 expect() calls
+Ran 28 tests across 1 file. [2.42s]

@@ -1,0 +1,533 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "The added tests are mostly strong: all but two fail on the base, and they pass in three random orders. 32 of 49 mutants in this wave are killed. One defect found by execution: turn.end says interrupted for a failed model call in every host that passes recovery (major). Five minor test gaps, mainly in what the turn loop tells the stall watcher.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "coreResult.finishReason === \"interrupted\" || options.signal?.aborted === true ? \"interrupted\"\n        : coreResult.providerError !== undefined ? \"provider-error\" : \"completed\";",
+      "problem": "A failed model call is journaled as `interrupted`, not `provider-error`, whenever the host passes `recovery`. The core then returns `{ finishReason: \"interrupted\", ...providerErrorResult(...) }` for a failure it does not retry, and this expression tests `finishReason` before `providerError`.",
+      "impact": "In the full-screen Shell, the readline agent Shell and Desktop, a turn that ended on a rejected key reads in the journal as a turn someone interrupted. The acceptance criterion asks for the true outcome, including provider-error.",
+      "suggested_fix": "Decide by cause: the aborted signal first, then `providerError`, then `finishReason === \"interrupted\"`. Extend the outcome test with a `recovery: {}` case.",
+      "evidence": "Executed at the head in the scratch checkout: the same authentication `provider_error` stream journals outcome `provider-error` with options `{}` and `interrupted` with `{ recovery: {} }`, where the result was `{finishReason:\"interrupted\", providerError:{message:\"no key\",kind:\"authentication\"}}`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "class_scope": {
+        "sites": [
+          "src/tui/tui-shell.ts:11960",
+          "src/commands/shell.ts:2951",
+          "src/commands/shell.ts:3063",
+          "src/acp/server.ts:4647"
+        ],
+        "enumeration_method": "keryx ctx rg \"recovery: (rich|\\{)\" over src/commands, src/tui, src/acp, src/session with --all: every non-test caller that passes `recovery` to the turn; the outcome is computed at one place, runAgentTurn."
+      },
+      "dedupe_key": "turn-end-outcome-provider-error-with-recovery"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/agent.test.ts",
+      "line": null,
+      "quote": "const rows = await journalRowsDuring(() => runAgentTurn(io, baseDeps(scriptedProvider(events).provider), [], \"hello\"));",
+      "problem": "The outcome test drives only the path without `recovery`, while the interactive hosts all pass it. No test covers the `error` outcome either: starting `turnOutcome` as \"completed\" (mutant A05) leaves the suite green, and so does removing the `finishReason === \"interrupted\"` operand (A02).",
+      "impact": "The provider-error assertion passes while the outcome is wrong on the surfaces operators use (F-001), and a turn that throws could be journaled as completed unnoticed.",
+      "suggested_fix": "Run the authentication case with and without `recovery`, and add a turn that throws (for example an `onHistoryChange` that throws) expecting `outcome: \"error\"`.",
+      "evidence": "A02 and A05: 841 pass, 0 fail across the 45 src/commands/agent*.test.ts files. A probe with a throwing onHistoryChange passes at the head and fails under A05, so the behaviour is right today and only unpinned.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });",
+      "problem": "What the turn loop tells the stall watcher about its waits is not pinned. These survive: dropping `callIds` here (A21), waiting on spawns with no parallel batch (A23), and deleting the phases `call.exec` (A27), `tasks.wait` (A17), `model.done` after the hold (A18) and `model.request` before both wrap-up calls (A33, A35). The watcher tests pass hand-written phases, and the loop test compares labels, which leave `callIds` out.",
+      "impact": "An edit that loses `callIds` or `call.exec` would make every healthy spawn batch or tool call longer than 10 minutes a false `turn.stall`, with all tests green. Losing `tasks.wait` does the same for the background hold.",
+      "suggested_fix": "From inside the fake tool, assert `openTurns()` phase and `waitingOn` for a parallel batch and for a single call; in an existing hold test, assert `tasks.wait` at `onCompletion`. Add a wrap-up case for `model.request`.",
+      "evidence": "Each mutant ran against the 45 src/commands/agent*.test.ts files: 841 pass, 0 fail. A probe asserting phase and waitingOn passes at the head and fails under A17, A21 and A27.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/commands/agent.test.ts",
+      "line": null,
+      "quote": "expect(owners).toEqual([rows.find((row) => row.kind === \"turn.begin\")?.turnId as string]);",
+      "problem": "This test passes on the base commit, where neither call ownership nor `turn.begin` exists: both sides are `[undefined]`, and the `as string` cast hides it.",
+      "impact": "If the trace row and the ownership both went missing, the test would still be green.",
+      "suggested_fix": "Assert the `turn.begin` row and its `turnId` are defined before comparing.",
+      "evidence": "With the production files of f36105b7c restored, src/commands/agent.test.ts gives 175 pass, 6 fail, and this test is among the passes. It does fail on 023b59009, and under A07 (inTurn removed).",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "// Here, not in `runOperatorLine`: a line held below is answered once, when it is typed.",
+      "problem": "Two readline branches are unpinned. The comment promises the notice for a held line, but skipping the notice when `isHeld()` (S06) keeps the suite green. So does removing `noteSaveRefused()` from the chat-mode `save` in `runShell` (S01).",
+      "impact": "An operator whose line is held by a bus lease could stop being told it is not saved, and a chat-mode shell could stop journaling its refused save, without a failing test.",
+      "suggested_fix": "Add a held line after the lease loss to the runAgentRepl test and expect one notice. In the runShell take-over test, assert the `session.save_refused` counter rises by one.",
+      "evidence": "S01 and S06: 0 fail across the 30 src/commands/shell*.test.ts files. The agent-REPL twin (S02) and both notices (S03, S05) go red.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    },
+    {
+      "id": "F-006",
+      "severity": "minor",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "turnPhase(\"operator.wait\", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);",
+      "problem": "Five smaller changed branches are unpinned: the batch id kept during an operator wait (A38), the `call.result` and `call.persist` phases (A28, A29), the \"parallel batch only\" guard on the abort-path skip event (A26), and the `maxToolCalls === undefined` guard moved into `runsSpawnBatch` (A36). In src/commands/acp.ts, removing `stopDiagnostics()` (C03) also survives.",
+      "impact": "The next edit to these lines is unprotected. A36 matters most: it keeps parallel spawns out of a turn with a tool-call budget.",
+      "suggested_fix": "Add the two phases and the operator-wait batch id to the existing trace assertions, a two-spawn case with `maxToolCalls`, and a `session.stop` check after the ACP process closes.",
+      "evidence": "A26, A28, A29, A38: green in src/commands/agent.test.ts and its neighbours; A26, A36, A38 also green across the 45 agent*.test.ts files. C03: green in acp.test.ts and acp.process.test.ts.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 1,
+    "minor": 5,
+    "info": 0
+  },
+  "mutant_candidates": [
+    {
+      "id": "A01",
+      "file": "src/commands/agent.ts",
+      "anchor": "coreResult.finishReason === \"interrupted\" || options.signal?.aborted === true ?",
+      "replacement": "coreResult.finishReason === \"interrupted\" ?",
+      "kind": "behavior"
+    },
+    {
+      "id": "A02",
+      "file": "src/commands/agent.ts",
+      "anchor": "coreResult.finishReason === \"interrupted\" || options.signal?.aborted === true ?",
+      "replacement": "options.signal?.aborted === true ?",
+      "kind": "behavior"
+    },
+    {
+      "id": "A03",
+      "file": "src/commands/agent.ts",
+      "anchor": "coreResult.providerError !== undefined ? \"provider-error\" : \"completed\"",
+      "replacement": "\"completed\"",
+      "kind": "behavior"
+    },
+    {
+      "id": "A04",
+      "file": "src/commands/agent.ts",
+      "anchor": "    callDiagnostics.turnEnd(turnKey, turnOutcome);\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A05",
+      "file": "src/commands/agent.ts",
+      "anchor": "let turnOutcome: TurnOutcome = \"error\";",
+      "replacement": "let turnOutcome: TurnOutcome = \"completed\";",
+      "kind": "behavior"
+    },
+    {
+      "id": "A06",
+      "file": "src/commands/agent.ts",
+      "anchor": "const sessionId = options.reviewSessionId ?? (",
+      "replacement": "const sessionId = (",
+      "kind": "behavior"
+    },
+    {
+      "id": "A07",
+      "file": "src/commands/agent.ts",
+      "anchor": "await callDiagnostics.inTurn(turnKey, () =>",
+      "replacement": "await ((fn: () => Promise<RunAgentTurnResult>) => fn())(() =>",
+      "kind": "behavior"
+    },
+    {
+      "id": "A08",
+      "file": "src/commands/agent.ts",
+      "anchor": "    callDiagnostics.turnPhase(turnKey, \"stop-hook\");\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A09",
+      "file": "src/commands/agent.ts",
+      "anchor": "      turnPhase(before.phase, before.ids);\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A10",
+      "file": "src/commands/agent.ts",
+      "anchor": "if (detachedOutputNoted || options",
+      "replacement": "if (options",
+      "kind": "behavior"
+    },
+    {
+      "id": "A11",
+      "file": "src/commands/agent.ts",
+      "anchor": " || liveSessionDir(options) !== undefined) return;\n    detached",
+      "replacement": ") return;\n    detached",
+      "kind": "behavior"
+    },
+    {
+      "id": "A12",
+      "file": "src/commands/agent.ts",
+      "anchor": "      ...(turnKey !== undefined ? { turnId: turnKey } : {}),\n    });",
+      "replacement": "    });",
+      "kind": "behavior"
+    },
+    {
+      "id": "A13",
+      "file": "src/commands/agent.ts",
+      "anchor": "await whileOperatorAnswers(() => approver(\"user_prompt\"",
+      "replacement": "await (<T>(f: () => Promise<T>) => f())(() => approver(\"user_prompt\"",
+      "kind": "behavior"
+    },
+    {
+      "id": "A14",
+      "file": "src/commands/agent.ts",
+      "anchor": "await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()))",
+      "replacement": "await offerRoundLimitReset(deps, roundState, system, currentPermissionMode())",
+      "kind": "behavior"
+    },
+    {
+      "id": "A15",
+      "file": "src/commands/agent.ts",
+      "anchor": "await whileOperatorAnswers(() => askOperator(assistantText))",
+      "replacement": "await askOperator(assistantText)",
+      "kind": "behavior"
+    },
+    {
+      "id": "A16",
+      "file": "src/commands/agent.ts",
+      "anchor": "      // turn that parks here is a stall rather than a long model request.\n      turnPhase(\"model.done\", { batchId: `r${roundState.round}` });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A17",
+      "file": "src/commands/agent.ts",
+      "anchor": "        turnPhase(\"tasks.wait\", { batchId: `r${roundState.round}` });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A18",
+      "file": "src/commands/agent.ts",
+      "anchor": "        if (onAbort !== undefined) signal?.removeEventListener(\"abort\", onAbort);\n        turnPhase(\"model.done\", { batchId: `r${roundState.round}` });\n",
+      "replacement": "        if (onAbort !== undefined) signal?.removeEventListener(\"abort\", onAbort);\n",
+      "kind": "behavior"
+    },
+    {
+      "id": "A19",
+      "file": "src/commands/agent.ts",
+      "anchor": "    turnPhase(\"batch.start\", { batchId });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A20",
+      "file": "src/commands/agent.ts",
+      "anchor": "    if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A21",
+      "file": "src/commands/agent.ts",
+      "anchor": "turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) })",
+      "replacement": "turnPhase(\"batch.spawn.wait\", { batchId })",
+      "kind": "behavior"
+    },
+    {
+      "id": "A22",
+      "file": "src/commands/agent.ts",
+      "anchor": "    if (runsSpawnBatch) turnPhase(\"batch.spawn.settled\", { batchId });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A23",
+      "file": "src/commands/agent.ts",
+      "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\"",
+      "replacement": "turnPhase(\"batch.spawn.wait\"",
+      "kind": "behavior"
+    },
+    {
+      "id": "A24",
+      "file": "src/commands/agent.ts",
+      "anchor": "        turnPhase(\"batch.aborted\", { batchId, callId: call.id });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A25",
+      "file": "src/commands/agent.ts",
+      "anchor": "if (concurrentSpawnResults !== undefined) noteDetachedOutput(batchId, call.id);",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A26",
+      "file": "src/commands/agent.ts",
+      "anchor": "if (concurrentSpawnResults !== undefined) noteDetachedOutput(batchId, call.id);",
+      "replacement": "noteDetachedOutput(batchId, call.id);",
+      "kind": "behavior"
+    },
+    {
+      "id": "A27",
+      "file": "src/commands/agent.ts",
+      "anchor": "        turnPhase(\"call.exec\", { batchId, callId: call.id });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A28",
+      "file": "src/commands/agent.ts",
+      "anchor": "      turnPhase(\"call.result\", { batchId, callId: call.id });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A29",
+      "file": "src/commands/agent.ts",
+      "anchor": "      turnPhase(\"call.persist\", { batchId, callId: call.id });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A30",
+      "file": "src/commands/agent.ts",
+      "anchor": "      // once instead of letting the outputs vanish without a trace.\n      noteDetachedOutput(batchId, call.id);\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A31",
+      "file": "src/commands/agent.ts",
+      "anchor": "      turnPhase(\"call.accepted\", { batchId, callId: call.id });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A32",
+      "file": "src/commands/agent.ts",
+      "anchor": "    turnPhase(\"batch.end\", { batchId });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "A33",
+      "file": "src/commands/agent.ts",
+      "anchor": "    turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n    const outcome",
+      "replacement": "    const outcome",
+      "kind": "behavior"
+    },
+    {
+      "id": "A34",
+      "file": "src/commands/agent.ts",
+      "anchor": "        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n        tracePhase",
+      "replacement": "        tracePhase",
+      "kind": "behavior"
+    },
+    {
+      "id": "A35",
+      "file": "src/commands/agent.ts",
+      "anchor": "        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n        const wrapUp",
+      "replacement": "        const wrapUp",
+      "kind": "behavior"
+    },
+    {
+      "id": "A36",
+      "file": "src/commands/agent.ts",
+      "anchor": "!untrustedGateBlocksSpawns && maxToolCalls === undefined;",
+      "replacement": "!untrustedGateBlocksSpawns;",
+      "kind": "behavior"
+    },
+    {
+      "id": "A37",
+      "file": "src/commands/agent.ts",
+      "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls",
+      "replacement": "spawnConcurrencyCandidates.length >= 2 && maxToolCalls",
+      "kind": "behavior"
+    },
+    {
+      "id": "A38",
+      "file": "src/commands/agent.ts",
+      "anchor": "before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined",
+      "replacement": "undefined",
+      "kind": "behavior"
+    },
+    {
+      "id": "S01",
+      "file": "src/commands/shell.ts",
+      "anchor": "      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: providerName",
+      "replacement": "      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: providerName",
+      "kind": "behavior"
+    },
+    {
+      "id": "S02",
+      "file": "src/commands/shell.ts",
+      "anchor": "      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: deps.providerId",
+      "replacement": "      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: deps.providerId",
+      "kind": "behavior"
+    },
+    {
+      "id": "S03",
+      "file": "src/commands/shell.ts",
+      "anchor": "      system(LOST_LEASE_INPUT_NOTICE);\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "S04",
+      "file": "src/commands/shell.ts",
+      "anchor": "      fromOperator: !looksLikeHcMessage(line),",
+      "replacement": "      fromOperator: true,",
+      "kind": "behavior"
+    },
+    {
+      "id": "S05",
+      "file": "src/commands/shell.ts",
+      "anchor": "      agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "S06",
+      "file": "src/commands/shell.ts",
+      "anchor": "      agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n    }\n    // Flow 275 T8 (AC5): a `turns` lease holds this line instead of starting\n    // a turn — `/bus` above is unaffected, it dispatched before this check.\n    if (isHeld()) {\n      heldQueue.push(line);\n",
+      "replacement": "      if (!isHeld()) agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n    }\n    // Flow 275 T8 (AC5): a `turns` lease holds this line instead of starting\n    // a turn — `/bus` above is unaffected, it dispatched before this check.\n    if (isHeld()) {\n      heldQueue.push(line);\n",
+      "kind": "behavior"
+    },
+    {
+      "id": "C01",
+      "file": "src/commands/acp.ts",
+      "anchor": "    continuous: true,\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "C02",
+      "file": "src/commands/acp.ts",
+      "anchor": "const stopDiagnostics = startAcpDiagnostics();",
+      "replacement": "const stopDiagnostics = (): void => {};",
+      "kind": "behavior"
+    },
+    {
+      "id": "C03",
+      "file": "src/commands/acp.ts",
+      "anchor": "    stopDiagnostics();\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "V01",
+      "file": "src/acp/server.ts",
+      "anchor": "        callDiagnostics.event(\"session.save_refused\", undefined, { sessionId });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "V02",
+      "file": "src/acp/server.ts",
+      "anchor": "event(\"session.save_refused\", undefined, { sessionId })",
+      "replacement": "event(\"session.save_refused\")",
+      "kind": "behavior"
+    }
+  ]
+}
+```
+
+## Red on the parent
+
+Production files under `src` were restored in the scratch checkout, the 12 changed test files ran, and the head was restored (`git status` clean at 841f07f4b).
+
+**Against the base f36105b7c.** Every added or edited test is red except two, both in `agent.test.ts`:
+- "a live session ref journals no skipped output": a negative check, expected to pass before the change; mutant A11 kills it at the head.
+- "a call made in a turn is registered as that turn's own": passes with `undefined` on both sides (F-004).
+
+Four files do not load on the base because an export is missing, so they count as red: `call-diagnostics.test.ts`, `lease.test.ts`, `acp.test.ts`, `shell-lease.test.ts`. With stub exports appended they load, and each added or edited test in them fails on its own (15, 3, 1 and 1), while the older tests pass.
+
+**Against 023b59009, for the tests 841f07f4b adds.** All are red except one, "a new phase restarts the stall clock", which pins behaviour 023b59009 already had. `lease.test.ts` does not load there (missing `needsLostLeaseNotice`); with a stub, its two added tests fail.
+
+## Checked and clean
+
+- Shared state: the 11 changed non-process test files ran together with `--randomize`, seeds 1 to 3: 487 pass, 0 fail each time. Tests on the process-wide diagnostics compare counter differences or open-turn sets, and stop the watcher in `finally`.
+- Waits: no added test waits on a fixed delay. The 5 to 25 ms timers in the five-spawn test simulate children finishing out of order; no assertion depends on their length.
+- The stderr check in `acp.process.test.ts` reads stderr right after the reply. With the old kind of line printed at start, it went red in 8 of 8 runs.
+
+## Not checked
+
+- Not reported as a finding: `journalRowsDuring` leaves its temporary folder behind, as other tests in that file do.
+- The stderr check does not cover lines printed at shutdown.
+- A06 survives the agent suites but is killed by `src/acp/session-lease.test.ts`; include that file in the orchestrator's pass.
+
+I ran the mutants with a small script in my own scratch checkout, not with `keryx review mutate`; each ran with `--bail` against the nearest suites. None of the listed mutants was left unrun. Execution took roughly 750 s of the 900 s budget.
+
+## Mutation table
+
+| id | file | result |
+|---|---|---|
+| A01 | src/commands/agent.ts | red: a lease lost while parallel spawns run journals the skipped output, though the turn is cancelled too [4.56ms] |
+| A02 | src/commands/agent.ts | **green** |
+| A03 | src/commands/agent.ts | red: turn.end tells a completed turn from one that ended on a failed model call [2.92ms] |
+| A04 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [29.05ms] |
+| A05 | src/commands/agent.ts | **green** |
+| A06 | src/commands/agent.ts | red: a session opened from disk reports its lost lease once, by name, even when it is loaded again (src/acp/session-lease.test.ts; survives the agent suites) |
+| A07 | src/commands/agent.ts | red: a call made in a turn is registered as that turn's own [2.53ms] |
+| A08 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [34.90ms] |
+| A09 | src/commands/agent.ts | red: the round-limit question is an operator wait in the turn trace, and the phase before it comes back [2.47ms] |
+| A10 | src/commands/agent.ts | red: a detached session ref (lease lost) still answers every call and journals the skipped output once [2.78ms] |
+| A11 | src/commands/agent.ts | red: a live session ref journals no skipped output [4.23ms] |
+| A12 | src/commands/agent.ts | red: a lease lost while parallel spawns run journals the skipped output, though the turn is cancelled too [4.49ms] |
+| A13 | src/commands/agent.ts | red: UserPromptSubmit ask: the turn trace shows an operator wait while the card is open [0.69ms] |
+| A14 | src/commands/agent.ts | red: the round-limit question is an operator wait in the turn trace, and the phase before it comes back [2.32ms] |
+| A15 | src/commands/agent.ts | red: a reviewer's question to the operator is an operator wait in the turn trace [1.25ms] |
+| A16 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [28.78ms] |
+| A17 | src/commands/agent.ts | **green** |
+| A18 | src/commands/agent.ts | **green** |
+| A19 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [29.27ms] |
+| A20 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [31.92ms] |
+| A21 | src/commands/agent.ts | **green** |
+| A22 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [28.72ms] |
+| A23 | src/commands/agent.ts | **green** |
+| A24 | src/commands/agent.ts | red: a lease lost while parallel spawns run journals the skipped output, though the turn is cancelled too [4.40ms] |
+| A25 | src/commands/agent.ts | red: a lease lost while parallel spawns run journals the skipped output, though the turn is cancelled too [4.09ms] |
+| A26 | src/commands/agent.ts | **green** |
+| A27 | src/commands/agent.ts | **green** |
+| A28 | src/commands/agent.ts | **green** |
+| A29 | src/commands/agent.ts | **green** |
+| A30 | src/commands/agent.ts | red: a detached session ref (lease lost) still answers every call and journals the skipped output once [2.64ms] |
+| A31 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [28.87ms] |
+| A32 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [28.37ms] |
+| A33 | src/commands/agent.ts | **green** |
+| A34 | src/commands/agent.ts | red: five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes [28.79ms] |
+| A35 | src/commands/agent.ts | **green** |
+| A36 | src/commands/agent.ts | **green** |
+| A37 | src/commands/agent.ts | red: F-001 regression (flow 171 T10): untrustedContentSeen set by an EARLIER ROUND in the SAME turn still never dispatches spawns CONCURRENTLY — they fall to the sequential gate, which asks the user and honours a denial [2.62ms] |
+| A38 | src/commands/agent.ts | **green** |
+| S01 | src/commands/shell.ts | **green** |
+| S02 | src/commands/shell.ts | red: flow 415 — agent /new preservation barriers > a message sent after lease loss is answered as not saved, and the refused save is journaled [33.45ms] |
+| S03 | src/commands/shell.ts | red: a shell that lost its lease stops saving (review F1) > runShell: after a take-over no turn is persisted, and the operator is told once [16.45ms] |
+| S04 | src/commands/shell.ts | red: flow 415 — agent /new preservation barriers > a message sent after lease loss is answered as not saved, and the refused save is journaled [31.33ms] |
+| S05 | src/commands/shell.ts | red: flow 415 — agent /new preservation barriers > a message sent after lease loss is answered as not saved, and the refused save is journaled [31.55ms] |
+| S06 | src/commands/shell.ts | **green** |
+| C01 | src/commands/acp.ts | red: keryx acp (real stdio process) > the process journals its diagnostics, and stderr stays free of a line Desktop would show as an exit reason [1155.24ms] |
+| C02 | src/commands/acp.ts | red: keryx acp (real stdio process) > the process journals its diagnostics, and stderr stays free of a line Desktop would show as an exit reason [1195.48ms] |
+| C03 | src/commands/acp.ts | **green** |
+| V01 | src/acp/server.ts | red: a lease taken over mid-session stops the persist and tells the client [4.89ms] |
+| V02 | src/acp/server.ts | red: a session opened from disk reports its lost lease once, by name, even when it is loaded again [11.28ms] |

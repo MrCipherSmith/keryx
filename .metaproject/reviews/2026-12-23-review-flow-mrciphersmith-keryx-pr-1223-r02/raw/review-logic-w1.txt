@@ -1,0 +1,110 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "The turn trace opens and closes on every exit of runAgentTurnCore and call ownership is sound, but turn.end reports failed model calls as interrupted in every interactive host (major). Two minor trace gaps and one info.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "coreResult.finishReason === \"interrupted\" || options.signal?.aborted === true ? \"interrupted\"\n        : coreResult.providerError !== undefined ? \"provider-error\" : \"completed\";",
+      "problem": "`turn.end` records a failed model call as `interrupted` in every interactive host. With same-round recovery on, the core returns `{ finishReason: \"interrupted\", ...providerErrorResult(...) }` for a provider failure it does not retry, and this expression tests `finishReason` before `providerError`, so `provider-error` is never chosen. The full-screen Shell, both readline agent turns and Desktop all pass `recovery`. Two neighbouring exits lose the failure entirely: the overload-retry limit returns `interrupted` without `providerError`, and a failed no-progress wrap-up request is journaled `completed`.",
+      "impact": "The PR body, CHANGELOG and docs promise that `turn.end` separates an interrupted turn from one that ended on a failed model call. In the hosts the journal is written for, an expired key, a rejected request or exhausted Desktop retries reads as an operator stop or a lost-lease cancel, which is the very distinction the incident analysis needs.",
+      "suggested_fix": "Decide from the signal and the error first: `options.signal?.aborted === true ? \"interrupted\" : coreResult.providerError !== undefined ? \"provider-error\" : coreResult.finishReason === \"interrupted\" ? \"interrupted\" : \"completed\"`. Return `providerErrorResult(attemptError, transportCause)` from the overload-limit exit too, and let `finishWithBudgetSummary` report a failed wrap-up. Extend the turn-outcome test with `recovery: { maxRetries: 0 }`.",
+      "evidence": "Read, not run. Trace: tui-shell.ts passes `recovery: {}`, shell.ts passes `rich.recovery ?? {}` twice, acp/server.ts passes `{ maxRetries: DESKTOP_RECOVERY_MAX_RETRIES }`. An `authentication` error is not retryable (`retryStructuredError`), so agent.ts reaches `return { finishReason: \"interrupted\", ...providerErrorResult(attemptError, transportCause) };` with the signal not aborted. The new test `turn.end tells a completed turn from one that ended on a failed model call` passes no `recovery`, so it takes the other exit (`...rateLimitedResult, ...providerErrorResult`) and stays green.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "turn-outcome-provider-error-recovery",
+      "blocking_merge": true,
+      "class_scope": {
+        "sites": [
+          "src/commands/agent.ts:2912 (the mapping)",
+          "src/commands/agent.ts:4710 (unretried or given-up provider error under recovery; carries providerError, masked by the mapping)",
+          "src/commands/agent.ts:4676 (overload retry limit; no providerError returned)",
+          "src/commands/agent.ts:5789 (wrap-up after no progress; provider failure not returned, ends as completed)",
+          "src/commands/agent.ts:4835 (no recovery, or context overflow; already correct)"
+        ],
+        "enumeration_method": "grep -n 'finishReason: \"interrupted\"' and 'providerErrorResult' in src/commands/agent.ts (13 and 3 lines), keeping the exits reached without an operator abort after a failed model call; plus reading finishWithBudgetSummary/streamWrapUpRound; hosts from grep 'recovery:' over non-test src (tui-shell.ts:11960, shell.ts:2951 and 3063, acp/server.ts:4647)"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "turnPhase(before.phase, before.ids);",
+      "problem": "Restoring the phase after an operator wait goes through the ordinary `turnPhase`, which journals it. At the round limit the phase before the wait is normally `batch.end`, a journaled phase, so the journal gets a second `turn.phase batch.end` row with the same turn and batch id. It also happens when no operator is asked: `offerRoundLimitReset` returns at once if `askUser` is not wired, but the wrapper has already run.",
+      "impact": "The journal shows one batch ending twice, the second time minutes later when the operator answers. `operator.wait` is not journaled, so nothing in the file explains the extra row. The body presents the row as the moment a tool batch ends.",
+      "suggested_fix": "Restore without journaling, for example an explicit resume option on `callDiagnostics.turnPhase` that resets the clock and ring only, or skip `persist` when the restored phase and ids equal those before the wait.",
+      "evidence": "Loop order in runAgentTurnCore: `turnPhase(\"batch.end\", { batchId })`, next iteration `roundState.round >= roundState.maxRounds`, `stopAtRoundLimit`, `whileOperatorAnswers`. `TURN_PHASES[\"batch.end\"]` is `journaled: true`. The round-limit test asserts the phase comes back in the ring but does not read the journal.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "operator-wait-restore-rejournals-batch-end",
+      "blocking_merge": false
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "const wrapUp = await finishWithBudgetSummary(",
+      "problem": "The two wrap-up requests report `model.request` but never `model.done`. `finishWithBudgetSummary` and `finishWithSubmitResult` also prune or compact before their request and write history after it, and all of that is attributed to `model.request`, which the watcher never judges.",
+      "impact": "The body states that `model.done` marks the end of a stream, so parking after it is flagged. That holds for the main loop only; for these two paths a turn parked before or after the stream is not reported, and their `turn.end` always shows `lastPhase: model.request`, as if the turn ended inside the stream.",
+      "suggested_fix": "Move the `model.request` report to just before `streamWrapUpRound` and add `model.done` just after it, by passing the phase reporter into both helpers.",
+      "evidence": "The three `turnPhase(\"model.request\"…)` sites in agent.ts are the main loop, finishSubagentWithSubmitResult and the no-progress wrap-up; only the main loop is followed by `turnPhase(\"model.done\"…)`. No concrete parked wait in these helpers was found, hence minor.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "wrapup-model-done-missing",
+      "blocking_merge": false
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "sessionId: options.sessionId ?? `acp-${randomUUID()}`,",
+      "problem": "`startAcpDiagnostics` passes no `onJournalError`, so a failed journal write uses the default handler, which writes `keryx: diagnostics journal unavailable (CODE).` to stderr. The function's own comment avoids stderr lines because Desktop shows the end of stderr as the reason a process stopped.",
+      "impact": "With an unwritable config directory, a later silent stop could be shown with this line as its reason. How Desktop picks the text is outside this repository, so this is an observation.",
+      "suggested_fix": "Pass an `onJournalError` that words the line as a non-fatal warning, or route it through the server's `logError`.",
+      "evidence": "`start()` in call-diagnostics.ts: `warnJournal = opts.onJournalError ?? ((code) => { process.stderr.write(...) })`.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "acp-journal-warning-stderr",
+      "blocking_merge": false
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 1,
+    "minor": 2,
+    "info": 1
+  }
+}
+```
+
+## Logic Review, wave 1
+
+- Range: f36105b..841f07f4b, diff mode. Spec compliance gate: ran against the PR body.
+- Spec gaps (blocker): none; every listed item has an implementation. F-001 is an outcome that is implemented but wrong in the main hosts.
+
+### Verified clean (by reading)
+- Trace closure: `turnBegin` is directly before the `try` in `runAgentTurn` and `turnEnd` is first in its `finally`, so every return and throw of the core closes the turn. A throw gives `error`. Work before `turnBegin` (origin note) and after `turnEnd` (`closeSlateOnFlowDone`, review disclosure) is outside the trace.
+- Operator waits: all three call sites of `whileOperatorAnswers` (hook card, round limit, reviewer context) restore in `finally`, also on a throw. They run one after another in a turn; none is nested or concurrent. Child turns have their own phase.
+- Call ownership: `executeCallRegistered` and `runWithCallWatchdog` begin the call inside `inTurn`; `runConcurrentSpawnBatch` goes through `executeCall` on all three of its paths; a nested `runAgentTurn` overrides the store.
+- Lost lease in a batch: both shells cancel the turn and detach the ref in the same synchronous listener, so the abort branch sees a detached ref and journals the skip once. Sequential calls reach the same note at `call.persist`.
+- Phase waits in `model.done`: recovery delay is capped at 5 minutes and the review-gate wait at 1 minute, both under the 10 minute limit.
+- Readline notices: both loops check after command dispatch and the empty-line check, and before the held queue.
+- Desktop: the refused-save event is on the only path after `runAgentTurn` returns with a lost lease.
+
+### Not checked
+- No code was run (`exec_budget_s: 0`). F-001 rests on the code path. The saved run of the changed tests shows 494 pass, 0 fail, 2 skip.
+- The failing tests in the other saved suite logs were not traced to a cause.
+- Desktop's handling of stderr is outside this repository.
+- `gdgraph affected` reported no built index, so callers were found by text search.
