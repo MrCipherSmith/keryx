@@ -15,7 +15,8 @@
 //      held across the agent run: the agent's own `keryx gdgraph build` must be
 //      able to take it.
 //   2. flow checks: `in-progress`, AC frozen, `flow next` is `ready`, no open
-//      attempt, attempt count under the cap.
+//      attempt, no lane in a `task-prs` flow (`task-has-lane`: the task closes
+//      on a merge no run can make), attempt count under the cap.
 //   3. containment (AC13): `trust` refuses (`sandbox-unavailable`) unless the
 //      hardened unattended sandbox can be built here — no launcher, a launcher
 //      that cannot create namespaces, a non-Linux host, or an operator opt-out
@@ -76,7 +77,7 @@ import { ensureLocksDir, keryxLocksDir } from "../lib/maintenance-lock";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
 import { spendFromTokens } from "../review/caps";
-import { closedFlowNextText } from "../flow/service";
+import { closedFlowNextText, hasLaneToLand } from "../flow/service";
 import type { FlowService, FlowTask } from "../flow/types";
 import type { TriggerDispatch, TriggerEntry } from "../trigger/config";
 import type {
@@ -700,6 +701,17 @@ async function dispatchLocked(
       "open-attempt",
       `task ${task.id} carries an open attempt (${decision.resume.reason}) — someone may be working it, or its work half-landed. ` +
         "Resolve it (`keryx flow task attempt … --outcome failed|blocked` or `task done`) before an unattended run touches it.",
+      task,
+    );
+  }
+  // Refused here, not at `task done`: there the run is already paid for, and its passing work would read as failed.
+  if (hasLaneToLand(state, task)) {
+    return refusal(
+      runId,
+      flow,
+      "task-has-lane",
+      `task ${task.id} has a lane (${task.lane?.pr ?? task.lane?.branch}) and closes once that pull request is merged into the flow branch — ` +
+        `an unattended run cannot merge it. Finish the lane, then \`keryx flow task done ${flow} ${task.id}\`.`,
       task,
     );
   }

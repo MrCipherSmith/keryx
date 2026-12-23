@@ -8,6 +8,7 @@ import type { AcKindError, AcKindReport, AcKindRecord } from "./ac-kinds";
 import type { FlowOrigin, OriginReading } from "./origin";
 import type { OutcomeAuthor, OutcomeAuthorReading } from "./outcome-author";
 import type { FlowDelivery } from "./delivery";
+import type { TaskLane } from "./lane";
 import type { TaskModelRecord, TaskPlanRequest, TaskTierRecord } from "./task-plan";
 
 export type { Identity, IdentityBasis } from "./identity";
@@ -109,11 +110,12 @@ export type FlowTask = {
    * accused of carrying one.
    */
   origin?: "scaffold" | undefined;
-  // Flow 571: the task's plan (`flow task plan`) and its lane.
+  // Flow 571: the task's plan (`flow task plan`).
   files?: string[] | undefined;
   tier?: TaskTierRecord | undefined;
   model?: TaskModelRecord | undefined;
-  lane?: { branch: string; pr?: string | undefined } | undefined;
+  /** Flow 571: the task's own branch and pull request in a `task-prs` flow. See `./lane`. */
+  lane?: TaskLane | undefined;
 };
 
 export type FlowSource = {
@@ -458,7 +460,8 @@ export interface TrackerAdapter {
   detect(): Promise<boolean>;
   parseRef(input: string): TrackerRef | null;
   fetchIssue(ref: TrackerRef): Promise<{ title: string; body: string } | null>;
-  prStatus(url: string): Promise<{
+  /** `checks: false` skips reading the checks (`checksGreen` is then `null`); `timeoutMs` bounds each read. */
+  prStatus(url: string, options?: { checks?: boolean; timeoutMs?: number }): Promise<{
     exists: boolean;
     isDraft: boolean;
     checksGreen: boolean | null; // null = unknown/pending
@@ -485,6 +488,12 @@ export interface TrackerAdapter {
      * merged (flow 364, AC4).
      */
     state?: string | null | undefined;
+    /** The branch the pull request comes from; `undefined`/`null` means UNKNOWN (flow 571). */
+    headRefName?: string | null | undefined;
+    /** Why the pull request could not be read, when `exists` is false and the reader knows (flow 571). */
+    error?: string | undefined;
+    /** GitHub answered that there is no such pull request (or none this account may see), so `error` is an answer, not a failed read. */
+    missing?: boolean | undefined;
   }>;
   comment(ref: TrackerRef, body: string): Promise<boolean>;
 }
@@ -824,6 +833,13 @@ export interface FlowService {
     projectContext?: { resultFile?: string | undefined; resolvedFile?: string | undefined } | undefined;
   }): Promise<FlowState>;
   /**
+   * Flow 571: record a task's branch and pull request in a `task-prs` flow, or
+   * `clear` a lane recorded by mistake, with the reason. Refuses a pull request it cannot read.
+   */
+  taskLane(
+    input: { cwd: string; id: string; taskId: string } & ({ branch: string; pr?: string | undefined } | { clear: string }),
+  ): Promise<FlowState>;
+  /**
    * Record one execution attempt against a task: increments `attempts.count`
    * and appends to the append-only `attempts.log`. The counter lives in
    * flow.json precisely so a loop bound survives a session restart — an
@@ -882,7 +898,7 @@ export interface FlowService {
   acKinds(input: { cwd: string; id: string }): Promise<{ report: AcKindReport; errors: readonly AcKindError[] }>;
   implemented(input: { cwd: string; id: string; prUrl: string; fixOf?: string | undefined }): Promise<FlowState>;
   baseSet(input: { cwd: string; id: string; base: string; reason: string }): Promise<FlowState>;
-  /** Flow 571: change the delivery mode. Refused once a task has an attempt or a code task is done. */
+  /** Flow 571: change the delivery mode. Refused once a task has an attempt or a lane, or a code task is done. */
   deliverySet(input: { cwd: string; id: string; delivery: string; reason: string }): Promise<FlowState>;
   /** Flow 571: record or repair the flow branch of a `task-prs` flow. */
   branchSet(input: { cwd: string; id: string; branch: string; reason: string }): Promise<FlowState>;

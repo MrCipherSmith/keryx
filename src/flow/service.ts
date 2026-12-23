@@ -13,6 +13,7 @@ import {
 } from "./machine";
 import { reviewGate } from "./review-gate";
 import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
+import { assertLaneLanded, laneToClear, readLanePr, readLaneToClose, resolveLane } from "./lane";
 import { applyTaskPlan, checkTierFlags, prepareTaskPlan } from "./task-plan";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
@@ -50,6 +51,7 @@ import { collectContext } from "./context";
 import { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { FLOW_DELIVERY_MODES, readDelivery } from "./delivery";
+export { hasLaneToLand } from "./lane";
 export { readyDecision, type HeldTask } from "./ready";
 import { DEFAULT_TASKS } from "./default-tasks";
 import {
@@ -266,7 +268,7 @@ type PrObservation =
   | { kind: "merged-commit" }
   | { kind: "tracker-unavailable" }
   | { kind: "unevaluable" }
-  | { kind: "observed"; exists: boolean; state: string | null };
+  | { kind: "observed"; exists: boolean; state: string | null; unread?: string | undefined };
 
 type CompletionGateEvaluation = {
   gates: GateOutcome[];
@@ -295,6 +297,7 @@ function prMergeState(pr: PrObservation, gates: readonly GateOutcome[]): PrMerge
     case "unevaluable":
       return { state: "unknown", detail: "the tracker call failed" };
     case "observed": {
+      if (pr.unread) return { state: "unknown", detail: `the PR could not be read: ${pr.unread}` };
       if (!pr.exists) return { state: "not-found", detail: "the tracker found no such PR" };
       const state = pr.state?.toUpperCase();
       if (state === "MERGED") return { state: "merged", detail: "PR merged" };
@@ -620,7 +623,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       try {
         if (deps.tracker && (await deps.tracker.detect())) {
           const status = await deps.tracker.prStatus(flow.pr.url);
-          pr = { kind: "observed", exists: status.exists, state: status.state ?? null };
+          const unread = status.exists || status.missing ? undefined : status.error;
+          pr = { kind: "observed", exists: status.exists, state: status.state ?? null, unread };
           if (typeof status.headSha === "string" && status.headSha !== "") {
             evaluatedHeadCommit ??= status.headSha;
           }
@@ -630,7 +634,15 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
               : {
                   name: "pull-request",
                   status: "fail",
-                  detail: !status.exists ? "PR not found" : "PR checks not green",
+                  // Fixed texts: a gate detail is stored in flow.json, and an operator's yes is bound to it word
+                  // for word. The reader's own cause goes to the merge reading, which is only printed.
+                  detail: !status.exists
+                    ? unread
+                      ? "PR could not be read"
+                      : "PR not found"
+                    : status.checksGreen === null
+                      ? "PR checks could not be read"
+                      : "PR checks not green",
                 },
           );
         } else {
@@ -1297,6 +1309,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     },
 
     async taskDone({ cwd, id, taskId, disposition, reason, acRefs, evidenceRefs, runLink, projectContext }): Promise<FlowState> {
+      // Flow 571: GitHub is asked before the lock; the gate below judges the answer under it.
+      const laneReading = await readLaneToClose(cwd, deps.tracker, (await load(cwd, id)).flow, taskId, { disposition, reason });
       return mutate(cwd, id, async ({ dir, flow }) => {
       refuse(closedFlowRefusal("flow task done", flow));
       await assertAcIntact(cwd, dir, flow);
@@ -1313,6 +1327,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         resultFile: projectContext?.resultFile,
         resolvedFile: projectContext?.resolvedFile,
       });
+      assertLaneLanded(flow, task, { disposition, reason }, laneReading);
       task.status = "done";
       // Disposition is distinct from status (TM-01 §6). Honor an explicit
       // disposition; otherwise default a completed task to "completed".
@@ -1373,6 +1388,31 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         recordAttempt(task, task.disposition, now(), task.dispositionReason);
       }
       return save(cwd, dir, flow, "task-done", `${task.id}: ${task.title}${contextCheck.journal ? ` — ${contextCheck.journal}` : ""}`);
+      });
+    },
+
+    async taskLane({ cwd, id, taskId, ...change }): Promise<FlowState> {
+      if ("clear" in change) {
+        if (!change.clear.trim()) throw new Error('flow task lane --clear requires --reason "<why>"');
+        validateSingleLineReason(change.clear);
+      }
+      // Asked before the lock, as in `taskDone`.
+      const reading = "clear" in change || change.pr === undefined ? undefined : await readLanePr(cwd, deps.tracker, change.pr);
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow task lane", flow));
+        await assertAcIntact(cwd, dir, flow);
+        const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
+        if (!task) {
+          throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
+        }
+        if ("clear" in change) {
+          const { branch, pr } = laneToClear(task);
+          delete task.lane;
+          return save(cwd, dir, flow, "task-lane-cleared", `${task.id}: ${branch}${pr ? ` -> ${pr}` : ""} (${change.clear.trim()})`);
+        }
+        const lane = await resolveLane(cwd, flow, task, change, reading);
+        task.lane = lane;
+        return save(cwd, dir, flow, "task-lane-set", `${task.id}: ${lane.branch}${lane.pr ? ` -> ${lane.pr}` : ""}`);
       });
     },
 
@@ -1594,7 +1634,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         await assertAcIntact(cwd, dir, flow);
         const started = startedTask(flow.tasks);
         if (started) {
-          const why = (started.attempts?.count ?? 0) > 0 ? "already has an attempt" : "is already done";
+          const why =
+            (started.attempts?.count ?? 0) > 0 ? "already has an attempt" : started.lane ? "already has a lane" : "is already done";
           throw new Error(
             `flow delivery set: ${started.id} of flow ${flow.id} ${why}, so the delivery mode is fixed at ${readDelivery(flow)}.`,
           );
@@ -1621,7 +1662,12 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           );
         }
         const previous = flow.branch ?? "not set";
-        flow.branch = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
+        const next = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
+        const taken = flow.tasks.find((task) => task.lane?.branch === next);
+        if (taken) {
+          throw new Error(`flow branch set: "${next}" is the lane of ${taken.id} in flow ${flow.id}, and a lane cannot be the flow branch.`);
+        }
+        flow.branch = next;
         return save(cwd, dir, flow, "branch-set", `${previous} -> ${flow.branch} (${reason.trim()})`);
       });
     },
@@ -1642,7 +1688,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       if (deps.tracker && (await deps.tracker.detect())) {
         const pr = await deps.tracker.prStatus(prUrl);
         if (!pr.exists) {
-          throw new Error(`PR not found or inaccessible: ${prUrl}`);
+          throw new Error(`PR not found or inaccessible: ${prUrl}${pr.error ? ` (${pr.error})` : ""}`);
         }
         if (!pr.isDraft) {
           detail += " (warning: PR is not a draft)";

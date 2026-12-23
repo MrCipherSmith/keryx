@@ -42,6 +42,7 @@ import { githubAdapter } from "../flow/tracker/github";
 import { repairMovedFlowReviewRecords } from "../review/flow-move";
 import { runCheckAc, tryAdvisoryCheckAc } from "./flow-check-ac";
 import { FLOW_DELIVERY_HELP, deliveryFlag, deliveryLines, runBranch, runDelivery } from "./flow-delivery";
+import { FLOW_TASK_LANE_HELP, runTaskLane } from "./flow-task-lane";
 import { FLOW_READY_HELP, runReady } from "./flow-ready";
 import { FLOW_TASK_PLAN_HELP, runTaskPlan, taskPlanLines } from "./flow-task-plan";
 import { createCodeHealthService } from "../health/service";
@@ -1196,6 +1197,7 @@ async function runTask(args: string[]): Promise<void> {
     }
     return;
   }
+  if (sub === "lane") return await runTaskLane(getService(), args.slice(1));
   if (sub === "attempt") {
     const id = positional(args, 1);
     const taskId = positional(args, 2);
@@ -1217,7 +1219,7 @@ async function runTask(args: string[]): Promise<void> {
     );
     return;
   }
-  throw new Error("Usage: keryx flow task <add|plan|depends|done|attempt> ...");
+  throw new Error("Usage: keryx flow task <add|plan|depends|done|lane|attempt> ...");
 }
 
 async function runOwner(args: string[]): Promise<void> {
@@ -1973,6 +1975,7 @@ function printHelp(): void {
     FLOW_TASK_PLAN_HELP,
     'keryx flow task done <id> <taskId> [--disposition completed|blocked|failed|skipped] [--reason "<why>"]',
     'keryx flow task done <id> <taskId> --result <result.json> --resolved <resolved.json> [--ac AC1,AC2] [--evidence <path|ref>,...]   (pin the task result against the resolved project context)',
+    ...FLOW_TASK_LANE_HELP,
     'keryx flow task attempt <id> <taskId> --outcome started|failed|blocked [--detail "<what happened>"]',
     'keryx flow task depends <id> <taskId> --on T1,T2|none --reason "<why>"   (repair an unsatisfiable dependsOn)',
     'keryx flow owner set <id> --owner "<name>" --reason "<why>"   (the human accountable; never inferred)',

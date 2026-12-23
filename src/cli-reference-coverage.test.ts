@@ -133,7 +133,7 @@ function referenceSection(reference: string, verb: string): string | undefined {
 // Subcommands on a flow branch whose reference section a later task of the same
 // flow writes. An entry fails the test below as soon as the section names it, so
 // it cannot outlive the docs task.
-const AWAITING_DOCS = ["skills tier-model"]; // flow 571, T11
+const AWAITING_DOCS = ["flow lane", "skills tier-model"]; // flow 571, T11
 
 test("every routed subcommand is named in its verb's reference section", async () => {
   const [reference, entries] = await Promise.all([

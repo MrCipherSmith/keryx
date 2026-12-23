@@ -100,10 +100,10 @@ const FORBIDDEN_FLOW_VERBS: readonly RegExp[] = [
   /\bflow\s+ac\s+(?:update|reseal|confirm)\b/,
   /\bflow\s+implemented\b/,
   /\bflow\s+complete\b/,
-  /\bflow\s+base\s+set\b/,
+  /\bflow\s+(?:base|branch|delivery)\s+set\b/,
   /\bflow\s+renumber\b/,
   /\bflow\s+(?:block|unblock)\b/,
-  /\bflow\s+task\s+(?:add|plan|depends|done|attempt|skip)\b/,
+  /\bflow\s+task\s+(?:add|plan|depends|done|attempt|skip|lane)\b/,
   /\bflow\s+start\b/,
   // Flow 299 (AC4): minting a completion confirmation token, and moving a flow
   // out of `completing`, belong to the operator.

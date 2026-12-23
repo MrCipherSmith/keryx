@@ -30,17 +30,18 @@ const CODE_KINDS: ReadonlySet<string> = new Set(["implement", "test", "docs"]);
 
 /**
  * The first task whose work has started or landed, which fixes the mode: one with
- * an attempt, or a code task closed without one (`flow task done` records none).
+ * an attempt or a lane, or a code task closed without one (`flow task done` records none).
  */
 export function startedTask(tasks: readonly FlowTask[]): FlowTask | undefined {
   return tasks.find(
     (task) =>
       (task.attempts?.count ?? 0) > 0 ||
+      task.lane !== undefined ||
       (task.status === "done" && task.disposition !== "skipped" && CODE_KINDS.has(task.kind)),
   );
 }
 
-async function git(cwd: string, args: string[]): Promise<{ code: number; out: string }> {
+export async function git(cwd: string, args: string[]): Promise<{ code: number; out: string }> {
   try {
     const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
@@ -108,16 +109,8 @@ async function baseBranches(
   return { names, recorded: false };
 }
 
-/**
- * `branch` as the flow branch: the stored spelling, or a throw saying why it
- * cannot be one. `command` prefixes the message.
- */
-export async function checkFlowBranch(
-  cwd: string,
-  flow: Pick<FlowState, "id" | "baseBranch">,
-  branch: string,
-  command: string,
-): Promise<string> {
+/** `branch` as the plain name of a local branch, or a throw. `command` prefixes the message. */
+export async function localBranchName(cwd: string, branch: string, command: string): Promise<string> {
   const remotes = await remoteNames(cwd);
   // Stripped first, checked second: `refs/heads/-x` must not get past the leading-dash refusal.
   const name = assertGitRevision(branch.trim().replace(/^refs\/heads\//, ""));
@@ -130,7 +123,26 @@ export async function checkFlowBranch(
   ) {
     throw new Error(`${command}: "${branch}" is not a local branch name.`);
   }
-  const base = await baseBranches(cwd, flow.baseBranch, remotes);
+  return name;
+}
+
+/** Whether a local branch name is the flow's base branch. */
+export async function isBaseBranch(cwd: string, flow: Pick<FlowState, "baseBranch">, name: string): Promise<boolean> {
+  return (await baseBranches(cwd, flow.baseBranch, await remoteNames(cwd))).names.includes(name);
+}
+
+/**
+ * `branch` as the flow branch: the stored spelling, or a throw saying why it
+ * cannot be one. `command` prefixes the message.
+ */
+export async function checkFlowBranch(
+  cwd: string,
+  flow: Pick<FlowState, "id" | "baseBranch">,
+  branch: string,
+  command: string,
+): Promise<string> {
+  const name = await localBranchName(cwd, branch, command);
+  const base = await baseBranches(cwd, flow.baseBranch, await remoteNames(cwd));
   if (base.names.includes(name)) {
     throw new Error(
       `${command}: "${name}" is ${base.recorded ? "the recorded base branch" : "the default branch"} of flow ${flow.id}, ` +
