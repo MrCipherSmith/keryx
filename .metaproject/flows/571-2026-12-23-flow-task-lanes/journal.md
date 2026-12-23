@@ -60,3 +60,13 @@
 - Reading of AC5 to confirm with the owner: a task with an open attempt holds its files too, not only a task with an open lane, because the lane is recorded after the pull request is opened. A task whose own lane is open is not listed. Two ready tasks may share a file; each names the other in `overlaps`, and the mode file (T10) must pick tasks with no overlap.
 - Every lane cut its review process down: no verifier, premise or mutation pass, no ingest or completion. The rounds are reviewers and fixes only.
 - A CLI-reference test requires every subcommand to be documented; lanes put theirs on an "awaiting docs" list that T11 must empty.
+- 2026-12-23T12:07:33.416Z - task-done: T9: flow task lane and the task done gate (AC6, AC7)
+- 2026-12-23T12:08:19.364Z - task-added: T13: Wire the tier resolver into flow task plan (AC3, AC10)
+
+## 2026-12-23 T9 landed, wave 2 complete
+- T9 landed through pull request 1772, merge commit `03dcb3e51`, all checks green. Four rounds: 3, 1, 2 and 0 `major` (the two in round 3 were caused by the round 2 fix); every finding of `minor` or above fixed. AC7's mutation pass was judged by reading, not run.
+- Added beyond the task: `flow task lane --clear --reason` (journaled, refused for completed tasks and for unattended runs); the trigger dispatcher refuses a task with a lane (`task-has-lane`); unattended runs cannot use `flow branch set` or `flow delivery set`.
+- Owner's decision on AC5: accepted that a task with an open attempt holds its files, not only a task with an open lane.
+- Added task T13: wire `taskTierModelHere` into `resolveTaskModel` of `flow task plan`, in its own lane with its own review.
+- For T11: document `flow task lane` and empty `AWAITING_DOCS` in `src/cli-reference-coverage.test.ts`; add `task-has-lane` to the refusal codes in `docs/docs/cli-reference.md`.
+- Follow-ups outside this flow, not fixed: `flow implemented --pr` and the flow's own pull request URL reach `gh` unchecked for the repository; `flow complete` and `flow check-complete` read the same pull request twice; a `gh` timeout leaves the process lingering about 25 s; `flow base set` accepts a branch that is a task's lane; the macOS terminal test "switching sessions restores the full context" timed out once and passed twice.

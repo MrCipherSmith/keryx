@@ -11,7 +11,7 @@
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
   "status": "in-progress",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T11:54:08.319Z",
+  "updatedAt": "2026-12-23T12:08:19.364Z",
   "source": {
     "type": "description",
     "ref": null
@@ -192,7 +192,7 @@
       "id": "T9",
       "title": "flow task lane and the task done gate (AC6, AC7)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
@@ -208,7 +208,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR 1772 merged into feat/flow-task-lanes as 03dcb3e51, all checks green"
     },
     {
       "id": "T10",
@@ -252,6 +254,23 @@
       "status": "todo",
       "dependsOn": [
         "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T13",
+      "title": "Wire the tier resolver into flow task plan (AC3, AC10)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T6",
+        "T7"
       ],
       "attempts": {
         "count": 0,
@@ -380,6 +399,16 @@
       "at": "2026-12-23T11:54:08.319Z",
       "event": "task-done",
       "detail": "T8: flow next --ready with the file-overlap rule (AC5)"
+    },
+    {
+      "at": "2026-12-23T12:07:33.416Z",
+      "event": "task-done",
+      "detail": "T9: flow task lane and the task done gate (AC6, AC7)"
+    },
+    {
+      "at": "2026-12-23T12:08:19.364Z",
+      "event": "task-added",
+      "detail": "T13: Wire the tier resolver into flow task plan (AC3, AC10)"
     }
   ],
   "acKinds": {
