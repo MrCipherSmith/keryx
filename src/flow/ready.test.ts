@@ -239,15 +239,44 @@ describe("keryx flow next --ready", () => {
     const text = await keryx(root, "flow", "next", "001", "--ready");
     expect(text.code).toBe(0);
     expect(text.stdout).toContain("2 task(s) can start now");
+    expect(text.stdout).toContain("worker limit: 3 (flow.max_task_workers)");
 
     const json = JSON.parse((await keryx(root, "flow", "next", "001", "--ready", "--json")).stdout);
     expect(json.kind).toBe("ready");
+    expect(json.maxWorkers).toBe(3);
     expect(json.ready.map((entry: { task: FlowTask }) => entry.task.id)).toEqual(["T1", "T2"]);
 
     const plain = JSON.parse((await keryx(root, "flow", "next", "001", "--json")).stdout);
     expect(plain.task.id).toBe("T1");
     expect(plain.ready).toBeUndefined();
     expect(await Bun.file(file).text()).toBe(before);
+  }, 90_000);
+
+  test("states the configured worker limit in every answer and does not cut the list to it", async () => {
+    const { root, file } = await flowWith([task("T1", { files: ["a.ts"] }), task("T2", { files: ["b.ts"] })]);
+    await writeFile(path.join(root, ".metaproject", "tasks.config.json"), '{"flow":{"max_task_workers":1}}', "utf8");
+    const flow = await Bun.file(file).json();
+
+    async function expectLimit(kind: string): Promise<{ ready?: unknown[] }> {
+      const text = await keryx(root, "flow", "next", "001", "--ready");
+      expect(text.stdout).toContain("worker limit: 1 (flow.max_task_workers)");
+      const json = JSON.parse((await keryx(root, "flow", "next", "001", "--ready", "--json")).stdout);
+      expect(json.kind).toBe(kind);
+      expect(json.maxWorkers).toBe(1);
+      return json;
+    }
+
+    expect((await expectLimit("ready")).ready).toHaveLength(2);
+    const variants: Array<[string, object]> = [
+      ["waiting", { tasks: [task("T1", { lane })] }],
+      ["blocked", { tasks: [task("T1", { dependsOn: ["T7"] })] }],
+      ["none", { tasks: [task("T1", { status: "done" })] }],
+      ["closed", { status: "closed" }],
+    ];
+    for (const [kind, over] of variants) {
+      await writeFile(file, JSON.stringify({ ...flow, ...over }, null, 2), "utf8");
+      await expectLimit(kind);
+    }
   }, 90_000);
 
   test("names what holds each task, and says when it can only wait", async () => {

@@ -89,6 +89,7 @@ export { appendJournal, flowsRoot, listFlowDirs } from "./store";
 // Flow 565: the local-package-storage probe and the close/reopen vocabulary, reached by the CLI
 // and the operator card through this facade (import policy, rule 2).
 export { readPackageStorage } from "./package-storage";
+export { readMaxTaskWorkers } from "./task-workers";
 export {
   closeContext,
   closeDetails,
