@@ -9,7 +9,7 @@ const BRANCH_USAGE = 'Usage: keryx flow branch set <id> --branch <branch> --reas
 
 export const FLOW_DELIVERY_HELP: readonly string[] = [
   'keryx flow delivery set <id> single-pr|task-prs --reason "<why>"   (how code tasks land; `flow init --delivery task-prs` sets it at creation; refused once a task has an attempt or a lane, or a code task is done)',
-  'keryx flow branch set <id> --branch <branch> --reason "<why>"   (record or repair the flow branch of a task-prs flow; never the base branch)',
+  'keryx flow branch set <id> --branch <branch> --reason "<why>"   (record or repair the flow branch of a task-prs flow; never the base or the default branch)',
 ];
 
 /**

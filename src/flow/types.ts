@@ -351,7 +351,7 @@ export type FlowState = {
   baseBranch?: string | undefined;
   /** Flow 571: how code tasks are delivered. Absent reads as `single-pr`. See `./delivery`. */
   delivery?: FlowDelivery | undefined;
-  /** Flow 571: the flow's own branch, recorded only in `task-prs` mode. Never the base branch. */
+  /** Flow 571: the flow's own branch, recorded only in `task-prs` mode. Never the base branch or the repository's default branch. */
   branch?: string | undefined;
   merged?: { commit: string; ref: "origin/main"; at: string } | undefined;
   /**

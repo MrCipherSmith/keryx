@@ -83,7 +83,7 @@ export function flowStateSchema(): Record<string, unknown> {
       branch: {
         type: "string",
         description:
-          "flow 571: the flow's own branch in `task-prs` mode, recorded by `flow start` or `flow branch set`. Never the base branch.",
+          "flow 571: the flow's own branch in `task-prs` mode, recorded by `flow start` or `flow branch set`. Never the base branch or the repository's default branch.",
       },
       gates: {
         type: "object",
