@@ -172,9 +172,9 @@ export function reviewSessionMode(reviewMode: "auto" | "manual" | undefined): Re
   return reviewMode === "manual" ? "trust" : "auto";
 }
 
-/** What `sendPrompt` sends beside the text as `_meta.keryx`. `source: "assistant"`: the assistant chat sent it (flow 542). */
+/** What `sendPrompt` sends beside the text as `_meta.keryx`. `source: "assistant"`: the assistant chat sent it (flow 542), for work that began in `workOrigin`. */
 type PromptMeta = { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number }
-  | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions } | { source: "assistant" };
+  | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions } | { source: "assistant"; workOrigin?: string };
 
 /**
  * `sessionId`'s turn slot is free: held here, no turn running (this client's, a Telegram line's or a wake turn), no
@@ -187,8 +187,8 @@ export function turnSlotFree(reg: SessionRegistry<unknown>, sessionId: string): 
 
 /** The two ways the assistant's deliveries submit a text, each marking it as from the assistant. */
 interface AssistantSubmit {
-  sendAssistantPrompt(text: string, sessionId: string): boolean;
-  queueAssistantPrompt(text: string, sessionId: string): boolean;
+  sendAssistantPrompt(text: string, sessionId: string, workOrigin?: string): boolean;
+  queueAssistantPrompt(text: string, sessionId: string, workOrigin?: string): boolean;
 }
 
 /**
@@ -197,14 +197,14 @@ interface AssistantSubmit {
  * review r1 F-024).
  */
 export function assistantDeliveryHost<T extends AssistantSubmit>(session: T): Omit<T, "sendPrompt" | "queuePrompt"> & {
-  sendPrompt(text: string, target?: string): boolean;
-  queuePrompt(text: string, sessionId: string): boolean;
+  sendPrompt(text: string, target?: string, workOrigin?: string): boolean;
+  queuePrompt(text: string, sessionId: string, workOrigin?: string): boolean;
 } {
   return {
     ...session,
     // A delivery always names its session (`deliverToSession`); an unnamed one sends nothing.
-    sendPrompt: (text: string, target?: string) => target !== undefined && session.sendAssistantPrompt(text, target),
-    queuePrompt: (text: string, sessionId: string) => session.queueAssistantPrompt(text, sessionId),
+    sendPrompt: (text: string, target?: string, workOrigin?: string) => target !== undefined && session.sendAssistantPrompt(text, target, workOrigin),
+    queuePrompt: (text: string, sessionId: string, workOrigin?: string) => session.queueAssistantPrompt(text, sessionId, workOrigin),
   };
 }
 
@@ -647,9 +647,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   }, [terminalRuns]);
 
   /** Puts `text` in `sessionId`'s queue; false when the window does not hold the session. */
-  const queueText = useCallback((text: string, sessionId: string, source?: "assistant"): boolean => {
+  const queueText = useCallback((text: string, sessionId: string, source?: "assistant", workOrigin?: string): boolean => {
     if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
-    dispatch({ t: "queueAdd", sessionId, text, ...(source ? { source } : {}) });
+    dispatch({ t: "queueAdd", sessionId, text, ...(source ? { source } : {}), ...(workOrigin !== undefined ? { workOrigin } : {}) });
     return true;
   }, [dispatch]);
 
@@ -694,7 +694,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (tookSlot.has(c.sessionId)) continue;
         const next = pendingQueueSend(c, turnRunning(c));
         // A resume at the front was step 1's: sent there, or refused on the same checks it would meet here.
-        const meta = next?.issueLaunchId ? { issueLaunchId: next.issueLaunchId } : next?.source ? { source: next.source } : undefined;
+        const meta = next?.issueLaunchId ? { issueLaunchId: next.issueLaunchId } : next?.source ? { source: next.source, ...(next.workOrigin !== undefined ? { workOrigin: next.workOrigin } : {}) } : undefined;
         if (next && !next.resumeIssueQuestions && sendPrompt(next.text, c.sessionId, undefined, false, undefined, meta)) dispatch({ t: "queueShift", sessionId: c.sessionId });
       }
     },
@@ -1781,14 +1781,14 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
      * `sendPrompt` of a text the assistant chat sent: marked as the assistant's (flow 542, review r1 F-024), and sent
      * only when the turn slot is free (review r2 F-002), so keryx never refuses it after this said it was sent.
      */
-    sendAssistantPrompt: (text: string, sessionId: string): boolean =>
-      turnSlotFree(live.current.reg, sessionId) && sendPrompt(text, sessionId, undefined, false, undefined, { source: "assistant" }),
+    sendAssistantPrompt: (text: string, sessionId: string, workOrigin?: string): boolean =>
+      turnSlotFree(live.current.reg, sessionId) && sendPrompt(text, sessionId, undefined, false, undefined, { source: "assistant", ...(workOrigin !== undefined ? { workOrigin } : {}) }),
     /** `queuePrompt` of a text the assistant chat sent: it keeps the assistant's mark in the queue and when sent. */
-    queueAssistantPrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId, "assistant"),
+    queueAssistantPrompt: (text: string, sessionId: string, workOrigin?: string): boolean => queueText(text, sessionId, "assistant", workOrigin),
     /** The assistant's stop with a text (Send now): the text goes first, marked the assistant's; a paused queue holds the rest. */
-    queueAssistantFirst: (text: string, sessionId: string): boolean => {
+    queueAssistantFirst: (text: string, sessionId: string, workOrigin?: string): boolean => {
       if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
-      dispatch({ t: "queueAdd", sessionId, text, source: "assistant", front: true });
+      dispatch({ t: "queueAdd", sessionId, text, source: "assistant", ...(workOrigin !== undefined ? { workOrigin } : {}), front: true });
       return true;
     },
     /** The assistant's stop (`project_session_stop`, confirmed on its card): Stop when `pauseQueue`, Send now's stop when not. */

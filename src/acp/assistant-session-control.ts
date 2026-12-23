@@ -14,6 +14,7 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import { fromOutside, isPlainId } from "./assistant-outside-text";
 import type { AssistantProject } from "./assistant-project-refresh";
@@ -57,6 +58,8 @@ export interface StopProjectRequest {
   readonly project: string;
   readonly projectSessionId: string;
   readonly thenSend?: string;
+  /** Where the work of `thenSend` began (`SendToProjectRequest.workOrigin`). */
+  readonly workOrigin: WorkOrigin;
 }
 
 export type AskProjectFn = (request: AskProjectRequest, signal: AbortSignal) => Promise<AcpClientRequestOutcome>;
@@ -394,7 +397,7 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
       const stopProject = deps.stopProject as StopProjectFn;
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
-      const request: StopProjectRequest = { project: entry.path, projectSessionId: stop.sessionId, ...(stop.thenSend !== undefined ? { thenSend: stop.thenSend } : {}) };
+      const request: StopProjectRequest = { project: entry.path, projectSessionId: stop.sessionId, workOrigin: ctx?.workOrigin?.current() ?? "unknown", ...(stop.thenSend !== undefined ? { thenSend: stop.thenSend } : {}) };
       const outcome = await stopProject(request, signal);
       return stopResult(outcome, entry, stop, timeout.aborted, waitMs, deps.repliesFollow === true);
     },

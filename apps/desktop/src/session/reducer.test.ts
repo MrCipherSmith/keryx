@@ -691,6 +691,14 @@ describe("a text the assistant sent carries its mark", () => {
     expect(users(s, "s1")).toEqual([["relayed", "assistant"], ["typed", undefined]]);
   });
 
+  test("where its work began waits with it in the queue, and goes when the operator rewords the text", () => {
+    const queued = run(twoHeld, { t: "queueAdd", sessionId: "s1", text: "relayed", source: "assistant", workOrigin: "telegram" }, { t: "queueAdd", sessionId: "s1", text: "typed", workOrigin: "telegram" });
+    expect(queued.convs.s1?.queue.map((prompt) => prompt.workOrigin)).toEqual(["telegram", undefined]);
+    const id = queued.convs.s1!.queue[0]!.id;
+    const edited = run(queued, { t: "queueEdit", sessionId: "s1", id, edit: "begin" }, { t: "queueEdit", sessionId: "s1", id, edit: { draft: "reworded" } }, { t: "queueEdit", sessionId: "s1", id, edit: "save" });
+    expect(edited.convs.s1?.queue[0]?.workOrigin).toBeUndefined();
+  });
+
   test("queued behind a turn: the queued prompt keeps the mark until it is sent; an edit by the operator drops it", () => {
     const queued = run(twoHeld, { t: "queueAdd", sessionId: "s1", text: "relayed", source: "assistant" }, { t: "queueAdd", sessionId: "s1", text: "typed" });
     expect(queued.convs.s1?.queue.map((prompt) => [prompt.text, prompt.source])).toEqual([["relayed", "assistant"], ["typed", undefined]]);

@@ -267,7 +267,7 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
       expect(sends).toHaveLength(1);
       // The ask came first, and the request went out only after it was answered.
       expect(h.frames.indexOf(asks[0] as Frame)).toBeLessThan(h.frames.indexOf(sends[0] as Frame));
-      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false, mode: "ask" });
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false, mode: "ask", workOrigin: "session" });
 
       const result = resultOf(h, "project_session_send");
       expect(result.status).toBe("completed");
@@ -312,7 +312,7 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
       const { asks, sends } = await drive(h, sessionId, "ask alpha", NEVER_ASKED, () => ({ result: { opened: true } }));
       expect(asks).toEqual([]);
       // A new session also takes the chat's own model, so it does not start on the project's default.
-      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true, mode: "trust", model: currentModel(result) });
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true, mode: "trust", model: currentModel(result), workOrigin: "session" });
       expect(resultOf(h, "project_session_send").status).toBe("completed");
       const notice = callsOf(h.frames, "project_session_send").updates.find((update) => update._meta?.keryx?.["autoApproved"] === true);
       expect(notice).toBeDefined();
@@ -443,7 +443,7 @@ describe("the assistant tools over injected seams", () => {
 
     test("the session goes with the text; another one open is an error that names it, in keryx's own words", async () => {
       expect((await sendTool(TAKEN).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" })).isError).toBe(false);
-      expect(sent).toEqual([{ project: "/work/alpha", text: "go", newSession: false, projectSessionId: "s1" }]);
+      expect(sent).toEqual([{ project: "/work/alpha", text: "go", newSession: false, workOrigin: "unknown", projectSessionId: "s1" }]);
       const other = await sendTool(refused("other-session: s2 is the session open in this project; nothing was sent")).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" });
       expect(other).toMatchObject({ isError: true });
       expect(other.untrusted).toBeUndefined();
@@ -466,7 +466,7 @@ describe("the assistant tools over injected seams", () => {
     test("a Continue's turn sends to its card's session whatever the call says, and nowhere else", async () => {
       const { tool, told } = sendTool(TAKEN, { continueTarget: () => target });
       await tool.invoke({ project: "alpha", text: "Continue." });
-      expect(sent).toEqual([{ project: "/work/alpha", text: "Continue.", newSession: false, projectSessionId: "s1" }]);
+      expect(sent).toEqual([{ project: "/work/alpha", text: "Continue.", newSession: false, workOrigin: "unknown", projectSessionId: "s1" }]);
       expect(told).toEqual([undefined]);
       for (const astray of [{ project: "alpha", sessionId: "s2" }, { project: "beta" }, { project: "alpha", newSession: true }]) {
         expect(tool.refuseBeforeApproval?.({ text: "Continue.", ...astray })?.output).toContain("this turn sends to that session only");
@@ -599,7 +599,7 @@ describe("the assistant tools over injected seams", () => {
     const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
     expect(result.isError).toBe(true);
     expect(result.output).toContain("-32601: Method not found");
-    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: false }]);
+    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: false, workOrigin: "unknown" }]);
   });
 
   test("no answer within the wait: the error says delivery is unknown, not that nothing was sent", async () => {
@@ -837,7 +837,7 @@ describe("flow 542 T10 — the assistant tools over injected seams", () => {
     const result = await tools["project_session_send"]!.invoke({ project: shown!.path, text: "hi" });
     expect(result.isError).toBe(false);
     // The client is sent the registry's own path, not the form shown to the model.
-    expect(sent).toEqual([{ project: raw.path, text: "hi", newSession: false }]);
+    expect(sent).toEqual([{ project: raw.path, text: "hi", newSession: false, workOrigin: "unknown" }]);
   });
 
   test("F-033: two names that read the same once stripped stay ambiguous", () => {
@@ -1249,7 +1249,7 @@ describe("the assistant offers the projects Keryx Desktop knows, and never a reg
     expect(send.refuseBeforeApproval?.({ project: "goodea", text: "hi" })).toBeUndefined();
     const result = await send.invoke({ project: "goodea", text: "hi" });
     expect(result.isError).toBe(false);
-    expect(sent).toEqual([{ project: "/work/goodea", text: "hi", newSession: false }]);
+    expect(sent).toEqual([{ project: "/work/goodea", text: "hi", newSession: false, workOrigin: "unknown" }]);
     // A registered folder that is gone is refused once the folders are checked, and nothing is sent.
     const gone = await send.invoke({ project: "tmp-1", text: "hi" });
     expect(gone.isError).toBe(true);
@@ -1320,7 +1320,7 @@ describe("a new session's model: the one the call names, else the project's save
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: "a\u001bb" })?.output).toContain("`model` must be");
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: `p/${"m".repeat(MODEL_VALUE_MAX)}` })?.output).toContain("`model` must be");
     const result = await send.invoke({ project: "alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" });
-    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" }]);
+    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: true, workOrigin: "unknown", model: "openai-codex/gpt-6.1-terra" }]);
     expect(bodyOf(result)).toEqual({ sent: true, project: "/work/alpha", newSession: true, sessionId: "s-1", model: "openai-codex/gpt-6.1-terra", modelSource: "requested" });
   });
 
@@ -1531,7 +1531,7 @@ describe("the request tools: project_requests_list and project_request_answer ov
     expect(sent).toEqual([]);
     const forced = JSON.parse((await send.invoke({ project: "alpha", text: "push it", force: true })).output) as Record<string, unknown>;
     expect(forced).toMatchObject({ queued: true });
-    expect(sent).toEqual([{ project: "/work/alpha", text: "push it", newSession: false }]);
+    expect(sent).toEqual([{ project: "/work/alpha", text: "push it", newSession: false, workOrigin: "unknown" }]);
     // A new session waits behind nothing.
     await send.invoke({ project: "alpha", text: "start fresh", newSession: true });
     expect(sent).toHaveLength(2);

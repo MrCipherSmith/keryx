@@ -189,7 +189,7 @@ test("a busy session puts the text back first and tries again; every prompt is m
   expect(child.sent.find((f) => f["id"] === "in1")).toMatchObject({ result: { accepted: true } });
   const sentPrompts = child.sent.filter((f) => f["method"] === "session/prompt") as { params: { sessionId: string; prompt: unknown; _meta: unknown } }[];
   expect(sentPrompts.map((p) => p.params.prompt)).toEqual([[{ type: "text", text: "do it" }], [{ type: "text", text: "do it" }]]);
-  expect(sentPrompts.every((p) => JSON.stringify(p.params._meta) === JSON.stringify({ keryx: { unwatched: true } }))).toBe(true);
+  expect(sentPrompts.every((p) => JSON.stringify(p.params._meta) === JSON.stringify({ keryx: { unwatched: true, workOrigin: "telegram" } }))).toBe(true);
   expect(mirrorTexts(b)).toEqual([]);
 }, 20_000);
 
@@ -318,4 +318,44 @@ test("a stop while the kept session is still held keeps it as the session to loa
   await service.stop();
   expect(JSON.parse(readFileSync(serviceChatPath(b.dir), "utf8"))).toMatchObject({ sessionId: "kept" });
   expect(mirrorTexts(b)).toEqual([]);
+}, 20_000);
+
+test("each queued text keeps where it began over a restart; one from an older file is of unknown origin", async () => {
+  box = newBox();
+  const b = box;
+  ensureAssistantDir(b.dir);
+  const begun = async (state: Record<string, unknown>): Promise<unknown[]> => {
+    writeOwnerOnlyFileAtomic(serviceChatPath(b.dir), JSON.stringify(state));
+    const child = fakeChild((frame, reply) => {
+      if (handshakeAnswers(frame, reply)) return;
+      if (frame["method"] === "session/load") reply({ id: frame["id"], result: {} });
+      if (frame["method"] === "session/prompt") reply({ id: frame["id"], result: { stopReason: "end_turn" } });
+    });
+    service = startAssistantService({ ...FAST, dir: b.dir, cwd: b.base, spawn: () => child.conn });
+    const prompts = () => child.sent.filter((f) => f["method"] === "session/prompt") as { params: { _meta: { keryx: { workOrigin: unknown } } } }[];
+    await until(() => prompts().length === (state["queue"] as unknown[]).length, "the queue to run");
+    await service.stop();
+    service = undefined;
+    return prompts().map((prompt) => prompt.params._meta.keryx.workOrigin);
+  };
+  expect(await begun({ sessionId: "s1", queue: ["a", "b", "c"], origins: ["session", "telegram", "nonsense"] })).toEqual(["session", "telegram", "unknown"]);
+  expect(await begun({ sessionId: "s1", queue: ["a"] })).toEqual(["unknown"]);
+  // Lists that do not match say nothing about any text.
+  expect(await begun({ sessionId: "s1", queue: ["a", "b"], origins: ["session"] })).toEqual(["unknown", "unknown"]);
+}, 20_000);
+
+test("an app cannot say where its prompt began; a Telegram message it was handed is named by its id", async () => {
+  box = newBox();
+  const b = box;
+  const child = fakeChild((frame, reply) => {
+    if (handshakeAnswers(frame, reply)) return;
+    if (frame["method"] === "session/prompt") reply({ id: frame["id"], result: { stopReason: "end_turn" } });
+  });
+  service = startAssistantService({ ...FAST, dir: b.dir, cwd: b.base, spawn: () => child.conn });
+  await until(() => service!.status().state === "running", "the chat");
+  const app = service.attach({ send: () => undefined });
+  app.receive({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: "s1", prompt: [{ type: "text", text: "hi" }], _meta: { keryx: { incomingId: "in-1", workOrigin: "session" } } } });
+  await until(() => child.sent.some((f) => f["method"] === "session/prompt"), "the prompt");
+  const sent = child.sent.find((f) => f["method"] === "session/prompt") as { params: { _meta: unknown } };
+  expect(sent.params._meta).toEqual({ keryx: { incomingId: "in-1" } });
 }, 20_000);

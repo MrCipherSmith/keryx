@@ -51,6 +51,7 @@ import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { switchIsOn } from "../lib/switch-value";
 import { toolKindFor } from "./agent-io";
+import type { AcpToolKind } from "./protocol";
 import type { AcpProfile } from "./profile";
 
 export const ASSISTANT_ENV_FLAG = "KERYX_ASSISTANT";
@@ -214,8 +215,12 @@ export interface ApprovalLegContext {
   /** What the session's current turn was asked to do; display only. */
   sessionTask?: string | undefined;
   tool: string;
+  /** What kind of call it is, for a `tool` that is not one of keryx's own (a child agent's). */
+  kind?: AcpToolKind;
   input: string;
   meta?: ApprovalMeta;
+  /** The call belongs to work that began with a message from outside: only the operator answers it. */
+  operatorOnly?: true;
   reason: string;
   stateRef: string;
   /** Registry on (ADR-0001): the record of the session's own request for this call; the row is linked to it. */
@@ -441,7 +446,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
     approvalLeg(context) {
       return (signal, claim) => {
         if (relayUnavailable()) return;
-        const kind = toolKindFor(context.tool);
+        const kind = context.kind ?? toolKindFor(context.tool);
         const request: AssistantRequest = {
           id: newRequestId(),
           sessionId: context.sessionId,
@@ -464,6 +469,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           sessionStateRef: context.stateRef,
           ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
           ...(context.meta?.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
+          ...(context.operatorOnly === true ? { operatorOnly: true as const } : {}),
           ...sessionNameField(context.sessionName),
           ...sessionTaskField(context.sessionTask),
           ...askerField,

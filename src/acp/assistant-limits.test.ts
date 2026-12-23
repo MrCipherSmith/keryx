@@ -45,7 +45,7 @@ afterEach(async () => {
 const requests = (): RequestRegistry => RequestRegistry.load(fileRequestStore(box.dir)).registry;
 const limitCards = () => requests().list({ state: "open" }).filter((record) => record.source.kind === "spend-limit");
 const mirrored = (part: string): number => listMirror(box.dir).filter((entry) => entry.text.includes(part)).length;
-const kept = (): { queue: string[] } => JSON.parse(readFileSync(serviceChatPath(box.dir), "utf8")) as { queue: string[] };
+const kept = (): { queue: string[]; origins?: string[] } => JSON.parse(readFileSync(serviceChatPath(box.dir), "utf8")) as { queue: string[]; origins?: string[] };
 
 /** The owner answers the open card in another process. */
 async function answer(choice: LimitChoice): Promise<void> {
@@ -187,6 +187,8 @@ describe("the queue", () => {
     expect(service?.queued()).toEqual(["from Telegram", "from Desktop"]);
     await service?.stop();
     expect(kept().queue).toEqual(["from Telegram", "from Desktop"]);
+    // Where each began is kept with it, also for the text whose app is gone.
+    expect(kept().origins).toEqual(["telegram", "session"]);
     expect(never.requests).toHaveLength(0);
 
     limitOf(box.dir, 100);

@@ -17,6 +17,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import { unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import type { ScheduleHost } from "../trigger/install";
 import {
@@ -177,11 +178,13 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       },
       risk: "write",
     },
-    confirmation: async (input) => {
+    confirmation: async (input, ctx) => {
       const nested = nestedAgentScheduleRefusal(binding.env);
       if (nested !== undefined) return { error: `schedule_create ${nested}` };
       const request = requestFromToolInput(input, binding);
       if ("error" in request) return request;
+      const unasked = unattendedOriginRefusal(ctx?.workOrigin?.current(), request.permissionMode);
+      if (unasked !== undefined) return { error: unasked };
       const drafted = await draftSchedule(request, {
         projectRoot: binding.projectRoot,
         checkCredential: binding.checkCredential ?? defaultCheckCredential,

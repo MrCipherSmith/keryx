@@ -205,15 +205,27 @@ export function withHostToolCallId(
 }
 
 /** Tools whose work outlives the call or brings back a child's: they are told where the turn began. */
-const CARRIES_ORIGIN: ReadonlySet<string> = new Set(["spawn_subagent", "shell_exec", "child_send", "child_wait"]);
+const CARRIES_ORIGIN: ReadonlySet<string> = new Set([
+  "spawn_subagent",
+  "shell_exec",
+  "child_send",
+  "child_wait",
+  // The assistant's: a text it passes on makes a project's session work, and that work asks as this turn's sender must be asked.
+  "project_session_send",
+  "project_session_stop",
+  // An unattended run cannot ask at all.
+  "schedule_create",
+  "schedule_run",
+]);
 
 /** `tool` with its turn's origin passed as `InteractiveToolContext.workOrigin`: bound to the turn, so a call that outlives it still says the same. */
 export function withWorkOrigin(tool: InteractiveTool, workOrigin: WorkOriginRef): InteractiveTool {
   if (!CARRIES_ORIGIN.has(tool.definition.name)) return tool;
-  const { refuseBeforeApproval } = tool;
+  const { refuseBeforeApproval, confirmation } = tool;
   return {
     ...tool,
     invoke: (input, ctx) => tool.invoke(input, { ...ctx, workOrigin }),
+    ...(confirmation === undefined ? {} : { confirmation: (input) => confirmation(input, { workOrigin }) }),
     ...(refuseBeforeApproval === undefined ? {} : { refuseBeforeApproval: (input) => refuseBeforeApproval(input, { workOrigin }) }),
   };
 }

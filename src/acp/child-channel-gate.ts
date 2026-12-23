@@ -53,6 +53,16 @@ import type { AcpPermissionOption, AcpRequestPermissionRequest, AcpRequestPermis
 /** What kind of action a request is, as the adapter read it from the vendor's own description. */
 export type ChildRequestKind = "execute" | "edit" | "read" | "fetch" | "other";
 
+/** One file of an edit request, for a vendor that lists its changes. */
+export interface ChildEditChange {
+  readonly path: string;
+  /** The vendor's word for it (`add`, `delete`, `update`). */
+  readonly kind: string;
+  /** The vendor's text of the change. */
+  readonly diff?: string;
+  readonly movedTo?: string;
+}
+
 /** One permission request of a child, normalized by its adapter. */
 export interface ChildPermissionRequest {
   /** The vendor's own tool name (`Bash`, `Edit`, `commandExecution`, `fileChange`…), for the prompt and the record. */
@@ -62,6 +72,8 @@ export interface ChildPermissionRequest {
   readonly command?: string;
   /** Every path the request names (absolute, or relative to `cwd`). */
   readonly paths: readonly string[];
+  /** What an `edit` request changes, when the vendor lists it (codex). */
+  readonly changes?: readonly ChildEditChange[];
   /** Where the command runs, when the vendor says (codex); the worktree otherwise. */
   readonly cwd?: string;
   /** The vendor's input as it came, shown to the human as `rawInput.request`. */

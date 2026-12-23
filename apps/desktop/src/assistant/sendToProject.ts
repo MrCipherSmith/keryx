@@ -80,6 +80,11 @@ export interface SendToProjectParams {
   question?: string;
   /** Stop `projectSessionId`'s (or the shown session's) turn; `text`, when not empty, goes next (`project_session_stop`). */
   stop?: true;
+  /**
+   * Where the work of `text` began, in keryx's word (`telegram`, `session`): it goes to the project's keryx with the
+   * prompt, which decides by it whether the turn asks before every action. Absent from an older keryx: that turn asks.
+   */
+  workOrigin?: string;
 }
 
 /** The longest question the Side path takes; keryx's own bound. */
@@ -108,6 +113,9 @@ export type Forward = (
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
+/** keryx's words for where work began are short names; anything else is not passed on, and the project's session then asks. */
+const originField = (value: unknown): { workOrigin?: string } => (typeof value === "string" && /^[a-z]{1,20}$/.test(value) ? { workOrigin: value } : {});
+
 /** A model value a session can be switched to: a short plain string. */
 function modelValue(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -133,7 +141,7 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
     if (target !== undefined && !isSessionId(target)) return { invalid: "`projectSessionId` is not a session id" };
     if (p.text !== undefined && typeof p.text !== "string") return { invalid: "`text` is not a string" };
     const text = typeof p.text === "string" && p.text.trim() ? p.text : "";
-    return { sessionId, project: p.project, text, newSession: false, stop: true, ...(typeof target === "string" ? { projectSessionId: target.trim() } : {}) };
+    return { sessionId, project: p.project, text, newSession: false, stop: true, ...originField(p.workOrigin), ...(typeof target === "string" ? { projectSessionId: target.trim() } : {}) };
   }
   if (p.setModel === true) {
     // A model switch carries no text; its model and session are required, never dropped.
@@ -165,6 +173,7 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
     project: p.project,
     text: p.text,
     newSession,
+    ...originField(p.workOrigin),
     ...(mode ? { mode } : {}),
     ...(model ? { model } : {}),
     ...(target !== undefined ? { projectSessionId: target.trim() } : {}),
@@ -180,17 +189,19 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
 export async function answerSendToProject(params: unknown, id: RequestId, forward: Forward = assistantSendToProject): Promise<SendToProjectAnswer | typeof NO_REPLY> {
   const parsed = parseSendToProject(params);
   if ("invalid" in parsed) return { opened: false, reason: `invalid: ${parsed.invalid}` };
+  const began: SessionControl = parsed.workOrigin !== undefined ? { workOrigin: parsed.workOrigin } : {};
   try {
     if (parsed.ask) {
       await forward(parsed.project, "", false, id, undefined, undefined, undefined, { ask: parsed.question ?? "" });
     } else if (parsed.stop) {
-      const control: SessionControl = { stop: true, ...(parsed.projectSessionId !== undefined ? { projectSessionId: parsed.projectSessionId } : {}) };
+      const control: SessionControl = { ...began, stop: true, ...(parsed.projectSessionId !== undefined ? { projectSessionId: parsed.projectSessionId } : {}) };
       await forward(parsed.project, parsed.text, false, id, undefined, undefined, undefined, control);
     } else if (parsed.setModel && parsed.projectSessionId !== undefined) {
       await forward(parsed.project, "", false, id, undefined, parsed.model, { projectSessionId: parsed.projectSessionId });
     } else if (parsed.projectSessionId !== undefined) {
-      await forward(parsed.project, parsed.text, false, id, parsed.mode, undefined, undefined, { projectSessionId: parsed.projectSessionId });
-    } else if (parsed.model !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model);
+      await forward(parsed.project, parsed.text, false, id, parsed.mode, undefined, undefined, { ...began, projectSessionId: parsed.projectSessionId });
+    } else if (parsed.workOrigin !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model, undefined, began);
+    else if (parsed.model !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model);
     else if (parsed.mode !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode);
     else await forward(parsed.project, parsed.text, parsed.newSession, id);
     return NO_REPLY;
@@ -240,16 +251,19 @@ export interface DeliverySurface {
   /** Stops held session `sessionId`'s turn (`pauseQueue`: as Stop; not: as Send now); false when not held. Absent: stops are refused. */
   interrupt?(sessionId: string, pauseQueue: boolean): boolean;
   /** Puts `text` first in the session's queue and unpauses it (Send now); false when not held. */
-  queueFirst?(text: string, sessionId: string): boolean;
+  queueFirst?(text: string, sessionId: string, workOrigin?: string): boolean;
   /**
    * The session's turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
    * hold the slot) and no load holding it for its caller's own turn. A prompt sent otherwise is refused by keryx.
    */
   canStartTurn(sessionId: string): boolean;
-  /** Starts a turn; false when the session cannot take a prompt now (a turn is running, or it is not held). */
-  sendPrompt(text: string, sessionId: string): boolean;
+  /**
+   * Starts a turn; false when the session cannot take a prompt now (a turn is running, or it is not held). `workOrigin`,
+   * here and below: the delivery's, sent to keryx with the prompt.
+   */
+  sendPrompt(text: string, sessionId: string, workOrigin?: string): boolean;
   /** Puts the text in the session's queue (the composer's): sent once when its turn ends. False when not held. */
-  queuePrompt(text: string, sessionId: string): boolean;
+  queuePrompt(text: string, sessionId: string, workOrigin?: string): boolean;
   /** The session's queue is paused: a text put in it waits until the operator resumes the queue, not the turn's end. */
   queuePaused(sessionId: string): boolean;
   /** Delivery `id` is still wanted: false once the assistant chat that sent it ended (exited, stopped, restarted). */
@@ -327,8 +341,8 @@ export async function deliverToSession(delivery: AssistantDelivery, surface: Del
     return { error: `other-session: ${sessionId} is the session open in this project; nothing was sent` };
   }
   if (!(await surface.stillWanted(delivery.id))) return ended;
-  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
-  if (surface.queuePrompt(delivery.text, sessionId)) {
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId, delivery.workOrigin)) return { sessionId };
+  if (surface.queuePrompt(delivery.text, sessionId, delivery.workOrigin)) {
     return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true } : { sessionId, queued: true };
   }
   return { error: "not-ready: the project's session cannot take or queue the text; nothing was sent" };
@@ -352,7 +366,7 @@ async function deliverToNewSession(delivery: AssistantDelivery, surface: Deliver
       const model = await startIn(surface, sessionId, delivery, () => reservation.untouched());
       if (model !== "touched") {
         if (!(await surface.stillWanted(delivery.id))) return ended;
-        if (reservation.untouched() && surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) {
+        if (reservation.untouched() && surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId, delivery.workOrigin)) {
           return { sessionId, ...(model ? { model } : {}) };
         }
       }
@@ -370,9 +384,9 @@ async function deliverToNewSession(delivery: AssistantDelivery, surface: Deliver
   const model = await startIn(surface, sessionId, delivery);
   if (!(await surface.stillWanted(delivery.id))) return ended;
   const withModel = model && model !== "touched" ? { model } : {};
-  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId, ...withModel };
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId, delivery.workOrigin)) return { sessionId, ...withModel };
   // A new session that refused the prompt with its slot free will not take it later either.
-  if (!surface.canStartTurn(sessionId) && surface.queuePrompt(delivery.text, sessionId)) {
+  if (!surface.canStartTurn(sessionId) && surface.queuePrompt(delivery.text, sessionId, delivery.workOrigin)) {
     return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true, ...withModel } : { sessionId, queued: true, ...withModel };
   }
   return { error: "not-ready: the new session did not take the text; nothing was sent" };
@@ -465,8 +479,8 @@ async function stopSession(delivery: AssistantDelivery, surface: DeliverySurface
   if (!status.busy) {
     const idle = { stopped: false, queueLength: status.queueLength, queuePaused: status.queuePaused };
     if (!text.trim()) return { sessionId, stop: idle };
-    if (surface.canStartTurn(sessionId) && surface.sendPrompt(text, sessionId)) return { sessionId, stop: idle };
-    if (surface.queuePrompt(text, sessionId)) {
+    if (surface.canStartTurn(sessionId) && surface.sendPrompt(text, sessionId, delivery.workOrigin)) return { sessionId, stop: idle };
+    if (surface.queuePrompt(text, sessionId, delivery.workOrigin)) {
       const after = { ...idle, queueLength: idle.queueLength + 1 };
       return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true, stop: after } : { sessionId, queued: true, stop: after };
     }
@@ -477,7 +491,7 @@ async function stopSession(delivery: AssistantDelivery, surface: DeliverySurface
     // goes first in the queue. A queue the operator paused stays paused: only this text goes out, the rest waits.
     if (!surface.interrupt(sessionId, false)) return { error: "not-ready: that session is not held by this window; nothing was stopped" };
     const stopped = { stopped: true, queueLength: status.queueLength, queuePaused: status.queuePaused };
-    if (!surface.queueFirst?.(text, sessionId)) return { sessionId, stop: stopped, sent: false, sendReason: "the session could not queue the text" };
+    if (!surface.queueFirst?.(text, sessionId, delivery.workOrigin)) return { sessionId, stop: stopped, sent: false, sendReason: "the session could not queue the text" };
     return { sessionId, queued: true, stop: { ...stopped, queueLength: status.queueLength + 1 } };
   }
   if (!surface.interrupt(sessionId, true)) return { error: "not-ready: that session is not held by this window; nothing was stopped" };

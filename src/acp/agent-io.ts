@@ -30,7 +30,7 @@ export interface AcpPermissionRequest {
   /** Trusted host classification, never sent to the ACP client. */
   readonly telegramPrompt?: string;
   /** The gate's own view of the call, for a host-side projection of the ask. Never sent to the ACP client. */
-  readonly approval?: { readonly tool: string; readonly input: string; readonly meta?: ApprovalMeta };
+  readonly approval?: { readonly tool: string; /** When `tool` is not one of keryx's own. */ readonly kind?: AcpToolKind; readonly input: string; readonly meta?: ApprovalMeta };
   /** Told once a card ask ended, with the request it was and where it was answered. Never sent to the ACP client. */
   readonly cardAnswered?: (card: ConfirmedCard) => void;
 }

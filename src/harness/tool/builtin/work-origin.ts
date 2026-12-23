@@ -28,6 +28,18 @@ export function alwaysAsks(origin: WorkOrigin): boolean {
   return origin !== "session";
 }
 
+/**
+ * Why work of `origin` may not start an unattended run in permission mode `mode`: nobody can be asked in one, so in
+ * `trust` or `auto` it would act unasked. Undefined when it may, and when the host does not say where the turn began.
+ */
+export function unattendedOriginRefusal(origin: WorkOrigin | undefined, mode: string | undefined): string | undefined {
+  if (origin === undefined || !alwaysAsks(origin) || mode === undefined || mode === "ask") return undefined;
+  return (
+    `an unattended run in ${mode} mode acts without asking, and work that began with a Telegram or Team Hub message asks before every action. ` +
+    "Use permission mode ask, or tell the operator to do it in Keryx Desktop"
+  );
+}
+
 /** An origin read back from a file; anything not understood is `unknown`. */
 export function storedOrigin(value: unknown): WorkOrigin {
   return RANK.find((origin) => origin === value) ?? "unknown";

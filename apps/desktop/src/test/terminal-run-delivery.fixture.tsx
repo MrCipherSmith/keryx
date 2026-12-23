@@ -917,7 +917,7 @@ async function assistantDelivery(): Promise<void> {
   none();
 
   let report: unknown = null;
-  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false }, deliverySurface(host)); });
+  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false, workOrigin: "telegram" }, deliverySurface(host)); });
   assert.deepEqual(report, { sessionId: "s1", queued: true });
   await waitFor(() => session.state.queue.length === 1, "the delivered text in the queue");
   assert.equal(session.state.queue[0]?.source, "assistant", "the queued text keeps the assistant's mark");
@@ -931,7 +931,7 @@ async function assistantDelivery(): Promise<void> {
   });
   const sent = await next("the delivered text once /compact ended");
   assert.equal(textOf(sent), "run the tests");
-  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant" } }, "keryx is told the queued text is the assistant's");
+  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } }, "keryx is told the queued text is the assistant's, and where its work began");
   assert.equal(session.state.queue.length, 0);
   await reply(sent.id, { stopReason: "end_turn" });
   await idle("idle after the delivered turn");
@@ -940,10 +940,10 @@ async function assistantDelivery(): Promise<void> {
   assert.equal(session.canStartTurn("s1"), true);
 
   // A free slot takes the next text at once, marked the same way; the operator's own message is not marked.
-  await React.act(async () => { report = await deliverToSession({ id: 2, text: "and report back", newSession: false }, deliverySurface(host)); });
+  await React.act(async () => { report = await deliverToSession({ id: 2, text: "and report back", newSession: false, workOrigin: "session" }, deliverySurface(host)); });
   assert.deepEqual(report, { sessionId: "s1" });
   const direct = await next("the delivered text sent at once");
-  assert.deepEqual(direct.params._meta, { keryx: { source: "assistant" } });
+  assert.deepEqual(direct.params._meta, { keryx: { source: "assistant", workOrigin: "session" } });
   await reply(direct.id, { stopReason: "end_turn" });
   await idle("idle after the second delivered turn");
   await React.act(async () => { session.sendPrompt("typed by the operator"); });
@@ -992,14 +992,14 @@ async function assistantStop(): Promise<void> {
   assert.deepEqual(queued(), ["held by the operator"]);
 
   // The assistant's confirmed stop with a text: the turn is cancelled, the text goes first, the pause stays.
-  await React.act(async () => { report = await deliverToSession({ id: 2, text: "lint only", newSession: false, stop: true, targetSession: "s1" }, deliverySurface(host)); });
+  await React.act(async () => { report = await deliverToSession({ id: 2, text: "lint only", newSession: false, stop: true, targetSession: "s1", workOrigin: "telegram" }, deliverySurface(host)); });
   assert.deepEqual(report, { sessionId: "s1", queued: true, stop: { stopped: true, queueLength: 2, queuePaused: true } });
   assert.deepEqual(cancels, ["s1", "s1"]);
   assert.deepEqual(queued(), ["lint only", "held by the operator"]);
   await reply(second.id, { stopReason: "cancelled" });
   const sent = await next("the assistant's text once the stopped turn ended");
   assert.equal(textOf(sent), "lint only");
-  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant" } });
+  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } });
   await reply(sent.id, { stopReason: "end_turn" });
   await idle("idle after the assistant's turn");
   await settle();

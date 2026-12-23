@@ -20,7 +20,7 @@
 // The rule for the assistant (`assistantMayAnswer`), written down once and read by both sides (this writer and
 // the session leg that receives the answer, answer-provider.ts `askViaAssistant`):
 //   - never a row of the assistant's own chat (`self-request`), nor one raised again after the session refused the
-//     assistant's answer (`operatorOnly`);
+//     assistant's answer, nor a permission of work that began with a message from outside (`operatorOnly`);
 //   - never a dangerous class: an unbounded agent launch, a publish (git push and the like), a destructive command
 //     (rm, force operations, the permission layer's per-command `destructive`), and anything else the permission
 //     layer escalated (credentials, a hook's ask, a foreign root, untrusted content, `alwaysAsk`);
@@ -209,7 +209,7 @@ export function assistantMayAnswer(
   byCapability: boolean = capabilityApprovalEnabled(),
 ): MayAnswer {
   if (isAssistantChatRequest(request)) return { ok: false, reason: "it is the assistant chat's own request; only the operator answers it" };
-  if (request.operatorOnly === true) return { ok: false, reason: "the session refused the assistant's answer to it once; only the operator answers it now" };
+  if (request.operatorOnly === true) return { ok: false, reason: "only the operator answers it: the work began with a message from Telegram or a Team Hub, or the session refused the assistant's answer to it once" };
   const cls = effectiveClass(request);
   if (ASSISTANT_NEVER_ANSWERS.includes(cls)) {
     return { ok: false, reason: `it is a ${cls} request; dangerous requests are answered by the operator only` };

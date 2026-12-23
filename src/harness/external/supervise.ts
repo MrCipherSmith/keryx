@@ -41,6 +41,7 @@ import {
 import { ExternalLineTooLongError } from "./bun-spawn-port";
 import { detectSupervisionTriggers } from "./supervision";
 import type { SupervisionConfig, SupervisionTrigger, SupervisionTriggerKind } from "./supervision";
+import type { TurnLimit } from "./turn-limit";
 import type { ExternalAgentCodec, ExternalEvent, ProcessOutcome } from "./types";
 import { isTerminalEvent } from "./types";
 
@@ -161,6 +162,8 @@ export interface SuperviseInput {
   readonly prompt: string;
   /** Wall-clock ceiling in milliseconds. Raced, never chained — see below. */
   readonly timeoutMs: number;
+  /** The run's limit when it stands still while a question waits for a person; `timeoutMs` counts every minute otherwise. */
+  readonly limit?: TurnLimit;
   /** Defaults to `"ignore"`. Never inherited (§7.4). */
   readonly stdin?: ExternalStdinMode;
   /**
@@ -526,7 +529,8 @@ export async function superviseExternalRun(
 
   const pumps = Promise.all([guard(consumeStdout, "stdout"), guard(consumeStderr, "stderr")]);
   const drained = Promise.all([pumps, exited]).then<Verdict>(() => "drained");
-  const wall = afterMs<Verdict>(input.timeoutMs, "timeout");
+  const clock = input.limit?.start();
+  const wall = clock === undefined ? afterMs<Verdict>(input.timeoutMs, "timeout") : { promise: clock.expired.then((): Verdict => "timeout"), cancel: clock.cancel };
 
   let verdict: Verdict;
   try {

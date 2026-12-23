@@ -42,6 +42,7 @@ import { withTurnOutputBudget } from "./assistant-output-budget";
 import { fromOutside, isPlainId } from "./assistant-outside-text";
 import type { AssistantProject } from "./assistant-project-refresh";
 import { PROJECT_REPLY_FOLLOWS } from "./assistant-project-replies";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import type { AskProjectFn, StopProjectFn } from "./assistant-session-control";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -170,6 +171,11 @@ export interface SendToProjectRequest {
    * view's shown session when absent) and sends `text` first. Only for a client that declares session control.
    */
   readonly stop?: true;
+  /**
+   * Where the work began: the project's session asks before every gated action of the turn this text starts unless it
+   * began in the app's own chat (`work-origin.ts`). A client that does not pass it on leaves the session asking.
+   */
+  readonly workOrigin: WorkOrigin;
   /** Without `stop`: the only session that may take `text` ({@link ASSISTANT_SEND_TARGET_SESSION_CAPABILITY}). */
   readonly projectSessionId?: string;
 }
@@ -815,7 +821,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       const pick = request.newSession ? pickModel(request.model, deps.newSessionModel) : undefined;
       const named = pick !== undefined && "value" in pick ? { model: pick.value } : {};
       const only = target.value === undefined ? {} : { projectSessionId: target.value };
-      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, ...named, ...only }, signal, errand.value?.id);
+      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, workOrigin: ctx?.workOrigin?.current() ?? "unknown", ...named, ...only }, signal, errand.value?.id);
       if (pinned !== undefined) deps.continueSent?.(pinned, notContinued(outcome));
       const open = target.value === undefined ? undefined : otherSession(outcome);
       if (open !== undefined) {

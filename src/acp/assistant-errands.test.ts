@@ -370,6 +370,13 @@ describe("whose errand a session works for", () => {
     expect(links.restore("chat-2")).toHaveLength(1);
   });
 
+  test("a send keeps where its work began for the chat that takes it over", () => {
+    const { links, a } = shared();
+    const at = new Date();
+    links.sent({ errandId: a.id, turnErrand: undefined, chatSession: "chat-1", projectSessionId: "alpha-s1", project: alpha, at, requestId: "r1", task: TASK.a, origin: "telegram" });
+    expect(links.takeOver("chat-2", () => false)[0]?.sends).toMatchObject([{ requestId: "r1", origin: "telegram" }]);
+  });
+
   test("of two chats that saw the old one gone, one gets its sessions", () => {
     const { links, a, sent } = shared();
     sent(a.id, "r1");
