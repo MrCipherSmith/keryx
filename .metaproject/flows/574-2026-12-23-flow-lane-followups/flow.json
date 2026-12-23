@@ -11,7 +11,7 @@
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
   "status": "in-progress",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T15:46:43.912Z",
+  "updatedAt": "2026-12-23T16:03:47.430Z",
   "source": {
     "type": "description",
     "ref": null
@@ -101,7 +101,7 @@
       "id": "T5",
       "title": "Refuse the default branch as a flow or lane branch",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 3,
@@ -161,13 +161,14 @@
       "lane": {
         "branch": "fix/flow-lane-followups-t5",
         "pr": "https://github.com/MrCipherSmith/keryx/pull/1785"
-      }
+      },
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Refuse review start --flow and name the command that links a round",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 3,
@@ -227,7 +228,8 @@
       "lane": {
         "branch": "fix/flow-lane-followups-t6",
         "pr": "https://github.com/MrCipherSmith/keryx/pull/1786"
-      }
+      },
+      "disposition": "completed"
     },
     {
       "id": "T7",
@@ -284,7 +286,7 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 4,
+        "count": 5,
         "log": [
           {
             "at": "2026-12-23T14:50:15.688Z",
@@ -305,6 +307,11 @@
             "at": "2026-12-23T15:13:05.947Z",
             "outcome": "failed",
             "detail": "Review round 2 on f2432e226: nothing new; still open: Desktop major (owner decides), review.ts help minor (after T6 lands)"
+          },
+          {
+            "at": "2026-12-23T16:03:47.430Z",
+            "outcome": "started",
+            "detail": "Help text of review loop, after T6 landed; same lane"
           }
         ]
       },
@@ -315,6 +322,7 @@
       "budget": {},
       "files": [
         "src/commands/flow.ts",
+        "src/commands/review.ts",
         "src/commands/trigger-dispatch.ts",
         "src/flow/attempts.test.ts",
         "src/flow/machine.ts",
@@ -327,10 +335,10 @@
         "value": "deep",
         "reasons": [
           "kind:implement",
-          "files:8",
+          "files:9",
           "dependants:absent (code graph stale)",
           "criteria:none-sensitive",
-          "attempt:2",
+          "attempt:3",
           "base:standard",
           "floor:blast-radius",
           "raise:fix-attempt-capped"
@@ -806,6 +814,36 @@
       "at": "2026-12-23T15:46:43.912Z",
       "event": "task-planned",
       "detail": "T6: tier deep, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:02:12.785Z",
+      "event": "task-lane-set",
+      "detail": "T5: fix/flow-lane-followups-t5 -> https://github.com/MrCipherSmith/keryx/pull/1785"
+    },
+    {
+      "at": "2026-12-23T16:02:20.075Z",
+      "event": "task-done",
+      "detail": "T5: Refuse the default branch as a flow or lane branch"
+    },
+    {
+      "at": "2026-12-23T16:03:19.401Z",
+      "event": "task-lane-set",
+      "detail": "T6: fix/flow-lane-followups-t6 -> https://github.com/MrCipherSmith/keryx/pull/1786"
+    },
+    {
+      "at": "2026-12-23T16:03:28.205Z",
+      "event": "task-done",
+      "detail": "T6: Refuse review start --flow and name the command that links a round"
+    },
+    {
+      "at": "2026-12-23T16:03:46.895Z",
+      "event": "task-planned",
+      "detail": "T8: tier deep, 9 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:03:47.430Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 5) — Help text of review loop, after T6 landed; same lane"
     }
   ],
   "acKinds": {

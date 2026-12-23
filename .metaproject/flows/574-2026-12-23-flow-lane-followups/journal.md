@@ -95,3 +95,24 @@
 - Commits without a round: none.
 - The review packages (about 6.6 MB each) stay local and are not committed.
 - 2026-12-23T15:46:43.912Z - task-planned: T6: tier deep, 4 file(s)
+- 2026-12-23T16:02:12.785Z - task-lane-set: T5: fix/flow-lane-followups-t5 -> https://github.com/MrCipherSmith/keryx/pull/1785
+- 2026-12-23T16:02:20.075Z - task-done: T5: Refuse the default branch as a flow or lane branch
+
+## 2026-12-23 Lane landed: T5 (AC1)
+- Pull request https://github.com/MrCipherSmith/keryx/pull/1785, merge commit 6f9074503, 16:02:17Z.
+- Tier and model: started standard/sonnet, raised to deep/opus on the fix.
+- Rounds: 2. Round 1 unclean, round 2 clean on 4404fdda5.
+- Commits without a round: deb4166cc, a conflict-free merge of the flow branch (all checks green on it).
+- Not run in any round: mutation pass, local tests.
+- 2026-12-23T16:03:19.401Z - task-lane-set: T6: fix/flow-lane-followups-t6 -> https://github.com/MrCipherSmith/keryx/pull/1786
+- 2026-12-23T16:03:28.205Z - task-done: T6: Refuse review start --flow and name the command that links a round
+
+## 2026-12-23 Lane landed: T6 (AC2)
+- Pull request https://github.com/MrCipherSmith/keryx/pull/1786, merge commit 79fb7da29, 16:03:25Z.
+- Tier and model: deep/opus.
+- Rounds: 3. Round 1 unclean, round 2 clean, round 3 clean on f6666f829 (one line removed from the missing-tests list, one reviewer).
+- Commits without a round: a975c87ca, a conflict-free merge of the flow branch.
+- Its checks ran before T5 landed; the final pull request covers the two together.
+- Not run in any round: mutation pass, local tests.
+- 2026-12-23T16:03:46.895Z - task-planned: T8: tier deep, 9 file(s)
+- 2026-12-23T16:03:47.430Z - task-attempt: T8: started (attempt 5) — Help text of review loop, after T6 landed; same lane
