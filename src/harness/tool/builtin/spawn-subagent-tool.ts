@@ -2810,6 +2810,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               ...(parentGate.beforeMutation !== undefined ? { beforeMutation: parentGate.beforeMutation } : {}),
             }
           : { requestApproval: async () => false }),
+        // What the parent's turn asks its owner about is asked for the child too, whatever its mode: judged in the child's
+        // folder. A child with no approver is refused it.
+        ...(parentGate?.ownerRisk === undefined ? {} : { ownerRisk: (tool, input, folder) => parentGate.ownerRisk!(tool, input, folder ?? cwd) }),
       };
 
       // Wall-clock deadline. Until now `maxRuntimeMs` was ledger ACCOUNTING
