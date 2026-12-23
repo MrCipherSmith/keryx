@@ -535,18 +535,32 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
 
   test("the ready task has a lane in a task-prs flow; the same record in a single-pr flow does not count", async () => {
     await writeTriggers([dispatchEntry()]);
-    const withLane = (delivery: string) =>
+    const withLane = (delivery: string, lane: unknown = { branch: "feat/flow-t1", pr: "https://github.com/acme/app/pull/7" }) =>
       patchFlowJson((flow) => {
         flow["delivery"] = delivery;
         flow["branch"] = "feat/flow";
         const task = (flow["tasks"] as { id: string; lane?: unknown }[]).find((item) => item.id === "T1")!;
-        task.lane = { branch: "feat/flow-t1", pr: "https://github.com/acme/app/pull/7" };
+        task.lane = lane;
       });
     await withLane("task-prs");
     await expectRefused("task-has-lane");
     expect((await lastRecord()).detail).toContain("https://github.com/acme/app/pull/7");
+    await withLane("task-prs", { branch: "feat/flow-t1" });
+    await expectRefused("task-has-lane");
+    expect((await lastRecord()).detail).toContain("has a lane (feat/flow-t1)");
 
     await withLane("single-pr");
+    const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("ok");
+  });
+
+  test("a task without a lane in a task-prs flow is dispatched", async () => {
+    await writeTriggers([dispatchEntry()]);
+    await patchFlowJson((flow) => {
+      flow["delivery"] = "task-prs";
+      flow["branch"] = "feat/flow";
+    });
     const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
     await run(provider);
     expect((await lastRecord()).outcome).toBe("ok");

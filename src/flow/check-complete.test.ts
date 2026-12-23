@@ -179,6 +179,29 @@ test("AC4: merge state comes from the tracker, and is `unknown` whenever the tra
   expect((await service.checkComplete({ cwd: ROOT, id })).merge).toEqual({ state: "unknown", detail: "the tracker call failed" });
 });
 
+test("flow 571: a PR or checks that could not be read are reported as unread, and still fail the gate", async () => {
+  let current: TrackerAdapter = fakeTracker();
+  const service = await fresh({ tracker: { ...fakeTracker(), prStatus: (url) => current.prStatus(url) } });
+  const { id } = await readyFlow(service);
+  for (const [status, detail, merge] of [
+    [{ exists: false, state: null, error: "gh was stopped" }, "PR could not be read: gh was stopped", "unknown"],
+    [{ exists: false, state: null }, "PR not found", "not-found"],
+    [{ checksGreen: null }, "PR checks could not be read", "merged"],
+    [{ checksGreen: false }, "PR checks not green", "merged"],
+  ] as const) {
+    current = fakeTracker(status);
+    const check = await service.checkComplete({ cwd: ROOT, id });
+    expect(check.gates.find((gate) => gate.name === "pull-request")).toEqual({ name: "pull-request", status: "fail", detail });
+    expect(check.merge.state).toBe(merge);
+  }
+});
+
+test("flow 571: `flow implemented` names why the PR could not be read", async () => {
+  const service = await fresh({ tracker: fakeTracker({ exists: false, error: "gh: no token" }) });
+  const { id } = await readyFlow(service, { implemented: false });
+  await expect(service.implemented({ cwd: ROOT, id, prUrl: "https://github.com/acme/app/pull/9" })).rejects.toThrow("(gh: no token)");
+});
+
 test("AC4: `keryx flow check-complete --json` prints the check and exits by whether complete would pass", async () => {
   const service = await fresh();
   const { id } = await readyFlow(service, { confirmAc: false });

@@ -194,6 +194,8 @@ test("AC9 — `isUntouchedScaffold` reads the record, never the clock", () => {
   // Started: an attempt is on the log, so it is no longer untouched.
   expect(isUntouchedScaffold({ ...scaffold, attempts: { count: 1, log: [] } })).toBe(false);
   expect(isUntouchedScaffold({ ...scaffold, status: "in-progress" })).toBe(false);
+  // Flow 571: a branch of its own is a start too, though no attempt was logged.
+  expect(isUntouchedScaffold({ ...scaffold, lane: { branch: "feat/x" } })).toBe(false);
   // Operator-authored, and pre-marker packages: absence is never read as
   // scaffold, so no historical row is accused of being generated.
   expect(isUntouchedScaffold({ ...scaffold, origin: undefined })).toBe(false);

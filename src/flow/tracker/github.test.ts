@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { test, expect, spyOn } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +42,9 @@ async function withGh<T>(script: string, read: () => Promise<T>): Promise<{ resu
     await writeFile(path.join(dir, "gh"), `#!/bin/sh\necho "$*" >> "${dir}/argv"\n${script}\n`, { mode: 0o755 });
     const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env["PATH"] ?? ""}` };
     const result = await withGithubEnv(env, read);
-    return { result, argv: (await readFile(path.join(dir, "argv"), "utf8")).trim().split("\n") };
+    // A stand-in killed at once may not have written its arguments.
+    const argv = await readFile(path.join(dir, "argv"), "utf8").catch(() => "");
+    return { result, argv: argv.trim().split("\n") };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -60,6 +62,22 @@ test("prStatus gives up on a gh that does not answer, and says so", async () => 
   const { result } = await withGh("sleep 30", () => githubAdapter.prStatus("u", { timeoutMs: 300 }));
   expect(result).toMatchObject({ exists: false, state: null, error: expect.stringContaining("gh was stopped before it answered") });
 }, 15_000);
+
+test("both reads of prStatus are limited when the caller names no limit", async () => {
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    await withGh(`echo '{"state":"OPEN"}'`, () => githubAdapter.prStatus("u"));
+    const limits = spawn.mock.calls.map((call) => (call as unknown as [string[], { timeout?: number }])[1].timeout);
+    expect(limits).toEqual([20_000, 20_000]);
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
+test("the cause of a failed read is cut to 300 characters", async () => {
+  const { result } = await withGh(`printf '%0400d' 0 >&2; exit 1`, () => githubAdapter.prStatus("u"));
+  expect(result.error).toBe("0".repeat(300));
+});
 
 test("checks that did not answer are unknown, not red; checks that failed are red", async () => {
   const checks = (then: string) =>

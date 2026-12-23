@@ -15,7 +15,8 @@
 //      held across the agent run: the agent's own `keryx gdgraph build` must be
 //      able to take it.
 //   2. flow checks: `in-progress`, AC frozen, `flow next` is `ready`, no open
-//      attempt, attempt count under the cap.
+//      attempt, no lane in a `task-prs` flow (`task-has-lane`: the task closes
+//      on a merge no run can make), attempt count under the cap.
 //   3. containment (AC13): `trust` refuses (`sandbox-unavailable`) unless the
 //      hardened unattended sandbox can be built here — no launcher, a launcher
 //      that cannot create namespaces, a non-Linux host, or an operator opt-out

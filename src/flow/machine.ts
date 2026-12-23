@@ -117,7 +117,8 @@ export function isBlockedTask(task: FlowTask): boolean {
  * (flow 211, AC8).
  *
  * Every clause is an observed fact about the record: `origin` was written at
- * creation, `status` is still the initial one, and the attempt log is empty.
+ * creation, `status` is still the initial one, the attempt log is empty and no
+ * lane is recorded (flow 571: a branch of its own means the work has begun).
  * There is deliberately no time term. "Untouched" is checkable; "stale" would
  * need a threshold, and a threshold invites a rule that closes the row when it
  * trips — which would record a judgement nobody made. This predicate only ever
@@ -125,7 +126,7 @@ export function isBlockedTask(task: FlowTask): boolean {
  * the gate passes.
  */
 export function isUntouchedScaffold(task: FlowTask): boolean {
-  return task.origin === "scaffold" && task.status === "todo" && (task.attempts?.count ?? 0) === 0;
+  return task.origin === "scaffold" && task.status === "todo" && (task.attempts?.count ?? 0) === 0 && task.lane === undefined;
 }
 
 /** A disposition this build does not recognise. Fails the gate; never passes it. */

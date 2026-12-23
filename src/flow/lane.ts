@@ -52,7 +52,7 @@ function isGithubAlias(host: string): boolean {
 async function foreignRepository(cwd: string, pr: PullRequestUrl): Promise<string | undefined> {
   const listed = await git(cwd, ["remote", "-v"]);
   if (listed.code !== 0) {
-    return `whose repository ${pr.url} is could not be checked: \`git remote -v\` ${listed.code < 0 ? "did not start" : `exited ${listed.code}`}.`;
+    return `the repository of ${pr.url} could not be checked: \`git remote -v\` ${listed.code < 0 ? "did not start" : `exited ${listed.code}`}.`;
   }
   const own = listed.out.split("\n").some((line) => {
     const remote = parseRemoteUrl((line.split("\t")[1] ?? "").replace(/ \((?:fetch|push)\).*$/, ""));
@@ -176,6 +176,14 @@ export async function resolveLane(
   }
   if (await isBaseBranch(cwd, flow, branch)) {
     throw new Error(`${command}: "${branch}" is the base branch of flow ${flow.id}; a lane needs a branch of its own.`);
+  }
+  // Two tasks on one branch would both close on one merge, whichever of them it held.
+  const holder = flow.tasks.find((other) => other !== task && other.lane?.branch === branch);
+  if (holder) {
+    throw new Error(
+      `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own. ` +
+        `If it was recorded there by mistake: keryx flow task lane ${flow.id} ${holder.id} --clear --reason "<why>".`,
+    );
   }
   if (input.pr !== undefined) {
     return { branch, pr: checkLanePr(flow, { branch, pr: input.pr }, reading, command).url };

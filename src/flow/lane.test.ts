@@ -8,6 +8,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uniqueTestRoot } from "../lib/test-tmp";
+import { readLanePr } from "./lane";
 import { createFlowService } from "./service";
 import type { FlowService, FlowState, FlowTask, TrackerAdapter } from "./types";
 
@@ -53,6 +54,8 @@ type Setup = {
   reads: (next: () => PrStatus | Promise<PrStatus>) => void;
   /** Every URL the reader was asked for. */
   asked: string[];
+  /** The options it was asked with. */
+  options: unknown[];
   flow: () => Promise<FlowState>;
   task: () => Promise<FlowTask>;
   /** Rewrite flow.json: states no command reaches. */
@@ -73,14 +76,16 @@ async function started(delivery: "task-prs" | "single-pr" = "task-prs", remote =
 
   let read: () => PrStatus | Promise<PrStatus> = () => answer();
   const asked: string[] = [];
+  const options: unknown[] = [];
   const service = createFlowService({
     tracker: {
       id: "fake",
       detect: async () => true,
       parseRef: () => null,
       fetchIssue: async () => null,
-      prStatus: async (url) => {
+      prStatus: async (url, given) => {
         asked.push(url);
+        options.push(given);
         return read();
       },
       comment: async () => false,
@@ -104,6 +109,7 @@ async function started(delivery: "task-prs" | "single-pr" = "task-prs", remote =
     id,
     service,
     asked,
+    options,
     flow,
     reads: (next) => {
       read = next;
@@ -294,6 +300,33 @@ describe("flow task lane (AC6)", () => {
     expect((await s.task()).lane).toEqual({ branch: LANE, pr: PR });
   });
 
+  test("a cleared lane without a pull request is journaled by its branch", async () => {
+    const s = await started();
+    await lane(s);
+    const flow = await s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T2", clear: "r" });
+    expect(flow.history.at(-1)).toMatchObject({ event: "task-lane-cleared", detail: `T2: ${LANE} (r)` });
+  });
+
+  test("refuses the branch of another task's lane, so one merge cannot close two tasks", async () => {
+    const s = await started();
+    await lane(s, { pr: PR });
+    const other = (pr?: string) => s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T3", branch: LANE, pr });
+    expect(await refusal(other(PR))).toContain(`"${LANE}" is already the lane of T2`);
+    expect(await refusal(other())).toContain("--clear");
+    expect((await s.flow()).tasks.find((task) => task.id === "T3")?.lane).toBeUndefined();
+    await s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T2", clear: "it is T3's" });
+    await other(PR);
+    expect((await s.flow()).tasks.find((task) => task.id === "T3")?.lane).toEqual({ branch: LANE, pr: PR });
+  });
+
+  test("the case of the task id does not matter, before the lock or under it", async () => {
+    const s = await started();
+    await s.service.taskLane({ cwd: s.root, id: s.id, taskId: "t2", branch: LANE, pr: PR });
+    s.reads(() => MERGED);
+    await done(s, { taskId: "t2" });
+    expect((await s.task()).status).toBe("done");
+  });
+
   test("`flow branch set` refuses a task's lane as the flow branch", async () => {
     const s = await started();
     await lane(s);
@@ -323,6 +356,7 @@ describe("which repository a pull request belongs to", () => {
     "https://github.com:443/acme/app.git",
     "ssh://git@ssh.github.com:443/acme/app.git",
     "git@github.com-work:acme/app.git",
+    "https://GitHub.com/acme/app.git",
   ])("remote %s owns it", async (remote) => {
     const s = await started("task-prs", remote);
     await lane(s, { pr: PR });
@@ -335,6 +369,8 @@ describe("which repository a pull request belongs to", () => {
     "https://git.example.com/acme/app.git",
     "git@github.com:acme/app-two.git",
     "git@git.example.com:acme/app.git",
+    "https://gitserver/acme/app.git",
+    "git@mygithub.com:acme/app.git",
     "",
   ])("remote %p does not", async (remote) => {
     const s = await started("task-prs", remote);
@@ -369,9 +405,10 @@ describe("which repository a pull request belongs to", () => {
   test("remotes that cannot be listed are named as the cause", async () => {
     const s = await started();
     await rm(path.join(s.root, ".git"), { recursive: true, force: true });
-    const { readLanePr } = await import("./lane");
     const reading = await readLanePr(s.root, null, PR);
     expect(reading).toMatchObject({ refusal: expect.stringContaining("`git remote -v` exited") });
+    const nowhere = await readLanePr(path.join(s.root, "missing"), null, PR);
+    expect(nowhere).toMatchObject({ refusal: expect.stringContaining("`git remote -v` did not start") });
   });
 });
 
@@ -432,6 +469,8 @@ describe("flow task done with a lane (AC7)", () => {
     const s = await started();
     await lane(s, { pr: PR });
     expect(await refusal(done(s))).toContain(`${PR} is still open`);
+    // The checks say nothing about a merge, so they are not read.
+    expect(s.options).toEqual([{ checks: false }, { checks: false }]);
     s.reads(() => answer({ state: "CLOSED" }));
     expect(await refusal(done(s))).toContain("closed without being merged");
     const before = await s.task();
@@ -495,6 +534,17 @@ describe("flow task done with a lane (AC7)", () => {
     expect((await s.task()).status).toBe("todo");
   });
 
+  test("a closed flow is refused without asking GitHub", async () => {
+    const s = await started();
+    await lane(s, { pr: PR });
+    s.asked.length = 0;
+    await s.patch((flow) => {
+      flow.status = "closed";
+    });
+    expect(await refusal(done(s))).toContain(`flow task done: flow ${s.id} is closed`);
+    expect(s.asked).toEqual([]);
+  });
+
   test("refuses a lane that has no pull request", async () => {
     const s = await started();
     await lane(s);
@@ -517,7 +567,15 @@ describe("flow task done with a lane (AC7)", () => {
     const bare = await started();
     await lane(bare, { pr: PR });
     expect(await refusal(done(bare, { disposition: "skipped" }))).toContain("still open");
+    expect(await refusal(done(bare, { disposition: "skipped", reason: "  " }))).toContain("still open");
     expect((await bare.task()).status).toBe("todo");
+
+    // Skipped without a reason before it had a lane: there is no recorded reason to keep.
+    const unreasoned = await started();
+    await done(unreasoned, { disposition: "skipped" });
+    await lane(unreasoned, { pr: PR });
+    expect(await refusal(done(unreasoned))).toContain("still open");
+    expect(await refusal(done(unreasoned, { disposition: "skipped" }))).toContain("still open");
   });
 
   test.each(["failed", "blocked", "completed"] as const)("--disposition %s with a reason is no way around it", async (disposition) => {
@@ -662,6 +720,8 @@ describe("the command and the gh reader", () => {
         [s.id, "T2", "--clear"],
         [s.id, "T2", "--clear", "--reason", " "],
         [s.id, "T2", "--clear", "--reason", "r", "--branch", LANE],
+        [s.id, "T2", "--clear", "--reason", "r", "--pr", PR],
+        [s.id, "T2", "--clear", "--reason", "r", "--reason", "r"],
       ]) {
         const refused = await keryx(s, "exit 1", "flow", "task", "lane", ...args);
         expect(refused.code).toBe(1);
