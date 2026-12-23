@@ -1,7 +1,6 @@
 /** Flow 571: `keryx flow next <id> --ready [--json]`. */
 import { heading, note, style, symbols } from "../lib/ui";
-import { closedFlowNextText, readyDecision, type HeldTask } from "../flow/service";
-import { readMaxTaskWorkers } from "../flow/task-workers";
+import { closedFlowNextText, readMaxTaskWorkers, readyDecision, type HeldTask } from "../flow/service";
 import type { FlowService } from "../flow/types";
 
 export const FLOW_READY_HELP =
