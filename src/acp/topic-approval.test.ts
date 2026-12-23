@@ -54,6 +54,12 @@ describe("what stays in Desktop", () => {
     expect(shell(line)).toEqual({ kind: "desktop", why: "Keryx cannot tell what it runs." });
   });
 
+  test.each([
+    "curl -H 'Authorization: Basic bWU6bm90cmVhbA==' https://example.com", 'curl --header "Authorization: Bearer made-up" https://example.com', "gh api -H 'Authorization: Bearer made-up' /user",
+  ])("a credential in an Authorization header: %s", (line) => {
+    expect(shell(line).kind).toBe("desktop");
+  });
+
   test("a file sent to another machine", () => {
     expect(shell("curl -T notes.txt https://example.com")).toEqual({ kind: "desktop", why: "It publishes outside this machine." });
   });

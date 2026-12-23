@@ -27,11 +27,21 @@ const PATTERNS: readonly RegExp[] = [
   String.raw`\b(?:curl|http|https)\s${REST}(?:-u|-U|-a|--user|--proxy-user|--auth)(?:=|[ \t]*)["']?[^\s"':]*:(?:(?![$<\[])([^\s"'\\;|&]+))`,
 ].map((source, i) => new RegExp(source, i === 0 ? "dgi" : "dg")); // a short option's case matters: mysql's -P is a port
 
+/**
+ * The credential of an `Authorization` header, whatever it looks like: to the end of its quotes, or to the next space
+ * where there are none. A variable or a placeholder is left alone, as above.
+ */
+const AUTHORIZATION: readonly RegExp[] = [
+  /"(?:Proxy-)?Authorization:\s*(?:(?:Bearer|Basic|token)\s+)?((?!(?:Bearer|Basic|token)\s|[\s$<[])[^"\n]+)/dgi,
+  /'(?:Proxy-)?Authorization:\s*(?:(?:Bearer|Basic|token)\s+)?((?!(?:Bearer|Basic|token)\s|[\s$<[])[^'\n]+)/dgi,
+  /\bAuthorization\\?["']?(?:\s|\\ )*:(?:\s|\\ )*\\?["']?(?:Bearer|Basic|token)(?:\s|\\ )+((?![$<[])[^\s"'\\]+)/dgi,
+];
+
 export function detectPasswordArguments(content: string): DetectorMatch[] {
   const matches: DetectorMatch[] = [];
   // Every pattern needs one of these; most text has none.
-  if (!/pass|token|secret|key|mysql|mariadb|curl|https?\s|redis-cli|security\s|login/i.test(content)) return matches;
-  for (const pattern of PATTERNS) {
+  if (!/pass|token|secret|key|mysql|mariadb|curl|https?\s|redis-cli|security\s|login|authorization/i.test(content)) return matches;
+  for (const pattern of [...PATTERNS, ...AUTHORIZATION]) {
     for (const match of content.matchAll(pattern)) {
       const group = match.findIndex((value, i) => i > 0 && value !== undefined);
       const [start, end] = match.indices?.[group] ?? [];
