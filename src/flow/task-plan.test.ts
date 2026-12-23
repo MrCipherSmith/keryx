@@ -119,6 +119,15 @@ describe("the tier", () => {
     expect(nextAttempt(log("started", "failed", "started", "blocked"))).toBe(3);
   });
 
+  test("tries are counted as the commands show them, the unclear records included", () => {
+    const entries = (...outcomes: Array<"started" | "paused" | "failed">) => outcomes.map((outcome) => ({ at: "t", outcome }));
+    // Two overlapping sessions are three tries, so the next is the fourth.
+    expect(nextAttempt({ attempts: { count: 4, log: entries("started", "started", "failed", "failed") } })).toBe(4);
+    // A count with no log: two tries, and nothing says one is still open.
+    expect(nextAttempt({ attempts: { count: 2, log: [] } })).toBe(3);
+    expect(nextAttempt({ attempts: { count: 2, log: entries("started", "paused") } })).toBe(1);
+  });
+
   test("sensitive criteria are read from the task's refs only, and not from inline code", () => {
     const criteria = [
       "- AC1: plain [verify: judged]",
@@ -157,6 +166,11 @@ describe("the tier", () => {
     expect(taskPlanLines({ model: KEPT })).toEqual([
       "      model: session's model (r)",
     ]);
+  });
+
+  test("a dispatch the shell's routing refuses names no model, not the session's", () => {
+    const refused = { ...KEPT, host: "keryx-shell" as const, inherit: false, source: "routing" as const, reason_id: "routing-refused" };
+    expect(taskPlanLines({ model: refused })).toEqual(["      model: none (r)"]);
   });
 
   test("a task without the fields has no plan lines", () => {
@@ -274,6 +288,12 @@ describe("flow task plan", () => {
 
       // Imports between the task's own files are not dependants.
       expect(await readDependants(root, ["src/used.ts", "src/user.ts"])).toEqual({ known: true, count: 0, unindexed: 0 });
+      // A file the graph does not hold is counted, so its task is not taken for one that nothing depends on.
+      expect(await readDependants(root, ["src/new.ts"])).toEqual({ known: true, count: 0, unindexed: 1 });
+      expect((await keryx(root, "flow", "task", "plan", id, task, "--files", "src/new.ts")).code).toBe(0);
+      const unindexed = await lastTask(dir);
+      expect(unindexed.tier?.value).toBe("standard");
+      expect(unindexed.tier?.reasons).toContain("dependants:0 (1 file(s) not in the graph)");
       // A graph rewritten between the read and the freshness check is not trusted.
       let reads = 0;
       const torn = async (): Promise<GraphData> => ({ nodes: [{ path: `n${reads++}` }] as GraphData["nodes"], edges: [] });

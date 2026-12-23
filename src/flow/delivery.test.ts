@@ -8,8 +8,9 @@ import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uniqueTestRoot } from "../lib/test-tmp";
+import { branchConflict } from "./delivery";
 import { createFlowService } from "./service";
-import type { FlowServiceDeps, TrackerAdapter } from "./types";
+import type { FlowServiceDeps, FlowTask, TrackerAdapter } from "./types";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const TIMEOUT = 90_000;
@@ -21,8 +22,8 @@ afterEach(async () => {
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(proc.stdout).text();
-  await proc.exited;
+  const [out, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${stderr}`);
   return out.trim();
 }
 
@@ -84,6 +85,18 @@ async function patch(root: string, change: (flow: Record<string, unknown>) => vo
 
 function deps(tracker: TrackerAdapter | null): FlowServiceDeps {
   return { tracker, healthGate: async () => ({ status: "pass", reasons: [] }), now: () => new Date() };
+}
+
+/** A tracker whose every pull request goes into `base`. */
+function pullRequestInto(base: string): TrackerAdapter {
+  return {
+    id: "fake",
+    detect: async () => true,
+    parseRef: () => null,
+    fetchIssue: async () => null,
+    prStatus: async () => ({ exists: true, isDraft: true, checksGreen: null, baseRefName: base }),
+    comment: async () => false,
+  };
 }
 
 /** `flow init` + criteria + `flow freeze`, so the flow is ready to start. */
@@ -340,6 +353,28 @@ describe("the delivery mode", () => {
   );
 
   test(
+    "for an issue flow of another worktree, the note says where to run the command",
+    async () => {
+      const root = await repo();
+      const sibling = `${root}-sibling`;
+      roots.push(sibling);
+      await git(root, "worktree", "add", "-q", "-b", "feat/sibling", sibling);
+      const service = createFlowService(deps(null));
+      const issue = "https://github.com/o/r/issues/1";
+      const first = await service.init({ cwd: root, issue });
+      const again = await service.init({ cwd: sibling, issue, delivery: "task-prs" });
+      expect(again.flow.id).toBe(first.flow.id);
+      expect(again.existingCwd).toBeDefined();
+      expect(again.contextNotes.join("\n")).toContain(`Change it from ${again.existingCwd} with keryx flow delivery set ${first.flow.id} task-prs`);
+      expect(path.basename(again.existingCwd as string)).toBe(path.basename(root));
+
+      const here = await service.init({ cwd: root, issue, delivery: "task-prs" });
+      expect(here.contextNotes.join("\n")).toContain("Change it with keryx flow delivery set");
+    },
+    TIMEOUT,
+  );
+
+  test(
     "`flow --help` lists both commands",
     async () => {
       const root = await repo();
@@ -577,29 +612,103 @@ describe("the flow branch", () => {
       expect((await keryx(root, "flow", "start", id)).code).toBe(0);
       const set = await keryx(root, "flow", "delivery", "set", id, "task-prs", "--reason", "r");
       expect(set.out).toContain("not recorded: keryx flow branch set");
+      expect((await keryx(root, "flow", "status", id)).out).toMatch(/^\s*branch:\s+not recorded$/m);
     },
     TIMEOUT,
   );
 
   test(
-    "`flow implemented` does not record the flow branch as the base",
+    "`flow implemented` refuses a pull request into the flow branch or a lane, and saves nothing",
+    async () => {
+      for (const base of [[], ["--base", "main"]]) {
+        const root = await repo("feat/flow");
+        const id = await ready(root, "--delivery", "task-prs", ...base);
+        expect((await keryx(root, "flow", "start", id)).code).toBe(0);
+        await createFlowService(deps(null)).taskLane({ cwd: root, id, taskId: "T2", branch: "feat/flow-t2" });
+        const before = await record(root);
+        const implemented = (into: string) =>
+          createFlowService(deps(pullRequestInto(into))).implemented({ cwd: root, id, prUrl: "https://github.com/o/r/pull/1" });
+
+        await expect(implemented("feat/flow")).rejects.toThrow(`goes into "feat/flow", the flow's own branch`);
+        await expect(implemented("feat/flow-t2")).rejects.toThrow('goes into "feat/flow-t2", the lane of T2');
+        expect(await record(root)).toEqual(before);
+
+        const flow = await implemented("main");
+        expect(flow).toMatchObject({ status: "implemented", baseBranch: "main", pr: { url: "https://github.com/o/r/pull/1" } });
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "`flow base set` refuses a task's lane, also written with a remote prefix",
     async () => {
       const root = await repo("feat/flow");
-      const id = await ready(root, "--delivery", "task-prs");
+      await git(root, "remote", "add", "upstream", root);
+      const id = await ready(root, "--delivery", "task-prs", "--base", "main");
       expect((await keryx(root, "flow", "start", id)).code).toBe(0);
-      const service = createFlowService(
-        deps({
-          id: "fake",
-          detect: async () => true,
-          parseRef: () => null,
-          fetchIssue: async () => null,
-          prStatus: async () => ({ exists: true, isDraft: true, checksGreen: null, baseRefName: "feat/flow" }),
-          comment: async () => false,
-        }),
-      );
-      const flow = await service.implemented({ cwd: root, id, prUrl: "https://github.com/o/r/pull/1" });
-      expect(flow.baseBranch).toBeUndefined();
-      expect(flow.history.at(-1)?.detail).toContain("not recorded as the base");
+      expect((await keryx(root, "flow", "task", "lane", id, "T2", "--branch", "feat/flow-t2")).code).toBe(0);
+      const set = (base: string) => keryx(root, "flow", "base", "set", id, "--base", base, "--reason", "r");
+      for (const base of ["feat/flow-t2", "upstream/feat/flow-t2"]) {
+        const refused = await set(base);
+        expect({ base, code: refused.code }).toEqual({ base, code: 1 });
+        expect(refused.out).toContain('"feat/flow-t2" is the lane of T2');
+      }
+      expect((await record(root)).baseBranch).toBe("main");
+      expect((await set("release/2")).code).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "one rule keeps base, flow branch and lanes apart, whichever is being written",
+    async () => {
+      const root = await repo("feat/flow");
+      const task = (id: string, branch: string) => ({ id, title: id, kind: "implement", status: "todo", lane: { branch } }) as FlowTask;
+      const own = task("T1", "feat/t1");
+      const flow = { branch: "feat/flow", baseBranch: "release/2", tasks: [own, task("T2", "feat/t2")] };
+      const held = async (role: "base" | "flow" | "lane", name: string) => {
+        const conflict = await branchConflict(root, flow, role, [name], role === "lane" ? own : undefined);
+        return conflict?.with === "lane" ? conflict.task.id : conflict?.with;
+      };
+      // Columns: as the base, as the flow branch, as T1's lane.
+      for (const [name, base, branch, lane] of [
+        ["feat/flow", "flow-branch", undefined, "flow-branch"],
+        ["release/2", undefined, "recorded-base", "recorded-base"],
+        ["main", undefined, "default-branch", "default-branch"],
+        ["feat/t1", "T1", "T1", undefined],
+        ["feat/t2", "T2", "T2", "T2"],
+        ["feat/free", undefined, undefined, undefined],
+      ] as const) {
+        const found = { name, base: await held("base", name), branch: await held("flow", name), lane: await held("lane", name) };
+        expect(found).toEqual({ name, base, branch, lane });
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "a task that is done takes no lane, whatever its outcome; one it already has can be cleared",
+    async () => {
+      for (const disposition of ["completed", "skipped", "failed", "blocked"] as const) {
+        const root = await repo("feat/flow");
+        const id = await ready(root, "--delivery", "task-prs");
+        expect((await keryx(root, "flow", "start", id)).code).toBe(0);
+        const service = createFlowService(deps(null));
+        await service.taskDone({ cwd: root, id, taskId: "T2", disposition, reason: "r" });
+        const lane = { cwd: root, id, taskId: "T2" };
+        await expect(service.taskLane({ ...lane, branch: "feat/flow-t2" })).rejects.toThrow("T2 is already done");
+        const t2 = async () => (await service.get({ cwd: root, id })).tasks.find((task) => task.id === "T2");
+        expect((await t2())?.lane).toBeUndefined();
+        if (disposition === "completed") continue;
+
+        // Recorded by an earlier keryx, which allowed it.
+        await patch(root, (flow) => {
+          for (const task of flow.tasks as FlowTask[]) if (task.id === "T2") task.lane = { branch: "feat/flow-t2" };
+        });
+        await service.taskLane({ ...lane, clear: "r" });
+        expect((await t2())?.lane).toBeUndefined();
+      }
     },
     TIMEOUT,
   );

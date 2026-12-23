@@ -55,9 +55,10 @@ import { premiseHoldState, type PremiseHoldState } from "../review/premise";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathExists } from "../lib/fs";
-import { findingIdentities } from "../review/loop";
+import { findingIdentities, isRoundOfSomeLane, type ReviewRound } from "../review/loop";
 import { prCommentsStatePath, readPrCommentState, unansweredComments } from "../review/pr-comments";
 import { flowPackageDirs } from "../review/package-location";
+import { landedLanes } from "./lane";
 import type { FlowState, TrackerAdapter } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -304,6 +305,8 @@ export type ReviewRoundRecord = {
   problems: string[];
   /** `manifest.target.head` — the commit the round ran against. */
   head: string | null;
+  /** `manifest.target`: what the round reviewed. Absent when the manifest does not say. */
+  target?: ReviewRound["target"];
   mode: string | null;
   coverage: Array<{ reviewer: string; status: string; reason: string }>;
   findings: GateFinding[];
@@ -474,6 +477,7 @@ export async function readReviewRounds(cwd: string, flowDir: string): Promise<Re
 
     const reviewId = readString(manifest?.["reviewId"]) ?? name;
     const target = readRecord(manifest?.["target"]);
+    const [kind, ref] = [readString(target?.["kind"]), readString(target?.["ref"])];
     const coverageRaw = manifest?.["coverage"];
     const coverage = Array.isArray(coverageRaw)
       ? coverageRaw.flatMap((item) => {
@@ -506,6 +510,7 @@ export async function readReviewRounds(cwd: string, flowDir: string): Promise<Re
       ingested: problems.length === 0,
       problems,
       head: readString(target?.["head"]) ?? null,
+      ...(kind === undefined || ref === undefined ? {} : { target: { kind, ref } }),
       mode: readString(manifest?.["mode"]) ?? null,
       coverage,
       findings,
@@ -914,7 +919,7 @@ function identityKeys(finding: GateFinding): string[] {
  * How the attempt to resolve the pull request's head commit ended.
  *
  * This replaces a `string | null`, and it replaces it because that `null` was
- * read by two conditions and described wrongly by both. FIVE different facts
+ * read by two conditions and described wrongly by both. SIX different facts
  * produced it:
  *
  * 1. the flow records no pull request at all;
@@ -923,7 +928,9 @@ function identityKeys(finding: GateFinding): string[] {
  *    `gh auth status` exited non-zero (`src/flow/tracker/github.ts`);
  * 4. the tracker ran and the pull request does not exist or is not visible;
  * 5. the tracker ran, the pull request exists, and it reported no head SHA (a
- *    `gh` too old for `headRefOid`).
+ *    `gh` too old for `headRefOid`);
+ * 6. the tracker ran and the read itself failed (stopped, no network), so nothing
+ *    says whether the pull request is there.
  *
  * Condition 3 called 3, 4 and 5 alike "the tracker did not report a head SHA —
  * an older `gh`, or an inaccessible PR", which is a statement about a tracker
@@ -945,6 +952,7 @@ export type PrHeadResolution =
   | { state: "no-tracker" }
   | { state: "tracker-unavailable" }
   | { state: "pr-unreachable" }
+  | { state: "pr-unread" }
   | { state: "head-unreported" };
 
 /** The SHA when there is one, `null` for every way there is not. */
@@ -952,7 +960,7 @@ export function prHeadOf(resolution: PrHeadResolution): string | null {
   return resolution.state === "resolved" ? resolution.sha : null;
 }
 
-/** Which of the five non-answers happened, in the operator's words. */
+/** Which of the non-answers happened, in the operator's words. */
 export function prHeadResolutionSummary(resolution: PrHeadResolution): string {
   switch (resolution.state) {
     case "resolved":
@@ -968,17 +976,18 @@ export function prHeadResolutionSummary(resolution: PrHeadResolution): string {
       );
     case "pr-unreachable":
       return "the tracker ran and the pull request is not there, or this account cannot see it";
+    case "pr-unread":
+      return "the pull request could not be read, so nothing says whether it is there or what its head is";
     case "head-unreported":
       return "the tracker was reached and did not report a head SHA (a `gh` older than the `headRefOid` field)";
   }
 }
 
 /**
- * Which condition is asking. Four of the six states have one remedy; `no-tracker`
- * does not.
+ * Which condition is asking. Every state has one remedy except `no-tracker`.
  *
  * Sharing this helper is what stopped the two conditions telling different
- * stories about the same `null`, and it is right for five states out of six.
+ * stories about the same `null`, and it is right for every other state.
  * `no-tracker` is the exception, because the two conditions have different ways
  * out of it: condition 3 asks *was the reviewed tree the one that merged*, which
  * `--merged <sha>` answers locally with no tracker at all, and it does not read
@@ -1011,6 +1020,9 @@ export function prHeadResolutionRemedy(
       );
     case "pr-unreachable":
       return `Check that ${prUrl ?? "the recorded pull request"} still exists and that this \`gh\` account can see it.`;
+    case "pr-unread":
+      // The reader's own cause is left out: a gate detail is stored in flow.json, and an operator's yes is bound to it.
+      return `Run the command again; if it repeats, \`gh pr view ${prUrl ?? "<url>"}\` shows why the read fails.`;
     case "head-unreported":
       return "Upgrade `gh`: this one does not report `headRefOid`, which is the field the head is read from.";
   }
@@ -1038,9 +1050,14 @@ export async function resolvePrHead(input: {
   if (!(await input.tracker.detect())) {
     return { state: "tracker-unavailable" };
   }
-  const status = await input.tracker.prStatus(url);
+  return headFromStatus(await input.tracker.prStatus(url));
+}
+
+/** The part of {@link resolvePrHead} after the tracker answered, shared with the lanes. */
+function headFromStatus(status: Awaited<ReturnType<TrackerAdapter["prStatus"]>>): PrHeadResolution {
   if (!status.exists) {
-    return { state: "pr-unreachable" };
+    // A reader that gives a cause and does not say "there is none" did not get an answer.
+    return { state: status.error && !status.missing ? "pr-unread" : "pr-unreachable" };
   }
   return status.headSha === null || status.headSha === undefined
     ? { state: "head-unreported" }
@@ -1281,6 +1298,35 @@ export const durableExternalCommentsGate: ExternalCommentsGate = async (input) =
   };
 };
 
+/** What the collector says of the pull request one completed task landed through. */
+export type LaneCommentsReport = { taskId: string; url: string; report: ExternalCommentsReport | null };
+
+/**
+ * Ask the collector about every landed lane's pull request, each against its own
+ * head. The collector is the one that answers for the flow's pull request: it reads
+ * `flow.pr.url`, so it is handed the flow with the lane's address there. A flow
+ * without landed lanes asks nothing.
+ */
+async function readLaneComments(
+  input: Omit<Parameters<ExternalCommentsGate>[0], "prHead">,
+  tracker: TrackerAdapter | null,
+  collector: ExternalCommentsGate,
+): Promise<LaneCommentsReport[]> {
+  const lanes = landedLanes(input.flow);
+  if (lanes.length === 0) {
+    return [];
+  }
+  const unasked: PrHeadResolution | undefined =
+    tracker === null ? { state: "no-tracker" } : (await tracker.detect()) ? undefined : { state: "tracker-unavailable" };
+  const reports: LaneCommentsReport[] = [];
+  for (const { taskId, url } of lanes) {
+    const prHead = unasked ?? headFromStatus(await (tracker as TrackerAdapter).prStatus(url, { checks: false }));
+    const flow = { ...input.flow, pr: { ...input.flow.pr, url } };
+    reports.push({ taskId, url, report: await collector({ ...input, flow, prHead }) });
+  }
+  return reports;
+}
+
 /** A finding that came from somebody else's comment on the PR. */
 export function isExternalFinding(finding: GateFinding): boolean {
   return finding.source === "external" || finding.externalRef !== undefined;
@@ -1352,6 +1398,8 @@ export type ReviewGateInput = {
    */
   prHead: PrHeadResolution;
   externalComments?: ExternalCommentsReport | null | undefined;
+  /** The same, for the pull request of each landed lane. Absent or empty in a flow without lanes. */
+  laneComments?: readonly LaneCommentsReport[] | undefined;
   /** `flow complete --merged <sha>`, when that path was taken. */
   mergedCommit?: string | undefined;
   /**
@@ -1396,7 +1444,8 @@ export function evaluateReviewGate(input: ReviewGateInput): ReviewGateVerdict {
   const { rounds, config } = input;
   const ingested = rounds.filter((round) => round.ingested);
   const latestRound = ingested.at(-1);
-  const capReached = rounds.length >= REVIEW_ROUND_CAP;
+  // The cap is one pull request's: a lane's rounds were spent on the lane's own.
+  const capReached = rounds.filter((round) => !isRoundOfSomeLane(round.target, input.flow.tasks)).length >= REVIEW_ROUND_CAP;
   const conditions: ReviewGateCondition[] = [];
 
   // 1. A managed review record with at least one ingested round.
@@ -1567,7 +1616,7 @@ export function evaluateReviewGate(input: ReviewGateInput): ReviewGateVerdict {
     conditions.push({
       id: "head-commit",
       status: "unobserved",
-      // The same five states condition 4 reports, in the same words, from the
+      // The same states condition 4 reports, in the same words, from the
       // same helper. This branch used to infer the reason from `flow.pr.url` and
       // `tracker !== null` and therefore said "the tracker did not report a head
       // SHA" about a tracker that `detect()` had refused to run at all.
@@ -1813,10 +1862,64 @@ function mergedHeadCondition(input: {
   };
 }
 
+/** Condition 4 over the flow's own pull request and the pull request of every landed lane. */
 function externalCommentsCondition(input: ReviewGateInput): ReviewGateCondition {
+  const own = ownCommentsCondition(input);
+  const lanes = (input.laneComments ?? []).map(laneCommentsCondition);
+  if (lanes.length === 0) {
+    return own;
+  }
+  const failing = [own, ...lanes].filter((condition) => condition.status !== "pass");
+  if (failing.length === 0) {
+    return { ...own, detail: `${own.detail}; nothing unanswered on ${lanes.length} task pull request(s) either` };
+  }
+  return {
+    id: "external-comments",
+    status: failing.some((condition) => condition.status === "violated") ? "violated" : "unobserved",
+    detail: failing.map((condition) => condition.detail).join("; "),
+  };
+}
+
+function laneCommentsCondition({ taskId, url, report }: LaneCommentsReport): ReviewGateCondition {
+  const name = `${taskId} (${url})`;
+  if (report === null) {
+    return { id: "external-comments", status: "unobserved", detail: `${name}: nothing records whether anyone commented on it` };
+  }
+  if (!report.collected) {
+    return { id: "external-comments", ...notCollected(report, name) };
+  }
+  return report.unanswered.length === 0
+    ? { id: "external-comments", status: "pass", detail: name }
+    : {
+        id: "external-comments",
+        status: "violated",
+        detail: `${name}: ${report.unanswered.length} collected comment(s) have no reply: ${report.unanswered.join(" | ")}`,
+      };
+}
+
+/** The status and the words for a collection that does not answer for its pull request. */
+function notCollected(report: ExternalCommentsReport, name?: string): Pick<ReviewGateCondition, "status" | "detail"> {
+  // `unobserved` is the default because that is what every collector that
+  // predates `status` means, and because it is the safe reading: a report that
+  // does not claim to have established anything has not established anything.
+  const status = report.status ?? "unobserved";
+  return {
+    status,
+    detail:
+      (name === undefined ? "" : `${name}: `) +
+      (status === "violated"
+        ? "the external-comment record does not answer for this pull request"
+        : "the external-comment collection did not run") +
+      (report.detail === undefined ? "" : `: ${report.detail}`),
+  };
+}
+
+function ownCommentsCondition(input: ReviewGateInput): ReviewGateCondition {
   // A flow with no PR has no comments anybody could have left on it. This is the
-  // one place absence is a genuine answer rather than an unasked question.
-  if (input.flow.pr.url === null) {
+  // one place absence is a genuine answer rather than an unasked question. With
+  // lanes the rounds may still carry comments, and those are read below.
+  const hasLanes = (input.laneComments ?? []).length > 0;
+  if (input.flow.pr.url === null && !hasLanes) {
     return {
       id: "external-comments",
       status: "pass",
@@ -1842,6 +1945,16 @@ function externalCommentsCondition(input: ReviewGateInput): ReviewGateCondition 
     return [];
   });
 
+  if (input.flow.pr.url === null) {
+    return fromRounds.length === 0
+      ? { id: "external-comments", status: "pass", detail: "no PR is recorded on this flow" }
+      : {
+          id: "external-comments",
+          status: "violated",
+          detail: `the rounds carry ${fromRounds.length} unanswered comment(s): ${fromRounds.join(" | ")}`,
+        };
+  }
+
   const report = input.externalComments;
   if (report === undefined || report === null) {
     // Nothing answered the question at all. Note what this is NOT: it is not
@@ -1860,18 +1973,12 @@ function externalCommentsCondition(input: ReviewGateInput): ReviewGateCondition 
     };
   }
   if (!report.collected) {
-    // `unobserved` is the default because that is what every collector that
-    // predates `status` means, and because it is the safe reading: a report that
-    // does not claim to have established anything has not established anything.
-    const status = report.status ?? "unobserved";
+    const { status, detail } = notCollected(report);
     return {
       id: "external-comments",
       status,
       detail:
-        (status === "violated"
-          ? "the external-comment record does not answer for this pull request"
-          : "the external-comment collection did not run") +
-        `${report.detail === undefined ? "" : `: ${report.detail}`}` +
+        detail +
         (fromRounds.length === 0 ? "" : `; the rounds separately carry ${fromRounds.length} unanswered comment(s): ${fromRounds.join(" | ")}`),
     };
   }
@@ -1944,13 +2051,10 @@ export async function runReviewGate(input: {
   // collector at all and fell through to the coverage-name check that any
   // `--reviewers` value satisfied. A caller that forgets to wire the dependency
   // must not get a weaker gate than one that remembers.
-  const externalComments = await (input.externalCommentsGate ?? durableExternalCommentsGate)({
-    cwd: input.cwd,
-    flowDir: input.flowDir,
-    flow: input.flow,
-    rounds,
-    prHead,
-  });
+  const collector = input.externalCommentsGate ?? durableExternalCommentsGate;
+  const asked = { cwd: input.cwd, flowDir: input.flowDir, flow: input.flow, rounds };
+  const externalComments = await collector({ ...asked, prHead });
+  const laneComments = await readLaneComments(asked, input.tracker, collector);
 
   // Only on the `--merged` path, and only when there is something to compare:
   // this is the one condition that needs to ask git, and asking it when a pull
@@ -1980,6 +2084,7 @@ export async function runReviewGate(input: {
     rounds,
     prHead,
     ...(externalComments === undefined ? {} : { externalComments }),
+    laneComments,
     ...(input.mergedCommit === undefined ? {} : { mergedCommit: input.mergedCommit }),
     ...(containment === undefined ? {} : { mergedCommitContainment: containment }),
     ...(treeComparison === undefined ? {} : { mergedCommitTree: treeComparison }),

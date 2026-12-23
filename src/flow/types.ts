@@ -492,7 +492,7 @@ export interface TrackerAdapter {
     headRefName?: string | null | undefined;
     /** Why the pull request could not be read, when `exists` is false and the reader knows (flow 571). */
     error?: string | undefined;
-    /** GitHub answered that there is no such pull request (or none this account may see), so `error` is an answer, not a failed read. */
+    /** GitHub answered that there is no such pull request (or none this account may see), so `error` is an answer, not a failed read. The gates word the two differently. */
     missing?: boolean | undefined;
   }>;
   comment(ref: TrackerRef, body: string): Promise<boolean>;

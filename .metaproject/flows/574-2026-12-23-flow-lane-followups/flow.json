@@ -11,12 +11,12 @@
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
   "status": "in-progress",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T17:52:55.489Z",
+  "updatedAt": "2026-12-23T20:45:06.325Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:53b7b980df3becad2969aa79f873cfdd4ca2e2e0e4117674466ec0c45ea80121",
+  "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -1240,6 +1240,11 @@
       "at": "2026-12-23T17:52:55.489Z",
       "event": "task-done",
       "detail": "T11: Review of the whole flow branch before the final pull request"
+    },
+    {
+      "at": "2026-12-23T20:45:06.325Z",
+      "event": "ac-updated",
+      "detail": "AC3: \"`keryx review loop --flow <id> --task <Tn>` on a task with a lane compares only that lane's rounds: two identical rounds with another lane's round between them escalate, and one finding raised once in each of two lanes does not. The output states how many rounds were left out. A task without a lane reads every round, and an unknown task id is refused. [verify: exec `bun test src/review/loop-task.test.ts src/review/loop.test.ts src/review/loop-real-path.test.ts`]\" -> \"`keryx review loop --flow <id> --task <Tn>` on a task with a lane compares only that lane's rounds: two identical rounds with another lane's round between them escalate, and one finding raised once in each of two lanes does not. On a task without a lane it compares only the rounds that belong to no task's lane, so findings raised and closed in lanes never escalate the flow's final review. The output states how many rounds were left out. An unknown task id is refused. [verify: exec `bun test src/review/loop-task.test.ts src/review/loop.test.ts src/review/loop-real-path.test.ts`]\" (Owner decision after the review round of PR 1796 (major review-degradation-w2:F-006): counting every lane for a task without one falsely escalated the final review.)"
     }
   ],
   "acKinds": {

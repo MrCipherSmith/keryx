@@ -22,7 +22,7 @@ Every task that will change files, documents included, gets its files and its ti
 keryx flow task plan <id> <Tn> --files <a,b,…> --ac <AC1,AC2> [--security]
 ```
 
-keryx computes the tier and resolves the model; do not rate the task yourself. List every file the task may touch: this list is what keeps two lanes off one file, and a task without files runs alone. Close the scaffold tasks of `flow init` that your own tasks replace as skipped, with the reason. Make each `review` and `verify` task that stays depend on every lane task (`keryx flow task depends <id> <Tn> --on <T5,T6,…> --reason '<why>'`): it has no files, so without that it is ready first and holds every lane off. Show the operator the plan table built from `keryx flow status <id>`: task, files, tier, model, pull request, plus `dependsOn` from `--json`. If they change a tier, record it with `--tier <light|standard|deep> --reason '<their why>'`. Titles and reasons go in single quotes, as `SKILL.md` "Per dispatch" says: in double quotes the shell runs a backtick or `$(…)`.
+keryx computes the tier and resolves the model; do not rate the task yourself. List every file the task may touch: this list is what keeps two lanes off one file, and a task without files runs alone. The tier counts dependants only from a fresh code graph, and every landing and flow-package commit makes it stale: run `keryx gdgraph build` in the flow checkout before the first plan and again after each landing, before any task is planned or re-planned. Close the scaffold tasks of `flow init` that your own tasks replace as skipped, with the reason. Make each `review` and `verify` task that stays depend on every lane task (`keryx flow task depends <id> <Tn> --on <T5,T6,…> --reason '<why>'`): it has no files, so without that it is ready first and holds every lane off. Show the operator the plan table built from `keryx flow status <id>`: task, files, tier, model, pull request, plus `dependsOn` from `--json`. If they change a tier, record it with `--tier <light|standard|deep> --reason '<their why>'`. Titles, reasons and details go in single quotes, as `SKILL.md` "Per dispatch" says: in double quotes the shell runs a backtick or `$(…)`.
 
 A task that changes no files (context, verify, review) has no lane. It runs in the flow checkout and closes as `SKILL.md` says.
 
@@ -33,7 +33,7 @@ A task that changes no files (context, verify, review) has no lane. It runs in t
 
 ## Loop
 
-Ask `keryx flow next <id> --ready --json` at the start and after every landing, and keep up to three workers running at once. The number is `flow.max_task_workers` in `.metaproject/tasks.config.json`; absent, or not a whole number above zero, means three. `flow next --ready` prints the number in force (`maxWorkers` in `--json`) and does not cut its list to it.
+Ask `keryx flow next <id> --ready --json` at the start and after every landing, and keep up to `maxWorkers` workers running at once. The command prints that number and does not cut its list to it; the operator sets it with `flow.max_task_workers` in `.metaproject/tasks.config.json`. `SKILL.md` "A small session, first" runs here in the flow checkout, before a lane starts and before each round, though workers are running: on `large`, start no new lane, let the running workers return and commit their work, then ask.
 
 | `kind` | Do |
 |---|---|
@@ -57,11 +57,11 @@ Then dispatch by `SKILL.md` "Per dispatch" and the Worker brief, with these diff
 
 - **Root** is the lane worktree. Paths into the flow package, `resolved_context_file` included, are absolute paths into the flow checkout.
 - **Constraints** gain two lines: write nothing under `.metaproject/flows/`; a file outside the task's list is not edited but returned as `NEEDS_CONTEXT`. To grant it, run `flow task plan` again with the longer list, once no other lane holds that file.
-- **Model** is the one in the task's record (`tasks[].model` in `flow.json`). Claude Code: the `Agent` call's `model`. keryx shell: its routing picks the model, so send the tier as `model_class` (`deep` is `frontier`). With `inherit: true`, or no record, name no model.
+- **Model** is the one in the task's record (`tasks[].model` in `flow.json`). Claude Code: the `Agent` call's `model`. keryx shell: its routing picks the model, so send the tier as `model_class` (`deep` is `frontier`); `model: null` with `inherit: false` means the shell will refuse the dispatch, so show the operator the recorded reason and do not dispatch. With `inherit: true`, or no record, name no model.
 
 ### Land a lane
 
-Read and validate the worker's reply as `SKILL.md` says. Its boundary commit goes into the lane and does not close the task. Push the lane branch, open a draft pull request with the flow branch as base, and record it:
+Read and validate the worker's reply as `SKILL.md` says. Its boundary commit goes into the lane and does not close the task. In place of the `BLOCKED` row: record `keryx flow task attempt <id> <Tn> --outcome blocked --detail '<reason>'`, journal it and leave the lane open; the other lanes go on. When nothing else can run, `keryx flow block <id>` and take it to the user. Push the lane branch, open a draft pull request with the flow branch as base, and record it:
 
 ```bash
 gh pr create --draft --base <flow-branch> --head <lane-branch> --title '<Tn title>' --body-file <file>
@@ -80,9 +80,12 @@ Each pull request goes through `SKILL.md` "PR review/fix loop", one review round
 
 **A cancelled check is not green.** When GitHub cancelled a check for lack of a runner, do not merge and do not open a fix task. Ask the operator whether to rerun it, wait, or merge without it, and journal the answer. A dispatched run leaves the lane open and returns `BLOCKED` naming the check.
 
-Merge the head that the clean round read. Repeat `flow task lane` first, since it reads the pull request's base again, and go on only if it succeeds:
+Merge the head that the clean round read. Land one lane at a time, and only a head that contains the current flow branch and has green checks. When the ancestor check below fails, `git -C <lane worktree> merge origin/<flow-branch>`, push, wait for green checks on the new head and use that head; a new review round is needed only if that merge had a conflict. Completion needs a comment record for every landed lane, at the merged head and written in the flow checkout: collect it there for the head you merge, again after the lane takes the flow branch in, and answer what is unanswered first. Repeat `flow task lane` too, since it reads the pull request's base again, and go on only if each command succeeds:
 
 ```bash
+git -C <lane worktree> fetch origin &&
+git -C <lane worktree> merge-base --is-ancestor origin/<flow-branch> <sha> &&
+keryx review comments collect --repo <owner/repo> --pr <n> --sha <sha> &&
 keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url> &&
 gh pr ready <url> &&
 gh pr merge <url> --merge --match-head-commit <sha> &&

@@ -50,12 +50,18 @@ async function run(args: string[], env: Record<string, string> = {}): Promise<Ta
   return JSON.parse(logs.join("\n")) as TaskTierModel;
 }
 
+/**
+ * The model of the tier's own size class. Without routing settings a keryx shell keeps every subagent on the session's
+ * model, so `model` says that one; `subagent-routing.test.ts` covers the settings that let a tier's model be used.
+ */
+const own = (record: TaskTierModel): string | null | undefined => record.placement?.tiers[record.tier];
+
 test("resolves against a supplied catalogue and exits 0", async () => {
   const catalog = catalogFile("acme-mini-2", "acme-medium-3", "acme-large-5");
   const at = (tier: string) => run(["--tier", tier, "--host", "keryx-shell", ...SESSION, "--catalog", catalog]);
-  expect((await at("deep")).model).toBe("acme-large-5");
-  expect((await at("standard")).model).toBe("acme-medium-3");
-  expect((await at("light")).model).toBe("acme-mini-2");
+  expect(own(await at("deep"))).toBe("acme-large-5");
+  expect(own(await at("standard"))).toBe("acme-medium-3");
+  expect(own(await at("light"))).toBe("acme-mini-2");
   expect(process.exitCode).toBe(0);
 });
 
@@ -71,7 +77,8 @@ test("a fallback is an answer: exit 0, the session's model and the reason", asyn
 
 test("the text form prints the placement", async () => {
   await skillsTierModelCommand(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", catalogFile("acme-mini-2", "acme-large-5")], {});
-  expect(logs.join("\n")).toContain("model: acme-large-5");
+  expect(logs.join("\n")).toContain("model: acme-mini-2 (inherited from the session)");
+  expect(logs.join("\n")).toContain('the tier\'s own model is "acme-large-5"');
   expect(logs.join("\n")).toContain("placement: light=acme-mini-2 standard=acme-large-5 deep=acme-large-5");
   expect(logs.join("\n")).not.toContain("set aside");
 
@@ -107,7 +114,7 @@ test("bad arguments and an unreadable catalogue are refused, not recorded", asyn
 test("`--catalog -` reads the catalogue from stdin", async () => {
   const stdin = spyOn(Bun.stdin, "text").mockResolvedValue(JSON.stringify([{ name: "acme", models: ["acme-large-5", "acme-mini-2"] }]));
   spies.push(stdin);
-  expect((await run(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", "-"])).model).toBe("acme-large-5");
+  expect(own(await run(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", "-"]))).toBe("acme-large-5");
 });
 
 test("the host comes from its own marker; session variables set by hand are no host", async () => {
@@ -160,7 +167,8 @@ test("Claude Code takes the alias without discovery, and the project setting tur
 test("the session comes from the environment, and a discovery that throws is a reason", async () => {
   const input = { tier: "deep" as const, env: SHELL, configDir: dir };
   const found = await taskTierModelHere({ ...input, discover: async () => [{ name: "acme", models: ["acme-large-5", "acme-mini-2"] }] });
-  expect(found.record).toMatchObject({ provider: "acme", model: "acme-large-5", source: "discovered" });
+  expect(own(found.record)).toBe("acme-large-5");
+  expect(found.record).toMatchObject({ provider: "acme", model: "acme-mini-2", inherit: true, reason_id: "routing-baseline" });
   const failed = await taskTierModelHere({ ...input, discover: async () => { throw new Error("socket closed"); } });
   expect(failed.record).toMatchObject({ model: "acme-mini-2", inherit: true, reason_id: "discovery-failed" });
 });
@@ -169,13 +177,13 @@ test("an operator's stored tier places a model whose name carries no size", asyn
   const input = { tier: "deep" as const, env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-nova", "acme-mini-2"] }] };
   expect((await taskTierModelHere(input)).record.reason_id).toBe("class-unknown");
   await setModelProfileField("acme", "acme-nova", { field: "tier", value: "deep" }, dir);
-  expect((await taskTierModelHere(input)).record.model).toBe("acme-nova");
+  expect(own((await taskTierModelHere(input)).record)).toBe("acme-nova");
 });
 
 test("an embedding, speech or free-variant model is not picked for a tier, whatever size its name carries", async () => {
   const reported = ["text-embedding-9-large", "acme-large-6:free", "acme-large-5", "acme-medium-3", "acme-mini-2", "acme-9-nano-tts"];
   const at = async (tier: "deep" | "standard" | "light") =>
-    (await taskTierModelHere({ tier, env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: reported }] })).record.model;
+    own((await taskTierModelHere({ tier, env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: reported }] })).record);
   expect([await at("deep"), await at("standard"), await at("light")]).toEqual(["acme-large-5", "acme-medium-3", "acme-mini-2"]);
 
   const only = await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["text-embedding-9-large"] }] });
@@ -184,7 +192,7 @@ test("an embedding, speech or free-variant model is not picked for a tier, whate
 
 test("a stored profile that says non-chat excludes a model, and an operator's tier keeps one", async () => {
   const at = async (providerId = "acme") =>
-    (await taskTierModelHere({ tier: "deep", env: SHELL, session: { providerId, modelId: "acme-mini-2" }, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-5:free", "acme-large-4", "acme-mini-2"] }] })).record.model;
+    own((await taskTierModelHere({ tier: "deep", env: SHELL, session: { providerId, modelId: "acme-mini-2" }, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-5:free", "acme-large-4", "acme-mini-2"] }] })).record);
   expect(await at()).toBe("acme-ultra-1");
   await refreshModelProfiles("acme", ["acme-ultra-1"], { "acme-ultra-1": { chatCapable: false } }, { dir });
   expect(await at()).toBe("acme-large-4");
@@ -200,15 +208,15 @@ test("the session, the catalogue and the stored profiles may each spell an id th
     for (const row of ["acme", "ACME"]) {
       const at = async (tier: "deep" | "light") =>
         (await taskTierModelHere({ tier, env: SHELL, session: { providerId: provider, modelId: "acme-large-3" }, configDir: dir, discover: async () => [{ name: provider, models: [] }, { name: row, models: ["ACME-Ultra-1", "acme-large-4", "acme-nova"] }] })).record;
-      expect(await at("deep")).toMatchObject({ provider: row, model: "acme-large-4", excluded: ["ACME-Ultra-1"] });
-      expect(await at("light")).toMatchObject({ provider: row, model: "acme-nova" });
+      expect(await at("deep")).toMatchObject({ placement: { tiers: { deep: "acme-large-4" } }, excluded: ["ACME-Ultra-1"] });
+      expect(await at("light")).toMatchObject({ placement: { tiers: { light: "acme-nova" } } });
     }
   }
 });
 
 test("of two spellings of one stored model, the operator's tier counts, then the one that cannot chat", async () => {
   const deep = async () =>
-    (await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-4", "acme-mini-2"] }] })).record.model;
+    own((await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-4", "acme-mini-2"] }] })).record);
   await refreshModelProfiles("acme", ["acme-ultra-1"], { "acme-ultra-1": { chatCapable: false } }, { dir });
   await setModelProfileField("Acme", "Acme-Ultra-1", { field: "priceInputPerMillion", value: 1 }, dir);
   expect(await deep()).toBe("acme-large-4");
@@ -219,13 +227,14 @@ test("of two spellings of one stored model, the operator's tier counts, then the
 test("an operator's tier stored in another case keeps a :free model eligible", async () => {
   await setModelProfileField("Acme", "Acme-Large-5:free", { field: "tier", value: "deep" }, dir);
   const { record } = await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-large-5:free", "acme-large-4", "acme-mini-2"] }] });
-  expect(record).toMatchObject({ model: "acme-large-5:free", excluded: [] });
+  expect(own(record)).toBe("acme-large-5:free");
+  expect(record.excluded).toEqual([]);
 });
 
 test("a malformed id in a catalogue file is skipped, not reported as failed discovery", async () => {
   const file = path.join(dir, "mixed.json");
   writeFileSync(file, JSON.stringify([{ name: "acme", models: [null, 7, "acme-large-5", "acme-mini-2"] }]));
-  expect((await run(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", file])).model).toBe("acme-large-5");
+  expect(own(await run(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", file]))).toBe("acme-large-5");
 });
 
 test("a command inside a keryx acp session reads that session's shared catalogue", async () => {
@@ -235,14 +244,14 @@ test("a command inside a keryx acp session reads that session's shared catalogue
   ] as unknown as Awaited<ReturnType<typeof routingProviders.loadRoutingProviders>>);
   spies.push(load);
   const env = { ...SHELL, KERYX_REVIEW_SESSION_ID: "session-1" };
-  expect((await taskTierModelHere({ tier: "deep", env, configDir: dir })).record).toMatchObject({ provider: "acme", model: "acme-large-5" });
+  expect(own((await taskTierModelHere({ tier: "deep", env, configDir: dir })).record)).toBe("acme-large-5");
   expect(load).toHaveBeenCalledTimes(1);
 });
 
 test("the list a keryx shell hands over is read from the caller's env, before any detection", async () => {
   globalThis.fetch = (async () => { throw new Error("detection must not run here"); }) as unknown as typeof fetch;
   const env = { ...SHELL, KERYX_SESSION_CATALOG: catalogFile("acme-large-5", "acme-mini-2") };
-  expect((await taskTierModelHere({ tier: "deep", env, configDir: dir })).record).toMatchObject({ provider: "acme", model: "acme-large-5", source: "discovered" });
+  expect(own((await taskTierModelHere({ tier: "deep", env, configDir: dir })).record)).toBe("acme-large-5");
 });
 
 test("without a catalogue the models are discovered live", async () => {
@@ -252,7 +261,7 @@ test("without a catalogue the models are discovered live", async () => {
     env: { KERYX_TOOL_CALL: "1", KERYX_SESSION_PROVIDER: "ollama", KERYX_SESSION_MODEL: "acme-mini-2" },
     configDir: dir,
   });
-  expect(record).toMatchObject({ provider: "ollama", model: "acme-large-5", source: "discovered" });
+  expect(own(record)).toBe("acme-large-5");
 });
 
 test("a local listener that accepts and never answers does not hold discovery", async () => {

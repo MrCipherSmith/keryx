@@ -11,10 +11,21 @@ import {
   isUntouchedScaffold,
   nextTask,
   taskAttemptCount,
+  taskResumeState,
 } from "./machine";
 import { reviewGate } from "./review-gate";
-import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
-import { assertLaneLanded, laneToClear, readLanePr, readLaneToClose, resolveLane } from "./lane";
+import {
+  branchConflict,
+  branchNames,
+  checkFlowBranch,
+  landsCode,
+  parseDelivery,
+  readDelivery,
+  resolveStartBranch,
+  startedTask,
+} from "./delivery";
+import { readyTasks } from "./ready";
+import { assertLaneLanded, hasLaneToLand, laneToClear, readLanePr, readLaneToClose, resolveLane } from "./lane";
 import { applyTaskPlan, checkTierFlags, prepareTaskPlan } from "./task-plan";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
@@ -400,6 +411,79 @@ function recordAttempt(
   attempts.count += 1;
   attempts.log.push({ at, outcome, ...(detail?.trim() ? { detail: detail.trim() } : {}) });
   task.attempts = attempts;
+}
+
+/** Why an unattended run may not take a task now. The codes are the dispatcher's refusal codes. */
+export type UnattendedHold = {
+  code: "nothing-ready" | "open-attempt" | "task-has-lane" | "task-needs-lane" | "files-held";
+  why: string;
+};
+
+/**
+ * Whether an unattended run may take `task` as the flow is now. The dispatcher
+ * asks when it picks the task, and `claimTask` asks again under the flow lock.
+ *
+ * In a `task-prs` flow a run can neither open nor merge a lane, so it takes no
+ * task that lands code, and other tasks only when `flow next --ready` lists them.
+ */
+export function unattendedHold(flow: FlowState, task: FlowTask): UnattendedHold | undefined {
+  const resume = taskResumeState(task);
+  if (resume.kind === "done") return { code: "nothing-ready", why: `task ${task.id} is already done.` };
+  if (resume.kind === "unresolved") {
+    return {
+      code: "open-attempt",
+      why:
+        `task ${task.id} carries an open attempt (${resume.reason}) — someone may be working it, or its work half-landed. ` +
+        "Resolve it (`keryx flow task attempt … --outcome failed|blocked` or `task done`) before an unattended run touches it.",
+    };
+  }
+  if (hasLaneToLand(flow, task)) {
+    return {
+      code: "task-has-lane",
+      why:
+        `task ${task.id} has a lane (${task.lane?.pr ?? task.lane?.branch}) and closes once that pull request is merged into the flow branch — ` +
+        `an unattended run cannot merge it. Finish the lane, then \`keryx flow task done ${flow.id} ${task.id}\`.`,
+    };
+  }
+  if (readDelivery(flow) !== "task-prs") return undefined;
+  if (landsCode(task)) {
+    return {
+      code: "task-needs-lane",
+      why:
+        `task ${task.id} (${task.kind}) lands code, and flow ${flow.id} delivers as task-prs: such a task lands through a lane of its own, ` +
+        "which an unattended run can neither open nor merge. Run it with flow-orchestrator in a session.",
+    };
+  }
+  const held = readyTasks(flow.tasks).held.find((entry) => entry.task.id === task.id);
+  if (held === undefined) return undefined;
+  return {
+    code: "files-held",
+    why:
+      `task ${task.id} cannot start beside the work in flight (${held.reason}${held.with.length > 0 ? `: ${held.with.join(", ")}` : ""}). ` +
+      `\`keryx flow next ${flow.id} --ready\` shows what holds it.`,
+  };
+}
+
+type TaskAttemptInput = Parameters<FlowService["taskAttempt"]>[0];
+/** `ifFree`: record the attempt only when `unattendedHold` finds nothing under the flow lock. */
+type TaskClaimInput = TaskAttemptInput & { ifFree?: true };
+
+/** A claim that lost: somebody took or changed the task first. Nothing was written. */
+export class TaskClaimRefused extends Error {
+  constructor(readonly hold: UnattendedHold) {
+    super(hold.why);
+    this.name = "TaskClaimRefused";
+  }
+}
+
+/**
+ * Open an attempt for an unattended run, or throw `TaskClaimRefused`. The check
+ * and the write share one hold of the flow lock. `flow task attempt`, which a
+ * person or an orchestrator runs, stays unconditional.
+ */
+export function claimTask(service: FlowService, input: Omit<TaskAttemptInput, "outcome">): Promise<FlowState> {
+  const claim: TaskClaimInput = { ...input, outcome: "started", ifFree: true };
+  return service.taskAttempt(claim);
 }
 
 /**
@@ -1410,13 +1494,23 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           delete task.lane;
           return save(cwd, dir, flow, "task-lane-cleared", `${task.id}: ${branch}${pr ? ` -> ${pr}` : ""} (${change.clear.trim()})`);
         }
+        // Whatever its outcome: `flow next --ready` reads a done task as finished, so its lane would hold no files.
+        if (task.status === "done") {
+          const outcome = task.disposition ?? "completed";
+          throw new Error(
+            outcome === "completed"
+              ? `flow task lane: ${task.id} is already done, so its lane is fixed.`
+              : `flow task lane: ${task.id} is already done (${outcome}), and only an open task takes a lane. ` +
+                `To do the work again, add a task for it: keryx flow task add ${flow.id} --title "<title>" --kind ${task.kind}.`,
+          );
+        }
         const lane = await resolveLane(cwd, flow, task, change, reading);
         task.lane = lane;
         return save(cwd, dir, flow, "task-lane-set", `${task.id}: ${lane.branch}${lane.pr ? ` -> ${lane.pr}` : ""}`);
       });
     },
 
-    async taskAttempt({ cwd, id, taskId, outcome, detail }): Promise<FlowState> {
+    async taskAttempt({ cwd, id, taskId, outcome, detail, ifFree }: TaskClaimInput): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow task attempt", flow));
         await assertAcIntact(cwd, dir, flow);
@@ -1424,6 +1518,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         if (!task) {
           throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
         }
+        const hold = ifFree === true ? unattendedHold(flow, task) : undefined;
+        if (hold !== undefined) throw new TaskClaimRefused(hold);
         recordAttempt(task, outcome, now(), detail);
         return save(
           cwd,
@@ -1611,10 +1707,13 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow base set", flow));
         await assertAcIntact(cwd, dir, flow);
-        // Flow 571: moving the base onto the flow branch would make the two one.
-        if (await isFlowBranch(cwd, flow, base)) {
+        // Flow 571: the base stays apart from the flow branch and from every lane.
+        const conflict = await branchConflict(cwd, flow, "base", await branchNames(cwd, base));
+        if (conflict !== undefined) {
           throw new Error(
-            `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch.`,
+            conflict.with === "lane"
+              ? `flow base set: "${conflict.task.lane?.branch}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the base branch.`
+              : `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch.`,
           );
         }
         const previous = flow.baseBranch ?? "not set";
@@ -1662,12 +1761,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           );
         }
         const previous = flow.branch ?? "not set";
-        const next = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
-        const taken = flow.tasks.find((task) => task.lane?.branch === next);
-        if (taken) {
-          throw new Error(`flow branch set: "${next}" is the lane of ${taken.id} in flow ${flow.id}, and a lane cannot be the flow branch.`);
-        }
-        flow.branch = next;
+        flow.branch = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
         return save(cwd, dir, flow, "branch-set", `${previous} -> ${flow.branch} (${reason.trim()})`);
       });
     },
@@ -1690,6 +1784,15 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         if (!pr.exists) {
           throw new Error(`PR not found or inaccessible: ${prUrl}${pr.error ? ` (${pr.error})` : ""}`);
         }
+        // Flow 571: a pull request into the flow branch or a lane is a task's, never the flow's own.
+        const target = pr.baseRefName ? await branchConflict(cwd, flow, "base", [pr.baseRefName]) : undefined;
+        if (target !== undefined) {
+          throw new Error(
+            `flow implemented: ${prUrl} goes into "${pr.baseRefName}", ` +
+              `${target.with === "lane" ? `the lane of ${target.task.id}` : "the flow's own branch"}, so it is not flow ${flow.id}'s pull request. ` +
+              `Record the one that goes from the flow branch${flow.branch ? ` "${flow.branch}"` : ""} into the base branch${flow.baseBranch ? ` "${flow.baseBranch}"` : ""}.`,
+          );
+        }
         if (!pr.isDraft) {
           detail += " (warning: PR is not a draft)";
         }
@@ -1698,10 +1801,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         // where it currently points, and letting the second overwrite the first
         // would turn a retargeted PR into a passing one — which is the whole
         // thing the recorded base exists to catch.
-        if (flow.branch !== undefined && pr.baseRefName === flow.branch) {
-          // Flow 571: a pull request INTO the flow branch says nothing about where the flow lands.
-          detail += ` (warning: PR targets the flow branch ${flow.branch}; not recorded as the base)`;
-        } else if (flow.baseBranch === undefined && typeof pr.baseRefName === "string" && pr.baseRefName !== "") {
+        if (flow.baseBranch === undefined && typeof pr.baseRefName === "string" && pr.baseRefName !== "") {
           flow.baseBranch = pr.baseRefName;
           detail += ` (base: ${pr.baseRefName})`;
         }

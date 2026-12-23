@@ -18,8 +18,8 @@ import { evaluateTriggerBudget, reserveTriggerSpend } from "../trigger/run";
 import { openReservations } from "../trigger/record";
 import { homedir } from "node:os";
 import { flowServiceDeps } from "./flow";
-import { createFlowService } from "../flow/service";
-import type { FlowService } from "../flow/types";
+import { claimTask, createFlowService, TaskClaimRefused } from "../flow/service";
+import type { FlowService, FlowTask } from "../flow/types";
 import type { NormalizedEvent, NormalizedRequest, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { triggersConfigPath } from "../trigger/config";
@@ -555,15 +555,108 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
     expect((await lastRecord()).outcome).toBe("ok");
   });
 
-  test("a task without a lane in a task-prs flow is dispatched", async () => {
-    await writeTriggers([dispatchEntry()]);
-    await patchFlowJson((flow) => {
+  /** The fixture as a `task-prs` flow, with fields of its tasks replaced. */
+  const asTaskPrs = (tasks: Record<string, Partial<FlowTask>> = {}) =>
+    patchFlowJson((flow) => {
       flow["delivery"] = "task-prs";
       flow["branch"] = "feat/flow";
+      for (const task of flow["tasks"] as FlowTask[]) Object.assign(task, tasks[task.id]);
     });
-    const provider = scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
-    await run(provider);
+
+  const working = () => scripted([[USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }]]);
+
+  test("a task that lands code is refused in a task-prs flow, lane or no lane; in a single-pr flow it is dispatched", async () => {
+    await writeTriggers([dispatchEntry()]);
+    for (const kind of ["implement", "test", "docs"] as const) {
+      await asTaskPrs({ T1: { kind } });
+      await expectRefused("task-needs-lane");
+      expect((await lastRecord()).detail).toContain(`task T1 (${kind}) lands code`);
+    }
+    await asTaskPrs({ T1: { kind: "implement", lane: { branch: "feat/flow-t1" } } });
+    await expectRefused("task-has-lane");
+
+    await patchFlowJson((flow) => {
+      flow["delivery"] = "single-pr";
+      delete (flow["tasks"] as FlowTask[])[0]!.lane;
+    });
+    await run(working());
     expect((await lastRecord()).outcome).toBe("ok");
+  });
+
+  test("a task that lands no code runs in a task-prs flow unless work in flight may hold its files", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const lane = { branch: "feat/flow-t2" };
+    // T1 is a context task. Without recorded files it may touch any file.
+    await asTaskPrs({ T2: { files: ["src/a.ts"], lane } });
+    await expectRefused("files-held");
+    expect((await lastRecord()).detail).toContain("files-held: T2");
+    await asTaskPrs({ T1: { files: ["src/a.ts"] } });
+    await expectRefused("files-held");
+
+    await asTaskPrs({ T1: { files: ["src/new.ts"] } });
+    await run(working());
+    expect((await lastRecord()).outcome).toBe("ok");
+  });
+
+  describe("the claim is made under the flow lock, before the model", () => {
+    /** Runs a dispatch while another session does `meanwhile` just before the claim. */
+    async function expectClaimLost(code: string, meanwhile: () => Promise<unknown>): Promise<void> {
+      const real = service;
+      let after = "";
+      service = {
+        ...real,
+        taskAttempt: async (input) => {
+          await meanwhile();
+          after = JSON.stringify(await flowJson());
+          return real.taskAttempt(input);
+        },
+      };
+      const provider = scripted([]);
+      await run(provider);
+      service = real;
+      expect(after).not.toBe("");
+      expect(provider.calls()).toBe(0);
+      expect(process.exitCode ?? 0).toBe(0);
+      const record = await lastRecord();
+      expect(record.outcome).toBe("dispatch-refused");
+      expect(record.dispatch?.refusal).toBe(code as never);
+      expect(record.detail).toContain("changed while the run was being prepared");
+      // The other session's record is as it left it, the worktree is gone and the reservation is settled.
+      expect(JSON.stringify(await flowJson())).toBe(after);
+      expect(git(root, ["worktree", "list"]).split("\n")).toHaveLength(1);
+      const runs = await readTriggerRuns(root);
+      expect(runs.state === "present" ? openReservations(runs.records) : undefined).toEqual([]);
+    }
+
+    const target = () => ({ cwd: root, id: flowId, taskId: "T1" });
+
+    test("somebody opened an attempt meanwhile, in either delivery mode", async () => {
+      await writeTriggers([dispatchEntry()]);
+      const real = service;
+      const start = () => real.taskAttempt({ ...target(), outcome: "started", detail: "session worker" });
+      await expectClaimLost("open-attempt", start);
+      await real.taskAttempt({ ...target(), outcome: "failed", detail: "stopped" });
+      await asTaskPrs();
+      await expectClaimLost("open-attempt", start);
+    });
+
+    test("somebody recorded a lane, or closed the task, meanwhile", async () => {
+      await writeTriggers([dispatchEntry()]);
+      await asTaskPrs();
+      const real = service;
+      await expectClaimLost("task-has-lane", () => real.taskLane({ ...target(), branch: "feat/flow-t1" }));
+      await real.taskLane({ ...target(), clear: "r" });
+      await expectClaimLost("nothing-ready", () => real.taskDone(target()));
+    });
+
+    test("of two claims at once one wins; `flow task attempt` stays unconditional", async () => {
+      const results = await Promise.allSettled([claimTask(service, target()), claimTask(service, target())]);
+      expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+      const lost = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
+      expect(lost.reason).toBeInstanceOf(TaskClaimRefused);
+      const flow = await service.taskAttempt({ ...target(), outcome: "started" });
+      expect(flow.tasks.find((task) => task.id === "T1")?.attempts?.count).toBe(2);
+    });
   });
 
   test("the task's attempt count reached the cap", async () => {

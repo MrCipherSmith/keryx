@@ -7,6 +7,7 @@
  * flow branch, so the flow has to know which branch that is.
  */
 import { assertGitRevision, revisionOperand } from "../lib/git-revision";
+import { runGit } from "./remote-flows";
 import type { FlowState, FlowTask } from "./types";
 
 export const FLOW_DELIVERY_MODES = ["single-pr", "task-prs"] as const;
@@ -28,6 +29,10 @@ export function readDelivery(flow: Pick<FlowState, "delivery">): FlowDelivery {
 /** Task kinds whose completion means code landed on a branch. */
 const CODE_KINDS: ReadonlySet<string> = new Set(["implement", "test", "docs"]);
 
+export function landsCode(task: Pick<FlowTask, "kind">): boolean {
+  return CODE_KINDS.has(task.kind);
+}
+
 /**
  * The first task whose work has started or landed, which fixes the mode: one with
  * an attempt or a lane, or a code task closed without one (`flow task done` records none).
@@ -37,18 +42,14 @@ export function startedTask(tasks: readonly FlowTask[]): FlowTask | undefined {
     (task) =>
       (task.attempts?.count ?? 0) > 0 ||
       task.lane !== undefined ||
-      (task.status === "done" && task.disposition !== "skipped" && CODE_KINDS.has(task.kind)),
+      (task.status === "done" && task.disposition !== "skipped" && landsCode(task)),
   );
 }
 
+/** `runGit` with trimmed output, and code -1 for a git that did not start. */
 export async function git(cwd: string, args: string[]): Promise<{ code: number; out: string }> {
-  try {
-    const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
-    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    return { code, out: out.trim() };
-  } catch {
-    return { code: -1, out: "" };
-  }
+  const result = await runGit(cwd, args);
+  return result === undefined ? { code: -1, out: "" } : { code: result.code, out: result.stdout.trim() };
 }
 
 /** The configured remotes, `origin` always among them. */
@@ -86,9 +87,9 @@ async function meanings(cwd: string, branch: string, remotes: readonly string[])
   return both ? [written, short] : [written];
 }
 
-/** Whether a base written any way (`main`, `origin/main`) is the flow branch. */
-export async function isFlowBranch(cwd: string, flow: Pick<FlowState, "branch">, base: string): Promise<boolean> {
-  return flow.branch !== undefined && (await meanings(cwd, base, await remoteNames(cwd))).includes(flow.branch);
+/** The branch names a base written any way (`main`, `origin/main`) can mean. */
+export async function branchNames(cwd: string, written: string): Promise<string[]> {
+  return meanings(cwd, written, await remoteNames(cwd));
 }
 
 /** The remote's default branch, falling back to `main` and `master` when `origin/HEAD` is not set. */
@@ -125,10 +126,40 @@ export async function baseBranchRole(
   flow: Pick<FlowState, "baseBranch">,
   name: string,
 ): Promise<"recorded-base" | "default-branch" | undefined> {
-  if (flow.baseBranch !== undefined && (await meanings(cwd, flow.baseBranch, await remoteNames(cwd))).includes(name)) {
+  if (flow.baseBranch !== undefined && (await branchNames(cwd, flow.baseBranch)).includes(name)) {
     return "recorded-base";
   }
   return (await defaultBranches(cwd)).includes(name) ? "default-branch" : undefined;
+}
+
+/** What already holds a branch that a flow wants to use as its base, its own branch or a lane. */
+export type BranchConflict =
+  | { with: "flow-branch" | "recorded-base" | "default-branch" }
+  | { with: "lane"; task: FlowTask };
+
+/**
+ * The one rule for a flow's branches: its base, its own branch and every lane
+ * are different, and neither its own branch nor a lane is the default branch.
+ * Every writer of one of them asks here with the role it is about to give the
+ * branch. `names` are the names the branch can mean; `own` is the task whose
+ * lane is being recorded.
+ */
+export async function branchConflict(
+  cwd: string,
+  flow: Pick<FlowState, "branch" | "baseBranch" | "tasks">,
+  role: "base" | "flow" | "lane",
+  names: readonly string[],
+  own?: FlowTask,
+): Promise<BranchConflict | undefined> {
+  if (role !== "flow" && flow.branch !== undefined && names.includes(flow.branch)) return { with: "flow-branch" };
+  if (role !== "base") {
+    for (const name of names) {
+      const base = await baseBranchRole(cwd, flow, name);
+      if (base !== undefined) return { with: base };
+    }
+  }
+  const holder = flow.tasks.find((task) => task !== own && task.lane !== undefined && names.includes(task.lane.branch));
+  return holder === undefined ? undefined : { with: "lane", task: holder };
 }
 
 /**
@@ -137,14 +168,17 @@ export async function baseBranchRole(
  */
 export async function checkFlowBranch(
   cwd: string,
-  flow: Pick<FlowState, "id" | "baseBranch">,
+  flow: Pick<FlowState, "id" | "branch" | "baseBranch" | "tasks">,
   branch: string,
   command: string,
 ): Promise<string> {
   const name = await localBranchName(cwd, branch, command);
-  const role = await baseBranchRole(cwd, flow, name);
-  if (role !== undefined) {
-    const isBase = role === "recorded-base";
+  const conflict = await branchConflict(cwd, flow, "flow", [name]);
+  if (conflict?.with === "lane") {
+    throw new Error(`${command}: "${name}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the flow branch.`);
+  }
+  if (conflict !== undefined) {
+    const isBase = conflict.with === "recorded-base";
     const why = isBase
       ? `the recorded base branch of flow ${flow.id}, and the flow branch cannot be the base branch`
       : "the default branch of the repository, and task pull requests would merge straight into it";
@@ -163,7 +197,7 @@ export async function checkFlowBranch(
  */
 export async function resolveStartBranch(
   cwd: string,
-  flow: Pick<FlowState, "id" | "baseBranch" | "branch">,
+  flow: Pick<FlowState, "id" | "branch" | "baseBranch" | "tasks">,
 ): Promise<string> {
   const command = "flow start";
   if (flow.branch !== undefined) return checkFlowBranch(cwd, flow, flow.branch, command);

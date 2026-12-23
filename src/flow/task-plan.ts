@@ -13,6 +13,7 @@ import { checkGraphStaleness, createGdgraphService } from "../gdgraph/service";
 import { assignTier, MODEL_TIERS, type ModelTier } from "../gdskills/model-tier";
 import { resolveTaskTierModel, type TaskTierModel } from "../gdskills/task-tier-model";
 import { parseAcKinds } from "./ac-kinds";
+import { taskAttemptCount } from "./machine";
 import type { FlowTask, TaskKind } from "./types";
 
 export type TaskTierRecord = {
@@ -61,14 +62,13 @@ export type TaskTierSignals = {
 };
 
 /**
- * Which try the next dispatch is. `started` and the `failed`/`blocked` that ends
- * it are two log entries for one try, so they are not added together.
+ * Which try the next dispatch is, by the count every command shows: the open try
+ * when the last one has no recorded end, otherwise the one after it.
  */
 export function nextAttempt(task: Pick<FlowTask, "attempts">): number {
-  const log = task.attempts?.log ?? [];
-  const started = log.filter((entry) => entry.outcome === "started").length;
-  const ended = log.filter((entry) => entry.outcome === "failed" || entry.outcome === "blocked").length;
-  return Math.max(started, ended + 1);
+  const last = task.attempts?.log.at(-1)?.outcome;
+  const open = last === "started" || last === "paused";
+  return taskAttemptCount(task) + (open ? 0 : 1);
 }
 
 /** The tier the signals give, with the signals and then the rules that fired. */

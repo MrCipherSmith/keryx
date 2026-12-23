@@ -18,11 +18,9 @@ function heldText(entry: HeldTask): string {
     case "files-held":
       return `may share a file with work in flight: ${others}`;
     case "runs-alone":
-      // The task held is not always the one without files: behind a first task that records none, every other
-      // candidate waits, its own files recorded or not.
-      return (entry.task.files ?? []).some((file) => file.trim() !== "")
-        ? `waits for ${others}, which records no files and so starts alone`
-        : `records no files, so it starts alone, not beside ${others}`;
+      return `records no files, so it starts alone, not beside ${others}`;
+    case "waits-for-lone-task":
+      return `waits for ${others}, which records no files and so starts alone`;
   }
 }
 

@@ -128,3 +128,15 @@
 - Checked: `tsc --noEmit` clean, eslint clean on the changed source files, no test pins the changed skill wording. Not verified: no test was run, the new one included; these fixes had no review round.
 - CI runs only on pull requests and on `main`, so the branch gets its first whole run on the draft pull request into `main`, opened on the owner's word («Открой черновик»). Review round and merge need the owner's own ask.
 
+
+## 2026-12-24 Review round of pull request 1796, and the owner's decisions
+- Round 1 on head `bb24f4f4c`: 10 `major` and 33 `minor` defects, no blockers; a verifier confirmed all of them. Reported cost: 89 agent runs, 23.4 million tokens. The mutation pass did not run (89 mutants proposed) and no test suite was run.
+- Owner's decisions: fix every `major` and `minor` before `main` («Все major и minor (Recommended)»); an unattended `flow-next` trigger takes no code task in a `task-prs` flow («Не брать задачи кода (Recommended)»); `review loop --task` for a task without a lane leaves lane rounds out, and AC3 of flow 574 was rewritten for it («Изменить (Recommended)»); a lane takes in the current flow branch and has green checks on that head before its merge («Требовать (Recommended)»).
+- `main` with pull request 1797 merged into the flow branch as `049db3b4a`; one conflict, in `CHANGELOG.md`, where both sides had added entries; all kept.
+
+## 2026-12-24 Fixes for the review round of pull request 1796
+- All 10 `major` and the code, skill, contract, docs and test `minor` findings are fixed by four subagents on separate files; the orchestrator read the changed source and text. The two findings on the pull request's description are fixed there.
+- The model a task records in keryx shell is now the one the shell's routing uses. With default settings that is the session's model for every tier; whether the shell should choose by tier by default is the owner's decision and is open.
+- Not changed: the short conduct rule in `src/lib/agent-conduct.ts`, which is rendered into `CLAUDE.md` and `AGENTS.md`; the guide names the `task-prs` exception. Known limit: the trigger looks only at the task `flow next` names, so a refused code task at the front holds later non-code tasks back.
+- A `task-prs` flow in progress needs `keryx review comments collect` for each landed lane before `flow complete`.
+- Checked: `tsc --noEmit` and eslint clean. Not verified: no test suite was run locally, the 89 proposed mutants were not run, nothing was tried in a live keryx shell or against a real pull request.

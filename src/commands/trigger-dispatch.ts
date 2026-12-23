@@ -15,8 +15,10 @@
 //      held across the agent run: the agent's own `keryx gdgraph build` must be
 //      able to take it.
 //   2. flow checks: `in-progress`, AC frozen, `flow next` is `ready`, no open
-//      attempt, no lane in a `task-prs` flow (`task-has-lane`: the task closes
-//      on a merge no run can make), attempt count under the cap.
+//      attempt, attempt count under the cap. A `task-prs` flow also refuses a
+//      task that lands code (`task-has-lane`, `task-needs-lane`: a run can
+//      neither open nor merge a lane) and one that may touch the files of work
+//      in flight (`files-held`).
 //   3. containment (AC13): `trust` refuses (`sandbox-unavailable`) unless the
 //      hardened unattended sandbox can be built here — no launcher, a launcher
 //      that cannot create namespaces, a non-Linux host, or an operator opt-out
@@ -33,7 +35,9 @@
 //      returns a result carrying the run id, so the run's own record closes it.
 //   6. a throwaway worktree on `trigger/<flow>-<task>`, after recovering a
 //      stale registration a killed run left behind (AC15).
-//   7. `task attempt --outcome started` with the run id — BEFORE the model.
+//   7. the claim: `task attempt --outcome started` with the run id — BEFORE the
+//      model, and only when the task is still free under the flow lock. A task
+//      somebody took while the worktree was prepared is refused as in step 2.
 //   8. one in-process agent turn (`runAgentTurn`) with `unattended: true`, the
 //      entry's own permission mode, an approver that denies and records, the
 //      unattended floor, a restricted roster, `shell_exec` inside the hardened
@@ -77,7 +81,7 @@ import { ensureLocksDir, keryxLocksDir } from "../lib/maintenance-lock";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
 import { spendFromTokens } from "../review/caps";
-import { closedFlowNextText, hasLaneToLand, taskAttemptCount } from "../flow/service";
+import { claimTask, closedFlowNextText, taskAttemptCount, TaskClaimRefused, unattendedHold } from "../flow/service";
 import type { FlowService, FlowTask } from "../flow/types";
 import type { TriggerDispatch, TriggerEntry } from "../trigger/config";
 import type {
@@ -672,27 +676,10 @@ async function dispatchLocked(
     return refusal(runId, flow, "blocked", `flow ${flow} has work but nothing startable — blocked: ${waiting}.`);
   }
   const task = decision.task;
-  if (decision.resume.kind === "unresolved") {
-    return refusal(
-      runId,
-      flow,
-      "open-attempt",
-      `task ${task.id} carries an open attempt (${decision.resume.reason}) — someone may be working it, or its work half-landed. ` +
-        "Resolve it (`keryx flow task attempt … --outcome failed|blocked` or `task done`) before an unattended run touches it.",
-      task,
-    );
-  }
   // Refused here, not at `task done`: there the run is already paid for, and its passing work would read as failed.
-  if (hasLaneToLand(state, task)) {
-    return refusal(
-      runId,
-      flow,
-      "task-has-lane",
-      `task ${task.id} has a lane (${task.lane?.pr ?? task.lane?.branch}) and closes once that pull request is merged into the flow branch — ` +
-        `an unattended run cannot merge it. Finish the lane, then \`keryx flow task done ${flow} ${task.id}\`.`,
-      task,
-    );
-  }
+  // The claim at step 7 asks the same question again.
+  const hold = unattendedHold(state, task);
+  if (hold !== undefined) return refusal(runId, flow, hold.code, hold.why, task);
   const attemptsSoFar = taskAttemptCount(task);
   if (attemptsSoFar >= dispatch.maxAttempts) {
     return refusal(
@@ -935,17 +922,20 @@ async function dispatchLocked(
     // --- 7. attempt started, BEFORE the model (AC2) ----------------------------
     let attemptNumber = attemptsSoFar + 1;
     try {
-      const after = await service.taskAttempt({
+      const after = await claimTask(service, {
         cwd: projectRoot,
         id: flow,
         taskId: task.id,
-        outcome: "started",
         detail: `trigger ${triggerName} run ${runId} on branch ${branch}`,
       });
       const updated = after.tasks.find((t) => t.id === task.id);
       attemptNumber = updated === undefined ? attemptNumber : taskAttemptCount(updated);
     } catch (error) {
       await cleanup();
+      if (error instanceof TaskClaimRefused) {
+        const why = `the task changed while the run was being prepared: ${error.message}`;
+        return { ...refusal(runId, flow, error.hold.code, why, task), cost: costNow() };
+      }
       if (await flowIsClosed(service, projectRoot, flow)) {
         return {
           ...refusal(runId, flow, "flow-not-in-progress", `flow ${flow} was closed before task ${task.id} started; nothing was written to it.`, task),

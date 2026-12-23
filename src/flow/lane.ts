@@ -6,7 +6,7 @@
  * completion gates already use. Every path that cannot establish a fact refuses
  * and names the cause: an unread pull request is never taken as a merged one.
  */
-import { baseBranchRole, git, localBranchName, readDelivery } from "./delivery";
+import { branchConflict, git, localBranchName, readDelivery } from "./delivery";
 import type { FlowState, FlowTask, TaskDisposition, TrackerAdapter } from "./types";
 
 export type TaskLane = {
@@ -16,7 +16,7 @@ export type TaskLane = {
   pr?: string | undefined;
 };
 
-type PullRequestUrl = { host: string; repo: string; url: string };
+type PullRequestUrl = { host: string; repo: string; number: number; url: string };
 
 /** A pull request URL in its canonical form, or `undefined` for anything else (`#12`, an issue, an option). */
 function parsePullRequestUrl(raw: string): PullRequestUrl | undefined {
@@ -26,8 +26,29 @@ function parsePullRequestUrl(raw: string): PullRequestUrl | undefined {
   return {
     host: host.toLowerCase(),
     repo: `${owner}/${name}`.toLowerCase(),
+    number: Number(number),
     url: `https://${host}/${owner}/${name}/pull/${number}`,
   };
+}
+
+/** What a reference says of a pull request: `11` and `#11` name neither a repository nor a host, `acme/app#11` no host. */
+function parsePullRequestRef(raw: string): { host?: string; repo?: string; number: number } | undefined {
+  const ref = raw.trim();
+  const short = /^(?:([^\s/#]+\/[^\s/#]+)#|#)?(\d+)$/.exec(ref);
+  if (short) return { ...(short[1] === undefined ? {} : { repo: short[1].toLowerCase() }), number: Number(short[2]) };
+  return parsePullRequestUrl(ref.replace(/^(?:https?:\/\/)?(?:www\.(?=github\.com\/))?/i, "https://"));
+}
+
+/**
+ * Whether two references name the same pull request, however each is written and
+ * on any host. What a reference leaves out is not held against the other one.
+ * The caller decides that both are pull requests: a branch may be called "11".
+ */
+export function samePullRequest(a: string, b: string): boolean {
+  const [left, right] = [parsePullRequestRef(a), parsePullRequestRef(b)];
+  if (left === undefined || right === undefined) return false;
+  const agree = (x: string | undefined, y: string | undefined): boolean => x === undefined || y === undefined || x === y;
+  return left.number === right.number && agree(left.repo, right.repo) && agree(left.host, right.host);
 }
 
 /** Host and `owner/name` of a remote URL. */
@@ -43,9 +64,10 @@ function parseRemoteUrl(raw: string): { host: string; repo: string; ssh: boolean
  * An SSH remote may name an alias from the user's SSH config (`github-work`,
  * `github.com-work`) instead of the host. Such an alias stands for github.com
  * only: read as any host, it would let a URL send `gh` to a foreign one.
+ * `github.company.com` is another host and not an alias.
  */
 function isGithubAlias(host: string): boolean {
-  return !host.includes(".") || /^(?:ssh\.)?github\.com/.test(host);
+  return !host.includes(".") || /^(?:ssh\.)?github\.com(?:$|[-_])/.test(host);
 }
 
 /** Why the pull request is not one of a repository this checkout has a remote for, or `undefined` when it is. */
@@ -142,6 +164,13 @@ function isCompleted(task: FlowTask): boolean {
   return task.status === "done" && (task.disposition ?? "completed") === "completed";
 }
 
+/** The pull requests that carried the flow's completed tasks into the flow branch. None in a `single-pr` flow. */
+export function landedLanes(flow: Pick<FlowState, "delivery" | "tasks">): Array<{ taskId: string; url: string }> {
+  return flow.tasks.flatMap((task) =>
+    task.lane?.pr !== undefined && hasLaneToLand(flow, task) && isCompleted(task) ? [{ taskId: task.id, url: task.lane.pr }] : [],
+  );
+}
+
 /** A completed task keeps its lane: it is the record of where its work landed. */
 function refuseCompleted(task: FlowTask, command: string): void {
   if (isCompleted(task)) {
@@ -175,17 +204,18 @@ export async function resolveLane(
   if (flow.branch === undefined) throw new Error(noFlowBranch(flow, command));
   refuseCompleted(task, command);
   const branch = await localBranchName(cwd, input.branch, command);
-  if (branch === flow.branch) {
-    throw new Error(`${command}: "${branch}" is the flow branch; a lane needs a branch of its own.`);
-  }
-  const role = await baseBranchRole(cwd, flow, branch);
-  if (role !== undefined) {
-    const what = role === "recorded-base" ? `the recorded base branch of flow ${flow.id}` : "the default branch of the repository";
+  const conflict = await branchConflict(cwd, flow, "lane", [branch], task);
+  if (conflict !== undefined && conflict.with !== "lane") {
+    const what = {
+      "flow-branch": "the flow branch",
+      "recorded-base": `the recorded base branch of flow ${flow.id}`,
+      "default-branch": "the default branch of the repository",
+    }[conflict.with];
     throw new Error(`${command}: "${branch}" is ${what}; a lane needs a branch of its own.`);
   }
   // Two tasks on one branch would both close on one merge, whichever of them it held.
-  const holder = flow.tasks.find((other) => other !== task && other.lane?.branch === branch);
-  if (holder) {
+  if (conflict !== undefined) {
+    const holder = conflict.task;
     throw new Error(
       `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own.` +
         (isCompleted(holder)

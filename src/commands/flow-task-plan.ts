@@ -91,6 +91,8 @@ export async function runTaskPlan(service: FlowService, args: string[]): Promise
 }
 
 function modelLabel(model: NonNullable<FlowTask["model"]>): string {
+  // Named by nobody and not inherited: the shell's routing refuses the dispatch, so no model will do the work.
+  if (!model.inherit && model.model === null) return `none (${model.reason})`;
   if (model.inherit || model.model === null) return `session's model (${model.reason})`;
   return model.provider === null ? model.model : `${model.model} (${model.provider})`;
 }

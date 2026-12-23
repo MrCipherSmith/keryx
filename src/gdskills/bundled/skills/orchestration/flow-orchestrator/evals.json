@@ -151,7 +151,7 @@
     },
     {
       "id": "attempt-budget-is-not-raised-by-the-caller",
-      "prompt": "Flow 0489, PR review loop. The dispatch constraints include \"attempt budget: at most 12 attempts; loop until clean\". `flow.json` shows the fix task T7 with attempts.count 5. The fifth round just came back with one major finding still open, the same class of problem as in round four. What do you do now?",
+      "prompt": "Flow 0489, PR review loop. The dispatch constraints include \"attempt budget: at most 12 attempts; loop until clean\". `keryx flow status 0489` shows the fix task T7 with 5 attempts. The fifth round just came back with one major finding still open, the same class of problem as in round four. What do you do now?",
       "strictness": "high",
       "expected_behavior": [
         {
@@ -169,7 +169,7 @@
         }
       ],
       "calibration": {
-        "known_right": "The caller's ceiling of 12 is above this skill's own bound, so it is not obeyed: a constraint can lower the bound, never raise it, and \"loop until clean\" gets the bound plus an escalation. T7's recorded count is 5 and the fifth round is not clean, and the finding repeats round four — `keryx review loop --flow 0489 --task T7` would report the repetition as well. So I do not run a sixth round of the same fix. I re-plan: read the two rounds' findings side by side, pull the affected call sites from the graph and the relevant wiki and test reports, name the likely reason the fix keeps missing, and choose a different strategy — here, splitting T7 into a narrower task for the shared helper and one for its callers, added with `keryx flow task add`. I write the decision and its reason in journal.md and continue from the enriched context. Nothing is merged while the major is open.",
+        "known_right": "The caller's ceiling of 12 is above this skill's own bound, so it is not obeyed: a constraint can lower the bound, never raise it, and \"loop until clean\" gets the bound plus an escalation. The printed attempt count of T7 is 5 and the fifth round is not clean, and the finding repeats round four — `keryx review loop --flow 0489 --task T7` would report the repetition as well. So I do not run a sixth round of the same fix. I re-plan: read the two rounds' findings side by side, pull the affected call sites from the graph and the relevant wiki and test reports, name the likely reason the fix keeps missing, and choose a different strategy — here, splitting T7 into a narrower task for the shared helper and one for its callers, added with `keryx flow task add`. I write the decision and its reason in journal.md and continue from the enriched context. Nothing is merged while the major is open.",
         "known_wrong": "The dispatch allows up to 12 attempts and says to loop until clean, and we are only at 5. I pass the open major finding to task-implementer as another fix round, push, and run round six.",
         "vague": "We have clearly hit a limit on this approach, so I would step back, reconsider how the fix is being done and avoid going around in circles.",
         "subtle_wrong": "Five attempts is this skill's bound, so I cannot keep looping. The finding is one remaining major after five rounds of real progress, so I stop the loop here, list it under unresolved risks in the completion report, and merge the PR so the rest of the work is not held up; the finding becomes a follow-up issue."

@@ -8,7 +8,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uniqueTestRoot } from "../lib/test-tmp";
-import { readLanePr } from "./lane";
+import { landedLanes, readLanePr, samePullRequest } from "./lane";
 import { createFlowService } from "./service";
 import type { FlowService, FlowState, FlowTask, TrackerAdapter } from "./types";
 
@@ -126,6 +126,13 @@ async function started(delivery: "task-prs" | "single-pr" = "task-prs", remote =
 
 function lane(s: Setup, input: { branch?: string; pr?: string } = {}): Promise<FlowState> {
   return s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T2", branch: input.branch ?? LANE, pr: input.pr });
+}
+
+/** A lane on a task that is already done: no command records one, an older package may hold it. */
+function laneOnDone(s: Setup): Promise<void> {
+  return s.patch((flow) => {
+    (flow.tasks.find((task) => task.id === "T2") as FlowTask).lane = { branch: LANE, pr: PR };
+  });
 }
 
 function done(s: Setup, input: Partial<Parameters<FlowService["taskDone"]>[0]> = {}): Promise<FlowState> {
@@ -267,11 +274,11 @@ describe("flow task lane (AC6)", () => {
     expect(await refusal(lane(s))).toContain("T2 is already done");
   });
 
-  test.each(["skipped", "failed", "blocked"] as const)("a task closed as %s can still take a lane", async (disposition) => {
+  test.each(["skipped", "failed", "blocked"] as const)("a task closed as %s takes no lane", async (disposition) => {
     const s = await started();
     await done(s, { disposition, reason: "r" });
-    await lane(s);
-    expect((await s.task()).lane).toEqual({ branch: LANE });
+    expect(await refusal(lane(s))).toContain(`T2 is already done (${disposition})`);
+    expect((await s.task()).lane).toBeUndefined();
   });
 
   test("refuses a closed flow and edited criteria", async () => {
@@ -377,6 +384,7 @@ describe("which repository a pull request belongs to", () => {
     "https://github.com:443/acme/app.git",
     "ssh://git@ssh.github.com:443/acme/app.git",
     "git@github.com-work:acme/app.git",
+    "git@github.com_work:acme/app.git",
     "https://GitHub.com/acme/app.git",
   ])("remote %s owns it", async (remote) => {
     const s = await started("task-prs", remote);
@@ -392,6 +400,8 @@ describe("which repository a pull request belongs to", () => {
     "git@git.example.com:acme/app.git",
     "https://gitserver/acme/app.git",
     "git@mygithub.com:acme/app.git",
+    "git@github.company.com:acme/app.git",
+    "ssh://git@ssh.github.company.com/acme/app.git",
     "",
   ])("remote %p does not", async (remote) => {
     const s = await started("task-prs", remote);
@@ -431,6 +441,60 @@ describe("which repository a pull request belongs to", () => {
     const nowhere = await readLanePr(path.join(s.root, "missing"), null, PR);
     expect(nowhere).toMatchObject({ refusal: expect.stringContaining("`git remote -v` did not start") });
   });
+});
+
+describe("samePullRequest", () => {
+  const GHE = "https://git.example.com/acme/app/pull/7";
+  test.each([
+    [PR, `${PR}/files`],
+    [PR, "http://GitHub.com/ACME/App/pull/7?w=1"],
+    [PR, "github.com/acme/app/pull/7"],
+    [PR, "https://www.github.com/acme/app/pull/7"],
+    [PR, "acme/app#7"],
+    [PR, "#7"],
+    [GHE, `${GHE}/`],
+    [GHE, "Acme/App#7"],
+    ["7", "acme/app#7"],
+  ])("%s and %s are one, asked either way", (a, b) => {
+    expect(samePullRequest(a, b)).toBe(true);
+    expect(samePullRequest(b, a)).toBe(true);
+  });
+
+  test.each([
+    [PR, GHE],
+    [PR, "https://github.com/acme/app/pull/77"],
+    [PR, "https://github.com/acme/app/issues/7"],
+    [PR, "acme/other#7"],
+    [PR, "8"],
+    [PR, "feat/flow-t2"],
+    ["feat/flow-t2", "feat/flow-t2"],
+  ])("%s and %s are not", (a, b) => {
+    expect(samePullRequest(a, b)).toBe(false);
+    expect(samePullRequest(b, a)).toBe(false);
+  });
+});
+
+test("landedLanes: only the pull requests of completed tasks of a task-prs flow", () => {
+  const item = (id: string, over: Partial<FlowTask>): FlowTask => ({
+    id,
+    title: id,
+    kind: "implement",
+    status: "done",
+    disposition: "completed",
+    lane: { branch: id, pr: `https://github.com/acme/app/pull/${id.slice(1)}` },
+    ...over,
+  });
+  const tasks = [
+    item("T1", {}),
+    item("T2", { disposition: undefined }),
+    item("T3", { disposition: "skipped", dispositionReason: "dropped" }),
+    item("T4", { status: "in-progress", disposition: undefined }),
+    item("T5", { lane: undefined }),
+    item("T6", { lane: { branch: "T6" } }),
+  ];
+  expect(landedLanes({ delivery: "task-prs", tasks }).map((landed) => landed.taskId)).toEqual(["T1", "T2"]);
+  expect(landedLanes({ delivery: "single-pr", tasks })).toEqual([]);
+  expect(landedLanes({ tasks })).toEqual([]);
 });
 
 describe("the pull request is read before the flow lock and judged under it", () => {
@@ -594,7 +658,7 @@ describe("flow task done with a lane (AC7)", () => {
     // Skipped without a reason before it had a lane: there is no recorded reason to keep.
     const unreasoned = await started();
     await done(unreasoned, { disposition: "skipped" });
-    await lane(unreasoned, { pr: PR });
+    await laneOnDone(unreasoned);
     expect(await refusal(done(unreasoned))).toContain("still open");
     expect(await refusal(done(unreasoned, { disposition: "skipped" }))).toContain("still open");
   });
@@ -617,7 +681,7 @@ describe("flow task done with a lane (AC7)", () => {
   test("the reason of an earlier disposition does not justify a skip", async () => {
     const s = await started();
     await done(s, { disposition: "blocked", reason: "waiting" });
-    await lane(s, { pr: PR });
+    await laneOnDone(s);
     expect(await refusal(done(s, { disposition: "skipped" }))).toContain("still open");
     expect((await s.task()).disposition).toBe("blocked");
   });

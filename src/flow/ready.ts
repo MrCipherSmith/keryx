@@ -19,11 +19,10 @@ export type HeldTask = { task: FlowTask; with: string[] } & (
   | { reason: "lane-open" }
   /** It may share a file with work in flight: an open lane, or an open attempt. */
   | { reason: "files-held" }
-  /**
-   * A task without recorded files starts only alone. Either this task records none and `with` is what it would run
-   * beside, or the first task in line records none and this one, files or not, waits for it: `with` names that task.
-   */
+  /** It records no files, so it starts only alone; `with` is what it would run beside. */
   | { reason: "runs-alone" }
+  /** It records files, but the first task in line records none and so starts alone; `with` names that task. */
+  | { reason: "waits-for-lone-task" }
 );
 
 /** A startable task, and the other listed tasks that share a file with it. */
@@ -99,7 +98,8 @@ export function readyTasks(tasks: readonly FlowTask[]): Exclude<ReadyDecision, {
     startable = alone ? [first] : candidates.filter((task) => recordedFiles(task).length > 0);
     for (const task of candidates) {
       if (!startable.includes(task)) {
-        held.push({ task, reason: "runs-alone", with: startable.map((other) => other.id) });
+        const reason = recordedFiles(task).length === 0 ? "runs-alone" : "waits-for-lone-task";
+        held.push({ task, reason, with: startable.map((other) => other.id) });
       }
     }
   }

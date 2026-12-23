@@ -147,7 +147,7 @@ describe("readyTasks", () => {
   test("a task without files, first in line, is listed alone", () => {
     const decision = readyTasks([task("T1"), task("T2", { files: ["a.ts"] }), task("T3", { files: [] })]);
     expect(ids(decision)).toEqual(["T1"]);
-    expect(held(decision)).toEqual({ T2: ["runs-alone", ["T1"]], T3: ["runs-alone", ["T1"]] });
+    expect(held(decision)).toEqual({ T2: ["waits-for-lone-task", ["T1"]], T3: ["runs-alone", ["T1"]] });
   });
 
   test("a task without files behind one with files is not listed beside it", () => {
@@ -312,6 +312,8 @@ describe("keryx flow next --ready", () => {
     const result = await keryx(root, "flow", "next", "001", "--ready");
     expect(result.stdout).toContain("waits for T1, which records no files and so starts alone");
     expect(result.stdout).toContain("records no files, so it starts alone, not beside T1");
+    const json = JSON.parse((await keryx(root, "flow", "next", "001", "--ready", "--json")).stdout);
+    expect(json.held.map((entry: { reason: string }) => entry.reason)).toEqual(["waits-for-lone-task", "runs-alone"]);
   }, 90_000);
 
   test("every task done", async () => {

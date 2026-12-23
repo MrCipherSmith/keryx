@@ -33,9 +33,10 @@ export type TaskTierHost = (typeof TASK_TIER_HOSTS)[number];
 /**
  *   - `discovered`       a model the session's provider reported (or the session's own, when it is the newest of its class);
  *   - `host-alias`       the host's own word for the class, which the host resolves to its newest model;
- *   - `session-fallback` nothing could be resolved, the worker runs on the session's model.
+ *   - `session-fallback` the worker runs on the session's model: nothing could be resolved, or the shell's routing keeps it;
+ *   - `routing`          keryx shell's routing settings decided: a model, or (`model: null`) a refusal to dispatch.
  */
-export type TaskTierSource = "discovered" | "host-alias" | "session-fallback";
+export type TaskTierSource = "discovered" | "host-alias" | "session-fallback" | "routing";
 
 export interface TaskTierModelInput {
   readonly tier: ModelTier | string | undefined;
@@ -62,7 +63,7 @@ export interface TaskTierPlacement {
   readonly classes: readonly (readonly string[])[];
   /** Models whose names carry no size, so no class; the session's own can be among them. */
   readonly unranked: readonly string[];
-  /** The model each tier takes; `null` where the tier keeps the session's model. */
+  /** The model of each tier's own size class, which the shell's routing may override; `null` where the tier keeps the session's model. */
   readonly tiers: Readonly<Record<ModelTier, string | null>>;
   /** One sentence on the placement. */
   readonly note: string;
@@ -72,7 +73,7 @@ export interface TaskTierPlacement {
 export interface TaskTierModel {
   readonly tier: ModelTier;
   readonly host: TaskTierHost;
-  /** `null` only when the session named none and nothing was resolved. */
+  /** `null` when the session named none and nothing was resolved, or when the shell's routing refuses the dispatch. */
   readonly provider: string | null;
   readonly model: string | null;
   /** True when the dispatch should name no model and let the worker inherit the session's. */

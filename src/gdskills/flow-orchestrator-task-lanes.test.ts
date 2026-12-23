@@ -49,8 +49,10 @@ describe("AC8: SKILL.md points at the mode file", () => {
 describe("AC8: the mode file names every part of the mode", () => {
   test("workers in parallel: three by default, a setting, no shared files", () => {
     const loop = section("## Loop");
-    expect(loop).toContain("keep up to three workers running at once");
+    expect(loop).toContain("keep up to `maxWorkers` workers running at once");
     expect(loop).toContain("`flow.max_task_workers` in `.metaproject/tasks.config.json`");
+    // The command owns the number: the file restates neither the default nor the validity rule.
+    expect(loop).not.toMatch(/\bthree\b|whole number/);
     expect(loop).toContain("`keryx flow next <id> --ready --json`");
     expect(loop).toContain("do not name each other in `overlaps`");
     expect(loop).toMatch(/`waiting` \|[^|]*With no live worker, that work is the open lanes: resume them/);
@@ -93,8 +95,51 @@ describe("AC8: the mode file names every part of the mode", () => {
     expect(land).toContain("Never `--auto`.");
     expect(land).toContain("Merge the head that the clean round read.");
     expect(land).toContain("A later commit needs its own round");
+    expect(land).toContain("Land one lane at a time, and only a head that contains the current flow branch and has green checks.");
+    expect(land).toContain("a new review round is needed only if that merge had a conflict");
+    expect(land).toMatch(/git -C <lane worktree> fetch origin && git -C <lane worktree> merge-base --is-ancestor origin\/<flow-branch> <sha> && keryx review comments collect --repo <owner\/repo> --pr <n> --sha <sha> && keryx flow task lane [^&]* && gh pr ready/);
+    expect(land).toContain("Completion needs a comment record for every landed lane, at the merged head and written in the flow checkout");
     expect(land).toMatch(/keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url> && gh pr ready <url> && gh pr merge [^&]* && keryx flow task done <id> <Tn> && keryx worktree remove/);
     expect(land).toContain("Record every round with `keryx review ingest --flow <id> --review-id");
+  });
+
+  test("the code graph is rebuilt before tiers are planned, at the start and after each landing", () => {
+    expect(section("## Plan")).toContain(
+      "run `keryx gdgraph build` in the flow checkout before the first plan and again after each landing, before any task is planned or re-planned",
+    );
+  });
+
+  test("free text goes in single quotes, attempt details included", () => {
+    expect(section("## Plan")).toContain("Titles, reasons and details go in single quotes");
+    expect(SKILL).not.toMatch(/--(?:detail|reason) "<(?:what|worker)/);
+  });
+
+  test("the session size is checked while workers run, and a large one starts no new lane", () => {
+    const loop = section("## Loop");
+    expect(loop).toContain('`SKILL.md` "A small session, first" runs here in the flow checkout');
+    expect(loop).toContain("on `large`, start no new lane, let the running workers return and commit their work, then ask");
+  });
+
+  test("one blocked worker stops its lane, not the flow", () => {
+    const land = section("### Land a lane");
+    expect(land).toContain("In place of the `BLOCKED` row");
+    expect(land).toContain("--outcome blocked");
+    expect(land).toContain("the other lanes go on. When nothing else can run, `keryx flow block <id>`");
+  });
+
+  test("the five attempts are read from the printed count, not the stored one", () => {
+    expect(SKILL).toContain("read the budget from the attempt count `keryx flow status <id>` prints for that task");
+    expect(SKILL).not.toContain("read the budget from that task's `attempts.count`");
+    expect(section("### Land a lane")).toContain("Count the five by the attempt count `flow status`");
+  });
+
+  test("on resume the five are counted before the new attempt is recorded", () => {
+    const resume = SKILL.slice(SKILL.indexOf("3. On resume:"), SKILL.indexOf("### 0.1 Route"));
+    const order = ["has already reached **five**", "keryx review loop --flow <id> --task <Tn>", '--detail "resumed after session restart"'].map(
+      (step) => resume.indexOf(step),
+    );
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
   test("nothing reaches the base branch without the operator's own ask", () => {
@@ -151,6 +196,12 @@ describe("AC9: a dispatched run takes the mode from the typed field", () => {
   test.each([
     ["an unknown mode", input({ delivery: "lanes" })],
     ["task-prs with no operator named", input({ delivery: "task-prs" })],
+    ["an empty delivery_confirmed", input({ delivery: "task-prs", delivery_confirmed: {} })],
+    ["an empty confirmed_by", input({ delivery: "task-prs", delivery_confirmed: { ...chosen, confirmed_by: "" } })],
+    ["an empty confirmed_at", input({ delivery: "task-prs", delivery_confirmed: { ...chosen, confirmed_at: "" } })],
+    ["no confirmed_at", input({ delivery: "task-prs", delivery_confirmed: { confirmed_by: "Operator" } })],
+    ["no confirmed_by", input({ delivery: "task-prs", delivery_confirmed: { confirmed_at: chosen.confirmed_at } })],
+    ["an extra key in delivery_confirmed", input({ delivery: "task-prs", delivery_confirmed: confirmed })],
     ["the mode as a constraint string", input({ constraints: ["delivery: task-prs"] })],
     ["task-prs with only the completion confirmed", input({ delivery: "task-prs", operator_confirmed: confirmed })],
     [
@@ -169,6 +220,14 @@ describe("AC9: a dispatched run takes the mode from the typed field", () => {
       "DELIVERY: lanes",
       "- Delivery: one pull request per task",
       "`delivery`: lanes",
+      // Each row below is refused by one half of the pattern only.
+      "delivery = lanes",
+      " delivery: lanes",
+      "flow delivery: lanes",
+      "use TASK-PRS",
+      "use Single-PR",
+      "mode: task_prs",
+      "use single_pr",
     ].map((text): [string, unknown] => [`the constraint string "${text}"`, input({ constraints: [text] })]),
     ["a merge into the base with no operator named", input({ completion_outcome: "create-pr-and-merge" })],
   ])("refused: %s", async (_name, value) => {

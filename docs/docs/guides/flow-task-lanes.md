@@ -75,13 +75,17 @@ cannot run lanes at all.
 ## What the orchestrator does by itself
 
 1. **Plan.** For every task that changes files it records the files and runs
-   `keryx flow task plan`, which computes the tier and resolves the model. You see
-   a table (task, files, tier, model, depends on) with the plan, and can change a
+   `keryx flow task plan`, which computes the tier and resolves the model. It
+   runs `keryx gdgraph build` first, at the start and again after each landing,
+   because the tier counts dependants only from a fresh code graph. You see a
+   table (task, files, tier, model, depends on) with the plan, and can change a
    tier; that is recorded with your reason.
 2. **Run lanes.** It asks `keryx flow next <id> --ready` what can start (the
    output also prints the worker limit), and keeps up to three workers running
    (`flow.max_task_workers` in `.metaproject/tasks.config.json` changes the
    number). Each lane gets a worktree and a branch named `<flow-branch>-<tn>`.
+   Run every `keryx flow` and `keryx review` command in the checkout that is on
+   the flow branch: a lane worktree holds an old copy of the flow's record.
 3. **Open a pull request.** When a worker returns, its commit is pushed and a
    draft pull request into the flow branch is opened and recorded with
    `keryx flow task lane`.
@@ -89,12 +93,21 @@ cannot run lanes at all.
    checks are green and no finding of `minor` or above is open, at most five
    attempts per task. A review round can post its "review started" comment on the
    pull request.
-5. **Land.** It marks the pull request ready, merges it into the flow branch,
-   closes the task with `keryx flow task done` and removes the worktree. Lanes
-   still open merge the flow branch in before their next push; there is no rebase
-   and no force-push.
+5. **Land.** Lanes land one at a time. A lane is merged only when its head
+   contains the current flow branch and its checks are green on that head. When
+   another landing has moved the flow branch, the orchestrator first merges it
+   into the lane, pushes and waits for the checks again, which costs one more CI
+   run; only a merge with a conflict to resolve needs a new review round. It then
+   marks the pull request ready, merges it into the flow branch, closes the task
+   with `keryx flow task done` and removes the worktree. Lanes still open merge
+   the flow branch in before their next push; there is no rebase and no
+   force-push.
 6. **Finish.** When every task is in, the flow's own review and verification run
-   on the flow branch, as in any flow.
+   on the flow branch, as in any flow. Completion also checks review comments on
+   the pull request of every task that landed through a lane: each needs its own
+   record, collected at that pull request's head in the flow branch's checkout
+   (`keryx review comments collect`), with nothing unanswered. A flow already in
+   progress needs them for its landed lanes before `keryx flow complete`.
 
 `keryx flow status <id>` shows the mode, the flow branch, and for each task its
 tier, model, files and pull request at any point. A later session resumes open
@@ -126,8 +139,11 @@ the session runs on the smallest.
 
 - **Claude Code:** the worker is dispatched with the host's alias (`opus`,
   `sonnet` or `haiku`).
-- **keryx shell:** the orchestrator passes the tier to the shell, whose routing
-  picks the model.
+- **keryx shell:** the shell's routing settings for `subagents` pick the model. By
+  default that is the session's model for every tier; `keryx routing set subagents
+  auto`, with models in the routing classes, lets the tier choose. The task's
+  record names the model that will be used, or says why the shell would refuse to
+  start the worker; such a task is not dispatched until you fix the settings.
 - **Nothing resolves** (unknown host, no provider or models reported): the worker
   runs on the session's model, the task's record says why, and the work goes on.
 
@@ -152,8 +168,18 @@ where you run it.
   look for another form of the command.
 - **A task not clean after five attempts.** It is re-planned; the other lanes go
   on and the tasks that depend on it wait.
-- **A scheduled `flow-next` trigger** refuses a task that has a lane
-  (`task-has-lane`).
+- **A blocked worker.** Its attempt is recorded as `blocked` and the other lanes
+  go on. The flow stops and asks you when nothing else can run.
+- **A scheduled `flow-next` trigger** refuses every code task (`implement`,
+  `test`, `docs`) of a `task-prs` flow, with a lane (`task-has-lane`) or
+  without one (`task-needs-lane`): an unattended run cannot land it through a
+  pull request. The trigger looks only at the task `keryx flow next` names, so a
+  refused code task at the front keeps later non-code tasks from being
+  dispatched too.
+- **A wrong pull request or lane.** `keryx flow implemented` refuses a pull
+  request into the flow branch or a lane branch, `keryx flow base set` refuses
+  the flow branch and a lane branch, and `keryx flow task lane` refuses a task
+  that is done, whatever its outcome.
 
 To take off a lane recorded by mistake:
 

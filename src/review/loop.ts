@@ -91,13 +91,15 @@
  * A flow whose tasks run in lanes mixes the rounds of several pull requests. Read
  * together, two lanes that each raise one finding once look like a repetition, and
  * another lane's round between two identical ones hides a real one. So for a task
- * with a lane only that lane's rounds are compared, and the rest are counted in
- * the record: see {@link readTaskReviewRounds}.
+ * with a lane only that lane's rounds are compared, for a task without one only the
+ * rounds that belong to no lane, and the rest are counted in the record: see
+ * {@link readTaskReviewRounds}.
  */
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { taskAttemptCount } from "../flow/machine";
+import { samePullRequest } from "../flow/lane";
 import { readFlow, resolveFlowDir } from "../flow/store";
 import type { FlowTask } from "../flow/types";
 import { flowPackageDirs } from "./package-location";
@@ -115,10 +117,11 @@ export type ReviewRound = {
   target?: { kind: string; ref: string } | undefined;
 };
 
-/** The lane whose rounds were compared, and how many rounds of the flow were left out for it. */
+/** The task whose rounds were compared, and how many rounds of the flow were left out for it. */
 export type LoopLaneFilter = {
   taskId: string;
-  branch: string;
+  /** The branch of its lane. Absent for a task without a lane: the rounds of every lane were left out. */
+  branch?: string | undefined;
   pr?: string | undefined;
   roundsLeftOut: number;
 };
@@ -175,7 +178,7 @@ export type LoopDetection = {
    * Context for the report only. It is never a condition on `escalate`.
    */
   attempts: number | undefined;
-  /** Set when only one lane's rounds were compared. Context for the report, as `attempts` is. */
+  /** Set when rounds were left out by lane. Context for the report, as `attempts` is. */
   lane?: LoopLaneFilter | undefined;
 };
 
@@ -294,7 +297,7 @@ export function detectReviewLoop(input: {
   rounds: readonly ReviewRound[];
   /** Context for the report. Never a condition on `escalate`. */
   attempts?: number | undefined;
-  /** Context for the report. When set, `rounds` holds that lane's rounds only. */
+  /** Context for the report. When set, `rounds` is already filtered by it. */
   lane?: LoopLaneFilter | undefined;
 }): LoopDetection {
   const rounds = input.rounds;
@@ -541,8 +544,9 @@ function recordedTarget(manifest: ManagedReviewManifest | null): ReviewRound["ta
 }
 
 /**
- * The rounds to compare for one task: its lane's rounds when it has a lane, every
- * round of the flow when it has none. Throws on a task id the flow does not have.
+ * The rounds to compare for one task: its lane's rounds when it has a lane, the
+ * rounds of no task's lane when it has none. In a flow without lanes that is every
+ * round, and nothing about lanes is reported. Throws on a task id the flow does not have.
  */
 export async function readTaskReviewRounds(input: {
   cwd: string;
@@ -560,7 +564,11 @@ export async function readTaskReviewRounds(input: {
   const attempts = task.attempts === undefined ? undefined : taskAttemptCount(task);
   const lane = task.lane;
   if (lane === undefined) {
-    return { rounds: all, attempts, lane: undefined };
+    if (flow.tasks.every((item) => item.lane === undefined)) {
+      return { rounds: all, attempts, lane: undefined };
+    }
+    const rounds = all.filter((round) => !isRoundOfSomeLane(round.target, flow.tasks));
+    return { rounds, attempts, lane: { taskId: task.id, roundsLeftOut: all.length - rounds.length } };
   }
   const rounds = all.filter((round) => isLaneRound(round.target, lane));
   return {
@@ -570,30 +578,25 @@ export async function readTaskReviewRounds(input: {
   };
 }
 
+/** Whether a round belongs to the lane of any of these tasks. A round that names no target belongs to none. */
+export function isRoundOfSomeLane(target: ReviewRound["target"], tasks: ReadonlyArray<Pick<FlowTask, "lane">>): boolean {
+  return tasks.some((task) => task.lane !== undefined && isLaneRound(target, task.lane));
+}
+
 /**
  * Whether a round's target is the lane's pull request or its branch.
  *
  * `report` is the default kind of `review ingest`, and its `ref` names what the
  * report is about, so it is read both ways. Any other kind is read as what it says:
  * a branch called "11" is a branch, and issue 11 is not pull request 11.
- *
- * The lane's address is `https://<host>/<owner>/<repo>/pull/<n>` on any host, so the
- * spellings are taken from it and not from a parser that knows github.com only.
  */
 function isLaneRound(target: ReviewRound["target"], lane: NonNullable<FlowTask["lane"]>): boolean {
   if (target === undefined) {
     return false;
   }
   const isReport = target.kind === "report";
-  if (lane.pr !== undefined && (target.kind === "pr" || isReport)) {
-    const [ref, address] = [target.ref, lane.pr].map((value) =>
-      value.trim().toLowerCase().replace(/^https?:\/\//, ""),
-    ) as [string, string];
-    const [, repo, number] = /^[^/]+\/(.+)\/pull\/(\d+)$/.exec(address) ?? [];
-    const names = number === undefined ? [address] : [address, number, `#${number}`, `${repo}#${number}`];
-    if (names.includes(ref) || ["/", "?", "#"].some((next) => ref.startsWith(address + next))) {
-      return true;
-    }
+  if (lane.pr !== undefined && (target.kind === "pr" || isReport) && samePullRequest(target.ref, lane.pr)) {
+    return true;
   }
   return (target.kind === "branch" || isReport) && target.ref.trim().replace(/^refs\/heads\//, "") === lane.branch;
 }
@@ -667,6 +670,9 @@ export function renderLoopDetectionMarkdown(detection: LoopDetection): string {
 
 /** How many rounds were not compared, and why. Printed with `0` too: the lane was still applied. */
 function leftOutLine(lane: LoopLaneFilter): string {
+  if (lane.branch === undefined) {
+    return `rounds_left_out: ${lane.roundsLeftOut} (${lane.taskId} has no lane, and their target is the lane of another task)`;
+  }
   const pr = lane.pr ?? "no pull request recorded";
   return `rounds_left_out: ${lane.roundsLeftOut} (their target is not the lane of ${lane.taskId}: branch ${lane.branch}, ${pr})`;
 }
@@ -681,7 +687,8 @@ function leftOutLine(lane: LoopLaneFilter): string {
  * check never ran). Both read as "we looked and it was clean".
  */
 function negativeFinding(detection: LoopDetection): string {
-  const where = detection.lane === undefined ? "on disk" : `of the lane of ${detection.lane.taskId}`;
+  const lane = detection.lane;
+  const where = lane === undefined ? "on disk" : lane.branch === undefined ? "outside the lanes" : `of the lane of ${lane.taskId}`;
   if (detection.roundsSeen < 2) {
     return "_fewer than two rounds: repetition cannot be observed yet. This is not `no loop`._";
   }

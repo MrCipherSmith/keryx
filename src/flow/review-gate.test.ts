@@ -753,8 +753,8 @@ test("AC-C2 — a tracker that reports no head SHA is unobserved, not a pass", a
 
 test("AC-C2 — with no tracker, condition 3 offers a remedy IT can act on", async () => {
   // The two conditions share `prHeadResolutionRemedy` so they cannot tell
-  // different stories about the same `null`, and that is right for five of the
-  // six states. `no-tracker` is the exception: condition 3 asks a question the
+  // different stories about the same `null`, and that is right for every
+  // other state. `no-tracker` is the exception: condition 3 asks a question the
   // LOCAL object database answers, so `--merged <sha>` is its way out and it
   // never reads `FlowServiceDeps.externalCommentsGate`. Sending its reader to
   // that seam is advice about a mechanism this condition does not consult.
@@ -1032,6 +1032,143 @@ test("AC5/4 — a pull request the tracker cannot see is its own state, not a de
   // The advice points at the PR, not at `gh auth login`.
   expect(detail).toContain(PR_URL);
   expect(gate.detail).not.toContain("gh auth login");
+});
+
+test("a pull request whose read failed is said to be unread, not absent, and still blocks", async () => {
+  await fresh();
+  const cause = "error connecting to api.github.com";
+  let failed: { error?: string; missing?: boolean } | undefined;
+  const service = createFlowService(
+    makeDeps({
+      tracker: {
+        ...fakeTracker(),
+        prStatus: async () =>
+          failed === undefined
+            ? { exists: true, isDraft: true, checksGreen: true, headSha: HEAD }
+            : { exists: false, isDraft: false, checksGreen: null, headSha: null, ...failed },
+      },
+    }),
+  );
+  const { id, dir } = await driveToGates(service);
+  await writeCleanReviewPackage({ cwd: ROOT, flowDir: dir, head: HEAD, prUrl: PR_URL });
+
+  failed = { error: cause, missing: false };
+  const gate = reviewOf((await service.checkComplete({ cwd: ROOT, id })).gates);
+  expect(gate.status).toBe("fail");
+  for (const condition of ["head-commit", "external-comments"]) {
+    const detail = conditionDetail(gate, condition);
+    expect(detail).toContain(`${condition} (unobserved)`);
+    expect(detail).toContain("the pull request could not be read");
+    expect(detail).not.toContain("is not there");
+    expect(detail).not.toContain("still exists");
+  }
+  // The detail is stored in flow.json, so the reader's own words stay out of it.
+  expect(gate.detail).not.toContain(cause);
+
+  // With a cause that IS an answer, the pull request is not there.
+  failed = { error: "Could not resolve to a PullRequest", missing: true };
+  const absent = reviewOf((await service.checkComplete({ cwd: ROOT, id })).gates);
+  expect(conditionDetail(absent, "head-commit")).toContain("the pull request is not there");
+});
+
+// --- Condition 4 over the pull requests of a flow's lanes --------------------
+
+const LANE_PR = "https://github.com/acme/app/pull/11";
+const LANE_HEAD = "c0ffee1234567890c0ffee1234567890c0ffee12";
+
+/** A flow whose own pull request is clean and whose T2 landed through {@link LANE_PR}. `gate` may be asked again: it changes nothing. */
+async function withLane(over: Partial<FlowServiceDeps> = {}, delivery: "task-prs" | "single-pr" = "task-prs") {
+  await fresh();
+  const asked: string[] = [];
+  const service = createFlowService(
+    makeDeps({
+      tracker: {
+        ...fakeTracker(),
+        prStatus: async (url) => {
+          asked.push(url);
+          return { exists: true, isDraft: false, checksGreen: true, headSha: url === LANE_PR ? LANE_HEAD : HEAD };
+        },
+      },
+      ...over,
+    }),
+  );
+  const { id, dir } = await driveToGates(service);
+  await writeCleanReviewPackage({ cwd: ROOT, flowDir: dir, head: HEAD, prUrl: PR_URL });
+  const file = path.join(ROOT, ".metaproject", "flows", dir, "flow.json");
+  const flow = JSON.parse(await readFile(file, "utf8")) as FlowState;
+  flow.delivery = delivery;
+  for (const task of flow.tasks) if (task.id === "T2") task.lane = { branch: "feat/x-t2", pr: LANE_PR };
+  await writeFile(file, JSON.stringify(flow), "utf8");
+  asked.length = 0;
+  return { dir, asked, gate: async () => reviewOf((await service.checkComplete({ cwd: ROOT, id })).gates) };
+}
+
+test("lanes — an unanswered comment on a landed lane's pull request fails, naming the task and the pull request", async () => {
+  const { gate } = await withLane();
+  await writePrCommentFixtureState({ cwd: ROOT, prUrl: LANE_PR, collectedSha: LANE_HEAD, unanswered: [{ id: "5", author: "alice" }] });
+
+  const outcome = await gate();
+  expect(outcome.status).toBe("fail");
+  const detail = conditionDetail(outcome, "external-comments");
+  expect(detail).toContain("external-comments (violated)");
+  expect(detail).toContain(`T2 (${LANE_PR}): 1 collected comment(s) have no reply: alice`);
+});
+
+test("lanes — a lane nobody collected comments for is unobserved, not clean", async () => {
+  const { gate } = await withLane();
+
+  const detail = conditionDetail(await gate(), "external-comments");
+  expect(detail).toContain("external-comments (unobserved)");
+  expect(detail).toContain(`T2 (${LANE_PR}): the external-comment collection did not run`);
+  expect(detail).toContain("--repo acme/app --pr 11");
+});
+
+test("lanes — a lane's collection is held against the lane's own head", async () => {
+  const { gate } = await withLane();
+  // HEAD is the flow pull request's head, and stale for the lane.
+  await writePrCommentFixtureState({ cwd: ROOT, prUrl: LANE_PR, collectedSha: HEAD });
+  const stale = conditionDetail(await gate(), "external-comments");
+  expect(stale).toContain("external-comments (violated)");
+  expect(stale).toContain(`but the PR head is ${LANE_HEAD}`);
+
+  await writePrCommentFixtureState({ cwd: ROOT, prUrl: LANE_PR, collectedSha: LANE_HEAD, answered: [{ id: "5" }] });
+  expect((await gate()).status).toBe("pass");
+});
+
+test("lanes — an injected collector is asked about the lane too", async () => {
+  const urls: Array<string | null> = [];
+  const { gate } = await withLane({
+    externalCommentsGate: async ({ flow }) => {
+      urls.push(flow.pr.url);
+      return { collected: true, unanswered: flow.pr.url === LANE_PR ? ["c1"] : [] };
+    },
+  });
+  expect(conditionDetail(await gate(), "external-comments")).toContain(`T2 (${LANE_PR})`);
+  expect(urls).toEqual([PR_URL, LANE_PR]);
+});
+
+test("lanes — a single-pr flow never asks about a lane's pull request", async () => {
+  const { gate, asked } = await withLane({}, "single-pr");
+  expect((await gate()).status).toBe("pass");
+  expect(asked).not.toContain(LANE_PR);
+});
+
+test("lanes — the round cap leaves the lanes' rounds out", async () => {
+  const { gate, dir } = await withLane();
+  const add = async (reviewId: string, ref: string): Promise<void> => {
+    const file = path.join(await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId, head: HEAD }), "manifest.json");
+    const manifest = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...manifest, target: { ...manifest.target, ref } }), "utf8");
+  };
+  for (let round = 1; round <= REVIEW_ROUND_CAP; round += 1) await add(`lane-${round}`, LANE_PR);
+  // The lane's comments were never collected, so the gate fails and would say the cap is reached.
+  const lanesOnly = await gate();
+  expect(lanesOnly.status).toBe("fail");
+  expect(lanesOnly.detail).not.toContain("round cap");
+
+  // `withLane` wrote one round of the flow's own; these make the cap.
+  for (let round = 2; round <= REVIEW_ROUND_CAP; round += 1) await add(`own-${round}`, PR_URL);
+  expect((await gate()).detail).toContain(`round cap (${REVIEW_ROUND_CAP}) is reached`);
 });
 
 test("AC5/4 — an injected collector reporting an unanswered comment fails the gate", async () => {
@@ -1561,6 +1698,7 @@ test("only `no-tracker` may differ between the two callers of the remedy helper"
     { state: "no-pr" },
     { state: "tracker-unavailable" },
     { state: "pr-unreachable" },
+    { state: "pr-unread" },
     { state: "head-unreported" },
   ];
 

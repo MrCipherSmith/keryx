@@ -4024,7 +4024,7 @@ function counts(state: PrCommentState, selection: LearningSelection): Record<str
  * Reads the review packages a flow already has on disk and the attempts recorded
  * for the task in `flow.json` (tries, not log entries), never this session's
  * memory. With `--task` on a task that has a lane, only that lane's rounds are
- * compared. Exits non-zero when it escalates, and the escalation does not consult
+ * compared; on a task without one, only the rounds that belong to no lane. Exits non-zero when it escalates, and the escalation does not consult
  * the remaining round budget.
  */
 async function runLoop(args: string[]): Promise<void> {
@@ -6234,7 +6234,8 @@ ${COMMENTS_USAGE}
                         a row are identical. --task adds the task's attempts and, when the task
                         has a lane, compares only the rounds of that lane's pull request or
                         branch and prints how many rounds were left out. A task without a lane
-                        compares every round of the flow; an unknown task id is refused.
+                        compares only the rounds that belong to no task's lane, and prints the
+                        same count when the flow has lanes; an unknown task id is refused.
   keryx review stack [--json]
   keryx review reviewers [--json]
   keryx review import --from <package-dir|tree> [--only <glob>]... [--dry-run] [--force] [--json]

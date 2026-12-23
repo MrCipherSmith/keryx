@@ -33,6 +33,8 @@ const TASKS = [
   { id: "T4", lane: { branch: "feat/flow-t4" } },
   // No lane.
   { id: "T5" },
+  // Written before attempts were recorded: the key is absent from flow.json.
+  { id: "T6", attempts: undefined },
 ];
 
 let root = "";
@@ -275,22 +277,78 @@ test.each(ROWS)("574 AC3: lane on $host: $kind $ref $verdict", async ({ host, ki
   expect(out).toContain(`rounds_left_out: ${1 - seen} `);
 });
 
-test("574 AC3: a task without a lane reads every round, and nothing about lanes is printed", async () => {
-  await record("pr", prUrl(11), { findings: [REPEATED] });
-  await record("pr", prUrl(12), { findings: [REPEATED] });
+describe("574 AC3: review loop --task on a task without a lane", () => {
+  const LEFT_OUT = "(T5 has no lane, and their target is the lane of another task)";
 
-  const whole = await loop();
-  const { out, exitCode } = await loop("--task", "T5");
-  expect(out).toBe(whole.out.replace("attempts_recorded: not recorded", "attempts_recorded: 3"));
-  expect(out).toContain("rounds_seen: 2");
-  expect(out).not.toContain("rounds_left_out");
-  expect(exitCode).toBe(1);
+  test("findings of the lanes do not escalate the final review, and the output says how many rounds were left out", async () => {
+    // One finding in two lanes, and once more over two rounds of one lane.
+    await record("pr", prUrl(11), { findings: [REPEATED] });
+    await record("pr", prUrl(12), { findings: [REPEATED] });
+    await record("branch", "feat/flow-t1", { findings: [REPEATED] });
+    await record("pr", prUrl(99));
+    await record("pr", prUrl(99));
+
+    expect((await loop()).exitCode).toBe(1);
+
+    const { out, exitCode } = await loop("--task", "T5");
+    expect(out).toContain("rounds_seen: 2\n");
+    expect(out).toContain(`rounds_left_out: 3 ${LEFT_OUT}`);
+    expect(out).toContain("attempts_recorded: 3\n");
+    expect(out).toContain("across the 2 rounds outside the lanes");
+    expect(exitCode).toBe(0);
+  });
+
+  test("a repetition in the final review itself still escalates", async () => {
+    await record("pr", prUrl(99), { findings: [REPEATED] });
+    await record("pr", prUrl(11));
+    await record("pr", prUrl(99), { findings: [REPEATED] });
+
+    const { out, exitCode } = await loop("--task", "T5");
+    expect(out).toContain("repeated-finding");
+    expect(out).toContain(`rounds_left_out: 1 ${LEFT_OUT}`);
+    expect(exitCode).toBe(1);
+  });
+
+  test("a round whose manifest names no target belongs to no lane, so it is compared", async () => {
+    const reviewId = await record("pr", prUrl(11));
+    await editFlowJson(path.join("reviews", reviewId, "manifest.json"), (text) => {
+      const { target: _, ...manifest } = JSON.parse(text) as Record<string, unknown>;
+      return JSON.stringify(manifest);
+    });
+
+    const { out } = await loop("--task", "T5");
+    expect(out).toContain("rounds_seen: 1\n");
+    expect(out).toContain("rounds_left_out: 0 ");
+  });
+
+  test("in a flow without lanes every round is compared, and nothing about lanes is printed", async () => {
+    await editFlowJson("flow.json", (text) => {
+      const flow = JSON.parse(text) as { tasks: Array<{ lane?: unknown }> };
+      for (const task of flow.tasks) delete task.lane;
+      return JSON.stringify(flow);
+    });
+    await record("pr", prUrl(11), { findings: [REPEATED] });
+    await record("pr", prUrl(12), { findings: [REPEATED] });
+
+    const whole = await loop();
+    const { out, exitCode } = await loop("--task", "T5");
+    expect(out).toBe(whole.out.replace("attempts_recorded: not recorded", "attempts_recorded: 3"));
+    expect(out).toContain("rounds_seen: 2");
+    expect(out).not.toContain("rounds_left_out");
+    expect(exitCode).toBe(1);
+  });
+});
+
+test("a task with no recorded attempts is shown as not recorded, never as 0", async () => {
+  const { out, exitCode } = await loop("--task", "T6");
+  expect(out).toContain("attempts_recorded: not recorded\n");
+  expect(exitCode).toBe(0);
 });
 
 test("574 AC3: an unknown task id is refused with the known ids", async () => {
   const { out, exitCode } = await loop("--task", "T99");
   expect(exitCode).toBe(1);
-  expect(errors.join("\n")).toContain("Task not found: T99. Known: T1, T2, T3, T4, T5");
+  expect(errors.join("\n")).toContain("Task not found: T99. Known: T1, T2, T3, T4, T5, T6");
   expect(out).toBe("");
 });
 
@@ -299,5 +357,6 @@ test("574 AC3: the help says what --task does", () => {
   const help = logs.join("\n").replace(/\s+/g, " ");
   expect(help).toContain("compares only the rounds of that lane's pull request or branch");
   expect(help).toContain("prints how many rounds were left out");
+  expect(help).toContain("A task without a lane compares only the rounds that belong to no task's lane");
   expect(help).toContain("an unknown task id is refused");
 });

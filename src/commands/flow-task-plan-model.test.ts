@@ -9,7 +9,7 @@ import { taskModelsHere } from "./flow-task-plan";
 const session = { providerId: "acme", modelId: "acme-medium-3" };
 
 describe("taskModelsHere", () => {
-  test("gives each tier its model and reads the catalogue once", async () => {
+  test("places each tier, keeps the session's model without routing settings, and reads the catalogue once", async () => {
     let reads = 0;
     const models = await taskModelsHere(".", {
       env: {},
@@ -20,7 +20,9 @@ describe("taskModelsHere", () => {
         return [{ name: "acme", models: ["acme-large-5", "acme-medium-3", "acme-mini-2"] }];
       },
     });
-    expect([models.light.model, models.standard.model, models.deep.model]).toEqual(["acme-mini-2", "acme-medium-3", "acme-large-5"]);
+    expect(models.deep.placement?.tiers).toEqual({ light: "acme-mini-2", standard: "acme-medium-3", deep: "acme-large-5" });
+    // What the shell's dispatcher does with no `subagents` routing.
+    expect([models.light.model, models.standard.model, models.deep.model]).toEqual(["acme-medium-3", "acme-medium-3", "acme-medium-3"]);
     expect(reads).toBe(1);
   });
 

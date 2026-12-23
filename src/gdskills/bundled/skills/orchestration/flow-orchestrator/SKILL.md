@@ -83,21 +83,21 @@ The input contract's `mode: "resume"` runs this, but so does every other invocat
 2. The prompt names the flow to resume: that is the answer, go to 3. Otherwise, if one exists, ask once, with the numbers: "Found an in-flight flow `<id>` '<title>' (status `<status>`, tasks `<done>/<total>`). Resume it, or start a new flow?" Never guess.
 3. On resume:
    1. `keryx flow status <id>`; read `description.md`, `plan.md`, `context.md`, `journal.md` and the frozen `acceptance-criteria.md`.
-   2. Read the attempt count of every task not `done` from `keryx flow status <id>` (`resume.attempts` in `keryx flow next <id> --json`), and `tasks[].attempts.log` in `flow.json` (read-only) for what each attempt was. The printed number counts tries; the stored `tasks[].attempts.count` counts log entries, about two per try. **The printed number is the attempt count.** Never count attempts from your own context** — a resumed session starts at zero, the real count does not.
+   2. Read the attempt count of every task not `done` from `keryx flow status <id>` (`resume.attempts` in `keryx flow next <id> --json`), and `tasks[].attempts.log` in `flow.json` (read-only) for what each attempt was. The printed number counts tries; the stored `tasks[].attempts.count` counts log entries, about two per try. **The printed number is the attempt count. Never count attempts from your own context** — a resumed session starts at zero, the real count does not.
    3. `keryx flow next <id> --json` names the next task (first not `done` whose `dependsOn` are all `done`). Do not derive it from prose. `kind: "closed"` means the operator closed the flow: stop work on it, and offer `flow reopen` if it must go on.
    4. **Read its `resume` field before dispatching anything:**
       - `never-started` — dispatch normally.
       - `ended` — a retry; the attempt budget applies.
-      - `unresolved` — an attempt opened with no recorded end; whether its work landed is UNKNOWN. Inspect the working tree and the task's `evidenceRefs`, then either close the stale attempt (`keryx flow task attempt <id> <Tn> --outcome failed --detail "<what you found>"`) or close the task (`keryx flow task done <id> <Tn>`). Never re-dispatch over an unresolved attempt.
+      - `unresolved` — an attempt opened with no recorded end; whether its work landed is UNKNOWN. Inspect the working tree and the task's `evidenceRefs`, then either close the stale attempt (`keryx flow task attempt <id> <Tn> --outcome failed --detail '<what you found>'`) or close the task (`keryx flow task done <id> <Tn>`). Never re-dispatch over an unresolved attempt.
 
       Resolve every other task `keryx flow next` lists under `unresolved` the same way.
-   5. Record the attempt before dispatching: `keryx flow task attempt <id> <Tn> --outcome started --detail "resumed after session restart"`.
-   6. If the task's attempt count, as `keryx flow status <id>` prints it, has already reached **five**, do not re-dispatch the same approach: go to the re-planning step (Phase 4 loop, step 5) and journal the decision.
-   7. Whatever the count says, run `keryx review loop --flow <id> --task <Tn>` before spending an attempt; a non-zero exit (a recurring finding, or two identical rounds) sends you straight to re-planning.
+   5. If the task's attempt count, as `keryx flow status <id>` prints it, has already reached **five**, do not re-dispatch the same approach: go to the re-planning step (Phase 4 loop, step 5) and journal the decision.
+   6. Whatever the count says, run `keryx review loop --flow <id> --task <Tn>` before spending an attempt; a non-zero exit (a recurring finding, or two identical rounds) sends you straight to re-planning.
+   7. Only then record the attempt, which the printed count includes at once: `keryx flow task attempt <id> <Tn> --outcome started --detail "resumed after session restart"`.
    8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`. If the work landed another way, was dropped or was replaced, offer `flow close` instead of unblocking ([completion-exceptions.md](completion-exceptions.md)).
 4. A new flow: continue at 0.1.
 
-Record attempts as they happen, not only on resume: `keryx flow task attempt <id> <Tn> --outcome started|failed|blocked [--detail "<what happened>"]`.
+Record attempts as they happen, not only on resume: `keryx flow task attempt <id> <Tn> --outcome started|failed|blocked [--detail '<what happened>']`.
 
 ### 0.1 Route
 
@@ -248,7 +248,7 @@ Read the `STATUS:` line first; never infer the outcome from prose (`rules/proces
 | `DONE` | Accept, boundary commit, `keryx flow task done <id> <Tn>`. |
 | `DONE_WITH_CONCERNS` | Accept, boundary commit, record every concern in `journal.md`, decide continue vs. a fix task, then `flow task done`. Never drop a concern. |
 | `NEEDS_CONTEXT` | Not a failure. Enrich `context_refs`/`files_to_read` from gdgraph/gdctx/wiki/memory and re-dispatch the same `dispatch_id`. |
-| `BLOCKED` | `keryx flow task attempt <id> <Tn> --outcome blocked --detail "<worker reason>"`, `keryx flow block <id> --reason "<worker reason>"`; resolve or escalate one concise question, `flow unblock`, re-dispatch. Never implement it yourself. |
+| `BLOCKED` | `keryx flow task attempt <id> <Tn> --outcome blocked --detail '<worker reason>'`, `keryx flow block <id> --reason '<worker reason>'`; resolve or escalate one concise question, `flow unblock`, re-dispatch. Never implement it yourself. |
 | `FAILED` | Only harness child workers emit it (`src/harness/child/contract.ts`; `task-implementer` maps its `failed` onto `BLOCKED`). Retry once with the same dispatch; a second failure blocks the flow and goes to the user. |
 
 **A `behavior_changes` entry with `needs_operator: true` is a question, not a concern to journal.** Before accepting that result, ask the operator with the question tool — one question per entry, the implemented choice and each of its `alternatives` as options — and record the answer in `journal.md`. An answer other than the implemented one is a fix task on the same `Tn` before the boundary commit.

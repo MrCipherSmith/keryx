@@ -694,6 +694,34 @@ describe("target identity", () => {
     expect(targetKeyOf({ kind: "branch", ref: A.slice(0, 8) }, "main")).toBe("range:main");
   });
 
+  const GHE = "https://git.example.com/acme/app/pull/7";
+  test.each([
+    ["pr", `${GHE}/files`, true],
+    ["pr", "https://GIT.example.com/ACME/App/pull/7", true],
+    ["pr", "acme/app#7", true],
+    ["pr", "7", true],
+    ["report", `Review of ${GHE}, round 2`, true],
+    ["pr", PR, false],
+    ["pr", "https://git.example.com/acme/app/pull/77", false],
+    ["pr", "https://git.example.com/acme/other/pull/7", false],
+  ])("a pull request on another host: %s %s -> %p", (kind, ref, same) => {
+    expect(sameReviewTarget({ kind, ref }, { kind: "pr", ref: GHE })).toBe(same);
+  });
+
+  test.each([
+    // Not pull requests: only the same ref of the same kind matches.
+    [{ kind: "branch", ref: "7" }, { kind: "branch", ref: "7" }, true],
+    [{ kind: "branch", ref: "feat/x" }, { kind: "branch", ref: "feat/y" }, false],
+    [{ kind: "branch", ref: "feat/x" }, { kind: "path", ref: "feat/x" }, false],
+    [{ kind: "path", ref: "docs/acme/app/pull/7" }, TARGET, false],
+    [{ kind: "issue", ref: "https://github.com/acme/app/issues/7" }, TARGET, false],
+    [{ kind: "report", ref: "7" }, TARGET, false],
+    // A report that names the pull request in its text is a round of it.
+    [{ kind: "report", ref: `Review of ${PR}, round 2` }, TARGET, true],
+  ])("%j against %j -> %p", (recorded, target, same) => {
+    expect(sameReviewTarget(recorded, target)).toBe(same);
+  });
+
   test("a branch target recorded as a commit is found from the branch name on the same branch line, never from another line", async () => {
     writePackage(".metaproject/reviews/r1", { reviewId: "r1", head: A, ref: A.slice(0, 8), findings: [finding("F-1")] });
     const manifest = JSON.parse(readFileSync(path.join(root, ".metaproject/reviews/r1/manifest.json"), "utf8"));

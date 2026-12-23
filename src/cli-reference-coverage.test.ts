@@ -130,11 +130,6 @@ function referenceSection(reference: string, verb: string): string | undefined {
   return reference.slice(start);
 }
 
-// Subcommands on a flow branch whose reference section a later task of the same
-// flow writes. An entry fails the test below as soon as the section names it, so
-// it cannot outlive the docs task.
-const AWAITING_DOCS: string[] = [];
-
 test("every routed subcommand is named in its verb's reference section", async () => {
   const [reference, entries] = await Promise.all([
     readFile(CLI_REFERENCE, "utf8"),
@@ -161,7 +156,7 @@ test("every routed subcommand is named in its verb's reference section", async (
   // nothing would leave this comparing empty sets and passing.
   expect(verbsChecked).toBeGreaterThan(8);
 
-  expect(missing.sort()).toEqual(AWAITING_DOCS);
+  expect(missing.sort()).toEqual([]);
 });
 
 test("the documented-elsewhere allowance never hides a verb that has no section", async () => {

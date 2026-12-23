@@ -49,7 +49,7 @@
         "confirmed_by",
         "confirmed_at"
       ],
-      "description": "The human who chose `delivery: task-prs`. Separate from `operator_confirmed` so that neither decision can stand in for the other: this one is never an ask to merge into the base branch.",
+      "description": "The human who chose `delivery: task-prs`. Separate from `operator_confirmed` so that neither decision can stand in for the other: this one is never an ask to merge into the base branch. Its presence is enforced; its value is what the caller declares and nothing verifies it, so it is a record and not a control.",
       "properties": {
         "confirmed_by": {
           "type": "string",
@@ -66,11 +66,11 @@
       "items": {
         "type": "string",
         "not": {
-          "pattern": "^[\\s\\-*\"'`]*(?:[Ff]low[ _-])?[Dd][Ee][Ll][Ii][Vv][Ee][Rr][Yy](?:[ _-][Mm][Oo][Dd][Ee])?[\"'`]?\\s*[:=]|\\b(?:[Tt][Aa][Ss][Kk]-[Pp][Rr][Ss]|[Ss][Ii][Nn][Gg][Ll][Ee]-[Pp][Rr])\\b"
+          "pattern": "^[\\s\\-*\"'`]*(?:[Ff]low[ _-])?[Dd][Ee][Ll][Ii][Vv][Ee][Rr][Yy](?:[ _-][Mm][Oo][Dd][Ee])?[\"'`]?\\s*[:=]|\\b(?:[Tt][Aa][Ss][Kk][-_][Pp][Rr][Ss]|[Ss][Ii][Nn][Gg][Ll][Ee][-_][Pp][Rr])\\b"
         }
       },
       "default": [],
-      "description": "Advisory scope and policy for this run, one per string. A string that names a delivery mode is refused, however spelled: the mode is the typed property above. Anything that decides where the work LANDS belongs in a typed property above, not here: nothing parses this array, so a misspelled constraint is silently dropped."
+      "description": "Advisory scope and policy for this run, one per string. Refused, in any letter case: a string that starts with `delivery:` or `delivery=` (also written `flow delivery` or `delivery mode`), and a string that holds `task-prs`, `task_prs`, `single-pr` or `single_pr`; the mode is the typed property above. Anything that decides where the work LANDS belongs in a typed property above, not here: nothing parses this array, so a misspelled constraint is silently dropped."
     },
     "base_branch": {
       "type": "string",

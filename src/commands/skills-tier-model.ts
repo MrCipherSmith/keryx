@@ -1,7 +1,8 @@
 // `keryx skills tier-model`: the model a flow task's tier means on this host
 // (flow 571, AC3 and AC4). A thin shell around `resolveTaskTierModel`: it reads
 // the session, the host, the project setting and, only where a discovered model
-// can be dispatched, the provider catalogue. `taskTierModelHere` is the same
+// can be dispatched, the provider catalogue and the routing settings the shell
+// dispatches its subagents by. `taskTierModelHere` is the same
 // thing for a caller inside keryx (`keryx flow task plan`).
 
 import { readClaudeSubagentAliasesConfig } from "../agents/service";
@@ -12,6 +13,7 @@ import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
 import { detectReviewHost } from "../review/host-profile";
 import { discoverSessionCatalogue, readCatalogueFile } from "./session-catalogue";
+import { routeTaskTierModel } from "./subagent-routing";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -109,7 +111,11 @@ export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<
   const profiles = profilesOf(session.providerId, input.configDir);
   const hints = rankHintsWithOperatorTiers(session.providerId, Object.fromEntries(profiles));
   const eligible = eligibleModels(profiles);
-  return { record: resolveTaskTierModel({ tier: input.tier, session, host, catalog, hints, eligible, discoveryError }), notes: [] };
+  const record = resolveTaskTierModel({ tier: input.tier, session, host, catalog, hints, eligible, discoveryError });
+  if (host !== "keryx-shell" || session.providerId === "" || session.modelId === "") return { record, notes: [] };
+  // The shell's dispatcher, not the tier, has the last word on the worker's model: record what it will use.
+  const cwd = input.cwd ?? process.cwd();
+  return { record: await routeTaskTierModel(record, { cwd, session, catalog, env, configDir: input.configDir }), notes: [] };
 }
 
 export function printTierModelHelp(): void {
@@ -118,7 +124,9 @@ export function printTierModelHelp(): void {
 The model a flow task's tier means here. Tiers are absolute: deep is the largest size
 class of the session's provider, standard the middle one, light the smallest, whatever
 the session runs on; inside a class the newest generation of a family wins. In Claude
-Code the answer is the host's own word (opus, sonnet, haiku). Reads only.
+Code the answer is the host's own word (opus, sonnet, haiku). In keryx shell the routing
+settings for \`subagents\` decide, and the answer is the model they give the tier: the
+session's own unless they say otherwise (\`keryx routing list\`). Reads only.
 (\`keryx review tier\` is the reviewer's rule, relative to the session's model.)
 
 Usage:

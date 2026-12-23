@@ -3040,8 +3040,14 @@ nobody present, and records what happened.
    cause (`flow-not-in-progress`, `flow-not-frozen`, `nothing-ready`,
    `blocked`, `open-attempt`, `attempt-cap`), exit `0`. A `closed` flow is
    refused as `flow-not-in-progress`. In a [`task-prs`](#task-lanes-delivery-task-prs)
-   flow a ready task with a recorded lane is refused too (`task-has-lane`): it
-   closes only once its pull request is merged, which a run cannot do.
+   flow every ready code task (`implement`, `test`, `docs`) is refused too
+   (`task-has-lane` with a lane, `task-needs-lane` without one): it lands through
+   a pull request into the flow branch, which a run can neither open nor merge.
+   Another task of such a flow is refused (`files-held`) when
+   [`flow next --ready`](#next---ready-what-can-start-now) holds it back, since
+   it may touch the files of work in flight. Only the task `flow next` names is
+   looked at: a refused code task at the front keeps later tasks, also those that
+   land no code, from being dispatched.
 3. Containment: `trust` refuses (`sandbox-unavailable`, exit `0`, reason
    recorded) unless the hardened sandbox below can be built — no launcher, a
    launcher that cannot create namespaces (Linux) or apply a profile (macOS, e.g.
@@ -3062,7 +3068,10 @@ nobody present, and records what happened.
    directory is gone; a branch checked out anywhere else refuses
    (`worktree-conflict`) and is never touched.
 6. `flow task attempt <flow> <task> --outcome started` with the run id —
-   before the model is called.
+   before the model is called, and only if the task is still free. When someone
+   opened an attempt (`open-attempt`), recorded a lane (`task-has-lane`) or
+   closed the task (`nothing-ready`) while the run was being prepared, the run is
+   refused as in step 2 and the flow is not written to.
 7. One agent turn in the worktree (see **Unattended posture**), stopped by
    `maxSeconds`, when its priced cost reaches the reservation, or when a
    response arrives without token usage (that run is charged its whole
@@ -4688,8 +4697,11 @@ the session runs on; inside a class the newest generation of a family wins.
   `standard` is `sonnet`, `light` is `haiku`, unless
   `modelGuidance.claudeSubagentAliases` is `false`.
 - In `keryx shell` the models the session's provider reports are placed into
-  size classes by their names. A session named by hand outside the shell needs
-  `--host keryx-shell`.
+  size classes by their names. The routing category `subagents` then decides:
+  `model` is what the shell will run the worker on, by default the session's
+  model, and `placement` shows each tier's own model. `model: none named` with
+  `routing-refused` or `routing-invalid` means the shell would refuse the
+  dispatch. A session named by hand outside the shell needs `--host keryx-shell`.
 - Anywhere else, and when nothing can be resolved, the record keeps the
   session's model (`source: session-fallback`) and names the reason.
 
@@ -4700,9 +4712,9 @@ $ keryx skills tier-model --tier deep --host keryx-shell --session-provider anth
 tier: deep
 host: keryx-shell
 provider: anthropic
-model: claude-opus-5-6
-source: discovered
-reason: size-class: tier deep takes "claude-opus-5-6" from the models provider "anthropic" reported (three size classes: one per tier)
+model: claude-sonnet-5-6 (inherited from the session)
+source: session-fallback
+reason: routing-baseline: keryx shell routes subagents to the session's model whatever their tier (the tier's own model is "claude-opus-5-6"); `keryx routing set subagents auto`, with models in the routing classes, lets the tier choose; the task keeps the session's model
 placement: light=claude-haiku-5-5 standard=claude-sonnet-5-6 deep=claude-opus-5-6
 ```
 
@@ -4996,6 +5008,7 @@ keryx flow task depends <id> <taskId> --on T1,T2|none --reason "<why>"
 keryx flow owner set <id> --owner "<name>" --reason "<why>"
 keryx flow delivery set <id> single-pr|task-prs --reason "<why>"
 keryx flow branch set <id> --branch <branch> --reason "<why>"
+keryx flow base set <id> --base <branch> --reason "<why>"
 keryx flow outcome author <id> agent|human --reason "<why>"
 keryx flow origin set <id> <kind> --reason "<why>" [--quote "<verbatim>"] [--source "<ref>"]
 keryx flow ac confirm <id> <ACn> [--note "<evidence>"] [--signed-by "<name>"]
@@ -5036,6 +5049,7 @@ keryx flow schema [--out <path>]
 | `task lane <id> <taskId>` | `--branch <branch>` (required), `--pr <url>`; or `--clear --reason "<why>"` | Record the task's own branch and pull request, or take a mistaken lane off. See [the lane and the `task done` gate](#the-lane-and-the-task-done-gate). |
 | `delivery set <id> <mode>` | `single-pr\|task-prs`, `--reason "<why>"` (required) | Change how code tasks land. Refused once a task has an attempt or a lane, or a code task (`implement`, `test`, `docs`) is done. `single-pr` drops the recorded flow branch. |
 | `branch set <id>` | `--branch <branch>`, `--reason "<why>"` (both required) | Record or repair the flow branch of a `task-prs` flow. Refused for a `single-pr` flow, for the flow's recorded base branch or the repository's default branch (`origin/HEAD`, else `main` and `master`), also when another base is recorded (the message says which of the two it is), for a name that is not a local branch name, and for a branch that is a task's lane. |
+| `base set <id>` | `--base <branch>`, `--reason "<why>"` (both required) | Change the base branch the flow must land on. In a `task-prs` flow it refuses the flow branch, also written with a remote prefix, and a task's lane branch. Refused on a [closed flow](#a-closed-flow). |
 | `task add <id>` | `--title "<t>"` (required), `--kind context\|implement\|test\|review\|docs`, `--depends T1,T2` | Append a task. `--depends` is read by `flow next` and validated by `flow check`. |
 | `task done <id> <taskId>` | `--disposition completed\|blocked\|failed\|skipped`, `--reason "<why>"` | Mark a task `done`. In a `task-prs` flow a task with a lane is [refused until its pull request is merged](#the-lane-and-the-task-done-gate). A `failed` or `blocked` close **records an attempt automatically** — those two dispositions are attempts by definition, and requiring a second command is why the counter read zero across seven flows. |
 | `task attempt <id> <taskId>` | `--outcome started\|failed\|blocked` (required), `--detail "<what happened>"` | Record one execution attempt explicitly. Appends to the same append-only log `task done` writes to. |
@@ -5048,7 +5062,7 @@ keryx flow schema [--out <path>]
 
 Every `ac` subcommand refuses an argument it does not use — an extra positional, an unrecognised flag, or `--text` without `--criterion` (or the reverse) — rather than dropping it silently and reporting success. `ac update <id> AC1 --text "…" --reason "…"` (the syntax before flow 293) is refused: `AC1` is not a positional `ac update` accepts. Every value flag (`--note`, `--signed-by`, `--reason`, `--criterion`, `--text`) consumes the very next token as its value even when that value itself starts with `--` (e.g. `--note "--dry-run mode was used"`), unless that next token is itself one of the subcommand's own flag names — then it is refused as a missing value (`missing value for --note`) rather than silently swallowing the next flag as text.
 | `check-ac <id>` | `--diff <ref>`, `--pr <n>`, `--json`, `--refresh` | **ADVISORY.** Jev checks the flow's change against its FROZEN acceptance criteria; never changes flow state and never confirms an AC. `--refresh` bypasses a cached result even when the diff and criteria checksum match. See [check-ac](#flow-check-ac) below. |
-| `implemented <id>` | `--pr <url>` (required) | Transition `in-progress → implemented`; record the draft PR. |
+| `implemented <id>` | `--pr <url>` (required) | Transition `in-progress → implemented`; record the draft PR. In a `task-prs` flow a pull request into the flow's own branch or a lane branch is refused: record the one that goes from the flow branch into the base branch. |
 | `complete <id>` | `--comment`, `--merged <commit>`, `--signed-by "<name>"`, `--confirm-token <token>` | Run completion gates; on pass `→ done` (optionally comment the issue) and append a completion signature, on fail `→ in-progress`. After a successful completion it prints the same `note:` as `flow status` when the git-tracked flow directory has uncommitted changes (the closing state written after the merge is a common cause); the note never changes the exit code. Every outcome but a dead process leaves the flow in `in-progress` or `done`, never in `completing`: a gate that throws, or a criteria file changed mid-run, is recorded as a failed attempt. See [the owner gate](#the-owner-gate), [the folder-committed gate](#the-folder-committed-gate), [the owner and completion signatures](#the-owner-and-completion-signatures) and [the confirmation token](#the-confirmation-token). |
 | `check-complete <id>` | `--merged <commit>`, `--confirm-token <token>`, `--json` | Evaluate every gate `complete` would, through the same function, and write nothing: no status change, no `completionAttempts` entry, no signature, no lock, no spent token. Also reports whether `complete` could start from the flow's status, and the PR's merge state from the tracker: `merged`, `open`, `closed`, `not-found`, `no-pr`, or `unknown` whenever the tracker did not say (with `--merged`, `merged` means the `main-merge` gate passed). Under each failing gate it names the command that fixes it where one is known, such as `keryx flow ac confirm <id> AC2`. The merge state is reported beside the gates, not as one: the pull-request gate asks for green checks. Exits 0 when `complete` would pass, 1 when it would not, and 2 when the check could not run (an unknown id, say); with `--json` that case prints `{"error":{"message":...}}`. The `/governance` modal's `c` runs the same check. |
 | `confirm <id>` | `--merged` | Mint a completion confirmation token for a flow that requires one. Refuses unless stdin and stdout are terminals, the flow is `implemented` (or `in-progress` with `--merged`), and its criteria are frozen and unchanged. Shows what is being confirmed, asks for a random code typed back on `/dev/tty`, then prints the token once. See [the confirmation token](#the-confirmation-token). With `--merged` the token binds only `merged`, not a commit: the commit is named later, at `flow complete --merged <commit>`, so the token does not pin which commit that is. `--merged` is accepted on an `implemented` flow that records a PR too, matching `flow complete --merged` being allowed from `implemented`; the token then binds `merged`, and a PR completion with it fails as `token_target_mismatch`. |
@@ -5237,7 +5251,9 @@ into the flow's own branch. The [guide](guides/flow-task-lanes.md) describes wha
 the flow's recorded base branch and the repository's default branch
 (`origin/HEAD`, else `main` and `master`), also when another base is recorded.
 `flow branch set` and `flow task lane` refuse those two branches too, and the
-message says which of the two it is.
+message says which of the two it is. `flow base set` refuses the flow branch and
+a task's lane branch as the base, and `flow implemented` refuses a pull request
+that goes into either.
 
 `flow status` prints `delivery:` for every flow, and `branch:` (or
 `branch:  not recorded`) for a `task-prs` one. Under a planned task it adds the
@@ -5283,7 +5299,10 @@ heading is `Nothing can start until work in flight ends`, or
 is named as `Blocked by a dependency cycle: …`. `--json` gives `kind` (`ready`,
 `waiting`, `blocked`, `none`, `closed`), `maxWorkers` (the worker limit) for
 every kind, and for the first three `ready` (each with `task` and `overlaps`),
-`held` (`task`, `reason`, `with`) and `cycle`.
+`held` (`task`, `reason`, `with`) and `cycle`. `reason` is
+`waiting-on-dependencies`, `attempt-open`, `lane-open`, `files-held`,
+`runs-alone` (the task records no files) or `waits-for-lone-task` (it has files,
+but the first task in line records none).
 
 #### `task plan`: files, tier and model
 
@@ -5316,13 +5335,17 @@ $ keryx flow task plan 001 T6 --files b.ts --tier light --reason 'small change'
 ```
 
 The `model:` line reads `session's model (<why>)` when the worker is to keep the
-session's model. The model is resolved as [`skills tier-model`](#skills-tier-model)
+session's model, and `none (<why>)` when keryx shell's routing would refuse to
+start it. The model is resolved as [`skills tier-model`](#skills-tier-model)
 describes, and stored on the task. A failed resolution never refuses the plan.
 
 #### The lane and the `task done` gate
 
+Run every `keryx flow` and `keryx review` command in the checkout that is on the
+flow branch: a lane worktree holds an old copy of the flow's record.
+
 `task lane` works only in a `task-prs` flow with a recorded flow branch, on a
-task that is not completed. The lane's branch cannot be the flow branch, another
+task that is not done, whatever its outcome. The lane's branch cannot be the flow branch, another
 task's lane, the flow's recorded base branch or the repository's default branch
 (`origin/HEAD`, else `main` and `master`), also when another base is recorded;
 for the last two, the message says which it is. `--pr` is a full
@@ -5332,7 +5355,7 @@ flow branch and come from the lane's branch. Without `--pr` the recorded one
 stays while the branch is the same. It prints
 `✓ T5 lane: <branch> → <url>` (`→ no pull request yet` without one).
 `--clear --reason "<why>"` removes a lane, journals it and prints
-`✓ T6 lane: cleared`; a completed task keeps its lane.
+`✓ T6 lane: cleared`; a done task keeps its lane.
 
 In a `task-prs` flow `task done` refuses a task with a lane until that pull
 request is merged into the flow branch, whatever the disposition, except
@@ -5377,7 +5400,13 @@ flow's own open work, and prints the command above. The `--reason` stays yours.
 
 `complete` also runs a `review` gate over the flow's managed review packages
 (`.metaproject/flows/<flow>/reviews/`). It passes only when all five of these
-hold, and the failure names which one did not:
+hold, and the failure names which one did not. In a `task-prs` flow the comment
+condition (4) also applies to every task closed as completed with a recorded lane
+pull request: each needs its own comment record, collected at that pull request's
+head with `keryx review comments collect` in the checkout on the flow branch (a
+record written in a lane worktree is not seen), with nothing unanswered; the
+failure names the task and the pull request. Rounds that reviewed a task's lane
+do not count towards the five-round cap:
 
 1. **A managed review record exists, and every round in it is readable.** A round
    whose `manifest.json` or `findings.json` is missing cannot be cited — nothing
@@ -5436,6 +5465,12 @@ A condition that could not be *observed* fails the gate just as a violated one
 does — the two are reported differently because the fixes differ, but neither
 passes. Reaching the review round cap with the gate unsatisfied leaves the flow
 `in-progress` and reports the blocker; it never force-completes.
+
+The `pull-request` gate beside it fails with `PR not found`, `PR could not be
+read`, `PR checks not green` or `PR checks could not be read`. Each `gh` call of
+that read is stopped after 20 seconds, and a stopped checks read fails the gate.
+A pull request that could not be read is reported as that, not as missing, and
+still blocks.
 
 Like the `tasks` gate, `review` is **opt-in per package** (`gates.review`,
 written by `flow init`), so packages created before it existed report `skipped`
@@ -8321,7 +8356,7 @@ entry point that removes that step.
 | `--premise` | The dispatch is the `review-premise` judge. Floors at `deep`, beating a `light` verifier method: the judge reasons about practice and intent instead of running something. |
 | `--session-provider <id>`, `--session-model <id>` | The session's own provider/model. Omitted, they come from `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL`; with neither, the block is adaptive. |
 | `--from-shell-config` | Use the selection `keryx shell` persisted as the session. Off by default: it is `keryx shell`'s last choice, not the caller's model. |
-| `--catalog <file\|->` | The candidate set, in the `detectProviders()` shape `[{"name": …, "models": [ … ]}]`. Omitted, providers are detected live. |
+| `--catalog <file\|->` | The candidate set, in the `detectProviders()` shape `[{"name": …, "models": [ … ]}]`. Omitted, providers are detected live, and each detection request is stopped after 8 seconds. |
 | `--json` | Print the `{"model": …}` block alone. |
 
 Floors are applied after downgrades, so *at least `deep`* means at least: a
@@ -8382,8 +8417,15 @@ rounds_left_out: N (their target is not the lane of T9: branch <branch>, <pull r
 For a lane with no recorded pull request, the rounds are matched by the branch
 only, and the line ends in `no pull request recorded` instead of the address.
 
-A task without a lane compares every round of the flow. An unknown task id is
-refused with the known ids, exit `1`.
+A task without a lane, in a flow where some task has one, compares only the
+rounds that belong to no task's lane, and prints how many it left out:
+
+```text
+rounds_left_out: N (T4 has no lane, and their target is the lane of another task)
+```
+
+In a flow without lanes every round is compared and no such line is printed. An
+unknown task id is refused with the known ids, exit `1`.
 
 A finding's identity is its `dedupe_key`, then its `global_id`, then a derived
 key over reviewer, file, symbol, line and problem text. Never the display `id`:
