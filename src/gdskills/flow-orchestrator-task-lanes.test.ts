@@ -1,0 +1,163 @@
+// Flow 571 AC8 and AC9: the `task-prs` delivery mode of flow-orchestrator. The mode
+// file says what an agent needs to run lanes, SKILL.md points at it once, the typed
+// `delivery` field carries the mode, and the conduct rule says what choosing it allows.
+
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { validateAgainstSchemaObject } from "../contracts/validator";
+import { loadSchema, validateJson } from "./contracts";
+
+const ROOT = path.resolve(import.meta.dir, "..", "..");
+const BUNDLED = "src/gdskills/bundled";
+const SKILL_DIR = "skills/orchestration/flow-orchestrator";
+const INSTALLED_DIR = ".metaproject/skills/gdskills/orchestration/flow-orchestrator";
+
+const read = (relative: string): string => readFileSync(path.join(ROOT, relative), "utf8");
+const flat = (text: string): string => text.replace(/\s+/g, " ");
+
+const SKILL = read(`${BUNDLED}/${SKILL_DIR}/SKILL.md`);
+const LANES = read(`${BUNDLED}/${SKILL_DIR}/task-lanes.md`);
+
+/** The text under one heading of the mode file, up to the next heading of any level. */
+function section(heading: string): string {
+  const lines = LANES.split("\n");
+  const start = lines.indexOf(heading);
+  expect(start, heading).toBeGreaterThanOrEqual(0);
+  const end = lines.findIndex((line, index) => index > start && /^#{1,3} /.test(line));
+  return flat(lines.slice(start + 1, end === -1 ? undefined : end).join("\n"));
+}
+
+describe("AC8: SKILL.md points at the mode file", () => {
+  test("once, where a new flow and a resumed one both read it", () => {
+    expect(SKILL.split("](task-lanes.md)").length - 1).toBe(1);
+    const pointer = SKILL.split("\n").find((line) => line.includes("](task-lanes.md)")) ?? "";
+    expect(pointer).toContain("`delivery: task-prs`");
+    expect(pointer).toContain("before Phase 1 and before a resume");
+    expect(SKILL.indexOf(pointer)).toBeLessThan(SKILL.indexOf("## Phase 0"));
+  });
+
+  test("SKILL.md did not grow past the 393 lines it had before the mode", () => {
+    expect(SKILL.split("\n").length - 1).toBeLessThanOrEqual(393);
+  });
+
+  test.each(["SKILL.md", "task-lanes.md", "input-contract.schema.json"])("the installed %s is identical to the bundled one", (file) => {
+    expect(read(`${INSTALLED_DIR}/${file}`)).toBe(read(`${BUNDLED}/${SKILL_DIR}/${file}`));
+  });
+});
+
+describe("AC8: the mode file names every part of the mode", () => {
+  test("workers in parallel: three by default, a setting, no shared files", () => {
+    const loop = section("## Loop");
+    expect(loop).toContain("keep up to three workers running at once");
+    expect(loop).toContain("`flow.max_task_workers` in `.metaproject/tasks.config.json`");
+    expect(loop).toContain("`keryx flow next <id> --ready --json`");
+    expect(loop).toContain("do not name each other in `overlaps`");
+    expect(loop).toMatch(/`waiting` \|[^|]*With no live worker, that work is the open lanes: resume them/);
+  });
+
+  test("the plan comes from `flow task plan` and the table from `flow status`", () => {
+    const plan = section("## Plan");
+    expect(plan).toContain("keryx flow task plan <id> <Tn> --files");
+    expect(plan).toContain("the plan table built from `keryx flow status <id>`");
+  });
+
+  test("a lane is cut from the flow branch, and the attempt is open before the worker starts", () => {
+    const start = section("### Start a lane");
+    const order = [
+      "keryx worktree create <name> --branch <flow-branch>-<tn> --base origin/<flow-branch>",
+      "keryx flow task attempt <id> <Tn> --outcome started",
+      "keryx flow task lane <id> <Tn> --branch",
+      "Then dispatch",
+    ].map((step) => start.indexOf(step));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(start).toContain("**Root** is the lane worktree");
+    expect(start).toContain("With `inherit: true`, or no record, name no model.");
+  });
+
+  test("a draft pull request into the flow branch, recorded, reviewed to the existing exit, merged there", () => {
+    const land = section("### Land a lane");
+    expect(land).toContain("gh pr create --draft --base <flow-branch>");
+    expect(land).toContain("keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url>");
+    expect(land).toContain('`SKILL.md` "PR review/fix loop"');
+    expect(land).toContain(
+      "green checks, no open finding of `minor` or above, at most five attempts, `keryx review loop --flow <id> --task <Tn>` before each",
+    );
+    const order = ["gh pr ready", "gh pr merge <url> --merge --match-head-commit <sha>", "keryx flow task done <id> <Tn>", "keryx worktree remove"].map(
+      (step) => land.indexOf(step),
+    );
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(land).toContain("Never `--auto`.");
+  });
+
+  test("nothing reaches the base branch without the operator's own ask", () => {
+    const mode = section("## The mode and what it authorizes");
+    expect(mode).toContain("Only the operator chooses the mode");
+    expect(mode).toContain(
+      "It is not an ask to merge into the base branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask",
+    );
+  });
+
+  test("the lessons of the first run: CI waits, cancelled checks, moving branch, skipped review", () => {
+    const land = section("### Land a lane");
+    expect(land).toContain("act on the result in the same turn it returns");
+    expect(land).toMatch(/\*\*A cancelled check is not green\.\*\*.*do not merge.*Ask the operator/);
+    const moves = section("### Every landing moves the flow branch");
+    expect(moves).toContain("Open lanes take it in before their next push");
+    expect(moves).toContain("No rebase, no force-push.");
+    expect(moves).toContain("commit and push the flow package there once, not once per command");
+    expect(section("## Report per lane")).toContain("what the review skipped");
+  });
+});
+
+describe("AC9: a dispatched run takes the mode from the typed field", () => {
+  const confirmed = { confirmed_by: "Operator", confirmed_at: "2026-12-23T00:00:00Z", plan_digest: "plan" };
+  const input = (extra: Record<string, unknown>) => ({ request: "r", completion_outcome: "keep-open", ...extra });
+
+  async function verdicts(value: unknown): Promise<boolean[]> {
+    const schema = await loadSchema("flow-orchestrator-input");
+    return [
+      (await validateJson(value, schema)).length === 0,
+      validateAgainstSchemaObject(schema as Record<string, unknown>, value).valid,
+    ];
+  }
+
+  test.each([
+    ["no delivery", input({})],
+    ["single-pr", input({ delivery: "single-pr" })],
+    ["task-prs with the operator behind it", input({ delivery: "task-prs", operator_confirmed: confirmed })],
+    ["a constraint that only mentions delivery", input({ constraints: ["keep the delivery notes short"] })],
+  ])("accepted: %s", async (_name, value) => {
+    expect(await verdicts(value)).toEqual([true, true]);
+  });
+
+  test.each([
+    ["an unknown mode", input({ delivery: "lanes" })],
+    ["task-prs with no operator named", input({ delivery: "task-prs" })],
+    ["the mode as a constraint string", input({ constraints: ["delivery: task-prs"] })],
+    ["the same with other spacing", input({ constraints: [" Delivery = task-prs"] })],
+    ["a merge into the base with no operator named", input({ completion_outcome: "create-pr-and-merge" })],
+  ])("refused: %s", async (_name, value) => {
+    expect(await verdicts(value)).toEqual([false, false]);
+  });
+
+  test("the skill tells the agent to refuse the string too, and the shared contract copy matches", () => {
+    expect(SKILL).toContain("`delivery: <anything>` as a constraint STRING | **Not an outcome, not a mode. Refuse it and ask for the typed field.**");
+    expect(read(".metaproject/core/gdskills/contracts/flow-orchestrator-input-contract.schema.json")).toBe(
+      read(`${BUNDLED}/${SKILL_DIR}/input-contract.schema.json`),
+    );
+  });
+});
+
+describe("AC9: the conduct rule states what choosing the mode authorizes", () => {
+  const rule = read(`${BUNDLED}/rules/process/agent-conduct.mdc`);
+  const second = flat(rule.slice(rule.indexOf("### 2."), rule.indexOf("### 3.")));
+
+  test("rule 2 names what it is an ask for, and what it never is", () => {
+    expect(second).toContain("Choosing the `task-prs` delivery of a flow is the operator's ask");
+    expect(second).toContain("pushing lane branches, opening draft pull requests into the flow branch and merging them there");
+    expect(second).toContain("never an ask to merge into the base branch, to release, or to push to a branch the flow did not create");
+  });
+});

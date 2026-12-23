@@ -66,6 +66,8 @@ direction its own name points, and a candidate at the session's own rank is a
 lateral move and never taken. An OLDER sibling of the session's own family is
 never `light` or `deep` either.
 
+Flow tasks are the exception: their tier (`keryx flow task plan`, `keryx skills tier-model`) is absolute, the largest, middle or smallest class of the session's provider whatever the session runs on. Reviewer tiers (`keryx review tier`) stay relative, as above.
+
 ## What the hints are, and what they are not
 
 Capability cannot be derived from a bare string — `haiku` is smaller than `opus`

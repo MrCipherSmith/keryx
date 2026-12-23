@@ -41,6 +41,7 @@ Writing files is the task; committing, pushing, merging and releasing are separa
 
 - Invoking an orchestrator (`flow-orchestrator`, `job-orchestrator`, `autodoc-orchestrator`, `review-orchestrator`) is the explicit ask for that orchestrator's own task-boundary commits.
 - Merge and release always need their own explicit ask. A flow with `completion_outcome: create-pr-and-merge` opens the PR and stops before merging until the owner asks for the merge.
+- Choosing the `task-prs` delivery of a flow is the operator's ask for what that mode does to the flow's own branches: pushing lane branches, opening draft pull requests into the flow branch and merging them there. It is never an ask to merge into the base branch, to release, or to push to a branch the flow did not create.
 - "Looks good" about a diff is not an ask to push it.
 
 ### 3. Never destroy others' work
