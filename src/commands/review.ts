@@ -4021,8 +4021,9 @@ function counts(state: PrCommentState, selection: LearningSelection): Record<str
 /**
  * `keryx review loop` — detection, not counting (AC9).
  *
- * Reads the review packages a flow already has on disk and the flow's persisted
- * `attempts.count`, never this session's memory. Exits non-zero when it
+ * Reads the review packages a flow already has on disk and the attempts recorded
+ * for the task in `flow.json` (tries, not log entries), never this session's
+ * memory. Exits non-zero when it
  * escalates, and the escalation does not consult the remaining round budget.
  */
 async function runLoop(args: string[]): Promise<void> {
@@ -6515,9 +6516,10 @@ loop:
   Loop DETECTION, not counting. Escalates (exit non-zero) when the same finding
   recurs in two rounds, or two consecutive rounds produce identical output —
   regardless of the remaining round budget, which it deliberately never reads.
-  It reads the flow's review packages on disk and the persisted
-  \`tasks[].attempts.count\`, never a session's own memory: a resumed session
-  starts at zero while the real count does not.
+  It reads the flow's review packages on disk and the attempts recorded for the
+  task in \`flow.json\`, never a session's own memory: a resumed session starts
+  at zero while the real count does not. It counts tries, not log entries: a
+  start and the end that closes it are one attempt.
 
 stack:
   Deterministic stack scoping, no model call. Reads package.json once and every
