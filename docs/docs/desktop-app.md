@@ -664,6 +664,8 @@ unanswered message when you send something else, unless you repeat it, build on
 it or ask it to continue. There is no Retry while a turn runs, on a message
 whose attachments the saved history does not keep, or on a review request:
 start the review again instead.
+A message that came from Telegram, Team Hub or the assistant has the note without
+the button: send it again from where it was written.
 
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch
