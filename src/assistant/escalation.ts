@@ -631,7 +631,7 @@ function projectTitle(request: AssistantRequest): string {
 }
 
 /** What the request wants, in words. */
-function wantText(request: AssistantRequest): string {
+export function wantText(request: AssistantRequest): string {
   if (isAskRow(request)) return "Asks you a question";
   if (request.tool === "shell_exec") return "Wants to run a command";
   return `Wants to use ${oneLine(request.tool, FIELD_MAX)}`;
@@ -694,6 +694,34 @@ function fullRequest(request: AssistantRequest): ReadableArgs {
 export function fullRequestText(request: AssistantRequest): string {
   const { main, rest } = fullRequest(request);
   return [main, rest].filter((part) => part.length > 0).join("\n");
+}
+
+/** What a card may show of a request that is no question, and whether that is all of it. */
+export interface ShownRequest {
+  readonly main: string;
+  readonly rest: string;
+  /** The start of it all, cut to what a card holds. */
+  readonly excerpt: string;
+  /** It fits a card; else no Allow. */
+  readonly whole: boolean;
+  /** It holds hidden characters, shown as `⟦U+XXXX⟧`; then no Allow. */
+  readonly hidden: boolean;
+  /** Something that reads as a secret was taken out of what is shown. */
+  readonly redacted: boolean;
+}
+
+/** The rules of a request's own text on a card, for a surface that draws the card itself (`acp/topic-approval.ts`). */
+export function shownRequest(request: AssistantRequest): ShownRequest {
+  const { main, rest } = fullRequest(request);
+  const shown = (text: string): string => markHidden(redactSensitiveText(text));
+  const raw = fullRequestText(request);
+  const full = shown(raw);
+  const whole = full.length <= DETAIL_MAX;
+  return {
+    main: shown(main), rest: shown(rest),
+    excerpt: whole ? full : `${clipSafe(full, DETAIL_MAX)}…`,
+    whole, hidden: requestHasHiddenChars(request), redacted: redactSensitiveText(raw) !== raw,
+  };
 }
 
 export interface RenderedEscalation {

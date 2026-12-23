@@ -30,7 +30,7 @@ export async function raceProjectedApproval(options: {
    */
   admit?: (source: DecisionSource, response: AcpRequestPermissionResponse) => boolean;
   /** Telegram projection. Its signal aborts when the decision settles any other way. */
-  project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
+  project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => void;
   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
   projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
   /**
@@ -71,16 +71,8 @@ export async function raceProjectedApproval(options: {
       const desktopSelected = outcome.kind === "answered" && outcome.source === "desktop" && outcome.value.outcome.outcome === "selected";
       assistantProjection.abort(desktopSelected ? DESKTOP_ANSWERED : undefined);
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
-        // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
-        // An answer the operator gave through the assistant (flow 540) was also given elsewhere, not cancelled:
-        // its reason is "assistant". remote/client.ts closeByFor knows only "cancelled" and "shell" and turns any
-        // other reason into "shell", so the session topic closes it with "Answered in the shell at <time>." (the
-        // close text in src/remote/http-surface.ts), not with a text of its own for the assistant.
-        // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
-        // The Hub and the session topic never project the same tool (server.ts, the call of this race), but the
-        // assistant leg can run beside the session topic for the same ask.
-        const source = outcome.kind === "answered" ? outcome.source : undefined;
-        projection.abort(source === "desktop" ? "shell" : source === "assistant" ? "assistant" : "cancelled");
+        // The topic says where it was answered (remote/client.ts `closeByFor`); nobody's answer is "cancelled".
+        projection.abort(outcome.kind === "answered" ? outcome.source : "cancelled");
       }
       if (outcome.kind !== "answered") options.cancelDesktop(undefined, outcome.kind);
       else if (outcome.source !== "desktop") {

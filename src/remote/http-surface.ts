@@ -54,6 +54,7 @@ import {
   DEFAULT_KEEPALIVE_MS,
   encodeSseEvent,
   type InboundEvent,
+  type AnsweredWhere,
   isApprovalId,
   isMessageState,
   isPromptId,
@@ -93,6 +94,12 @@ import { type InlineKeyboard } from "./types";
 
 const MAX_REPLY_CHARS = 20_000;
 const MAX_PENDING_APPROVALS_PER_SESSION = 8;
+/** What a closed message says for a Desktop session's request answered outside its topic. */
+const ANSWERED_IN: Readonly<Record<AnsweredWhere, string>> = {
+  desktop: "Answered in Keryx Desktop",
+  assistant: "Answered through the assistant",
+  hub: "Answered in Team Hub",
+};
 const MAX_PENDING_CHOICES_PER_SESSION = 8;
 /** How many exact update ids a session's `completed` and `sent` books each remember. */
 const MAX_REMEMBERED_IDS_PER_SESSION = 512;
@@ -270,6 +277,10 @@ interface PendingApproval {
   text?: string;
   /** The pattern an "Always" press would remember (flow 396), as shown in the topic. Absent: no Always button. */
   remember?: string;
+  /** Only Deny was offered: a pressed Allow (an old or forged button) decides nothing. */
+  denyOnly?: boolean;
+  /** The request outlives these buttons in Keryx Desktop. */
+  openInDesktop?: boolean;
   /** Flow 419: the pending reminder, and how many were already posted. */
   reminder?: unknown;
   reminded?: number;
@@ -627,6 +638,7 @@ export class RemoteHttpSurface {
       return ok({
         ...(topicUrl === undefined ? {} : { topicUrl }),
         exactOwner: true,
+        desktopApprovals: 1,
         name: result.name,
         threadId: result.threadId,
         reused: result.reused,
@@ -792,6 +804,8 @@ export class RemoteHttpSurface {
       }
       remember = redactSensitiveText(value.remember);
     }
+    const denyOnly = value.denyOnly === true;
+    if (denyOnly && remember !== undefined) return invalid("a prompt with only Deny cannot offer to remember.");
     const sessionId = value.sessionId;
     if (!hub.hasSession(sessionId)) {
       return fail(404, "unknown-session", "This session is not registered for remote control; register again.");
@@ -819,6 +833,8 @@ export class RemoteHttpSurface {
       expiresAt,
       timer: this.timers.setTimeout(() => this.expireApproval(approvalId), timeoutMs),
       ...(remember === undefined ? {} : { remember }),
+      ...(denyOnly ? { denyOnly } : {}),
+      ...(value.openInDesktop === true ? { openInDesktop: true } : {}),
     });
     this.scheduleReminder("approval", approvalId);
     // The operator approves what is shown, so the prompt goes out as a code block: nothing in it is read as markup.
@@ -826,7 +842,7 @@ export class RemoteHttpSurface {
     const sent = await hub.send(sessionId, `Approval needed:\n${asCodeBlock(redactSensitiveText(value.prompt))}${offer}`, {
       keyboard: [
         [
-          { text: "Allow", callback_data: approvalCallbackData(approvalId, "allow") },
+          ...(denyOnly ? [] : [{ text: "Allow", callback_data: approvalCallbackData(approvalId, "allow") }]),
           { text: "Deny", callback_data: approvalCallbackData(approvalId, "deny") },
         ],
         ...(remember === undefined ? [] : [[{ text: alwaysButtonText(remember), callback_data: approvalCallbackData(approvalId, "always") }]]),
@@ -1013,8 +1029,9 @@ export class RemoteHttpSurface {
     if (value.by !== undefined && value.by !== "shell" && value.by !== "cancelled") {
       return invalid("by must be 'shell' or 'cancelled'.");
     }
+    const answeredIn = typeof value.where === "string" && Object.hasOwn(ANSWERED_IN, value.where) ? ANSWERED_IN[value.where as AnsweredWhere] : "Answered in the shell";
     if (isApprovalId(value.promptId)) {
-      return this.closeApproval(value.promptId, value.sessionId, value.by);
+      return this.closeApproval(value.promptId, value.sessionId, value.by, answeredIn);
     }
     const entry = this.choices.get(value.promptId);
     if (entry === undefined || entry.sessionId !== value.sessionId) {
@@ -1044,7 +1061,7 @@ export class RemoteHttpSurface {
    * still in the topic. The buttons go away and the message says where it was answered. An approval that was
    * already pressed in the topic is left alone: that press is the answer and is being delivered.
    */
-  private closeApproval(approvalId: string, sessionId: string, by: "shell" | "cancelled" | undefined): Response {
+  private closeApproval(approvalId: string, sessionId: string, by: "shell" | "cancelled" | undefined, answeredIn: string): Response {
     const entry = this.approvals.get(approvalId);
     if (entry === undefined || entry.sessionId !== sessionId) {
       return ok({ closed: false });
@@ -1054,8 +1071,8 @@ export class RemoteHttpSurface {
     const when = clockText(this.now());
     const answered = by !== "cancelled";
     this.finishApproval(approvalId, sessionId, entry.messageId, entry.text, {
-      result: answered ? `Answered in the shell at ${when}.` : `Cancelled at ${when}: the request is no longer open.`,
-      shortReply: answered ? "Answered in the shell." : "That approval is no longer open.",
+      result: answered ? `${answeredIn} at ${when}.` : `Cancelled at ${when}: the request is no longer open.`,
+      shortReply: answered ? `${answeredIn}.` : "That approval is no longer open.",
     });
     return ok({ closed: true });
   }
@@ -1370,6 +1387,8 @@ export class RemoteHttpSurface {
         // No "Always" was ever offered for this approval: nothing to remember and nothing approved.
         return;
       }
+      // Nor was a yes, for a request that could not be shown whole.
+      if (approval.decision !== "deny" && entry.denyOnly === true) return;
       this.dropApproval(id);
       const event: ApprovalEvent = { updateId: callback.updateId, approvalId: id, decision: approval.decision, fromId: callback.fromId };
       // Say "allowed" only if the shell was actually told: a decision that went nowhere is not one.
@@ -1770,8 +1789,12 @@ export class RemoteHttpSurface {
     this.timers.clearTimeout(entry.reminder);
     this.approvals.delete(approvalId);
     this.finishApproval(approvalId, entry.sessionId, entry.messageId, entry.text, {
-      result: `Expired at ${clockText(this.now())}: no answer, so it was denied.`,
-      shortReply: "Approval request expired: no answer, so it was denied.",
+      result: entry.openInDesktop === true
+        ? `Expired at ${clockText(this.now())}: nothing was approved. Answer it in Keryx Desktop.`
+        : `Expired at ${clockText(this.now())}: no answer, so it was denied.`,
+      shortReply: entry.openInDesktop === true
+        ? "These approval buttons expired and nothing was approved. Answer it in Keryx Desktop."
+        : "Approval request expired: no answer, so it was denied.",
     });
   }
 
