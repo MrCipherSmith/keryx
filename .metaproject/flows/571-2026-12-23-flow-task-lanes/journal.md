@@ -25,3 +25,14 @@
 - 2026-12-23T08:07:16.469Z - started
 - 2026-12-23T08:07:17.022Z - task-attempt: T5: started (attempt 1) — 571-T5, lane session
 - 2026-12-23T08:07:17.572Z - task-attempt: T7: started (attempt 1) — 571-T7, lane session
+- 2026-12-23T09:58:51.991Z - task-done: T5: Delivery mode and flow branch in the flow state (AC1)
+
+## 2026-12-23 T5 landed, wave 2 started
+- T5 landed through pull request 1766, merge commit `691091731`. Its review took one full round and two rechecks: three `major` in the first round, two more `major` introduced by the fixes, all fixed. The last two small commits had no separate reviewer.
+- Gate exception, owner's decision: the macOS real-host check never ran on the merged head (GitHub cancelled it three times, no runner). Merged without it into the flow branch only; the final pull request into `main` runs the whole CI again.
+- The T5 lane's throwaway trial used flow number 572.
+- Lane sessions end their turn while CI runs and do not see it finish; the orchestrator watched CI and woke them. T10's mode file must tell a lane to keep its turn alive with a background wait.
+- Wave 2: T6, T8, T9 in their own lane worktrees from `691091731`.
+- 2026-12-23T10:00:10.788Z - task-attempt: T6: started (attempt 1) — 571-T6, lane session
+- 2026-12-23T10:00:11.530Z - task-attempt: T8: started (attempt 1) — 571-T8, lane session
+- 2026-12-23T10:00:12.266Z - task-attempt: T9: started (attempt 1) — 571-T9, lane session

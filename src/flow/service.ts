@@ -12,6 +12,7 @@ import {
   nextTask,
 } from "./machine";
 import { reviewGate } from "./review-gate";
+import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
 // The outcome-author vocabulary, re-exported so the CLI, the product module and the
@@ -47,6 +48,7 @@ import { flowStateSchema } from "./schema";
 import { collectContext } from "./context";
 import { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { findIssueFlows, issueSourceUrl } from "./issue-source";
+export { FLOW_DELIVERY_MODES, readDelivery } from "./delivery";
 import { DEFAULT_TASKS } from "./default-tasks";
 import {
   checkConfirmationToken,
@@ -828,6 +830,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       // for the caller.
       const outcomeAuthor =
         input.outcomeAuthor === undefined ? undefined : parseOutcomeAuthor(input.outcomeAuthor);
+      // Flow 571: refused before anything is created, like `--outcome-author`.
+      const delivery = input.delivery === undefined ? undefined : parseDelivery(input.delivery, "--delivery");
 
       // The origin never refuses: the evidence rule (`resolveOrigin`) either
       // yields an origin to record or a note saying why not, and an invalid kind
@@ -881,8 +885,19 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           if (existing.length > 1) throw new Error("Several Flows match this issue. Select a package in Issues, or use --new for separate work.");
           if (existing[0]) {
             const { flow, dir, cwd } = existing[0];
-            return { flow, dir: path.relative(input.cwd, path.join(flowsRoot(cwd), dir)), existingCwd: cwd,
-              contextNotes: ["Existing Flow for this issue. Use --new only to create separate work."] };
+            const contextNotes = ["Existing Flow for this issue. Use --new only to create separate work."];
+            // Flow 571: said, not silently dropped — the existing flow keeps its own mode.
+            if (delivery !== undefined && delivery !== readDelivery(flow)) {
+              // The command is offered only where it would not be refused.
+              const elsewhere = path.resolve(cwd) === path.resolve(input.cwd) ? "" : ` from ${cwd}`;
+              contextNotes.push(
+                `--delivery ${delivery} was not applied: the flow delivers as ${readDelivery(flow)}.` +
+                  (startedTask(flow.tasks)
+                    ? " Its work has started, so the mode is fixed."
+                    : ` Change it${elsewhere} with keryx flow delivery set ${flow.id} ${delivery} --reason "<why>".`),
+              );
+            }
+            return { flow, dir: path.relative(input.cwd, path.join(flowsRoot(cwd), dir)), existingCwd: cwd, contextNotes };
           }
         }
         // Flow 384: the ledger only knows what THIS clone handed out. A number
@@ -946,6 +961,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           // an absent key is what "no base was named" has to look like on disk
           // for the not-recorded state to stay distinguishable from a pass.
           ...(input.baseBranch === undefined ? {} : { baseBranch: input.baseBranch }),
+          ...(delivery === undefined ? {} : { delivery }),
           // Owner is NEVER inferred (AC1): only an explicit non-empty --owner
           // on `flow init` populates it, so `basis` is always "stated". No
           // key at all is what "nobody named an owner yet" looks like on disk.
@@ -1181,7 +1197,13 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     },
 
     async start({ cwd, id }): Promise<FlowState> {
-      return mutate(cwd, id, ({ dir, flow }) => transition(cwd, dir, flow, "in-progress", "started"));
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        if (readDelivery(flow) !== "task-prs") return transition(cwd, dir, flow, "in-progress", "started");
+        // Checked before the branch, so a flow that cannot start says that and not something about git.
+        assertTransition(flow.status, "in-progress");
+        flow.branch = await resolveStartBranch(cwd, flow);
+        return transition(cwd, dir, flow, "in-progress", "started", `flow branch: ${flow.branch}`);
+      });
     },
 
     async taskAdd(input): Promise<FlowState> {
@@ -1527,9 +1549,58 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow base set", flow));
         await assertAcIntact(cwd, dir, flow);
+        // Flow 571: moving the base onto the flow branch would make the two one.
+        if (await isFlowBranch(cwd, flow, base)) {
+          throw new Error(
+            `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch.`,
+          );
+        }
         const previous = flow.baseBranch ?? "not set";
         flow.baseBranch = base.trim();
         return save(cwd, dir, flow, "base-set", `${previous} → ${flow.baseBranch}: ${reason.trim()}`);
+      });
+    },
+
+    async deliverySet({ cwd, id, delivery, reason }): Promise<FlowState> {
+      const next = parseDelivery(delivery, "flow delivery set");
+      if (!reason?.trim()) {
+        throw new Error('flow delivery set requires --reason "<why>"');
+      }
+      validateSingleLineReason(reason);
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow delivery set", flow));
+        await assertAcIntact(cwd, dir, flow);
+        const started = startedTask(flow.tasks);
+        if (started) {
+          const why = (started.attempts?.count ?? 0) > 0 ? "already has an attempt" : "is already done";
+          throw new Error(
+            `flow delivery set: ${started.id} of flow ${flow.id} ${why}, so the delivery mode is fixed at ${readDelivery(flow)}.`,
+          );
+        }
+        const previous = readDelivery(flow);
+        flow.delivery = next;
+        if (next === "single-pr") delete flow.branch;
+        return save(cwd, dir, flow, "delivery-set", `${previous} -> ${next} (${reason.trim()})`);
+      });
+    },
+
+    async branchSet({ cwd, id, branch, reason }): Promise<FlowState> {
+      if (!branch?.trim() || !reason?.trim()) {
+        throw new Error('flow branch set requires --branch <branch> and --reason "<why>"');
+      }
+      validateSingleLineReason(reason);
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow branch set", flow));
+        await assertAcIntact(cwd, dir, flow);
+        if (readDelivery(flow) !== "task-prs") {
+          throw new Error(
+            `flow branch set: flow ${flow.id} delivers as single-pr and records no flow branch. ` +
+              `Change the mode first: keryx flow delivery set ${flow.id} task-prs --reason "<why>".`,
+          );
+        }
+        const previous = flow.branch ?? "not set";
+        flow.branch = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
+        return save(cwd, dir, flow, "branch-set", `${previous} -> ${flow.branch} (${reason.trim()})`);
       });
     },
 
@@ -1559,7 +1630,10 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         // where it currently points, and letting the second overwrite the first
         // would turn a retargeted PR into a passing one — which is the whole
         // thing the recorded base exists to catch.
-        if (flow.baseBranch === undefined && typeof pr.baseRefName === "string" && pr.baseRefName !== "") {
+        if (flow.branch !== undefined && pr.baseRefName === flow.branch) {
+          // Flow 571: a pull request INTO the flow branch says nothing about where the flow lands.
+          detail += ` (warning: PR targets the flow branch ${flow.branch}; not recorded as the base)`;
+        } else if (flow.baseBranch === undefined && typeof pr.baseRefName === "string" && pr.baseRefName !== "") {
           flow.baseBranch = pr.baseRefName;
           detail += ` (base: ${pr.baseRefName})`;
         }
