@@ -95,3 +95,8 @@
 - Follow-ups, not fixed: `flow start` accepts the repository's default branch as the flow branch when the recorded base is another branch (`src/flow/delivery.ts:105`); `keryx review start --flow` is accepted and ignored; `keryx review loop --task` does not filter rounds by task; `attempts.count` counts `started` and `failed` separately, so a lane uses up five attempts too fast; no command reads `flow.max_task_workers`; the mode file does not say to stop and ask the operator when the merge command is blocked (given to T11).
 - Lane worktrees are left in place: each holds an uncommitted review package and regenerated graph and wiki files.
 - 2026-12-23T13:12:04.362Z - task-attempt: T11: started (attempt 1) — 571-T11, lane session
+- 2026-12-23T13:19:08.035Z - task-attempt: T12: started (attempt 1) — trial flow in worktree flow-lane-followups, branch fix/flow-lane-followups, own session
+
+## 2026-12-23 T12 started: the trial flow
+- Subject chosen by the owner («На найденных мелочах»): five small defects the lanes found (`flow start` and the default branch; `review start --flow` ignored; `review loop --task` not filtering; `attempts.count`; `flow.max_task_workers` unread).
+- The trial runs in its own session on the largest model class, in worktree `flow-lane-followups`, branch `fix/flow-lane-followups`, base `feat/flow-task-lanes`. Its final pull request into the flow branch may be opened as a draft and is not to be merged without the owner's own ask.
