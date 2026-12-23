@@ -11,7 +11,7 @@
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
   "status": "in-progress",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T14:51:29.102Z",
+  "updatedAt": "2026-12-23T18:24:01.151Z",
   "source": {
     "type": "description",
     "ref": null
@@ -267,7 +267,7 @@
       "id": "T12",
       "title": "One real flow run in task-prs mode, measured (AC11)",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T10"
       ],
@@ -283,7 +283,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "trial flow 574 landed through pull request 1793, merge commit e62d318c1; report in the journal"
     },
     {
       "id": "T13",
@@ -474,6 +476,11 @@
       "at": "2026-12-23T14:51:29.102Z",
       "event": "task-done",
       "detail": "T11: CHANGELOG, CLI reference, guide, CI (AC12)"
+    },
+    {
+      "at": "2026-12-23T18:24:01.151Z",
+      "event": "task-done",
+      "detail": "T12: One real flow run in task-prs mode, measured (AC11)"
     }
   ],
   "acKinds": {
