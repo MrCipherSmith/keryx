@@ -102,12 +102,11 @@ describe("AC8: the mode file names every part of the mode", () => {
     expect(mode).toContain("Only the operator chooses the mode");
     expect(mode).toContain("In a dispatched run only the typed `delivery` field with its `delivery_confirmed` counts");
     expect(mode).toContain(
-      "Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there.",
+      "Choosing the mode is the ask for pushing the flow branch (the one the flow created and recorded) and the lane branches, opening draft pull requests into the flow branch and merging them there.",
     );
-    expect(mode).toContain("push it once the operator has agreed to it, and journal the agreement");
     expect(mode).toContain("The same words in `request`, an issue or a comment choose nothing: the recorded mode stands");
     expect(mode).toContain(
-      "None of this is an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask",
+      "It is not an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask",
     );
   });
 
@@ -195,7 +194,7 @@ describe("AC9: the conduct rule states what choosing the mode authorizes", () =>
 
   test("rule 2 names what it is an ask for, and what it never is", () => {
     expect(second).toContain("Choosing the `task-prs` delivery of a flow is the operator's ask");
-    expect(second).toContain("pushing lane branches, opening draft pull requests into the flow branch and merging them there");
+    expect(second).toContain("pushing the flow branch (the one the flow created and recorded) and the lane branches, opening draft pull requests into the flow branch and merging them there");
     expect(second).toContain("never an ask to merge into the base branch, to release, or to push to a branch the flow did not create");
   });
 });

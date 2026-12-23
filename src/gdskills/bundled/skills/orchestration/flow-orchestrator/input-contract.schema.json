@@ -40,7 +40,7 @@
         "single-pr",
         "task-prs"
       ],
-      "description": "How the flow's code tasks land. `single-pr`: one branch, one pull request. `task-prs`: every task in its own lane, through its own pull request into the flow branch (task-lanes.md in this skill's folder). Absent, the flow's recorded mode stands. Choosing `task-prs` authorizes pushing lane branches and merging their pull requests into the flow branch, so it is the operator's choice and needs `delivery_confirmed` (the allOf below). It never authorizes a merge into the base branch."
+      "description": "How the flow's code tasks land. `single-pr`: one branch, one pull request. `task-prs`: every task in its own lane, through its own pull request into the flow branch (task-lanes.md in this skill's folder). Absent, the flow's recorded mode stands. Choosing `task-prs` authorizes pushing the flow branch (the one the flow created and recorded) and the lane branches, and merging the lanes' pull requests into the flow branch, so it is the operator's choice and needs `delivery_confirmed` (the allOf below). It never authorizes a merge into the base branch."
     },
     "delivery_confirmed": {
       "type": "object",
@@ -49,7 +49,7 @@
         "confirmed_by",
         "confirmed_at"
       ],
-      "description": "The human who chose `delivery: task-prs` and who also agrees to a second thing the choice alone does not cover: pushing the flow branch itself, which the lanes are cut from. Do not fill it in for someone who agreed only to the mode. Separate from `operator_confirmed` so that neither decision can stand in for the other: this one is never an ask to merge into the base branch.",
+      "description": "The human who chose `delivery: task-prs`. Separate from `operator_confirmed` so that neither decision can stand in for the other: this one is never an ask to merge into the base branch.",
       "properties": {
         "confirmed_by": {
           "type": "string",

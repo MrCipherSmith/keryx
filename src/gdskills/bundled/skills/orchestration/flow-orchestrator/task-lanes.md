@@ -12,7 +12,7 @@ Record the mode before the first attempt, after which it is fixed: `keryx flow i
 
 `keryx flow start` records the checkout's branch as the flow branch, so create the flow's own branch from the base and switch to it first. keryx refuses only the recorded base. Read `branch:` in `keryx flow status <id>` before the first lane: when it is missing (the mode was set after the start), is the repository's default branch, or is a branch this flow did not create, correct it with `keryx flow branch set <id> --branch <branch> --reason '<why>'`.
 
-Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there. The lanes also need the flow branch itself on the remote, first and after every landing: say so when you show the plan, push it once the operator has agreed to it, and journal the agreement. In a dispatched run `delivery_confirmed` is that agreement; a dispatched resume with neither it nor a journaled agreement returns `BLOCKED` before the first push. None of this is an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask (Phase 4, `rules/process/agent-conduct.mdc` rule 2).
+Choosing the mode is the ask for pushing the flow branch (the one the flow created and recorded) and the lane branches, opening draft pull requests into the flow branch and merging them there. It is not an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask (Phase 4, `rules/process/agent-conduct.mdc` rule 2).
 
 ## Plan
 
