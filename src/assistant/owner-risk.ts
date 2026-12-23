@@ -11,11 +11,19 @@
 // this is Trust with a wider list of exceptions, not the allowlist of shell-answerable.ts, which still decides what the
 // assistant may allow in a session that asks.
 //
-// It reads the command line. A script file, a test or a build that does one of these things is not seen; the package
-// scripts a line runs are read from package.json. The body of an ordinary build, test or lint script may clean up after
-// itself (`rm -rf dist`) and run inline code: those are the project's own lines, and package.json is not edited without a card.
+// The instruction is the owner's own, so this guards against what an agent would naturally write, not against disguise
+// (an alias, a trap, busybox, git plumbing, a call put together from strings). A needless card is as much a fault as a
+// missed one: `owner-risk.test.ts` holds the everyday commands that never get one.
+//
+// It reads the command line. A script file, a test or a build that does one of these things is not seen, unless the same line
+// wrote or fetched the file; the package scripts a line runs are read from package.json. The body of an ordinary build, test
+// or lint script may clean up after itself (`rm -rf dist`) and run inline code: those are the project's own lines, and
+// package.json is not edited without a card.
+//
+// The parts: owner-risk-line.ts (heredocs, substitutions, variables), owner-risk-code.ts (inline code, SQL),
+// owner-risk-packages.ts (runners, dependencies, scripts).
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -36,12 +44,15 @@ import {
 import { credentialUse, expandsSecret, isCredentialPath, wordNamesCredential } from "../lib/credential-access";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { extractPatchText, parsePatchTargets } from "../lib/patch-risk";
-import { redirectionsOf, stripHeredocBodies } from "../lib/shell-syntax";
+import { redirectionsOf } from "../lib/shell-syntax";
 import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
+import { databaseRisk, inlineCodeOf, inlineCodeRisk, isSqlClient, losesData } from "./owner-risk-code";
+import { type Heredoc, heredocsOf, READ_OUTPUT, readLine } from "./owner-risk-line";
+import { dependencyRisk, managerCallOf, runnerOf, scriptsOnDisk, workspacesOf } from "./owner-risk-packages";
 import { withoutPlainReads } from "./shell-answerable";
 
 /** From the one a card should name first. */
-const KINDS = ["destroys", "credentials", "push", "publish", "history", "agent", "decision", "delete", "runs", "overwrite", "outside", "unreadable"] as const;
+const KINDS = ["destroys", "credentials", "push", "publish", "sends", "history", "agent", "decision", "delete", "runs", "overwrite", "outside", "unreadable"] as const;
 type RiskKind = (typeof KINDS)[number];
 
 interface Risk {
@@ -56,6 +67,20 @@ export interface OwnerRiskContext {
   readonly cwd?: string;
   /** package.json `scripts` of a folder; read from disk when absent. */
   readonly scripts?: (folder: string) => Readonly<Record<string, string>>;
+}
+
+/** A command line being judged: the call's context, and what the line itself holds. */
+interface Line extends OwnerRiskContext {
+  /** Heredoc bodies, by the delimiter owner-risk-line.ts gave them. */
+  readonly bodies: Map<string, Heredoc>;
+  /** Files the line writes, by path: the text it puts there, or undefined when that comes from the network or is decoded. */
+  readonly written: Map<string, string | undefined>;
+}
+
+/** What a command reads as its input, where the line says so. */
+interface Input {
+  readonly texts: readonly string[];
+  readonly file?: string;
 }
 
 const DELETES = "deletes files";
@@ -161,6 +186,7 @@ function gitRisk(words: readonly string[], folders: readonly string[]): Risk | u
     case "reset": {
       // `git reset [-q] [--] <paths>` and a bare `git reset` only take files off the index.
       if (has(args, "--hard", "--merge", "--keep")) return { kind: "delete", reason: `${REWRITES} and ${DISCARDS}` };
+      if (has(args, "--soft")) return undefined;
       const paths = operands.length > 0 && operands.every((word) => folders.some((folder) => existsSync(path.resolve(folder, word))));
       return operands.length === 0 || (operands.length === 1 && operands[0] === "HEAD") || paths ? undefined : history;
     }
@@ -171,7 +197,7 @@ function gitRisk(words: readonly string[], folders: readonly string[]): Risk | u
       if (args.some((word) => /^(-[dDMCf]+|--delete|--force)$/.test(word))) return { kind: "history", reason: "deletes or moves a git branch" };
       break;
     case "stash":
-      if (operands[0] !== "list" && operands[0] !== "show" && operands[0] !== "apply") return { kind: "delete", reason: "puts uncommitted changes away or drops them" };
+      if (operands[0] === "drop" || operands[0] === "clear") return { kind: "delete", reason: DISCARDS };
       break;
     case "clean":
       if (!has(args, "-n", "--dry-run") && !short(args, "n")) return { kind: "delete", reason: DELETES };
@@ -187,7 +213,7 @@ function gitRisk(words: readonly string[], folders: readonly string[]): Risk | u
       if (has(args, "-f", "--force", "--discard-changes", "-B", "-C")) return { kind: "delete", reason: DISCARDS };
       // `git checkout src/a.ts` puts the file back as it was; a name that is no path is a branch.
       const creates = has(args, "-b", "-c", "--orphan");
-      if (sub === "checkout" && !creates && (args.includes("--") || operands.length > 1 || operands.some((word) => folders.some((folder) => existsSync(path.resolve(folder, word)))))) return { kind: "delete", reason: DISCARDS };
+      if (sub === "checkout" && !creates && (args.includes("--") || operands.length > 1 || operands.some((word) => word.includes(READ_OUTPUT) || folders.some((folder) => existsSync(path.resolve(folder, word)))))) return { kind: "delete", reason: DISCARDS };
       break;
     }
     case "worktree":
@@ -219,14 +245,15 @@ function gitRisk(words: readonly string[], folders: readonly string[]): Risk | u
 
 // ---- publishing ------------------------------------------------------------------------------------------------------
 
+const GRADLE_PUBLISH = /(^|:)(publish(?!ToMavenLocal)|uploadArchives|closeAndRelease)/;
 /** A command, and the operand anywhere in its line that makes it a publish or a deploy; none: it always is. */
 const PUBLISHES: readonly (readonly [command: string, operand?: RegExp])[] = [
-  ["npm", /^(publish|unpublish|deprecate|dist-tag)$/], ["pnpm", /^(publish|deploy)$/], ["yarn", /^(publish|npm)$/], ["bun", /^publish$/], ["lerna", /^publish$/], ["changeset", /^publish$/],
-  ["cargo", /^(publish|yank)$/], ["gem", /^push$/], ["twine", /^upload$/], ["poetry", /^publish$/], ["uv", /^publish$/], ["hatch", /^publish$/], ["mvn", /^deploy$/], ["pod", /^trunk$/],
+  ["npm", /^(publish|unpublish|deprecate|dist-tag)$/], ["pnpm", /^(publish|deploy)$/], ["yarn", /^publish$/], ["bun", /^publish$/], ["lerna", /^publish$/], ["changeset", /^publish$/],
+  ["cargo", /^(publish|yank)$/], ["gem", /^push$/], ["twine", /^upload$/], ["poetry", /^publish$/], ["uv", /^publish$/], ["hatch", /^publish$/], ["mvn", /^(deploy|deploy:.*|release:.*)$/], ["mvnw", /^(deploy|deploy:.*|release:.*)$/], ["gradle", GRADLE_PUBLISH], ["gradlew", GRADLE_PUBLISH], ["sbt", /^publish/], ["dotnet", /^push$/], ["nuget", /^push$/], ["flit", /^publish$/], ["pdm", /^publish$/], ["vsce", /^publish$/], ["ovsx", /^publish$/], ["pod", /^trunk$/],
   ["docker", /^push$/], ["podman", /^push$/], ["helm", /^(install|upgrade|uninstall|delete|push|rollback)$/],
   ["kubectl", /^(apply|create|delete|replace|patch|scale|rollout|set|edit|drain|cordon|run|expose|annotate|label)$/], ["oc", /^(apply|create|delete|replace|patch)$/],
   ["terraform", /^(apply|destroy|import|taint|state)$/], ["tofu", /^(apply|destroy|import|state)$/], ["pulumi", /^(up|destroy|import)$/], ["cdk", /^(deploy|destroy)$/], ["sam", /^deploy$/], ["serverless", /^(deploy|remove)$/], ["sls", /^(deploy|remove)$/],
-  ["vercel"], ["netlify", /^deploy$/], ["wrangler", /^(deploy|publish|delete)$/], ["fly", /^(deploy|launch|destroy|scale)$/], ["flyctl", /^(deploy|launch|destroy|scale)$/], ["firebase", /^deploy$/], ["gcloud", /^(deploy|delete)$/], ["eas", /^(submit|update)$/], ["fastlane"], ["railway", /^(up|deploy)$/],
+  ["vercel", /^(?!(ls|list|logs|inspect|dev|whoami|build|link|help)$)/], ["netlify", /^deploy$/], ["wrangler", /^(deploy|publish|delete)$/], ["fly", /^(deploy|launch|destroy|scale)$/], ["flyctl", /^(deploy|launch|destroy|scale)$/], ["firebase", /^deploy$/], ["gcloud", /^(deploy|delete)$/], ["eas", /^(submit|update)$/], ["fastlane"], ["railway", /^(up|deploy)$/],
   ["semantic-release"], ["release-it"], ["np"], ["goreleaser", /^release$/], ["ansible-playbook"], ["cap"],
   ["xcrun", /^(altool|notarytool)$/],
 ];
@@ -236,15 +263,21 @@ function publishRisk(words: readonly string[]): Risk | undefined {
   const name = base(words[0]);
   const operands = operandsOf(words);
   const publishes: Risk = { kind: "publish", reason: "publishes, releases or deploys something" };
+  // `bun test publish` runs the tests of that name.
+  const verb = managerCallOf(words)?.plain.find((word) => word !== "npm");
+  if (verb !== undefined && PUBLISHES.every(([command, operand]) => command !== name || !operand!.test(verb))) return undefined;
+  if (name === "vercel" && operands.length === 0 && !words.slice(1).some((word) => ONLY_SAYS.has(word))) return publishes;
+  if (["docker", "podman", "docker-compose"].includes(name) && (has(words, "--push") || words.some((word) => word.includes("type=registry")))) return publishes;
+  if (name === "cargo" && /^(test|run|bench|check|build|clippy|doc)$/.test(operands[0] ?? "")) return undefined;
   for (const [command, operand] of PUBLISHES) if (name === command && (operand === undefined ? !words.slice(1).every((word) => ONLY_SAYS.has(word)) || words.length === 1 : operands.some((word) => operand.test(word)))) return publishes;
   if ((name === "make" || name === "just" || name === "task" || name === "mage") && operands.some((word) => DEPLOY_WORD.test(word))) return publishes;
   if (name === "aws" && operands.some((word) => /^(deploy|delete-.*|rm|mv|sync|put-.*|create-.*|update-.*|terminate-.*)$/.test(word))) return publishes;
   if (name !== "gh" && name !== "glab") return undefined;
-  const [area, verb] = operands;
-  if (area === "release" && verb !== "list" && verb !== "view" && verb !== "download") return publishes;
-  if ((area === "pr" || area === "mr") && verb === "merge") return { kind: "publish", reason: "merges a pull request" };
-  if (area === "gist" && verb !== "list" && verb !== "view") return publishes;
-  const changes = (area === "repo" && !["view", "list", "clone"].includes(verb ?? "")) || (area === "workflow" && !["view", "list"].includes(verb ?? "")) || verb === "delete" || (area === "api" && words.some((word) => /^(-X.*|--method.*|-f|-F|--field.*|--raw-field.*|--input.*)$/.test(word)));
+  const [area, action] = operands;
+  if (area === "release" && action !== "list" && action !== "view" && action !== "download") return publishes;
+  if ((area === "pr" || area === "mr") && action === "merge") return { kind: "publish", reason: "merges a pull request" };
+  if (area === "gist" && action !== "list" && action !== "view") return publishes;
+  const changes = (area === "repo" && !["view", "list", "clone"].includes(action ?? "")) || (area === "workflow" && !["view", "list"].includes(action ?? "")) || action === "delete" || (area === "api" && words.some((word) => /^(-X.*|--method.*|-f|-F|--field.*|--raw-field.*|--input.*)$/.test(word)));
   return changes ? { kind: "publish", reason: "changes something on GitHub" } : undefined;
 }
 
@@ -254,7 +287,10 @@ const HARMLESS_TARGET = /^(\/dev\/(null|stdout|stderr|tty|fd\/\d+)|&?\d+|-)$/;
 
 /** `word` with the home folder put in; undefined when the shell has something else still to fill in. */
 function literal(word: string): string | undefined {
-  const home = word === "~" || word.startsWith("~/") ? homedir() + word.slice(1) : word.replace(/\$(\{HOME\}|HOME(?!\w))/g, () => homedir());
+  const home = (word === "~" || word.startsWith("~/") ? homedir() + word.slice(1) : word)
+    .replace(/\$(\{HOME\}|HOME(?!\w))/g, () => homedir())
+    .replace(/\$(\{PWD\}|PWD(?!\w))/g, ".")
+    .replace(/\$(\{TMPDIR\}|TMPDIR(?!\w))/g, () => tmpdir());
   return /[$`]/.test(home) ? undefined : home;
 }
 
@@ -288,7 +324,8 @@ function isFolder(target: string): boolean {
 function writeRisk(word: string, folders: readonly string[], context: OwnerRiskContext, keeps: boolean): Risk | undefined {
   if (HARMLESS_TARGET.test(word)) return undefined;
   const target = literal(word);
-  if (target === undefined) return { kind: "unreadable", reason: "writes to a place keryx cannot read" };
+  if (target !== undefined && /KERYX_READ_OUTPUT|\{\}/.test(target) && keeps) return undefined;
+  if (target === undefined || /KERYX_READ_OUTPUT|\{\}/.test(target)) return { kind: "unreadable", reason: "writes to a place keryx cannot read" };
   for (const folder of folders) {
     const place = path.resolve(folder, target);
     if (!inside(path.resolve(context.root), place)) {
@@ -320,6 +357,44 @@ function optionValues(words: readonly string[], ...names: readonly string[]): st
     }
   });
   return found.filter((value) => value.length > 0);
+}
+
+/** Where curl and wget put what they fetch. */
+function fetchedInto(words: readonly string[]): string[] {
+  const name = base(words[0]);
+  if (name !== "curl" && name !== "wget") return [];
+  const args = words.slice(1);
+  const named = operandsOf(words).filter((word) => /^[a-z]+:\/\//i.test(word)).map((url) => path.posix.basename(url.replace(/[?#].*$/, ""))).filter((file) => file.length > 0);
+  // A cluster's last letter takes the value: `-sSLo file`, `-qO file`.
+  const into = (letter: string, ...long: readonly string[]): string[] => [...optionValues(args, `-${letter}`, ...long), ...args.flatMap((word, i) => (new RegExp(`^-[A-Za-z]+${letter}$`).test(word) ? [args[i + 1] ?? ""] : []))];
+  if (name === "curl") return [...into("o", "--output"), ...(short(args, "O") || has(args, "--remote-name", "--remote-name-all") ? named : [])];
+  const out = into("O", "--output-document");
+  const folder = optionValues(args, "-P", "--directory-prefix")[0] ?? ".";
+  return out.length > 0 ? out : has(args, "--spider") ? [] : named.map((file) => path.join(folder, file));
+}
+
+const LOCAL_HOST = /^(?:[a-z]+:\/\/)?(?:[^@/]*@)?(?:localhost|127\.[\d.]+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|[\w.-]+\.(?:localhost|local|test))(?:[:/?#]|$)/i;
+const SENDS: Risk = { kind: "sends", reason: "sends a file to another machine" };
+
+/** A file sent to a host that is not this machine. */
+function sendRisk(words: readonly string[], input: Input): Risk | undefined {
+  const name = base(words[0]);
+  const args = words.slice(1);
+  const operands = operandsOf(words);
+  if (name === "nc" || name === "ncat" || name === "netcat") return input.file !== undefined && !short(args, "l") && !operands.some((word) => LOCAL_HOST.test(word)) ? SENDS : undefined;
+  if (name !== "curl" && name !== "wget") return undefined;
+  const sends = name === "wget"
+    ? has(args, "--post-file", "--body-file")
+    : args.some((word, i) => {
+        const option = args[i - 1] ?? "";
+        const glued = /^(?:-[dF]|--(?:data[\w-]*|form|json)=)(.+)$/.exec(word)?.[1];
+        if (/^(-T|--upload-file)/.test(word) || /^-[A-Za-z]*T$/.test(word)) return true;
+        const value = glued ?? (/^(-[A-Za-z]*[dF]|--data[\w-]*|--form|--json)$/.test(option) && !option.endsWith("-string") && option !== "--data-raw" ? word : undefined);
+        return value !== undefined && /^@|^[\w[\].-]+=[@<]|^[\w.-]+@/.test(value) && !(option.startsWith("--data") && !value.startsWith("@") && !option.endsWith("urlencode"));
+      });
+  if (!sends) return undefined;
+  const hosts = [...operands.filter((word) => /^[a-z]+:\/\//i.test(word) || LOCAL_HOST.test(word)), ...optionValues(args, "--url")];
+  return hosts.length > 0 && hosts.every((host) => LOCAL_HOST.test(host)) ? undefined : SENDS;
 }
 
 function fileRisk(words: readonly string[], folders: readonly string[], context: OwnerRiskContext): Risk | undefined {
@@ -372,14 +447,14 @@ function fileRisk(words: readonly string[], folders: readonly string[], context:
       return write(operands.slice(1), true);
     case "sed":
     case "gsed":
+    case "perl":
       // The script is the first operand; whatever the option's spelling, a file that decides what runs is seen among the rest.
       return args.some((word) => /^(-[A-Za-z]*i|--in-place)/.test(word)) ? write(operands.filter((word) => /^[\w./~@+-]+$/.test(word)), true) : undefined;
     case "sort":
       return write(optionValues(args, "-o", "--output"), false);
     case "curl":
-      return write(optionValues(args, "-o", "--output"), false);
     case "wget":
-      return write(optionValues(args, "-O", "--output-document"), false);
+      return write(fetchedInto(words), false);
     case "dd":
       return write(args.filter((word) => word.startsWith("of=")).map((word) => word.slice(3)), false);
     case "tar":
@@ -391,10 +466,11 @@ function fileRisk(words: readonly string[], folders: readonly string[], context:
       return { kind: "unreadable", reason: "applies a patch file keryx has not read" };
     case "docker":
     case "podman":
-      if (operands.some((word) => /^(rm|rmi|prune|down)$/.test(word))) return { kind: "delete", reason: "deletes containers, images or volumes" };
+    case "docker-compose":
+    case "podman-compose":
+      // `compose down` only undoes `up`; with its volumes or images it loses what they hold.
+      if (operands.some((word) => /^(rm|rmi|prune)$/.test(word)) || (operands.includes("down") && (short(args, "v") || has(args, "--volumes", "--rmi")))) return { kind: "delete", reason: "deletes containers, images or volumes" };
       return undefined;
-    case "dropdb":
-      return { kind: "delete", reason: "deletes a database" };
     default:
       return undefined;
   }
@@ -402,34 +478,76 @@ function fileRisk(words: readonly string[], folders: readonly string[], context:
 
 // ---- code on the command line ----------------------------------------------------------------------------------------
 
-const INLINE_CODE: Readonly<Record<string, RegExp>> = {
-  python: /^-[A-Za-z]*c/,
-  node: /^(-e|-p|-pe|--eval|--print)/,
-  bun: /^(-e|-p|--eval|--print)/,
-  perl: /^-[A-Za-z0-9]*[eE]/,
-  ruby: /^-[A-Za-z]*e/,
-  php: /^-[rBRE]/,
-  lua: /^-e/,
-  osascript: /^-e/,
-};
+const isInterpreter = (name: string): boolean => INTERPRETERS.has(name) || /^python[\d.]*$/.test(name) || ["osascript", "tsx", "ts-node"].includes(name);
+const runsLines = (name: string): boolean => SHELLS.has(name) || name === "source" || name === ".";
+const FROM_NETWORK: Risk = { kind: "unreadable", reason: "runs code from the network, which keryx cannot read" };
 
-function codeRisk(words: readonly string[]): Risk | undefined {
+/** The risks of `text` run by `runner`: a shell reads it as commands, an interpreter as code. */
+function textRisks(runner: string, text: string, folders: readonly string[], line: Line, depth: number): Risk[] {
+  if (depth >= SCRIPT_DEPTH_MAX) return [{ kind: "unreadable", reason: UNREADABLE }];
+  if (runsLines(runner)) return commandRisks(text, folders, line, depth + 1);
+  const risk = inlineCodeRisk(runner === "ts-node" ? "node" : runner, text);
+  return risk === undefined ? [] : [risk];
+}
+
+function codeRisk(words: readonly string[], folders: readonly string[], line: Line, depth: number, input: Input): Risk | undefined {
   const name = base(words[0]);
-  const unreadable: Risk = { kind: "unreadable", reason: "runs code written on the command line, which keryx cannot read" };
-  if (/^(g|m)?awk$/.test(name)) return words.some((word) => /system\s*\(|\|\s*"|\|\s*getline|>\s*"/.test(word)) ? unreadable : undefined;
-  if ((SHELLS.has(name) || name === "source" || name === ".") && words.some((word) => word.startsWith("<("))) return { kind: "unreadable", reason: "runs the output of another command, which keryx cannot read" };
-  if (!INTERPRETERS.has(name) && !SHELLS.has(name) && name !== "osascript" && !/^python[\d.]*$/.test(name)) return undefined;
+  if (/^(g|m)?awk$/.test(name)) return words.some((word) => /system\s*\(|\|\s*"|\|\s*getline|>\s*"/.test(word)) ? { kind: "unreadable", reason: "runs code written on the command line that starts programs or writes files" } : undefined;
+  const interpreter = isInterpreter(name);
   const args = words.slice(1);
-  const inline = INLINE_CODE[/^python/.test(name) ? "python" : name];
-  // Only up to the script file: `python x.py -c y` hands `-c` to the script.
-  const file = args.findIndex((word) => !word.startsWith("-"));
-  const options = file < 0 ? args : args.slice(0, file);
-  if (inline !== undefined && options.some((word) => inline.test(word))) return unreadable;
-  if (name === "deno" && args[0] === "eval") return unreadable;
+  if ((runsLines(name) || interpreter) && words.some((word) => word.startsWith("<("))) return { kind: "unreadable", reason: "runs the output of another command, which keryx cannot read" };
+  if (!interpreter && !runsLines(name)) return words[0]!.includes("/") ? writtenRisk(words[0]!, "", folders, line, depth) : undefined;
+  const code = inlineCodeOf(words);
+  if (code !== undefined) {
+    return first(textRisks(name, code, folders, line, depth));
+  }
+  if (name === "osascript" && args.length > 0) return { kind: "unreadable", reason: "runs a script that controls other apps" };
+  const at = args.findIndex((word) => !word.startsWith("-"));
+  const options = at < 0 ? args : args.slice(0, at);
   if (options.length > 0 && options.every((word) => ONLY_SAYS.has(word))) return undefined;
-  // Nothing named to run: it reads its code from a pipe or a heredoc.
-  if (SHELLS.has(name) ? file < 0 || options.some((word) => /^-[a-z]*s/.test(word)) : (file < 0 || options.includes("-")) && name !== "bun" && name !== "deno") return { kind: "unreadable", reason: "runs text piped into an interpreter, which keryx cannot read" };
+  // Nothing named to run: it reads its code from a pipe, a heredoc or a file.
+  const reads = SHELLS.has(name) ? at < 0 || options.some((word) => /^-[a-z]*s/.test(word)) : (at < 0 || options.includes("-")) && name !== "bun" && name !== "deno";
+  if (reads) {
+    if (input.texts.length > 0) return first(input.texts.flatMap((text) => textRisks(name, text, folders, line, depth)));
+    if (input.file !== undefined) return writtenRisk(input.file, name, folders, line, depth);
+    return { kind: "unreadable", reason: "runs text piped into an interpreter, which keryx cannot read" };
+  }
+  const operands = args.filter((word) => !word.startsWith("-"));
+  const file = (name === "bun" || name === "deno") && operands[0] === "run" ? operands[1] : operands[0];
+  return file === undefined ? undefined : writtenRisk(file, name, folders, line, depth);
+}
+
+/** Running `file`: from the network, or with the text this same line put into it. `runner` "": the file itself, which its first line may name. */
+function writtenRisk(file: string, runner: string, folders: readonly string[], line: Line, depth: number): Risk | undefined {
+  if (/^https?:\/\//i.test(file)) return FROM_NETWORK;
+  const target = literal(file);
+  if (target === undefined) return undefined;
+  for (const folder of folders) {
+    const place = path.resolve(folder, target);
+    if (!line.written.has(place)) continue;
+    const text = line.written.get(place);
+    if (text === undefined) return FROM_NETWORK;
+    const named = /^#!.*?\b(python[\d.]*|node|bun|deno|tsx|ruby|perl|php)\b/.exec(text)?.[1];
+    return first(textRisks(runner === "" ? (named ?? "sh") : runner, text, folders, line, depth));
+  }
   return undefined;
+}
+
+/** Notes in `line.written` what simple command `read` puts into files. */
+function noteWritten(read: SimpleCommandRead, folders: readonly string[], line: Line, fetched: boolean): void {
+  const name = base(read.words[0]);
+  const texts = heredocsOf(read.raw, line.bodies).map(({ body }) => body);
+  const put = (file: string, text: string | undefined): void => {
+    const target = literal(file);
+    if (target !== undefined && !HARMLESS_TARGET.test(target)) for (const folder of folders) line.written.set(path.resolve(folder, target), text);
+  };
+  for (const file of fetchedInto(read.words)) put(file, undefined);
+  const outputs = redirectionsOf(read.raw).filter(({ operator }) => operator.includes(">")).map(({ target }) => target);
+  if (name === "tee") outputs.push(...operandsOf(read.words));
+  if (outputs.length === 0) return;
+  const said = name === "echo" || name === "printf" ? [read.words.slice(1).filter((word) => word !== "-e" && word !== "-n").join(" ").replace(/\\n/g, "\n")] : texts;
+  const hidden = (name === "tee" && fetched) || name === "curl" || name === "wget" || ((name === "base64" || name === "openssl" || name === "xxd") && read.words.some((word) => /^(-d|-D|--decode|-r)$/.test(word)));
+  if (hidden || said.length > 0) for (const file of outputs) put(file, hidden ? undefined : said.join("\n"));
 }
 
 /** Commands whose words are only shown, tested or set: what the shell fills in there changes nothing. */
@@ -439,55 +557,37 @@ const GIT_SAYS: ReadonlySet<string> = new Set(["log", "diff", "show", "status", 
 const PLAIN_VARIABLES = /\$(\{(HOME|PWD|OLDPWD|USER|TMPDIR|SHELL|LANG)\}|(HOME|PWD|OLDPWD|USER|TMPDIR|SHELL|LANG)(?!\w)|[?#!$]|_(?!\w))/g;
 
 /** An assignment in front of a command that decides which program runs. */
-const RUN_ASSIGNMENT = /^(PATH|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_\w+|NODE_OPTIONS|BASH_ENV|ENV|IFS|PROMPT_COMMAND|EDITOR|VISUAL|PAGER|GIT_\w+|PYTHONSTARTUP|PERL5OPT|RUBYOPT)\+?=/;
+const RUN_ASSIGNMENT = /^(PATH|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_\w+|BASH_ENV|ENV|PROMPT_COMMAND|EDITOR|VISUAL|PAGER|GIT_(?:SSH|SSH_COMMAND|EDITOR|SEQUENCE_EDITOR|PAGER|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND|EXEC_PATH|TEMPLATE_DIR|CONFIG\w*)|PYTHONSTARTUP|PERL5OPT|RUBYOPT)\+?=(?!(?:cat|true|less|more|:)?$)|^NODE_OPTIONS=.*(?:^|[\s=])(?:-r|--require|--import|--loader|--experimental-loader)\b/;
 
 // ---- package scripts -------------------------------------------------------------------------------------------------
 
-const MANAGERS: ReadonlySet<string> = new Set(["npm", "pnpm", "yarn", "bun"]);
-const ADDS: ReadonlySet<string> = new Set(["add", "remove", "rm", "uninstall", "un", "link", "unlink", "upgrade", "up", "update", "patch", "pm", "version", "set", "pkg", "dedupe", "import", "create", "init"]);
-const MANAGER_VALUES: ReadonlySet<string> = new Set(["--prefix", "--cwd", "-C", "--dir", "--filter", "-F", "-w", "--workspace"]);
 /** The project's own ordinary work: its script may clean up after itself. */
 const ROUTINE_SCRIPT = /^(pre|post)?(build|test|lint|typecheck|type-check|tsc|check|format|fmt|compile|bundle|coverage|e2e|unit)(?![a-z])/i;
 /** What a routine script's body is not asked about. */
-const ROUTINE_MAY: ReadonlySet<RiskKind> = new Set<RiskKind>(["delete", "overwrite", "unreadable", "outside"]);
+const ROUTINE_MAY: ReadonlySet<RiskKind> = new Set<RiskKind>(["delete", "overwrite", "unreadable", "outside", "runs"]);
 const SCRIPT_DEPTH_MAX = 4;
 
-function scriptsOnDisk(folder: string): Readonly<Record<string, string>> {
-  try {
-    const parsed = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")) as { scripts?: unknown };
-    const scripts = parsed.scripts;
-    if (typeof scripts !== "object" || scripts === null) return {};
-    return Object.fromEntries(Object.entries(scripts).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-  } catch {
-    return {};
-  }
-}
-
-function packageRisk(words: readonly string[], folders: readonly string[], context: OwnerRiskContext, depth: number): Risk | undefined {
-  const name = base(words[0]);
-  if (!MANAGERS.has(name)) return undefined;
-  const places = [...folders];
-  const plain: string[] = [];
-  for (let i = 1; i < words.length; i += 1) {
-    const word = words[i]!;
-    if (word === "--") break;
-    const [option, glued] = word.split("=", 2) as [string, string | undefined];
-    if (MANAGER_VALUES.has(option)) {
-      const value = glued ?? words[(i += 1)] ?? "";
-      if (/^(--prefix|--cwd|-C|--dir)$/.test(option)) places.push(...folders.map((folder) => path.resolve(folder, value)));
-    } else if (!word.startsWith("-")) plain.push(word);
-  }
+function packageRisk(words: readonly string[], folders: readonly string[], context: Line, depth: number): Risk | undefined {
+  const call = managerCallOf(words);
+  if (call === undefined) return undefined;
+  const { name, plain } = call;
+  const named = [...folders, ...call.folders.flatMap((value) => folders.map((folder) => path.resolve(folder, value)))];
   const [verb, second] = plain;
-  if (verb === undefined) return undefined;
-  if (ADDS.has(verb) || (/^(install|i)$/.test(verb) && second !== undefined)) return { kind: "runs", reason: "changes package.json or the installed packages" };
-  if (/^(install|i|ci|x|exec|dlx)$/.test(verb)) return undefined;
+  if (verb === undefined || /^(install|i|ci|x|exec|dlx)$/.test(verb)) return undefined;
   const runs = verb === "run" || verb === "run-script";
   const script = runs ? second : verb;
   if (script === undefined || (name === "bun" && verb === "test")) return undefined;
+  if (script.includes(READ_OUTPUT)) return { kind: "unreadable", reason: "runs a package script keryx cannot name" };
+  const places = call.workspaces === undefined ? named : workspacesOf(call, named);
   const bodies = places.flatMap((place) => {
     const scripts = (context.scripts ?? scriptsOnDisk)(place);
     return [`pre${script}`, script, `post${script}`].flatMap((hook) => (Object.hasOwn(scripts, hook) && typeof scripts[hook] === "string" ? [scripts[hook]] : []));
   });
+  // With no script of that name, yarn, pnpm and bun run the package's own command: `yarn rimraf dist`.
+  if (bodies.length === 0 && name !== "npm" && depth < SCRIPT_DEPTH_MAX && dependencyRisk(words) === undefined) {
+    const own = wordsRisk(call.rest.slice(runs ? call.rest.indexOf(script) : 0), places, context, depth + 1);
+    if (own !== undefined) return own;
+  }
   if (bodies.length === 0) return runs && DEPLOY_WORD.test(script) ? { kind: "publish", reason: "publishes, releases or deploys something" } : undefined;
   if (depth >= SCRIPT_DEPTH_MAX) return { kind: "unreadable", reason: "runs package scripts nested too deep to read" };
   if (DEPLOY_WORD.test(script)) return { kind: "publish", reason: "publishes, releases or deploys something" };
@@ -513,94 +613,163 @@ const CARRIERS: ReadonlySet<string> = new Set(["find", "fd", "parallel", "watch"
 /** The command lines `words` carries in its own arguments: what follows `-exec`, `xargs`, `watch`. */
 function carried(words: readonly string[], rawWords: readonly string[]): (readonly string[])[] {
   const byXargs = rawWords.some((word) => base(word) === "xargs");
-  const name = base(words[0]);
-  if (!byXargs && !CARRIERS.has(name)) return [];
-  if (name === "find" || name === "fd") return words.flatMap((word, i) => (/^(-exec|-execdir|-ok|-okdir|-x|-X|--exec|--exec-batch)$/.test(word) ? [words.slice(i + 1)] : []));
+  if (!byXargs && !CARRIERS.has(base(words[0]))) return [];
   return words.slice(1).map((_word, i) => words.slice(i + 1));
 }
 
 /** Commands worth looking for inside another's arguments: a word there is an argument far more often than a command. */
-const CARRIED_HEADS = (word: string | undefined): boolean => DELETERS.has(base(word)) || SHELLS.has(base(word)) || ["git", "mv", "truncate", "npm", "bun", "pnpm", "yarn"].includes(base(word));
+const CARRIED_HEADS = (word: string | undefined): boolean =>
+  DELETERS.has(base(word)) || SHELLS.has(base(word)) || isSqlClient(word) || ["git", "mv", "truncate", "npm", "bun", "pnpm", "yarn", "npx", "redis-cli", "mongosh", "dropdb", "prisma"].includes(base(word));
 
-function wordsRisk(words: readonly string[], folders: readonly string[], context: OwnerRiskContext, depth: number): Risk | undefined {
+/** What `find -exec` and `xargs` run, once for each file: the files are not on the line. */
+function perFileRisk(words: readonly string[], folders: readonly string[], line: Line, depth: number): Risk | undefined {
+  const name = base(words[0]);
+  if ((name === "cp" || name === "mv" || name === "install") && !has(words, "-n", "--no-clobber")) return { kind: "overwrite", reason: "can overwrite files keryx cannot name" };
+  return wordsRisk(words, folders, line, depth);
+}
+
+const NO_INPUT: Input = { texts: [] };
+
+function wordsRisk(words: readonly string[], folders: readonly string[], line: Line, depth: number, input: Input = NO_INPUT): Risk | undefined {
   if (words.length === 0) return undefined;
   if (startsAgent(words)) return { kind: "agent", reason: "starts another agent" };
+  const ran = runnerOf(words);
+  if (ran !== undefined) {
+    if (depth >= SCRIPT_DEPTH_MAX) return { kind: "unreadable", reason: UNREADABLE };
+    if ("line" in ran) return first(commandRisks(ran.line, folders, line, depth + 1));
+    const credentials = credentialUse(ran.words);
+    return first([credentials === undefined ? undefined : { kind: "credentials", reason: credentials }, wordsRisk(ran.words, folders, line, depth + 1, input)]);
+  }
   const keryx = keryxArgs(words);
+  const database = databaseRisk(words) ?? (isSqlClient(words[0]) && input.texts.some(losesData) ? "deletes data from a database" : undefined);
+  const dependencies = dependencyRisk(words);
   return first([
     keryx === undefined ? undefined : keryxRisk(keryx),
     base(words[0]) === "git" ? gitRisk(words, folders) : undefined,
     publishRisk(words),
-    fileRisk(words, folders, context),
-    codeRisk(words),
-    packageRisk(words, folders, context, depth),
+    fileRisk(words, folders, line),
+    sendRisk(words, input),
+    database === undefined ? undefined : { kind: "delete", reason: database },
+    dependencies === undefined ? undefined : { kind: "runs", reason: dependencies },
+    codeRisk(words, folders, line, depth, input),
+    packageRisk(words, folders, line, depth),
   ]);
 }
 
-function simpleRisks(read: SimpleCommandRead, folders: readonly string[], context: OwnerRiskContext, depth: number): Risk[] {
+/** What simple command `read` reads as its input: heredocs, a here-string, a file. */
+function inputOf(read: SimpleCommandRead, line: Line): Input {
+  const texts = heredocsOf(read.raw, line.bodies).map(({ body }) => body);
+  read.words.forEach((word, i) => {
+    if (word.startsWith("<<<")) texts.push(word.length > 3 ? word.slice(3) : (read.words[i + 1] ?? ""));
+  });
+  const file = redirectionsOf(read.raw).find(({ operator }) => operator === "<")?.target;
+  return { texts, ...(file === undefined ? {} : { file }) };
+}
+
+/** The command line `env -S 'cmd args'` splits and runs. */
+function splitByEnv(rawWords: readonly string[]): string | undefined {
+  const at = rawWords.findIndex((word) => base(word) === "env");
+  if (at < 0) return undefined;
+  const option = rawWords.findIndex((word, i) => i > at && /^(-[A-Za-z]*S|--split-string(=|$))/.test(word));
+  if (option < 0 || rawWords.slice(at + 1, option).some((word) => !word.startsWith("-") && !word.includes("="))) return undefined;
+  return [rawWords[option]!.replace(/^(-[A-Za-z]*S|--split-string=?)/, ""), ...rawWords.slice(option + 1)].join(" ");
+}
+
+function simpleRisks(read: SimpleCommandRead, folders: readonly string[], line: Line, depth: number): Risk[] {
   const { words, rawWords, raw } = read;
   const found: (Risk | undefined)[] = [];
-  const credentials = credentialUse(words, rawWords);
+  const split = splitByEnv(rawWords);
+  const credentials = split === undefined ? credentialUse(words, rawWords) : undefined;
   if (credentials !== undefined || expandsSecret(raw)) found.push({ kind: "credentials", reason: credentials ?? "uses a variable that holds a secret" });
   for (const { operator, target } of redirectionsOf(raw)) {
     if (operator.startsWith("<<")) continue;
     if (wordNamesCredential(target)) found.push({ kind: "credentials", reason: "touches credentials" });
-    else if (operator !== "<" && operator !== "<&") found.push(writeRisk(target, folders, context, operator.includes(">>")));
+    else if (operator !== "<" && operator !== "<&") found.push(writeRisk(target, folders, line, operator.includes(">>")));
   }
   if (rawWords.length > 1 && RUN_ASSIGNMENT.test(rawWords[0] ?? "")) found.push({ kind: "unreadable", reason: "changes which program a command runs" });
-  if (read.inner !== undefined) {
+  const inner = read.inner ?? split;
+  if (inner !== undefined) {
     if (depth >= SCRIPT_DEPTH_MAX) found.push({ kind: "unreadable", reason: UNREADABLE });
-    else found.push(...commandRisks(read.inner, folders, context, depth + 1));
+    else found.push(...commandRisks(inner, folders, line, depth + 1));
     return found.filter((risk) => risk !== undefined);
   }
   const head = words[0];
   if (head === undefined) return found.filter((risk) => risk !== undefined);
+  const input = inputOf(read, line);
   const opaque = (word: string, i: number): boolean => read.expanded[i] === true && /[$`]/.test(word.replace(PLAIN_VARIABLES, ""));
-  if (opaque(head, 0)) found.push({ kind: "unreadable", reason: UNREADABLE });
+  if (opaque(head, 0) || head.includes(READ_OUTPUT)) found.push({ kind: "unreadable", reason: UNREADABLE });
   else {
     const name = base(head).replace(/^[({]+/, "");
     const says = SAYS.has(name) || name.endsWith(")") || (name === "git" && GIT_SAYS.has(gitCallOf(words).sub ?? ""));
     if (!says && words.some((word, i) => i > 0 && opaque(word, i))) found.push({ kind: "unreadable", reason: "holds something the shell fills in, so keryx cannot read what it does" });
-    found.push(wordsRisk([head.replace(/^[({]+/, ""), ...words.slice(1)], folders, context, depth));
+    const plain = [head.replace(/^[({]+/, ""), ...words.slice(1)];
+    found.push(rawWords.some((word) => base(word) === "xargs") ? perFileRisk(plain, folders, line, depth) : wordsRisk(plain, folders, line, depth, input));
   }
-  for (const line of carried(words, rawWords)) {
-    if (line.length === 1 && /\s/.test(line[0]!) && depth < SCRIPT_DEPTH_MAX) found.push(...commandRisks(line[0]!, folders, context, depth + 1));
-    if (!CARRIED_HEADS(line[0]) && !(line[0] !== undefined && startsAgent(line))) continue;
-    if (SHELLS.has(base(line[0]))) {
-      const at = line.findIndex((word) => /^-[a-z]*c$/.test(word));
-      if (at > 0 && depth < SCRIPT_DEPTH_MAX) found.push(...commandRisks(line[at + 1] ?? "", folders, context, depth + 1));
-    } else found.push(wordsRisk(line, folders, context, depth));
+  if (["find", "fd"].includes(base(head))) {
+    words.forEach((word, i) => {
+      if (!/^(-exec|-execdir|-ok|-okdir|-x|-X|--exec|--exec-batch)$/.test(word)) return;
+      const rest = words.slice(i + 1);
+      const end = rest.findIndex((one) => one === ";" || one === "\\;" || one === "+");
+      const body = end < 0 ? rest : rest.slice(0, end);
+      found.push(...(SHELLS.has(base(body[0])) ? shellBodyRisks(body, folders, line, depth) : [perFileRisk(body, folders, line, depth)]));
+    });
+    return found.filter((risk) => risk !== undefined);
+  }
+  for (const rest of carried(words, rawWords)) {
+    if (rest.length === 1 && /\s/.test(rest[0]!) && depth < SCRIPT_DEPTH_MAX) found.push(...commandRisks(rest[0]!, folders, line, depth + 1));
+    if (!CARRIED_HEADS(rest[0]) && !(rest[0] !== undefined && startsAgent(rest))) continue;
+    if (SHELLS.has(base(rest[0]))) found.push(...shellBodyRisks(rest, folders, line, depth));
+    else found.push(wordsRisk(rest, folders, line, depth, input));
   }
   return found.filter((risk) => risk !== undefined);
 }
 
-function commandRisks(command: string, from: readonly string[], context: OwnerRiskContext, depth: number): Risk[] {
+/** The risks of `sh -c '<body>'` found inside another command's words. */
+function shellBodyRisks(words: readonly string[], folders: readonly string[], line: Line, depth: number): Risk[] {
+  const at = words.findIndex((word) => /^-[a-z]*c$/.test(word));
+  return at > 0 && depth < SCRIPT_DEPTH_MAX ? commandRisks(words[at + 1] ?? "", folders, line, depth + 1) : [];
+}
+
+function commandRisks(command: string, from: readonly string[], line: Line, depth: number): Risk[] {
+  const { variants, inner } = readLine(command, line.bodies);
+  const found = variants.flatMap((variant) => variantRisks(variant, from, line, depth));
+  if (inner.length > 0 && depth >= SCRIPT_DEPTH_MAX) return [...found, { kind: "unreadable", reason: UNREADABLE }];
+  return [...found, ...inner.flatMap((one) => commandRisks(one, from, line, depth + 1))];
+}
+
+/** The risks of one command line whose heredocs, plain substitutions and own variables are already filled in. */
+function variantRisks(text: string, from: readonly string[], line: Line, depth: number): Risk[] {
   const found: Risk[] = [];
-  // Heredoc lines are usually text for a file. Run by a shell, that shell names nothing to run and is caught as such; a
-  // substitution inside is live whoever reads it, so such a line is read whole.
-  const without = stripHeredocBodies(command);
-  const text = without !== command && /\$\(|`/.test(command) ? command : without;
   if (isDestructiveCommand(text)) found.push({ kind: "destroys", reason: "is a command keryx rates destructive" });
   if (isPublishCommand(text)) found.push({ kind: "publish", reason: "pushes, publishes or releases something" });
   if (touchesAgentCredentials(text)) found.push({ kind: "credentials", reason: "touches keryx's own permissions or credentials" });
-  if (commandTouchesOwnerFiles(withoutPlainReads(text), from[0] ?? context.root)) found.push({ kind: "decision", reason: "changes keryx's own settings or rights" });
+  if (commandTouchesOwnerFiles(withoutPlainReads(text), from[0] ?? line.root)) found.push({ kind: "decision", reason: "changes keryx's own settings or rights" });
   if (touchesHumanConfirmation(text)) found.push({ kind: "decision", reason: "takes a decision only you take" });
   if (hcAgentLaunchesOf(text).length > 0) found.push({ kind: "agent", reason: "starts another agent" });
   const folders = [...from];
-  for (const read of readSimpleCommands(text)) {
-    found.push(...simpleRisks(read, folders, context, depth));
+  const reads = readSimpleCommands(text);
+  const fetched = /\b(curl|wget)\b[^;&\n]*\|\s*(sudo\s+)?tee\b/.test(text);
+  for (const read of reads) {
+    noteWritten(read, folders, line, fetched);
+    found.push(...simpleRisks(read, folders, line, depth));
     const name = base(read.words[0]).replace(/^[({]+/, "");
     const target = name === "cd" || name === "pushd" || (name === "git" && read.words[1] === "-C") ? read.words.slice(1).find((word) => !word.startsWith("-")) : undefined;
     const place = target === undefined ? undefined : literal(target);
     // Which folder a later command runs in depends on what came true before it: every one named counts.
     if (place !== undefined && folders.length < 32) for (const folder of [...folders]) if (!folders.includes(path.resolve(folder, place))) folders.push(path.resolve(folder, place));
   }
+  // What one command of a pipe hands to the next: SQL to a database client, anything to a network one.
+  const said = reads.flatMap((read) => (["echo", "printf"].includes(base(read.words[0])) ? [read.words.slice(1).join(" ")] : base(read.words[0]) === "cat" ? inputOf(read, line).texts : []));
+  if (reads.some(({ words }) => words.some(isSqlClient)) && said.some(losesData)) found.push({ kind: "delete", reason: "deletes data from a database" });
+  const listened = /\|\s*(nc|ncat|netcat)\s/.test(text) ? reads.filter(({ words }) => /^(nc|ncat|netcat)$/.test(base(words[0]))) : [];
+  for (const { words } of listened) found.push(...[sendRisk(words, { texts: [], file: "-" })].filter((risk) => risk !== undefined));
   return found;
 }
 
 /** Why shell command `command` asks the owner in every mode, as a verb phrase ("deletes files"), or undefined. */
 export function commandOwnerRisk(command: string, context: OwnerRiskContext): string | undefined {
   if (command.trim().length === 0) return undefined;
-  return worst(commandRisks(command, [context.cwd ?? context.root], context, 0))?.reason;
+  return worst(commandRisks(command, [context.cwd ?? context.root], { ...context, bodies: new Map(), written: new Map() }, 0))?.reason;
 }
 
 /** The same for an edit of `targets`, the paths it writes. `deletes`: it also removes a file. */

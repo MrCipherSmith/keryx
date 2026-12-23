@@ -565,6 +565,18 @@ function classifySegment(seg: Segment, configRelocated: boolean): boolean {
 }
 
 /**
+ * Whether this interpreter runs a program the line itself holds, so what is piped in is data: python's JSON printer, or
+ * `python3 -c`, `node -e` code that never runs a text (`curl … | python3 -c 'import json, sys; …'`).
+ */
+function readsInputAsData(words: readonly string[]): boolean {
+  const name = head(words);
+  const [option, program = ""] = words.slice(1);
+  if (/^python[23]?$/.test(name) && option === "-m") return program === "json.tool";
+  const inline = /^python[23]?$/.test(name) ? option === "-c" : (name === "node" || name === "bun") && (option === "-e" || option === "-p");
+  return inline && program.length > 0 && !/exec|eval|compile|import\s*\(|__import__|Function|\bvm\b|\$|system|popen|subprocess|child_process|spawn|pickle|marshal/.test(program);
+}
+
+/**
  * Classify a full command line. `destructive` when ANY simple command in the
  * chain is destructive, or when remote content is piped into an interpreter.
  * Pure and deterministic.
@@ -585,6 +597,7 @@ export function classifyCommand(command: string): CommandRiskClass {
     const seg = segments[i]!;
     if (seg.precededBy !== "|") continue;
     if (!INTERPRETERS.has(head(seg.words))) continue;
+    if (readsInputAsData(seg.words)) continue;
     const upstream = segments.slice(0, i);
     if (upstream.some((s) => DOWNLOADERS.has(head(s.words)))) return "destructive";
   }
@@ -631,7 +644,8 @@ const CREDENTIAL_MARKERS: readonly string[] = [
  * incomplete by construction, meant to widen a prompt, never to grant one.
  */
 function isGitPushSegment(v: SegmentView): boolean {
-  return v.cmd === "git" && v.positionals.includes("push");
+  // `git stash push` puts changes away; nothing leaves the machine.
+  return v.cmd === "git" && v.positionals.includes("push") && !v.positionals.includes("stash");
 }
 
 function isGhReleaseSegment(v: SegmentView): boolean {
@@ -647,7 +661,8 @@ function isNpmPublishSegment(v: SegmentView): boolean {
 }
 
 function isBunPublishSegment(v: SegmentView): boolean {
-  return v.cmd === "bun" && v.positionals.includes("publish");
+  // `bun test publish` runs the tests of that name.
+  return v.cmd === "bun" && v.positionals.includes("publish") && v.positionals[0] !== "test";
 }
 
 const PUBLISH_RULES: readonly Rule[] = [
