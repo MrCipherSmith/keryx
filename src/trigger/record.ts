@@ -135,6 +135,8 @@ export const DISPATCH_REFUSAL_CODES = [
   "blocked",
   "open-attempt",
   "attempt-cap",
+  // Flow 571: the task lands through its own pull request, which a run cannot merge.
+  "task-has-lane",
   "dispatch-locked",
   "sandbox-unavailable",
   "provider-usage-unknown",

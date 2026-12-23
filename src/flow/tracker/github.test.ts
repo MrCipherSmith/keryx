@@ -35,6 +35,40 @@ test("prStatus passes the URL to gh as an operand, never as an option", async ()
   }
 });
 
+/** Runs `read` with a stand-in `gh`; returns its answer and the argument lines `gh` got. */
+async function withGh<T>(script: string, read: () => Promise<T>): Promise<{ result: T; argv: string[] }> {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-gh-read-"));
+  try {
+    await writeFile(path.join(dir, "gh"), `#!/bin/sh\necho "$*" >> "${dir}/argv"\n${script}\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env["PATH"] ?? ""}` };
+    const result = await withGithubEnv(env, read);
+    return { result, argv: (await readFile(path.join(dir, "argv"), "utf8")).trim().split("\n") };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("prStatus asks for the head branch, and leaves the checks unread when told to", async () => {
+  const url = "https://github.com/acme/app/pull/7";
+  const { result, argv } = await withGh(`echo '{"state":"MERGED","headRefName":"b"}'`, () => githubAdapter.prStatus(url, { checks: false }));
+  expect(result).toMatchObject({ exists: true, state: "MERGED", headRefName: "b", checksGreen: null });
+  expect(argv).toEqual([`pr view --json isDraft,state,headRefOid,baseRefName,headRefName -- ${url}`]);
+});
+
+// `sleep` runs as a child of the stand-in, so it outlives the kill and keeps the pipes open.
+test("prStatus gives up on a gh that does not answer, and says so", async () => {
+  const { result } = await withGh("sleep 30", () => githubAdapter.prStatus("u", { timeoutMs: 300 }));
+  expect(result).toMatchObject({ exists: false, state: null, error: expect.stringContaining("gh was stopped before it answered") });
+}, 15_000);
+
+test("checks that did not answer are unknown, not red; checks that failed are red", async () => {
+  const checks = (then: string) =>
+    withGh(`[ "$2" = checks ] && { ${then}; }\necho '{"state":"OPEN"}'`, () => githubAdapter.prStatus("u"));
+  expect((await checks("kill -9 $$")).result).toMatchObject({ exists: true, checksGreen: null });
+  expect((await checks("exit 1")).result.checksGreen).toBe(false);
+  expect((await checks("exit 0")).result.checksGreen).toBe(true);
+});
+
 test("the PR file list and the posted review pass the reference to gh as an operand, never as an option", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "keryx-gh-argv-"));
   try {

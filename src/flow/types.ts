@@ -455,7 +455,8 @@ export interface TrackerAdapter {
   detect(): Promise<boolean>;
   parseRef(input: string): TrackerRef | null;
   fetchIssue(ref: TrackerRef): Promise<{ title: string; body: string } | null>;
-  prStatus(url: string): Promise<{
+  /** `checks: false` skips reading the checks (`checksGreen` is then `null`); `timeoutMs` bounds each read. */
+  prStatus(url: string, options?: { checks?: boolean; timeoutMs?: number }): Promise<{
     exists: boolean;
     isDraft: boolean;
     checksGreen: boolean | null; // null = unknown/pending
@@ -824,8 +825,13 @@ export interface FlowService {
     /** The worker's result and the resolve-context output it was dispatched with; checked for implement/test tasks. */
     projectContext?: { resultFile?: string | undefined; resolvedFile?: string | undefined } | undefined;
   }): Promise<FlowState>;
-  /** Flow 571: record a task's branch and pull request in a `task-prs` flow. Refuses a pull request it cannot read. */
-  taskLane(input: { cwd: string; id: string; taskId: string; branch: string; pr?: string | undefined }): Promise<FlowState>;
+  /**
+   * Flow 571: record a task's branch and pull request in a `task-prs` flow, or
+   * `clear` a lane recorded by mistake, with the reason. Refuses a pull request it cannot read.
+   */
+  taskLane(
+    input: { cwd: string; id: string; taskId: string } & ({ branch: string; pr?: string | undefined } | { clear: string }),
+  ): Promise<FlowState>;
   /**
    * Record one execution attempt against a task: increments `attempts.count`
    * and appends to the append-only `attempts.log`. The counter lives in
@@ -885,7 +891,7 @@ export interface FlowService {
   acKinds(input: { cwd: string; id: string }): Promise<{ report: AcKindReport; errors: readonly AcKindError[] }>;
   implemented(input: { cwd: string; id: string; prUrl: string; fixOf?: string | undefined }): Promise<FlowState>;
   baseSet(input: { cwd: string; id: string; base: string; reason: string }): Promise<FlowState>;
-  /** Flow 571: change the delivery mode. Refused once a task has an attempt or a code task is done. */
+  /** Flow 571: change the delivery mode. Refused once a task has an attempt or a lane, or a code task is done. */
   deliverySet(input: { cwd: string; id: string; delivery: string; reason: string }): Promise<FlowState>;
   /** Flow 571: record or repair the flow branch of a `task-prs` flow. */
   branchSet(input: { cwd: string; id: string; branch: string; reason: string }): Promise<FlowState>;

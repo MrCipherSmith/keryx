@@ -13,7 +13,7 @@ import {
 } from "./machine";
 import { reviewGate } from "./review-gate";
 import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
-import { assertLaneLanded, resolveLane } from "./lane";
+import { assertLaneLanded, laneToClear, readLanePr, readLaneToClose, resolveLane } from "./lane";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
 // The outcome-author vocabulary, re-exported so the CLI, the product module and the
@@ -50,6 +50,7 @@ import { collectContext } from "./context";
 import { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { FLOW_DELIVERY_MODES, readDelivery } from "./delivery";
+export { hasLaneToLand } from "./lane";
 import { DEFAULT_TASKS } from "./default-tasks";
 import {
   checkConfirmationToken,
@@ -629,7 +630,11 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
               : {
                   name: "pull-request",
                   status: "fail",
-                  detail: !status.exists ? "PR not found" : "PR checks not green",
+                  detail: !status.exists
+                    ? "PR not found"
+                    : status.checksGreen === null
+                      ? "PR checks could not be read"
+                      : "PR checks not green",
                 },
           );
         } else {
@@ -1296,6 +1301,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     },
 
     async taskDone({ cwd, id, taskId, disposition, reason, acRefs, evidenceRefs, runLink, projectContext }): Promise<FlowState> {
+      // Flow 571: GitHub is asked before the lock; the gate below judges the answer under it.
+      const laneReading = await readLaneToClose(cwd, deps.tracker, (await load(cwd, id)).flow, taskId, { disposition, reason });
       return mutate(cwd, id, async ({ dir, flow }) => {
       refuse(closedFlowRefusal("flow task done", flow));
       await assertAcIntact(cwd, dir, flow);
@@ -1312,12 +1319,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         resultFile: projectContext?.resultFile,
         resolvedFile: projectContext?.resolvedFile,
       });
-      // Flow 571: a kept disposition keeps its recorded reason, as below.
-      const closingAs = disposition ?? task.disposition ?? "completed";
-      await assertLaneLanded(cwd, deps.tracker, flow, task, {
-        disposition: closingAs,
-        reason: reason?.trim() || (closingAs === task.disposition ? task.dispositionReason : undefined),
-      });
+      assertLaneLanded(flow, task, { disposition, reason }, laneReading);
       task.status = "done";
       // Disposition is distinct from status (TM-01 §6). Honor an explicit
       // disposition; otherwise default a completed task to "completed".
@@ -1381,7 +1383,13 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       });
     },
 
-    async taskLane({ cwd, id, taskId, branch, pr }): Promise<FlowState> {
+    async taskLane({ cwd, id, taskId, ...change }): Promise<FlowState> {
+      if ("clear" in change) {
+        if (!change.clear.trim()) throw new Error('flow task lane --clear requires --reason "<why>"');
+        validateSingleLineReason(change.clear);
+      }
+      // Asked before the lock, as in `taskDone`.
+      const reading = "clear" in change || change.pr === undefined ? undefined : await readLanePr(cwd, deps.tracker, change.pr);
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow task lane", flow));
         await assertAcIntact(cwd, dir, flow);
@@ -1389,7 +1397,12 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         if (!task) {
           throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
         }
-        const lane = await resolveLane(cwd, deps.tracker, flow, task, { branch, pr });
+        if ("clear" in change) {
+          const { branch, pr } = laneToClear(task);
+          delete task.lane;
+          return save(cwd, dir, flow, "task-lane-cleared", `${task.id}: ${branch}${pr ? ` -> ${pr}` : ""} (${change.clear.trim()})`);
+        }
+        const lane = await resolveLane(cwd, flow, task, change, reading);
         task.lane = lane;
         return save(cwd, dir, flow, "task-lane-set", `${task.id}: ${lane.branch}${lane.pr ? ` -> ${lane.pr}` : ""}`);
       });
@@ -1621,7 +1634,12 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           );
         }
         const previous = flow.branch ?? "not set";
-        flow.branch = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
+        const next = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
+        const taken = flow.tasks.find((task) => task.lane?.branch === next);
+        if (taken) {
+          throw new Error(`flow branch set: "${next}" is the lane of ${taken.id} in flow ${flow.id}, and a lane cannot be the flow branch.`);
+        }
+        flow.branch = next;
         return save(cwd, dir, flow, "branch-set", `${previous} -> ${flow.branch} (${reason.trim()})`);
       });
     },

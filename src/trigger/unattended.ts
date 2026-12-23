@@ -100,7 +100,7 @@ const FORBIDDEN_FLOW_VERBS: readonly RegExp[] = [
   /\bflow\s+ac\s+(?:update|reseal|confirm)\b/,
   /\bflow\s+implemented\b/,
   /\bflow\s+complete\b/,
-  /\bflow\s+base\s+set\b/,
+  /\bflow\s+(?:base|branch|delivery)\s+set\b/,
   /\bflow\s+renumber\b/,
   /\bflow\s+(?:block|unblock)\b/,
   /\bflow\s+task\s+(?:add|depends|done|attempt|skip|lane)\b/,

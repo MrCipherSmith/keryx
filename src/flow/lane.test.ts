@@ -158,6 +158,7 @@ describe("flow task lane (AC6)", () => {
     const s = await started();
     await lane(s);
     expect((await s.task()).lane).toEqual({ branch: LANE });
+    expect((await s.flow()).history.at(-1)).toMatchObject({ event: "task-lane-set", detail: `T2: ${LANE}` });
     expect(s.asked).toEqual([]);
 
     const flow = await lane(s, { pr: `${PR}/files?w=1` });
@@ -191,7 +192,7 @@ describe("flow task lane (AC6)", () => {
     expect((await s.task()).lane).toBeUndefined();
   });
 
-  test.each(["#7", "7", "-Rother/repo", "https://github.com/acme/app/issues/7", "http://github.com/acme/app/pull/7"])(
+  test.each(["#7", "7", "-Rother/repo", "https://github.com/acme/app/issues/7", "http://github.com/acme/app/pull/7", "https://github.com/acme/app/pull/7abc"])(
     "refuses %s: not a pull request URL",
     async (pr) => {
       const s = await started();
@@ -239,6 +240,68 @@ describe("flow task lane (AC6)", () => {
     expect(await refusal(s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T99", branch: LANE }))).toContain("Task not found: T99");
     await done(s);
     expect(await refusal(lane(s))).toContain("T2 is already done");
+    // A task closed before dispositions were recorded counts as completed.
+    await s.patch((flow) => {
+      delete (flow.tasks.find((item) => item.id === "T2") as FlowTask).disposition;
+    });
+    expect(await refusal(lane(s))).toContain("T2 is already done");
+  });
+
+  test.each(["skipped", "failed", "blocked"] as const)("a task closed as %s can still take a lane", async (disposition) => {
+    const s = await started();
+    await done(s, { disposition, reason: "r" });
+    await lane(s);
+    expect((await s.task()).lane).toEqual({ branch: LANE });
+  });
+
+  test("refuses a closed flow and edited criteria", async () => {
+    const s = await started();
+    const { dir } = (await s.service.list({ cwd: s.root }))[0] as { dir: string };
+    const criteria = path.join(s.root, ".metaproject", "flows", path.basename(dir), "acceptance-criteria.md");
+    const text = await readFile(criteria, "utf8");
+    await writeFile(criteria, `${text}\n- AC2: added [verify: judged]\n`, "utf8");
+    expect(await refusal(lane(s))).toContain("Acceptance criteria do not match");
+    await writeFile(criteria, text, "utf8");
+    await s.patch((flow) => {
+      flow.status = "closed";
+    });
+    expect(await refusal(lane(s))).toContain(`flow task lane: flow ${s.id} is closed`);
+    expect((await s.task()).lane).toBeUndefined();
+  });
+
+  test("clears a lane recorded by mistake, with a reason in the journal; the task then closes as one without a lane", async () => {
+    const s = await started();
+    const clear = (reason: string) => s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T2", clear: reason });
+    expect(await refusal(clear("r"))).toContain("T2 has no lane");
+    await lane(s, { pr: PR });
+    expect(await refusal(clear(" "))).toContain("requires --reason");
+    expect(await refusal(clear("two\nlines"))).toContain("line");
+    expect((await s.task()).lane).toEqual({ branch: LANE, pr: PR });
+
+    const flow = await clear("it is T3's lane");
+    expect((await s.task()).lane).toBeUndefined();
+    expect(flow.history.at(-1)).toMatchObject({ event: "task-lane-cleared", detail: `T2: ${LANE} -> ${PR} (it is T3's lane)` });
+    await done(s);
+    expect((await s.task()).status).toBe("done");
+  });
+
+  test("a completed task keeps its lane", async () => {
+    const s = await started();
+    await lane(s, { pr: PR });
+    s.reads(() => MERGED);
+    await done(s);
+    expect(await refusal(s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T2", clear: "r" }))).toContain("T2 is already done");
+    expect((await s.task()).lane).toEqual({ branch: LANE, pr: PR });
+  });
+
+  test("`flow branch set` refuses a task's lane as the flow branch", async () => {
+    const s = await started();
+    await lane(s);
+    const set = (branch: string) => s.service.branchSet({ cwd: s.root, id: s.id, branch, reason: "r" });
+    expect(await refusal(set(LANE))).toContain(`"${LANE}" is the lane of T2`);
+    expect((await s.flow()).branch).toBe(FLOW_BRANCH);
+    await set("feat/flow-renamed");
+    expect((await s.flow()).branch).toBe("feat/flow-renamed");
   });
 
   test("fixes the delivery mode, so the gate cannot be switched off under a lane", async () => {
@@ -257,6 +320,9 @@ describe("which repository a pull request belongs to", () => {
     "git@github-work:acme/app.git",
     "ssh://git@github.com/acme/app.git",
     "https://github.com/Acme/App.git",
+    "https://github.com:443/acme/app.git",
+    "ssh://git@ssh.github.com:443/acme/app.git",
+    "git@github.com-work:acme/app.git",
   ])("remote %s owns it", async (remote) => {
     const s = await started("task-prs", remote);
     await lane(s, { pr: PR });
@@ -268,12 +334,96 @@ describe("which repository a pull request belongs to", () => {
     "https://github.com/other/app.git",
     "https://git.example.com/acme/app.git",
     "git@github.com:acme/app-two.git",
+    "git@git.example.com:acme/app.git",
     "",
   ])("remote %p does not", async (remote) => {
     const s = await started("task-prs", remote);
     s.reads(() => MERGED);
     expect(await refusal(lane(s, { pr: PR }))).toContain("belongs to another repository");
     expect(s.asked).toEqual([]);
+  });
+
+  // `gh` would be pointed at the host, with whatever credentials it has for it.
+  test.each(["git@github.com:acme/app.git", "git@github-work:acme/app.git"])(
+    "with the SSH remote %s, a URL on another host is not asked",
+    async (remote) => {
+      const s = await started("task-prs", remote);
+      expect(await refusal(lane(s, { pr: "https://evil.example/acme/app/pull/7" }))).toContain("belongs to another repository");
+      expect(s.asked).toEqual([]);
+    },
+  );
+
+  test("an SSH remote of another host owns the pull requests of that host", async () => {
+    const s = await started("task-prs", "git@git.example.com:acme/app.git");
+    await lane(s, { pr: "https://git.example.com/acme/app/pull/7" });
+    expect(s.asked).toEqual(["https://git.example.com/acme/app/pull/7"]);
+  });
+
+  test("any remote will do, and the case of the URL does not matter", async () => {
+    const s = await started("task-prs", "https://github.com/me/app.git");
+    await git(s.root, "remote", "add", "upstream", "https://github.com/acme/app.git");
+    await lane(s, { pr: "https://GitHub.com/Acme/App/pull/7" });
+    expect(s.asked).toHaveLength(1);
+  });
+
+  test("remotes that cannot be listed are named as the cause", async () => {
+    const s = await started();
+    await rm(path.join(s.root, ".git"), { recursive: true, force: true });
+    const { readLanePr } = await import("./lane");
+    const reading = await readLanePr(s.root, null, PR);
+    expect(reading).toMatchObject({ refusal: expect.stringContaining("`git remote -v` exited") });
+  });
+});
+
+describe("the pull request is read before the flow lock and judged under it", () => {
+  test("another writer gets through while GitHub is being asked", async () => {
+    const s = await started();
+    const other = async (): Promise<unknown> => s.service.taskAttempt({ cwd: s.root, id: s.id, taskId: "T1", outcome: "started" });
+    s.reads(async () => {
+      await other();
+      return answer();
+    });
+    await lane(s, { pr: PR });
+    s.reads(async () => {
+      await other();
+      return MERGED;
+    });
+    await done(s);
+    const flow = await s.flow();
+    expect(flow.tasks.find((task) => task.id === "T1")?.attempts?.count).toBe(2);
+    expect(flow.tasks.find((task) => task.id === "T2")).toMatchObject({ status: "done", lane: { branch: LANE, pr: PR } });
+  });
+
+  test("a lane changed meanwhile is not closed on the old answer", async () => {
+    const s = await started();
+    await lane(s, { pr: PR });
+    const change = (next: FlowTask["lane"]) =>
+      s.patch((flow) => {
+        (flow.tasks.find((task) => task.id === "T2") as FlowTask).lane = next;
+      });
+    s.reads(async () => {
+      await change({ branch: LANE, pr: "https://github.com/acme/app/pull/8" });
+      return MERGED;
+    });
+    expect(await refusal(done(s))).toContain("changed while its pull request was being read");
+    await change({ branch: LANE, pr: PR });
+    s.reads(async () => {
+      await change({ branch: "feat/other", pr: PR });
+      return MERGED;
+    });
+    expect(await refusal(done(s))).toContain(`comes from "${LANE}"`);
+    expect((await s.task()).status).toBe("todo");
+  });
+
+  test("a flow branch changed meanwhile is the one the base is held against", async () => {
+    const s = await started();
+    await lane(s, { pr: PR });
+    s.reads(async () => {
+      await s.service.branchSet({ cwd: s.root, id: s.id, branch: "feat/renamed", reason: "r" });
+      return MERGED;
+    });
+    expect(await refusal(done(s))).toContain('not into the flow branch "feat/renamed"');
+    expect((await s.task()).status).toBe("todo");
   });
 });
 
@@ -288,7 +438,7 @@ describe("flow task done with a lane (AC7)", () => {
     expect(before.status).toBe("todo");
     expect(before.disposition).toBeUndefined();
 
-    s.reads(() => MERGED);
+    s.reads(() => answer({ state: "merged" }));
     await done(s);
     expect(await s.task()).toMatchObject({ status: "done", disposition: "completed", lane: { branch: LANE, pr: PR } });
   });
@@ -334,6 +484,17 @@ describe("flow task done with a lane (AC7)", () => {
     expect(await refusal(done(s))).toContain("belongs to another repository");
   });
 
+  test("refuses when the flow has lost its recorded branch, and says how to record it", async () => {
+    const s = await started();
+    await lane(s, { pr: PR });
+    await s.patch((flow) => {
+      delete flow.branch;
+    });
+    s.reads(() => MERGED);
+    expect(await refusal(done(s))).toContain(`keryx flow branch set ${s.id}`);
+    expect((await s.task()).status).toBe("todo");
+  });
+
   test("refuses a lane that has no pull request", async () => {
     const s = await started();
     await lane(s);
@@ -372,6 +533,14 @@ describe("flow task done with a lane (AC7)", () => {
     await done(s, { disposition: "skipped", reason: "not needed" });
     expect(await refusal(done(s, { disposition: "completed" }))).toContain("still open");
     expect((await s.task()).disposition).toBe("skipped");
+  });
+
+  test("the reason of an earlier disposition does not justify a skip", async () => {
+    const s = await started();
+    await done(s, { disposition: "blocked", reason: "waiting" });
+    await lane(s, { pr: PR });
+    expect(await refusal(done(s, { disposition: "skipped" }))).toContain("still open");
+    expect((await s.task()).disposition).toBe("blocked");
   });
 
   test("a task without a lane and a single-pr flow close as before, unread", async () => {
@@ -417,8 +586,9 @@ describe("the command and the gh reader", () => {
     ]);
     return { code, out: `${stdout}${stderr}` };
   }
+  // Like the real one, it answers with the fields it was asked for: without `headRefName` in the request there is no answer.
   const says = (state: string, base = FLOW_BRANCH): string =>
-    `echo '${JSON.stringify({ isDraft: false, state, headRefOid: "abc", baseRefName: base, headRefName: LANE })}'`;
+    `case "$*" in *state*baseRefName,headRefName*) ;; *) echo "asked: $*" >&2; exit 1 ;; esac\necho '${JSON.stringify({ isDraft: false, state, headRefOid: "abc", baseRefName: base, headRefName: LANE })}'`;
 
   test(
     "records a lane, refuses while open and closes once merged",
@@ -437,6 +607,12 @@ describe("the command and the gh reader", () => {
       expect(open.code).toBe(1);
       expect(open.out).toContain("still open");
 
+      const cleared = await keryx(s, "exit 1", "flow", "task", "lane", s.id, "T2", "--clear", "--reason", "wrong task");
+      expect(cleared.code).toBe(0);
+      expect(cleared.out).toContain("cleared");
+      expect((await s.task()).lane).toBeUndefined();
+      expect((await keryx(s, says("OPEN"), ...args)).code).toBe(0);
+
       const merged = await keryx(s, says("MERGED"), "flow", "task", "done", s.id, "T2");
       expect(merged.code).toBe(0);
       expect((await s.task()).status).toBe("done");
@@ -451,6 +627,8 @@ describe("the command and the gh reader", () => {
       await lane(s, { pr: PR });
       for (const [gh, cause] of [
         [undefined, "gh"],
+        ["kill -9 $$", "gh was stopped before it answered"],
+        ["printf 'first\\033[31m line\\nsecond line\\n' >&2; exit 1", "could not be read: first [31m line"],
         ["echo 'HTTP 401: Bad credentials' >&2; exit 1", "HTTP 401: Bad credentials"],
         ["exit 4", "gh exited 4"],
         ["echo '<html>'", "not JSON"],
@@ -460,6 +638,8 @@ describe("the command and the gh reader", () => {
         expect(refused.code).toBe(1);
         expect(refused.out).toContain("could not be read");
         expect(refused.out).toContain(cause);
+        // One printable line, and a missing `gh` is not reported as a bad answer.
+        for (const stray of ["second line", "\u001b", ...(gh === undefined ? ["not JSON"] : [])]) expect(refused.out).not.toContain(stray);
       }
       expect((await s.task()).status).toBe("todo");
     },
@@ -476,6 +656,12 @@ describe("the command and the gh reader", () => {
         [s.id, "T2", "--branch", LANE, "--url", PR],
         [s.id, "T2", "--branch", LANE, "--branch", "other"],
         [s.id, "T2", "--branch", "--pr", PR],
+        [s.id, "T2", "--branch", LANE, "--pr", " "],
+        [s.id, "T2", "--branch", LANE, "--pr", PR, "--pr", PR],
+        [s.id, "T2", "--branch", LANE, "--reason", "r"],
+        [s.id, "T2", "--clear"],
+        [s.id, "T2", "--clear", "--reason", " "],
+        [s.id, "T2", "--clear", "--reason", "r", "--branch", LANE],
       ]) {
         const refused = await keryx(s, "exit 1", "flow", "task", "lane", ...args);
         expect(refused.code).toBe(1);

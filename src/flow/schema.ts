@@ -78,7 +78,7 @@ export function flowStateSchema(): Record<string, unknown> {
         type: "string",
         enum: ["single-pr", "task-prs"],
         description:
-          "flow 571: how code tasks are delivered. Absent reads as `single-pr`. Set by `flow init --delivery` or `flow delivery set`, never once a task has an attempt or a code task is done.",
+          "flow 571: how code tasks are delivered. Absent reads as `single-pr`. Set by `flow init --delivery` or `flow delivery set`, never once a task has an attempt or a lane, or a code task is done.",
       },
       branch: {
         type: "string",

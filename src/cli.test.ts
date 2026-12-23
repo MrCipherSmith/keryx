@@ -394,10 +394,11 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       // Flow 364: the read-only completion check.
       "  keryx flow check-complete <id> [--merged <commit>] [--confirm-token <token>] [--json]   (every completion gate plus the PR's merge state; writes nothing)\n",
       // Flow 571: the delivery mode and the flow's own branch.
-      '  keryx flow delivery set <id> single-pr|task-prs --reason "<why>"   (how code tasks land; `flow init --delivery task-prs` sets it at creation; refused once a task has an attempt or a code task is done)\n',
+      '  keryx flow delivery set <id> single-pr|task-prs --reason "<why>"   (how code tasks land; `flow init --delivery task-prs` sets it at creation; refused once a task has an attempt or a lane, or a code task is done)\n',
       '  keryx flow branch set <id> --branch <branch> --reason "<why>"   (record or repair the flow branch of a task-prs flow; never the base branch)\n',
       // Flow 571: a task's lane.
       "  keryx flow task lane <id> <taskId> --branch <branch> [--pr <url>]   (task-prs flows: the task's own branch and its pull request into the flow branch; `task done` then waits for that merge)\n",
+      '  keryx flow task lane <id> <taskId> --clear --reason "<why>"   (take off a lane recorded by mistake; journaled)\n',
       // Flow 469: only these additions and the declared implemented-line change are allowed.
       '  keryx flow base set <id> --base <branch> --reason "<why>"\n',
       '    [--accept-gate <gate|review:condition>]... --reason "<why>" [--answered-by <host:ref>] (fresh operator approval; no blanket --force)\n',
