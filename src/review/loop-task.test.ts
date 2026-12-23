@@ -3,6 +3,7 @@
 // Every round is written by the package writer and read back off disk by the command, so the target
 // the filter reads is the one that is really recorded. The writer is called directly and not through
 // `review ingest`, which asks GitHub for the base of a pull request.
+// One manifest is edited afterwards: the round with no target, which the writer cannot produce.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -221,7 +222,7 @@ describe("574 AC3: review loop --task on a task with a lane", () => {
 });
 
 // The lane is T1: pull request https://<host>/acme/app/pull/11, branch feat/flow-t1. `<host>` stands for the lane's host.
-const MATCHING: ReadonlyArray<readonly [kinds: readonly string[], refs: readonly string[]]> = [
+const MATCHING: ReadonlyArray<readonly [kinds: ReadonlyArray<ManagedReviewTarget["kind"]>, refs: readonly string[]]> = [
   [
     ["pr", "report"],
     [
@@ -252,7 +253,7 @@ const OTHER: typeof MATCHING = [
     ],
   ],
   [["branch"], ["11", "feat/flow-t11"]],
-  [["issue", "commit", "path"], ["https://<host>/acme/app/pull/11", "acme/app#11", "11", "feat/flow-t1"]],
+  [["issue", "path"], ["https://<host>/acme/app/pull/11", "acme/app#11", "11", "feat/flow-t1"]],
 ];
 const ROWS = ["github.com", "git.example.test"].flatMap((host) =>
   [
@@ -267,14 +268,7 @@ const ROWS = ["github.com", "git.example.test"].flatMap((host) =>
 
 test.each(ROWS)("574 AC3: lane on $host: $kind $ref $verdict", async ({ host, kind, ref, seen }) => {
   await editFlowJson("flow.json", (text) => text.replaceAll("https://github.com/", `https://${host}/`));
-  // The writer has no `commit` kind, so the kind is put into the manifest it wrote.
-  const reviewId = await record("report", ref);
-  await editFlowJson(path.join("reviews", reviewId, "manifest.json"), (text) => {
-    const manifest = JSON.parse(text) as { target: { kind: string; ref: string } };
-    expect(manifest.target.ref).toBe(ref);
-    manifest.target.kind = kind;
-    return JSON.stringify(manifest);
-  });
+  await record(kind, ref);
 
   const { out } = await loop("--task", "T1");
   expect(out).toContain(`rounds_seen: ${seen}\n`);
