@@ -348,9 +348,14 @@ function removeFile(file: string): boolean {
   }
 }
 
+/** Erase the bot token file without touching the bot's identity record. True when it is gone. */
+export function eraseBotTokenFile(dir?: string): boolean {
+  return removeFile(botTokenPath(dir));
+}
+
 /** Erase the bot token file. True when it is gone (including when it never existed). */
 export function removeBotToken(dir?: string): boolean {
-  const removed = removeFile(botTokenPath(dir));
+  const removed = eraseBotTokenFile(dir);
   if (removed) releaseBotIdentity("hub", dir);
   return removed;
 }

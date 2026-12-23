@@ -6979,6 +6979,9 @@ async function executeCallUnbounded(
     // is not asked to approve what cannot run.
     const refusedBeforeApproval = tool.refuseBeforeApproval?.(input);
     if (refusedBeforeApproval !== undefined) return refusedBeforeApproval;
+    // Nor to approve input the tool would then refuse as invalid.
+    const invalidBeforeApproval = await tool.validateBeforeApproval?.(input);
+    if (invalidBeforeApproval !== undefined) return invalidBeforeApproval;
     if (gated.decision === "auto" && !untrustedOrigin && risky === undefined) {
       review?.record("automatic", call.name, `approved by mode ${mode}`);
       onAutoApproved?.(call.name, call.input, { destructive: false, credentials: false });

@@ -106,6 +106,14 @@ const SPECS: readonly VerbSpec[] = [
   { capability: "read", words: ["schedule", "list"], operands: [], min: 0, options: {} },
   { capability: "read", words: ["schedule", "show"], operands: [ID], min: 1, options: {} },
   { capability: "read", words: ["assistant", "pending"], operands: [], min: 0, options: { "--json": {}, "--session": { valued: true, pattern: NAME } } },
+  // The spend ledger of this machine, whatever the project: reads its files and writes nothing (spend.ts).
+  {
+    capability: "read",
+    words: ["assistant", "spend"],
+    operands: [],
+    min: 0,
+    options: { "--json": {}, "--by": { valued: true, pattern: /^(project|session|day)$/ }, "--day": { valued: true, pattern: DATE }, "--days": { valued: true, pattern: NUMBER }, "--since": { valued: true, pattern: /^(\d{1,4}[mhdw]|\d{4}-\d{2}-\d{2})$/ } },
+  },
   {
     capability: "read",
     words: ["openspec", "list"],

@@ -27,8 +27,10 @@
 // whole turn, not only for `project_session_send`). Control characters are stripped from
 // every name a directory or a session supplied.
 
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { slugHandle } from "../assistant/address-book";
 import { ANSWER_VERBS, type AnswerInput, type AnswerResult, type AnswerVerb } from "../assistant/request-answer";
 import { type Errand, errandTakesWork } from "../assistant/errands";
 import type { PreferenceDeps } from "../assistant/preferences";
@@ -419,6 +421,22 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
 }
 
 /**
+ * Why nothing matched `requested` when it means a folder without `.metaproject/index.md`: only a folder that holds the
+ * file has an `@name` (address-book.ts), so a project listed from Keryx Desktop answers to its path until then.
+ */
+function missingIndex(projects: readonly AssistantProject[], requested: string): string | undefined {
+  const isPath = path.isAbsolute(requested);
+  const name = requested.replace(/^@/u, "").toLowerCase();
+  const folders = isPath
+    ? [requested]
+    : projects.filter((entry) => entry.handle === undefined && [entry.displayName, path.basename(entry.path)].some((of) => slugHandle(of) === name)).map((entry) => entry.path);
+  const [folder] = folders;
+  if (folder === undefined || folders.length > 1 || !existsSync(folder) || existsSync(path.join(folder, ".metaproject", "index.md"))) return undefined;
+  const until = isPath ? "Open it in Keryx Desktop" : "Name it by its path";
+  return `${display(folder)} has no .metaproject/index.md, so keryx does not know ${isPath ? "it as a project" : `the name "${display(requested)}"`}. ${until}, or run \`keryx init\` there`;
+}
+
+/**
  * The one project `requested` names: its path, its projectId, or (when unique) its display name. A path or a name
  * matches as stored or as `projects_list` shows it, control characters stripped (review r1 F-033): the model copies
  * what it was shown. A project whose folder is gone is refused.
@@ -451,6 +469,8 @@ export function resolveProject(
   const quoted = `"${display(requested)}"`;
   const [only] = matches;
   if (only === undefined) {
+    const missing = missingIndex(projects, requested);
+    if (missing !== undefined) return { ok: false, error: `${tool} refused: ${missing}; ${nothing}` };
     return { ok: false, error: `${tool} refused: ${quoted} is not a project keryx or Keryx Desktop knows; projects_list shows them` };
   }
   if (matches.length > 1) {

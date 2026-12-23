@@ -89,6 +89,7 @@ import {
   type StatusEvent,
   type StreamEventName,
 } from "./protocol";
+import { asCodeBlock } from "./code-block";
 import { derivedBearerNonce, SERVE_PROOF_HEADER } from "./shell-token";
 import { type InlineKeyboard } from "./types";
 
@@ -340,6 +341,9 @@ interface ArmedOwn {
 
 const MAX_ARMED_OWN = 128;
 
+/** What was sent to the shell as the answer, as the corrected message names it. */
+type SentAnswer = "your own answer" | "the choice made here";
+
 /** A prompt that reached its final state: kept so a late press can be put back to it (flow 387, AC21). */
 interface FinishedPrompt {
   sessionId: string;
@@ -352,10 +356,10 @@ interface FinishedPrompt {
    */
   rememberOf?: { original: string | undefined; who: string; when: string; pattern: string } | undefined;
   /**
-   * Set when an own answer was written to the shell's stream (flow 401): a write is not receipt, so if the
-   * shell then says it was answered in the dock (`prompt-close` by "shell"), the message is corrected.
+   * Set when the answer to a question was written to the shell's stream (flow 401): a write is not receipt, so if
+   * the shell then closes the question (`prompt-close`), it did not use that answer and the message is corrected.
    */
-  ownSent?: { original: string | undefined } | undefined;
+  answerSent?: { original: string | undefined; what: SentAnswer } | undefined;
 }
 
 const MAX_FINISHED_PROMPTS = 128;
@@ -985,6 +989,8 @@ export class RemoteHttpSurface {
       labels,
       ...(value.forUserId === undefined ? {} : { forUserId: value.forUserId }),
       ...(own ? { own: true } : {}),
+      ...(value.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(value.inDesktop === true || value.openInDesktop === true ? { inDesktop: true } : {}),
       timer: this.timers.setTimeout(() => this.expireChoice(promptId), timeoutMs),
     });
     this.scheduleReminder("question", promptId);
@@ -1041,11 +1047,13 @@ export class RemoteHttpSurface {
     const entry = this.choices.get(value.promptId);
     if (entry === undefined || entry.sessionId !== value.sessionId) {
       const done = this.finished.get(value.promptId);
-      if (done?.ownSent !== undefined && done.sessionId === value.sessionId && value.by === "shell") {
-        // The own answer was confirmed in the topic, but the dock answered first and the shell dropped it.
-        this.finishApproval(value.promptId, done.sessionId, done.messageId, done.ownSent.original, {
-          result: `Answered in the shell at ${clockText(this.now())}: your own answer was not used.`,
-          shortReply: "The shell answered first, so your own answer was not used.",
+      if (done?.answerSent !== undefined && done.sessionId === value.sessionId) {
+        // The answer was confirmed in the topic, but the question was settled first and the shell dropped it.
+        const { original, what } = done.answerSent;
+        const settled = value.by === "shell" ? answeredIn : "Closed";
+        this.finishApproval(value.promptId, done.sessionId, done.messageId, original, {
+          result: `${settled} at ${clockText(this.now())}: ${what} was not used.`,
+          shortReply: `${settled} first, so ${what} was not used.`,
         });
         return ok({ closed: true });
       }
@@ -1055,8 +1063,8 @@ export class RemoteHttpSurface {
     const when = clockText(this.now());
     const answered = value.by === "shell";
     this.finishApproval(value.promptId, entry.sessionId, entry.messageId, entry.text, {
-      result: answered ? `Answered in the shell at ${when}.` : `Cancelled at ${when}: the question is no longer open.`,
-      shortReply: answered ? "Answered in the shell." : "That question is no longer open.",
+      result: answered ? `${answeredIn} at ${when}.` : `Cancelled at ${when}: the question is no longer open.`,
+      shortReply: answered ? `${answeredIn}.` : "That question is no longer open.",
     });
     return ok({ closed: true });
   }
@@ -1500,7 +1508,7 @@ export class RemoteHttpSurface {
       this.finishApproval(id, sessionId, entry.messageId, entry.text, {
         result: `Chosen: ${entry.labels[choice.index]} (${callback.by ?? "you"}, ${when}).`,
         shortReply: `Chosen: ${entry.labels[choice.index]}.`,
-      });
+      }, "the choice made here");
       return;
     }
     if (entry !== undefined) {
@@ -1613,7 +1621,7 @@ export class RemoteHttpSurface {
           : `Not delivered at ${when}: the shell is not connected, so nothing changed.`,
         shortReply: told ? "Your own answer was sent." : "Not delivered: the shell is not connected, so nothing changed.",
       },
-      told,
+      told ? "your own answer" : undefined,
     );
   }
 
@@ -1655,8 +1663,12 @@ export class RemoteHttpSurface {
       this.streams.get(entry.sessionId)?.write(encodeSseEvent("choice", closed));
     }
     this.finishApproval(promptId, entry.sessionId, entry.messageId, entry.text, {
-      result: `Expired at ${clockText(this.now())}: no answer, nothing changed.`,
-      shortReply: "That question expired: no answer, nothing changed.",
+      result: entry.openInDesktop === true
+        ? `Expired at ${clockText(this.now())}: nothing was chosen. Answer it in Keryx Desktop.`
+        : `Expired at ${clockText(this.now())}: no answer, nothing changed.`,
+      shortReply: entry.openInDesktop === true
+        ? "The buttons of that question expired. Answer it in Keryx Desktop."
+        : "That question expired: no answer, nothing changed.",
     });
   }
 
@@ -1683,7 +1695,7 @@ export class RemoteHttpSurface {
     messageId: number | undefined,
     original: string | undefined,
     outcome: { result: string; shortReply: string },
-    ownSent = false,
+    answerSent?: SentAnswer,
   ): void {
     const finalText = messageId === undefined ? outcome.result : settledText(original, outcome.result);
     this.finished.delete(approvalId);
@@ -1692,7 +1704,7 @@ export class RemoteHttpSurface {
       ...(messageId === undefined ? {} : { messageId }),
       finalText,
       shortReply: outcome.shortReply,
-      ...(ownSent ? { ownSent: { original } } : {}),
+      ...(answerSent === undefined ? {} : { answerSent: { original, what: answerSent } }),
     });
     while (this.finished.size > MAX_FINISHED_PROMPTS) {
       const oldest = this.finished.keys().next().value;
@@ -1850,8 +1862,12 @@ export class RemoteHttpSurface {
         this.dropChoice(id);
         if (!this.closed && entry.messageId !== undefined) {
           this.finishApproval(id, stream.sessionId, entry.messageId, entry.text, {
-            result: `Cancelled at ${clockText(this.now())}: the shell disconnected, nothing changed.`,
-            shortReply: "Question cancelled: the shell disconnected, nothing changed.",
+            result: entry.inDesktop === true
+              ? `Closed at ${clockText(this.now())}: the connection to Desktop was lost. If the question is still open, answer it in Keryx Desktop.`
+              : `Cancelled at ${clockText(this.now())}: the shell disconnected, nothing changed.`,
+            shortReply: entry.inDesktop === true
+              ? "The connection to Desktop was lost. If the question is still open, answer it in Keryx Desktop."
+              : "Question cancelled: the shell disconnected, nothing changed.",
           });
         }
       }
@@ -1881,20 +1897,4 @@ export function reminderExcerpt(text: string | undefined): string {
 export function alwaysButtonText(pattern: string): string {
   const text = `Always: ${pattern.replace(/\s+/g, " ")}`;
   return text.length <= MAX_BUTTON_TEXT_CHARS ? text : `${text.slice(0, MAX_BUTTON_TEXT_CHARS - 1)}…`;
-}
-
-/** The longest backtick run left in a code block: the fence is one longer, and stays under the renderer's fence limit. */
-const MAX_BACKTICK_RUN = 8;
-
-/**
- * `text` in a fenced block that renders as one literal `<pre>` whatever `text` holds.
- * The fence is one backtick longer than any run inside, so no line can close it; a
- * run too long for a fence the renderer accepts is cut with zero-width spaces first.
- */
-export function asCodeBlock(text: string): string {
-  // An empty block would not render as a pre, so a blank prompt shows a placeholder.
-  const safe = (text.trim().length === 0 ? "(empty)" : text).replace(/\r\n?/g, "\n").replace(/`{9,}/g, (run) => (run.match(/`{1,8}/g) as string[]).join("​"));
-  const longest = Math.max(0, ...(safe.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(Math.max(3, Math.min(longest, MAX_BACKTICK_RUN) + 1));
-  return `${fence}\n${safe}\n${fence}`;
 }

@@ -51,6 +51,8 @@ const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const LABEL_MAX = 160;
 const TASK_MAX = 100;
+/** A line that opens or closes a code block, its language word included. */
+const FENCE_LINE = /^[ \t]*(?:`{3,}|~{3,})[ \t]*[\w+#.-]*[ \t]*$/;
 /** How long a continued card is kept after the press, for the word that its send was refused after all. */
 export const CONTINUE_WATCH_MS = 60 * 60_000;
 
@@ -134,7 +136,7 @@ function cleanLines(text: string, max: number): string {
   const lines = redactSensitiveText(text)
     .split(/\r?\n/)
     .map((line) => {
-      const fence = /^\s*```/.test(line);
+      const fence = FENCE_LINE.test(line);
       if (fence) fenced = !fenced;
       const shown = sanitiseNotifyText(line, max, redactSensitiveText, fenced || fence ? (inside) => inside : defangOutsideCode);
       return `${/^[ \t]*/.exec(line)?.[0] ?? ""}${shown}`.trimEnd();

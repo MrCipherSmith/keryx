@@ -160,7 +160,7 @@ import { isReviewLayersCommand, isReviewParityCommand, isReviewReadinessCommand,
 import { isRemoteControlCommand, readlineRemoteControlText } from "../tui/remote-control-surface";
 import { conversationHistoryText } from "../tui/conversation-history";
 import { ChannelsClient } from "../remote/channels-client";
-import { loadRemoteConfig } from "../remote/config";
+import { remoteAllowedUserIds } from "../remote/channel-record";
 import { isChannelsCommand, loadChannelsSnapshot, readlineChannelsText } from "../tui/channels-surface";
 import { isIntakeCommand, readlineIntakeText } from "../tui/intake-surface";
 import {
@@ -4637,10 +4637,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             operatorConfirm: {
               projectRoot: cwd,
               // Flow 464: the second check of a remote answer, read fresh so a config edit applies without a restart.
-              allowedUserIds: () => {
-                const loaded = loadRemoteConfig();
-                return loaded.ok ? loaded.value.allowedUserIds : undefined;
-              },
+              allowedUserIds: () => remoteAllowedUserIds(),
             },
             ...(reviewAgentsTools.length === 0 ? {} : { reviewAgents: { tools: reviewAgentsTools } }),
           }),

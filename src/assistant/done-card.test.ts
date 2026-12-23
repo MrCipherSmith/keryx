@@ -143,6 +143,19 @@ describe("the post", () => {
     expect(listDoneCards(dir)).toEqual([]);
   });
 
+  test("a code block shows its lines without the fence, and a file name outside one still cannot become a link", async () => {
+    queue({ text: "Created notes.txt:\n\n```text\nnotes.txt\n```\nDone." });
+    clock += 1;
+    queue({ sessionId: "other-1", text: "~~~\r\nhttps://evil.example\r\n~~~\r\nand ```inline``` stays" });
+    await processNow().flush();
+    const [first, second] = api.sent.map((message) => message.text);
+    expect(first).toMatch(/<pre>[^`]*notes\.txt[^`]*<\/pre>/);
+    expect(first).toContain("Created notes[.]txt:");
+    expect(first).not.toContain("```");
+    expect(second).toMatch(/<pre>[^~]*https:\/\/evil\.example[^~]*<\/pre>/);
+    expect(second).not.toContain("~~~");
+  });
+
   test("the project and home folders are shortened: an absolute path would name the owner's account", async () => {
     const card = queue({ status: "failed", text: `Edited ${ALPHA}/src/app and ${homedir()}/.zshrc`, reason: `no ${homedir()}/x` });
     await processNow().flush();

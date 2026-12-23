@@ -5,9 +5,7 @@
 //     owner question is one record wherever it is shown;
 //   - answered in Telegram: one transition, `answered` by the owner in `telegram`; Desktop's card drops on it;
 //   - answered in Desktop: the Telegram card closes saying "Answered in Keryx Desktop", and a late press there is
-//     refused naming the state and the place;
-//   - the vetted format question: a Desktop answer the projected decision could not use is recorded `withdrawn`, not
-//     `answered`, so the record follows what the tool got.
+//     refused naming the state and the place.
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -22,6 +20,7 @@ import { press, stubProvider, TELEGRAM } from "../assistant/telegram.test-helper
 import type { AssistantRequest } from "../assistant/types";
 import type { ProviderPort } from "../harness/provider/types";
 import { ASK_USER_CANCEL, type AskUserFn } from "../lib/ask-user-contract";
+import type { ChoiceClaim } from "../remote/client";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE } from "./protocol";
 import { harness } from "./server-harness.test-helpers";
@@ -172,66 +171,11 @@ describe("flag on: the broker row is one projection of the session's record", ()
   }, TIMEOUT_MS);
 });
 
-describe("flag on: the vetted format question records what the tool got", () => {
-  test("a Desktop answer the projected decision could not use is `withdrawn`, not `answered`", async () => {
-    const dir = path.join(tempDir("keryx-vetted-registry-"), "home");
-    mkdirSync(dir, { recursive: true });
-    let ask!: AskUserFn;
-    let finish!: () => void;
-    const wait = new Promise<void>((resolve) => { finish = resolve; });
-    let started!: () => void;
-    const entered = new Promise<void>((resolve) => { started = resolve; });
-    const provider = {
-      describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
-      stream: (_request: unknown, opts: { attemptId: string }) => (async function* () { started(); await wait; yield { sequence: 0, attemptId: opts.attemptId, kind: "model_end" }; })(),
-    } as unknown as ProviderPort;
-    const h = harness({
-      profile: "shell",
-      provider,
-      assistant: { dir, relayAvailable: () => false },
-      buildShellRoster: (input) => { if (input.askUser) ask = input.askUser; return []; },
-      telegramBindingTestOnly: { create: () => ({
-        start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true,
-        askChoice: async () => new Promise(() => {}),
-      }) },
-    });
-    try {
-      const init = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { _meta: { keryx: { askUser: true } } } });
-      await h.waitFor((f) => f.id === init);
-      const create = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
-      const sessionId = String((await h.waitFor((f) => f.id === create)).result?.sessionId);
-      const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
-      await h.waitFor((f) => f.id === attach);
-      const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hello" }] });
-      await entered;
-      const answer = ask({ question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "" }, { id: "long", label: "Detailed", description: "" }] });
-      const question = await h.waitFor((f) => f.method === "_keryx/ask_user");
-      // The turn ends while the question waits: the decision is no longer current, so Desktop's answer cannot be used.
-      finish();
-      await h.waitFor((f) => f.id === prompt);
-      h.respond(question.id as string, { result: { outcome: "answered", answers: ["Concise"] } });
-      expect(await answer).toBe(ASK_USER_CANCEL);
-
-      const [record] = journal(dir).list();
-      expect(record?.source.clientRequestId).toBe(String(question.id));
-      expect(record?.state).toBe("withdrawn");
-      expect(record?.history.map((e) => [e.to, e.by, e.where])).toEqual([
-        ["open", "keryx", "project-session"],
-        ["withdrawn", "keryx", "session"],
-      ]);
-      expect(record?.history.at(-1)?.reason).toBe("the Desktop answer came after the question was settled; it was not used");
-    } finally {
-      finish();
-      await h.end();
-    }
-  }, TIMEOUT_MS);
-});
-
 // Review r3: an answer the record refuses is never handed to the tool, and its record does not stay open.
 const IS_ROOT = typeof process.getuid === "function" && process.getuid() === 0;
 
 /** A shell session whose turn waits, with the session's own `ask_user` in hand (and, optionally, its Telegram topic). */
-async function waitingSession(options: { assistantEnv?: Record<string, string>; telegram?: { claim: (c: (index: number, fromId: number) => boolean) => void } }) {
+async function waitingSession(options: { assistantEnv?: Record<string, string>; telegram?: { claim: (c: ChoiceClaim) => void } }) {
   const dir = path.join(tempDir("keryx-r3-registry-"), "home");
   mkdirSync(dir, { recursive: true });
   let ask!: AskUserFn;
@@ -251,7 +195,7 @@ async function waitingSession(options: { assistantEnv?: Record<string, string>; 
     buildShellRoster: (input) => { if (input.askUser) ask = input.askUser; return []; },
     ...(telegram !== undefined ? { telegramBindingTestOnly: { create: () => ({
       start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true,
-      askChoice: async (_q: string, _rows: unknown, _timeout: unknown, opts: { claim: (index: number, fromId: number) => boolean }) => { telegram.claim(opts.claim); return new Promise(() => {}); },
+      askChoice: async (_q: string, _rows: unknown, _timeout: unknown, opts: { claim: ChoiceClaim }) => { telegram.claim(opts.claim); return new Promise(() => {}); },
     }) } } : {}),
   });
   const init = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { _meta: { keryx: { askUser: true } } } });
@@ -270,7 +214,7 @@ async function waitingSession(options: { assistantEnv?: Record<string, string>; 
 const FORMAT = { question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "" }, { id: "long", label: "Detailed", description: "" }] };
 
 describe("review r3: a refused answer never reaches the tool", () => {
-  test.skipIf(IS_ROOT)("the vetted question: a Desktop answer the record refuses (its journal cannot be read) is declined", async () => {
+  test.skipIf(IS_ROOT)("a question in the topic: a Desktop answer the record refuses (its journal cannot be read) is declined", async () => {
     const s = await waitingSession({ telegram: { claim: () => undefined } });
     try {
       const answer = s.ask()(FORMAT);
@@ -285,16 +229,14 @@ describe("review r3: a refused answer never reaches the tool", () => {
     }
   }, TIMEOUT_MS);
 
-  test.skipIf(IS_ROOT)("the vetted question: a Telegram answer the record refuses is not claimed", async () => {
-    let claim!: (index: number, fromId: number) => boolean;
+  test.skipIf(IS_ROOT)("a question in the topic: a Telegram answer the record refuses is not claimed", async () => {
+    let claim!: ChoiceClaim;
     const s = await waitingSession({ telegram: { claim: (c) => { claim = c; } } });
     try {
       void s.ask()(FORMAT);
-      const question = await s.h.waitFor((f) => f.method === "_keryx/ask_user");
-      const project = s.h.request("_keryx/telegram/project-question", { sessionId: s.sessionId, requestId: question.id });
-      expect((await s.h.waitFor((f) => f.id === project)).result).toEqual({ projected: true });
+      await s.h.waitFor((f) => f.method === "_keryx/ask_user");
       chmodSync(s.journal, 0o000);
-      expect(claim(1, 42)).toBe(false);
+      expect(claim({ kind: "index", index: 1 }, 42)).toBe(false);
     } finally {
       chmodSync(s.journal, 0o600);
       s.finish();
