@@ -58,7 +58,7 @@ import { isOrphaned } from "./stale";
 import { readRequest } from "./store";
 import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
 import { staysInProject } from "./project-path";
-import { callOwnerRisk, type JudgedCall, type OwnerRiskContext } from "./owner-risk";
+import { callOwnerRisk, writesFiles, type JudgedCall, type OwnerRiskContext } from "./owner-risk";
 import { shellAnswerable, type ShellContext } from "./shell-answerable";
 import { capabilityApprovalEnabled, requestCapability } from "./capabilities";
 import { processIsAlive } from "./telegram-runtime";
@@ -245,7 +245,7 @@ export function assistantMayAnswer(
 export function ownerMustAnswer(call: JudgedCall, context: OwnerRiskContext, settings: { readonly project: string; readonly dir?: string; readonly env?: NodeJS.ProcessEnv }): string | undefined {
   const risk = callOwnerRisk(call, context);
   if (risk !== undefined) return risk;
-  const cls: RequestClass | undefined = call.tool === "shell_exec" ? "project-shell" : call.kind === "edit" ? "project-write" : undefined;
+  const cls: RequestClass | undefined = call.tool === "shell_exec" ? "project-shell" : writesFiles(call) ? "project-write" : undefined;
   if (cls === undefined) return undefined;
   if (capabilityApprovalEnabled(settings.env)) return "can change the project, and your settings keep every change for you";
   const loaded = loadRights(settings.dir);

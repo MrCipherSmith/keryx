@@ -264,23 +264,32 @@ What you write to the assistant in Telegram yourself is your own instruction. Th
 | Reads, searches, side questions | No card | No card |
 | Ordinary source and test edits, tests, lint, build, and any other command keryx can read and finds no risk in | A card, which the assistant may answer where it [may](#reading-a-project) | No card |
 | Deletes or overwrites files; pushes to git, rewrites history, publishes, releases or deploys | A card, only you | A card, only you |
+| Deletes data from a database (`DROP`, `TRUNCATE`, a `DELETE` without `WHERE`, `prisma migrate reset`, `FLUSHALL`), or sends a file to another machine | A card, only you | A card, only you |
+| Adds, updates or removes a dependency, in any package manager. Installing what the lockfile or manifest already names is ordinary work | A card, only you | A card, only you |
 | Touches credentials (`.env`, `~/.ssh`, `~/.aws`, a password store, a token command) | A card, only you | A card, only you |
-| Edits a file that decides what runs (`.git`, hooks, `package.json`, agent and editor configuration), or changes keryx's own rights, preferences and limits | A card, only you | A card, only you |
+| Edits a file that decides what runs (`.git`, hooks, `package.json`, CI workflows, agent and editor configuration), or changes keryx's own rights, preferences and limits | A card, only you | A card, only you |
 | Starts another agent, managed or from a command (`claude`, `codex`, `keryx shell`) | A card, only you, or a refusal where Ask mode does not start one | A card, only you |
 | Runs, resumes or makes a schedule | A card, only you; in trust or auto it says that the run will not ask | The same |
-| A command keryx cannot read: decoded text piped to a shell, a command name built from a variable | A card, only you | A card, only you |
+| A command keryx cannot read: decoded or downloaded text that is run, a command name built from a variable | A card, only you | A card, only you |
 
 - **It is the same on every route:** the assistant's own calls and its subagents, a project session (new, open, or with the text waiting in its queue), a text that follows a stop, an errand, **Continue** and **Raise its limit**, what follows a project's reply, and the child agents the work starts.
 - **The card says why:** "It deletes files", "It pushes to git". It shows in Desktop and in Telegram. The assistant cannot answer it, whatever [rights](#rights) it has. It waits five minutes by default and is then denied.
 - **The stricter setting wins.** A rights file that sets project commands or edits to `never`, or one that cannot be read, or the capabilities switch, brings those to you as well. A preference in your own words ("always ask me before running commands") is something the assistant follows, not a rule keryx enforces.
 - **Auto is held to Trust** for this work.
 - **A message you forward** is somebody else's text. Work it starts asks before every change, and only you answer.
+- **Outside text you allowed.** When the chat has read a web page, a file or a session's reply, its next send waits for your card. Once you allow that card, the text it sends counts as yours: the project session works by the table above. Read the text on the card before you allow it.
+- **A text the assistant sends is never a command.** `/mode auto` or `/model` from the chat reaches the session as plain words, so the chat cannot loosen a session's mode that way.
 - **Agents that cannot ask** (managed Antigravity and Grok Build) are refused.
 - **A child agent's push** and other calls keryx never lets a child make are refused as before, not put on a card.
 
 **What this means for your phone.** Someone who holds your unlocked Telegram can have the assistant change code in your projects without a card, and can press the buttons on the cards. Lock Telegram with a passcode, or set the sessions to **ask** and the rights to `never` if that is too much.
 
-**What keryx recognises.** It reads the command line and knows the common forms. It does not see what a script file, a test or a build does when it runs.
+**What keryx recognises.** It reads the command line and knows the forms an agent would naturally write, also inside `npx`, `pnpm dlx`, `uv run`, `bash -c`, `find -exec`, a workspace script or a heredoc that is run. Code after `node -e` or `python3 -c` is judged by the calls in it. The limits:
+
+- It guards against an agent's mistake, not against disguise. An alias, a `trap`, `busybox rm`, `arch rm`, git's internal commands, `sed`'s `w` command, or a call put together from strings is not recognised.
+- It does not see what a script file, a test or a build does when it runs, unless the same command line wrote or downloaded the file. A `Makefile` or a script the assistant edits as part of the task is an ordinary edit, so running it afterwards shows no card.
+- A build, test or lint script from `package.json` may clean up after itself and write files. A push, a publish, credentials or another agent inside it still ask.
+- `docker compose down` passes; with `-v` or `--rmi`, which delete volumes or images, it asks.
 
 A message you type in the assistant chat in Desktop follows the session's mode, as before. A message in a session's own [topic](desktop-telegram.md), where there is no assistant, asks before every change. When Keryx cannot tell where a text began, as when Keryx Desktop or the background service is older than the other, the session asks for everything too. The daily digest only posts a message and starts no work.
 

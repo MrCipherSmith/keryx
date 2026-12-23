@@ -174,6 +174,23 @@ test("a new session opened for a Telegram message in the chat's Trust mode asks 
   await project.waitFor((f) => f.id === id && f.method === undefined);
 }, T);
 
+test("a text the assistant sent is never a command, however an older Desktop sends it; the operator's own is", async () => {
+  const project = shellHarness({ rounds: [textRound("I cannot change that.")] });
+  cleanups.push(() => project.end());
+  await project.initialize();
+  const { sessionId } = await project.newSession();
+  const say = async (meta?: Record<string, unknown>): Promise<string> => {
+    const from = project.frames.length;
+    const id = project.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/mode auto" }], ...(meta === undefined ? {} : { _meta: { keryx: meta } }) });
+    await project.waitFor((f) => f.id === id && f.method === undefined);
+    return JSON.stringify(project.frames.slice(from));
+  };
+  const passed = await say({ source: "assistant", workOrigin: "assistant" });
+  expect(passed).toContain("I cannot change that.");
+  expect(passed).not.toContain("current_mode_update");
+  expect(await say()).toContain("current_mode_update");
+}, T);
+
 const patchOf = (file: string): string => `diff --git a/${file} b/${file}\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1 @@\n+new\n`;
 const ROUTINE: readonly (readonly [string, unknown])[] = [["shell_exec", { command: "touch x" }], ["apply_patch", { patch: patchOf("a.ts") }], ["shell_exec", { command: "bun test" }]];
 const RISKY: readonly (readonly [string, unknown])[] = [
