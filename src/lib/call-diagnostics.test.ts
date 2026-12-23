@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createCallDiagnostics, MAX_TURN_STALL_REPORTS } from "./call-diagnostics";
+import { createCallDiagnostics, MAX_TURN_STALL_REPORTS, TURN_PHASES, type TurnPhase } from "./call-diagnostics";
 
 function fakeClock(): { now: () => number; advance: (ms: number) => void } {
   let t = 1_000_000;
@@ -254,7 +254,12 @@ describe("turn tracking", () => {
     diag.end("c1", "ok");
     diag.tick();
     expect(lines).toHaveLength(0);
+    // The wait ended just now, however long the call took: only what follows counts.
     diag.end("c2", "ok");
+    clock.advance(10 * MIN - 1);
+    diag.tick();
+    expect(lines).toHaveLength(0);
+    clock.advance(1);
     diag.tick();
     expect(lines).toHaveLength(1);
     expect((JSON.parse(lines[0] ?? "{}") as { reason: string }).reason).toBe("turn-stall");
@@ -285,6 +290,7 @@ describe("turn tracking", () => {
     diag.tick();
     expect(lines).toHaveLength(0);
     diag.end(second, "ok");
+    clock.advance(10 * MIN);
     diag.tick();
     expect(lines).toHaveLength(1);
   });
@@ -327,13 +333,60 @@ describe("turn tracking", () => {
     expect(lines).toHaveLength(1);
   });
 
-  test("a long model request is not a turn stall", () => {
+  // Spelled out rather than read from TURN_PHASES: a phase whose limit changes has to change here too.
+  const limits: Record<TurnPhase, number | undefined> = {
+    start: 10, "model.request": undefined, "model.done": 10, "batch.start": 10, "batch.spawn.wait": 10, "batch.spawn.settled": 10,
+    "batch.aborted": 10, "batch.end": 10, "call.exec": 10, "call.result": 10, "call.persist": 10, "call.accepted": 10,
+    "operator.wait": 30, "tasks.wait": undefined, "stop-hook": 10,
+  };
+  test.each(Object.keys(TURN_PHASES) as TurnPhase[])("a turn parked in %s is a stall at that phase's limit", (phase) => {
     const { diag, clock, lines } = setup();
     const key = diag.turnBegin("t1");
-    diag.turnPhase(key, "model.request", { batchId: "r2" });
-    clock.advance(30 * MIN);
+    if (phase !== "start") diag.turnPhase(key, phase, { batchId: "r2" });
+    const limit = limits[phase];
+    clock.advance((limit ?? 600) * MIN - 1);
     diag.tick();
     expect(lines).toHaveLength(0);
+    clock.advance(1);
+    diag.tick();
+    expect(lines).toHaveLength(limit === undefined ? 0 : 1);
+  });
+
+  test("a call's reviewer question gets the operator's limit, like an approval", () => {
+    const { diag, clock, lines } = setup();
+    diag.stage(diag.begin("s1", "spawn_subagent"), "reviewer-question");
+    clock.advance(30 * MIN - 1);
+    diag.tick();
+    expect(lines).toHaveLength(0);
+    clock.advance(1);
+    diag.tick();
+    expect(lines).toHaveLength(1);
+  });
+
+  test("only a call the phase waits on keeps a tool wait from being a stall", () => {
+    const { diag, clock, lines } = setup();
+    const key = diag.turnBegin("t1");
+    diag.turnPhase(key, "call.exec", { batchId: "r1", callId: "c1" });
+    diag.begin("side-call", "bash", { watched: false, turnId: key });
+    clock.advance(10 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(1);
+  });
+
+  test("each turn that stalls is reported, also soon after another one", () => {
+    const { diag, clock, lines } = setup();
+    diag.turnPhase(diag.turnBegin("t"), "call.persist", { batchId: "r1" });
+    clock.advance(5 * MIN);
+    const second = diag.turnBegin("t"); // the same id: kept apart, not overwritten
+    expect(second).toBe("t~2");
+    diag.turnPhase(second, "call.persist", { batchId: "r1" });
+    clock.advance(5 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(1);
+    clock.advance(5 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(2);
+    expect((JSON.parse(lines[1] ?? "{}") as { recent: string[] }).recent.at(-1)).toContain("turn#t~2@call.persist");
   });
 
   test("another turn's call with the same provider id does not hide a turn's stall", () => {
@@ -382,21 +435,13 @@ describe("turn tracking", () => {
     expect(lines).toHaveLength(1);
   });
 
-  test("the hold on background tasks is not a turn stall", () => {
-    const { diag, clock, lines } = setup();
-    diag.turnPhase(diag.turnBegin("t1"), "tasks.wait", { batchId: "r2" });
-    clock.advance(29 * MIN);
-    diag.tick();
-    expect(lines).toHaveLength(0);
-  });
-
   test("a dump keeps a stalled turn's own last steps when other turns have filled the ring", () => {
     const { diag, clock, lines } = setup();
     const parked = diag.turnBegin("parked");
     diag.turnPhase(parked, "call.result", { batchId: "r1", callId: "c1" });
     diag.turnPhase(parked, "call.persist", { batchId: "r1", callId: "c1" });
     const busy = diag.turnBegin("busy");
-    for (let i = 0; i < 400; i += 1) diag.turnPhase(busy, "model.request", { batchId: `r${i}` });
+    for (let i = 0; i < 1_000; i += 1) diag.turnPhase(busy, "model.request", { batchId: `r${i}` });
     clock.advance(10 * MIN);
     diag.tick();
     const dumped = JSON.parse(lines[0] ?? "{}") as { recent: string[]; turns: { id: string; recent: string[] }[] };
@@ -404,6 +449,60 @@ describe("turn tracking", () => {
     const own = dumped.turns.find((t) => t.id === "parked")?.recent ?? [];
     expect(own.map((l) => l.slice(l.indexOf(" ") + 1))).toEqual(["call.result batch=r1 call=c1", "call.persist batch=r1 call=c1"]);
     expect(dumped.turns.find((t) => t.id === "busy")?.recent).toHaveLength(20);
+  });
+
+  test("the journal's rows say which turn and session they are about, and repeat what rotation would lose", () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "turn-journal-"));
+    const clock = fakeClock();
+    const diag = createCallDiagnostics({ now: clock.now, sink: () => {} });
+    const stop = diag.start({ sessionId: "s", configDir, continuous: true, intervalMs: 3_600_000 });
+    try {
+      const key = diag.turnBegin("t1", { sessionId: "chat-1" });
+      diag.turnPhase(key, "batch.end", { batchId: "r1", callId: "old" });
+      diag.inTurn(key, () => diag.begin("c1", "bash", { watched: false }));
+      diag.turnPhase(key, "call.persist", { callId: "c1" });
+      diag.event("session.lease_lost", undefined, { sessionId: "chat-1" });
+      clock.advance(10 * MIN);
+      diag.tick();
+      diag.turnPhase(key, "model.done");
+      diag.tick();
+      clock.advance(10 * MIN);
+      diag.tick();
+      diag.turnEnd(key, "completed");
+      const rows = readFileSync(diag.journalPath() as string, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      const of = (kind: string): Record<string, unknown>[] => rows.filter((row) => row.kind === kind).map(({ ts: _ts, ...row }) => row);
+      expect(of("turn.phase")).toEqual([{ kind: "turn.phase", turnId: "t1", sessionId: "chat-1", phase: "batch.end", batchId: "r1", callId: "old" }]);
+      expect(of("call.begin")).toEqual([{ kind: "call.begin", id: "c1", name: "bash", turnId: "t1" }]);
+      expect(of("snapshot")[0]).toMatchObject({
+        pid: process.pid, lostSessions: ["chat-1"], calls: [{ id: "c1", turnId: "t1" }], turns: [{ id: "t1", sessionId: "chat-1" }],
+      });
+      expect(of("turn.stall")).toEqual([
+        { kind: "turn.stall", turnId: "t1", sessionId: "chat-1", phase: "call.persist", phaseAgeMs: 10 * MIN, callId: "c1" },
+        { kind: "turn.stall", turnId: "t1", sessionId: "chat-1", phase: "model.done", phaseAgeMs: 10 * MIN },
+      ]);
+      expect(of("turn.end")).toEqual([
+        { kind: "turn.end", turnId: "t1", sessionId: "chat-1", outcome: "completed", ageMs: 20 * MIN, lastPhase: "model.done" },
+      ]);
+      expect(diag.snapshot("t").calls[0]).toMatchObject({ id: "c1", turnId: "t1" });
+    } finally {
+      stop();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  test("the lost sessions a snapshot repeats are the latest twenty", () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "turn-journal-"));
+    const diag = createCallDiagnostics();
+    const stop = diag.start({ sessionId: "s", configDir, continuous: true, intervalMs: 3_600_000 });
+    try {
+      for (let i = 0; i < 25; i += 1) diag.event("session.lease_lost", undefined, { sessionId: `chat-${i}` });
+      diag.tick();
+      const last = JSON.parse(readFileSync(diag.journalPath() as string, "utf8").trim().split("\n").at(-1) as string) as { lostSessions: string[] };
+      expect(last.lostSessions).toEqual(Array.from({ length: 20 }, (_, i) => `chat-${i + 5}`));
+    } finally {
+      stop();
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   test("the journal gets the coarse path, the session and how the turn ended", () => {

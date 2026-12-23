@@ -464,13 +464,22 @@ export function needsLostLeaseNotice(line: {
 }
 
 /**
+ * Journal a save skipped because the session's lease is lost, named by its session. The one emitter of
+ * `session.save_refused`: a shell calls it once per lost lease (through {@link LeaseLossWatch}), the ACP
+ * server once per turn it refuses.
+ */
+export function journalSaveRefused(sessionId: string | undefined): void {
+  callDiagnostics.event("session.save_refused", undefined, sessionId === undefined ? {} : { sessionId });
+}
+
+/**
  * The persist guard every interactive surface puts in front of its saves
  * (review F1). `track` follows the lease the surface currently holds;
  * `canPersist` is false once that lease is lost, checking the disk so a
  * take-over since the last heartbeat is caught at the write; `notify` runs
  * once per lost lease with the operator line. The first save refused after
- * the loss is journaled here (the loss itself by the lease), so every surface
- * leaves the same trace: a shell that silently stops saving otherwise looks,
+ * the loss is journaled here (the loss itself by the lease), so both shells
+ * leave the same trace: a shell that silently stops saving otherwise looks,
  * afterwards, exactly like a turn that never produced its results.
  */
 export interface LeaseLossWatch {
@@ -503,7 +512,7 @@ export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandl
     noteSaveRefused() {
       if (refusalJournaled) return;
       refusalJournaled = true;
-      callDiagnostics.event("session.save_refused", undefined, current === undefined ? {} : { sessionId: current.sessionId });
+      journalSaveRefused(current?.sessionId);
     },
   };
 }

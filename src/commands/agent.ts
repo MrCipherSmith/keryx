@@ -2908,9 +2908,12 @@ export async function runAgentTurn(
   try {
     const coreResult = await callDiagnostics.inTurn(turnKey, () =>
       runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors, turnKey));
+    // The abort first: with same-round recovery the core reports a model call that failed for good as
+    // `interrupted` too, so only the signal says the operator stopped the turn.
     const endedAs: TurnOutcome =
-      coreResult.finishReason === "interrupted" || options.signal?.aborted === true ? "interrupted"
-        : coreResult.providerError !== undefined ? "provider-error" : "completed";
+      options.signal?.aborted === true ? "interrupted"
+        : coreResult.providerError !== undefined ? "provider-error"
+          : coreResult.finishReason === "interrupted" ? "interrupted" : "completed";
     const result = caughtToolErrors.length > 0 ? { ...coreResult, caughtToolErrors } : coreResult;
     callDiagnostics.turnPhase(turnKey, "stop-hook");
     // Without this the next turn, hours or days later, carries the old request out together with the new one. A turn
@@ -3614,15 +3617,21 @@ async function runAgentTurnCore(
     if (turnKey !== undefined) callDiagnostics.turnPhase(turnKey, phase, ids);
   };
   // An operator question parks the turn for as long as they take; the stall watcher gives such a
-  // phase a longer limit. The phase before it is restored afterwards, with a fresh clock.
+  // phase a longer limit. The phase before it is restored afterwards, with a fresh clock, and not
+  // journaled a second time.
   const whileOperatorAnswers = async <T>(wait: () => Promise<T>): Promise<T> => {
     const before = lastTurnPhase;
     turnPhase("operator.wait", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);
     try {
       return await wait();
     } finally {
-      turnPhase(before.phase, before.ids);
+      lastTurnPhase = before;
+      if (turnKey !== undefined) callDiagnostics.turnPhase(turnKey, before.phase, before.ids, { resumed: true });
     }
+  };
+  const wrapUpPhases = (): WrapUpPhases => {
+    const ids = { batchId: `r${roundState.round}` };
+    return { streaming: () => turnPhase("model.request", ids), streamed: () => turnPhase("model.done", ids) };
   };
   // Said once per turn: the session's directory is gone (lease lost, ref detached), so tool
   // outputs and Trail entries are not written for this turn.
@@ -4150,7 +4159,6 @@ async function runAgentTurnCore(
           : `round budget exhausted (${stop?.used ?? 0}/${stop?.limit ?? 0} rounds)`;
     system(`\n[budget] Stopping tools: ${why}. One final round to submit a result…\n`);
     roundState.round += 1;
-    turnPhase("model.request", { batchId: `r${roundState.round}` });
     const outcome = await finishWithSubmitResult(
       io,
       deps,
@@ -4158,6 +4166,7 @@ async function runAgentTurnCore(
       parentRunId,
       why,
       signal,
+      wrapUpPhases(),
       pruneSessionDir(io, deps, options),
       buildPromptCacheKey(options, history),
       (await readPlan()).snapshot,
@@ -4171,6 +4180,7 @@ async function runAgentTurnCore(
       ...(stop !== undefined ? { budgetStop: stop } : {}),
       ...(outcome.submitted !== undefined ? { submittedResult: outcome.submitted } : {}),
       ...(outcome.error !== undefined ? { submitResultError: outcome.error } : {}),
+      ...(outcome.providerError !== undefined ? { providerError: outcome.providerError } : {}),
     };
   };
 
@@ -4673,7 +4683,7 @@ async function runAgentTurnCore(
             if (attemptError?.detail?.transientOverload403 === true) {
               if (overload403Retries >= 3) {
                 system("\n[error] OpenAI overload retry limit reached (3 retries); try again later.\n");
-                return { finishReason: "interrupted" };
+                return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };
               }
               overload403Retries += 1;
             }
@@ -4690,7 +4700,7 @@ async function runAgentTurnCore(
             } catch {
               if (!isAborted()) {
                 system("\n[error] Recovery wait failed; turn stopped.\n");
-                return { finishReason: "interrupted" };
+                return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };
               }
             }
             continue;
@@ -5789,7 +5799,6 @@ async function runAgentTurnCore(
       }
       if (roundState.round < roundState.maxRounds) {
         roundState.round += 1;
-        turnPhase("model.request", { batchId: `r${roundState.round}` });
         const wrapUp = await finishWithBudgetSummary(
         io,
         deps,
@@ -5797,6 +5806,7 @@ async function runAgentTurnCore(
         parentRunId,
         { maxAttempts, toolLog },
         signal,
+        wrapUpPhases(),
         pruneSessionDir(io, deps, options),
         buildPromptCacheKey(options, history),
         (await readPlan()).snapshot,
@@ -5804,6 +5814,9 @@ async function runAgentTurnCore(
         if (wrapUp.aborted) {
           system(TURN_INTERRUPTED_LINE);
           return { finishReason: "interrupted" };
+        }
+        if (wrapUp.providerError !== undefined) {
+          return { finishReason: "no-progress", providerError: wrapUp.providerError };
         }
       } else {
         system(
@@ -5880,6 +5893,14 @@ export async function offerRoundLimitReset(
   return "reset";
 }
 
+type ProviderFailure = NonNullable<RunAgentTurnResult["providerError"]>;
+
+/** Where a wrap-up round reports its stream to the turn trace: a park after the stream is not a long model request. */
+interface WrapUpPhases {
+  streaming(): void;
+  streamed(): void;
+}
+
 /**
  * What one wrap-up provider round produced — see {@link streamWrapUpRound}.
  */
@@ -5889,6 +5910,8 @@ interface WrapUpRoundOutcome {
   calls: PendingCall[];
   /** The round's reasoning, ready to attach to its assistant message (`undefined` when there was none). */
   reasoning: MessageReasoning | undefined;
+  /** The round's model call failed, by either route below: what the turn reports as its `providerError`. */
+  failure?: ProviderFailure;
   /** Message of a `provider_error` event that ended the round (already shown to the operator). */
   providerError?: string;
   /** Message of an exception the stream threw (NOT shown — each caller words its own notice). */
@@ -5915,6 +5938,7 @@ async function streamWrapUpRound(
   request: NormalizedRequest,
   signal: AbortSignal | undefined,
   system: (text: string) => void,
+  phases: WrapUpPhases,
 ): Promise<WrapUpRoundOutcome> {
   const now = deps.now ?? (() => new Date().toISOString());
   let assistantText = "";
@@ -5944,9 +5968,11 @@ async function streamWrapUpRound(
   };
   const nameById = new Map<string, string>();
   const calls: PendingCall[] = [];
+  let failure: ProviderFailure | undefined;
   let providerError: string | undefined;
   let thrownError: string | undefined;
   let aborted = false;
+  phases.streaming();
   try {
     const streamOptions = {
       attemptId: deps.idSeq(),
@@ -6000,6 +6026,7 @@ async function streamWrapUpRound(
       } else if (event.kind === "provider_error") {
         system(formatProviderErrorMessage(event.error));
         providerError = event.error?.message ?? event.error?.kind ?? "provider error";
+        failure = providerErrorResult(event.error, providerError).providerError;
         break;
       } else if (event.kind === "model_end") {
         break;
@@ -6010,8 +6037,10 @@ async function streamWrapUpRound(
       aborted = true;
     } else {
       thrownError = cause instanceof Error ? cause.message : String(cause);
+      failure = providerErrorResult(undefined, cause).providerError;
     }
   }
+  phases.streamed();
 
   flushReasoning();
   const durationMs = computeReasoningDurationMs(reasoningStartedAt, reasoningEndedAt);
@@ -6029,6 +6058,7 @@ async function streamWrapUpRound(
     assistantText,
     calls,
     reasoning,
+    ...(failure !== undefined ? { failure } : {}),
     ...(providerError !== undefined ? { providerError } : {}),
     ...(thrownError !== undefined ? { thrownError } : {}),
     aborted,
@@ -6056,13 +6086,14 @@ async function finishWithBudgetSummary(
   // reached the provider call, so the round streamed to completion — the one
   // "final" turn call still uninterruptible by construction.
   signal: AbortSignal | undefined,
+  phases: WrapUpPhases,
   // Flow 387 T11: live session dir for the prune step's `tool-output/` files
   // (review r1 F-001: set only when the host keeps the originals).
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
   planSnapshot?: string,
-): Promise<{ aborted: boolean }> {
+): Promise<{ aborted: boolean; providerError?: ProviderFailure }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
       io.onSystem(text);
@@ -6127,7 +6158,7 @@ async function finishWithBudgetSummary(
   // argument `streamWrapUpRound` takes for its own `streamOptions` below.
   const request: NormalizedRequest = signal === undefined ? { ...baseRequest } : { ...baseRequest, signal };
 
-  const round = await streamWrapUpRound(io, deps, request, signal, system);
+  const round = await streamWrapUpRound(io, deps, request, signal, system, phases);
   // Review F-006, applied here too (flow 352 review r1, M-1): an abort during
   // the wrap-up is an interruption, never a budget outcome — and the text
   // streamed before the cut is not a complete turn, so it does not enter
@@ -6153,7 +6184,7 @@ async function finishWithBudgetSummary(
         "needed `keryx …` command directly (e.g. `keryx wiki enrich --all`).\n",
     );
   }
-  return { aborted: false };
+  return { aborted: false, ...(round.failure !== undefined ? { providerError: round.failure } : {}) };
 }
 
 /**
@@ -6174,13 +6205,14 @@ async function finishWithSubmitResult(
   parentRunId: string,
   why: string,
   signal: AbortSignal | undefined,
+  phases: WrapUpPhases,
   // Flow 387 T11: live session dir for the prune step's `tool-output/` files
   // (review r1 F-001: set only when the host keeps the originals).
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
   planSnapshot?: string,
-): Promise<{ submitted?: SubmittedResult; error?: string; aborted?: true }> {
+): Promise<{ submitted?: SubmittedResult; error?: string; providerError?: ProviderFailure; aborted?: true }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
       io.onSystem(text);
@@ -6224,7 +6256,7 @@ async function finishWithSubmitResult(
   };
   const request: NormalizedRequest = signal === undefined ? { ...baseRequest } : { ...baseRequest, signal };
 
-  const round = await streamWrapUpRound(io, deps, request, signal, system);
+  const round = await streamWrapUpRound(io, deps, request, signal, system, phases);
   // Review F-006: an abort during this round is an interruption, never a
   // budget outcome — checked before the thrown-error branch, since an abort
   // commonly surfaces as a stream exception.
@@ -6233,7 +6265,7 @@ async function finishWithSubmitResult(
   }
   if (round.thrownError !== undefined) {
     system(`\n[error] final round failed: ${round.thrownError}\n`);
-    return { error: `the final round failed: ${round.thrownError}` };
+    return { error: `the final round failed: ${round.thrownError}`, ...(round.failure !== undefined ? { providerError: round.failure } : {}) };
   }
   const { assistantText, calls } = round;
 
@@ -6280,7 +6312,7 @@ async function finishWithSubmitResult(
   // Review F-005: a round that ended on a provider error failed; it did not
   // merely "make no call", and the reason must say which.
   if (round.providerError !== undefined) {
-    return { error: `the final round failed: ${round.providerError}` };
+    return { error: `the final round failed: ${round.providerError}`, ...(round.failure !== undefined ? { providerError: round.failure } : {}) };
   }
   if (calls.length === 0) {
     system(`\n[budget] The final round returned no ${SUBMIT_RESULT_TOOL_NAME} call.\n`);

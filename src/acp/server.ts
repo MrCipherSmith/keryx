@@ -52,8 +52,7 @@ import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/b
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, requestFromPrompt, resolveProjectRoot, titleFromPrompt } from "../session";
 import type { SessionRecordedModel } from "../session/store";
-import { callDiagnostics } from "../lib/call-diagnostics";
-import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError } from "../session/lease";
+import { describeLeaseHolder, describeLeaseLoss, journalSaveRefused, SessionLeasedError } from "../session/lease";
 import {
   readSessionFlags,
   setSessionFlagsAsync,
@@ -4674,7 +4673,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (!registry.canPersist(sessionId)) {
         // Another instance took the lease over mid-turn: its transcript is not
         // ours to rewrite. Said to the client instead of writing silently.
-        callDiagnostics.event("session.save_refused", undefined, { sessionId });
+        journalSaveRefused(sessionId);
         refuse({
           code: JSON_RPC_ERROR_CODES.internalError,
           message: describeLeaseLoss(state.lease).trim(),

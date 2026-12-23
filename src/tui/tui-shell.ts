@@ -10232,10 +10232,10 @@ export async function launchTuiAgentShell(opts: {
       }
       // An operator line in a shell that lost the session lease still runs, but nothing of it is
       // saved. Say so at the moment it is sent, not only once when the lease was lost. A shell
-      // command is not a message (and `/new` is the way out), so it gets no notice.
+      // command (any "/" line, as the router below reads it) is not a message (and `/new` is the way out), so it gets no notice.
       if (needsLostLeaseNotice({
         fromOperator: origin === "operator" && source === undefined && !looksLikeHcMessage(line),
-        isShellCommand: !skipSlashRouting && findAgentCommand(line, "agent") !== undefined,
+        isShellCommand: !skipSlashRouting && line.startsWith("/"),
         fromQueue,
         canPersist: () => sessionLease.canPersist(),
       })) {

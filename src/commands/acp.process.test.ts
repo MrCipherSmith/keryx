@@ -184,7 +184,13 @@ describe("keryx acp (real stdio process)", () => {
     await conn.replyTo(1);
     const journals = [...new Bun.Glob("**/diagnostics/acp-*.events.ndjson").scanSync({ cwd: env.HOME as string, dot: true })];
     expect(journals).toHaveLength(1);
-    expect(readFileSync(path.join(env.HOME as string, journals[0] as string), "utf8")).toContain('"kind":"session.start"');
+    const journal = (): string => readFileSync(path.join(env.HOME as string, journals[0] as string), "utf8");
+    expect(journal()).toContain('"kind":"session.start"');
+    expect(conn.stderrText()).not.toContain("diagnostics");
+    conn.proc.stdin.end();
+    await conn.proc.exited;
+    // Closed by the client: the journal says the process stopped, rather than just breaking off.
+    expect(journal().trim().split("\n").at(-1)).toContain('"kind":"session.stop"');
     expect(conn.stderrText()).not.toContain("diagnostics");
   });
 

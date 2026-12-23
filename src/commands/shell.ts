@@ -1324,7 +1324,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     });
     if (noteLines > 0) archive.push(...history.slice(-noteLines));
 
-    if (needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: () => leaseWatch.canPersist() })) {
+    if (needsLostLeaseNotice({ fromOperator: !looksLikeHcMessage(line), isShellCommand: false, canPersist: () => leaseWatch.canPersist() })) {
       system(LOST_LEASE_INPUT_NOTICE);
     }
 
