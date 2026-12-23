@@ -1211,8 +1211,8 @@ test("a Telegram message keryx keeps refusing as busy fails once the deadline pa
   await waitFor(() => text(view.el).includes("The assistant stayed busy and the message was not sent. Send it again."));
 });
 
-test("a refused send outlasts keryx's 5 min permission wait of a project request's turn", () => {
-  expect(SEND_RETRY_DEADLINE_MS).toBeGreaterThan(5 * 60_000);
+test("a refused send outlasts keryx's 5 min permission wait and 7 min of retries in a turn it started itself", () => {
+  expect(SEND_RETRY_DEADLINE_MS).toBeGreaterThan((5 + 7) * 60_000);
 });
 
 test("keryx's own turn (a project's reply) holds the chat busy: a Telegram message queues behind it and goes when it ends", async () => {

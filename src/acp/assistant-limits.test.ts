@@ -386,6 +386,21 @@ describe("inside a turn", () => {
     expect(JSON.stringify(history)).toContain("This turn stops here");
   }, 20_000);
 
+  test("the limit is crossed while the first call of a turn the queue checked is retried: the retry is not made", async () => {
+    limitOf(box.dir, 1);
+    const inner = recordingProvider([[{ kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "HTTP 504" } }], textRound("never said")]);
+    const held = heldProvider(inner.provider);
+    host(held.provider);
+    await running();
+    queueIncoming(box.dir, "look around");
+    await until(() => held.asked() === 1, "the first model call");
+    chatSpent(box.dataDir, 1.5);
+    held.release();
+    await until(() => mirrored("This turn stops here: the daily limit of $1.00 is reached ($1.50 spent today).") === 1, "the visible end of the turn");
+    await service?.idle();
+    expect(inner.requests).toHaveLength(1);
+  }, 20_000);
+
   test("the turn the owner allowed runs over the limit to its end", async () => {
     overLimit();
     const model = recordingProvider(readThen([textRound("All of it.")]));
