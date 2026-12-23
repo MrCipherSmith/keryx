@@ -211,6 +211,11 @@ export interface InteractiveTool {
     ctx?: Pick<InteractiveToolContext, "workOrigin">,
   ) => InteractiveToolResult | undefined;
   /**
+   * As `refuseBeforeApproval`, for a check of the input that has to wait (a schema read from disk). Asked after it, and
+   * read only for a `delegate`-risk tool (`spawn_subagent`'s brief of a managed child). No side effect.
+   */
+  validateBeforeApproval?: (input: Record<string, unknown>) => Promise<InteractiveToolResult | undefined>;
+  /**
    * One line, in keryx's words, saying what a `write`-risk call acts on, shown on its approval (`ApprovalMeta.summary`):
    * the assistant's `project_request_answer` names the request it answers. Synchronous, with no side effect.
    */

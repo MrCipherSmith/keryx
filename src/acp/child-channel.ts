@@ -412,6 +412,18 @@ export type WaitResult =
 const LIVE: ReadonlySet<ChildState> = new Set(["starting", "working", "approval", "idle"]);
 const BUSY: ReadonlySet<ChildState> = new Set(["starting", "working", "approval"]);
 
+const invalidBrief = (errors: readonly string[]): Refused => refused("invalid-brief", "the brief does not validate against child-task.schema.json", errors);
+
+/** A refusal as the model reads it, its errors one per line. */
+export const refusalText = (refusal: Pick<Refused, "message" | "errors">): string =>
+  refusal.errors === undefined ? refusal.message : `${refusal.message}\n${refusal.errors.join("\n")}`;
+
+/** Why `brief` cannot start a managed child: what `start` would refuse it with, for a check before the call's approval. */
+export async function briefRefusal(brief: unknown): Promise<string | undefined> {
+  const checked = await validateBrief(brief);
+  return checked.ok ? undefined : refusalText(invalidBrief(checked.errors));
+}
+
 export class ChildChannel {
   private readonly children = new Map<string, LiveChild>();
   /** Names taken by a start still in progress: reserved before its first await, never reused (§2.2). */
@@ -538,7 +550,7 @@ export class ChildChannel {
       return fail(refused("client-cannot-show-children", "this client did not declare managedChildren, so nobody could see the child's work"));
     }
     const brief = await validateBrief(request.brief);
-    if (!brief.ok) return fail(refused("invalid-brief", "the brief does not validate against child-task.schema.json", brief.errors));
+    if (!brief.ok) return fail(invalidBrief(brief.errors));
 
     const rawAgent = typeof request.runtime["agent"] === "string" ? request.runtime["agent"] : undefined;
     if (rawAgent === undefined) return fail(refused("agent-not-resumable", "runtime.agent is required for a managed child"));

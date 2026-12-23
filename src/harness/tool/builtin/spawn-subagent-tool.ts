@@ -924,6 +924,8 @@ export interface SpawnSubagentToolDeps {
    * dispatch without `managed`.
    */
   managedStartRefusal?: (request: { readonly runtime: Record<string, unknown>; readonly workOrigin?: WorkOrigin }) => string | undefined;
+  /** Why a managed child cannot take this brief, with the errors, or undefined. Read before the call's approval too. */
+  managedBriefRefusal?: (brief: unknown) => Promise<string | undefined>;
   /**
    * OPTIONAL lifecycle hook runtime (flow 306 / W6, task T6). Absent ⇒
    * byte-identical to today: neither `SubagentStart` nor `SubagentStop` ever
@@ -1482,6 +1484,11 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           : readExternalRuntimeRequest(input) !== undefined
             ? deps.externalStartRefusal?.(workOrigin)
             : undefined;
+      return reason === undefined ? undefined : { status: "Denied", isError: true, output: reason };
+    },
+    validateBeforeApproval: async (input): Promise<StructuredSubagentResult | undefined> => {
+      if (readManagedRuntimeRequest(input) === undefined) return undefined;
+      const reason = await deps.managedBriefRefusal?.(input.brief);
       return reason === undefined ? undefined : { status: "Denied", isError: true, output: reason };
     },
     invoke: async (input, toolCtx, activity?: ReviewerActivity): Promise<StructuredSubagentResult> => {

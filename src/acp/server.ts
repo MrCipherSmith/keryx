@@ -254,7 +254,7 @@ import { hostedReviewForTurn, readHostedSessionReview, reviewLaunchOptions, writ
 import { hasReadySoloReview, resumeSessionReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
-import { ChildChannel, clientManagesChildren, type ChildChannelDeps } from "./child-channel";
+import { briefRefusal, ChildChannel, clientManagesChildren, refusalText, type ChildChannelDeps } from "./child-channel";
 import { childEditPatch } from "./child-edit-patch";
 import { createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
 import { continueTargetOf } from "../assistant/done-card";
@@ -3769,7 +3769,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         const started = await childChannelFor(sessionId, state).start({ ...request, workOrigin: request.workOrigin ?? "unknown" });
         return started.ok
           ? { status: "Completed", isError: false, output: started.output }
-          : { status: "Denied", isError: true, output: started.errors === undefined ? started.message : `${started.message}\n${started.errors.join("\n")}` };
+          : { status: "Denied", isError: true, output: refusalText(started) };
       },
       // D-11, before the approval: in `ask` the start is refused without asking the operator to approve it first.
       // A turn that must ask before every action is also refused an agent that cannot ask.
@@ -3777,6 +3777,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         const state = registry.get(sessionId);
         return state === undefined ? undefined : childChannelFor(sessionId, state).startRefusal(runtime, workOrigin ?? "unknown")?.message;
       },
+      managedBriefRefusal: briefRefusal,
       externalStartRefusal: externalRunOriginRefusal,
       getParentModel: parent,
       getSessionReview: () => sessionReviewOf(sessionId),

@@ -11,7 +11,7 @@
 // unit tests call the tools directly with injected registry, feed and client seams.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ADDRESS_BOOK_ENV, readStoredDesktopProjects, refreshAddressBook } from "../assistant/address-book";
@@ -557,6 +557,30 @@ describe("the assistant tools over injected seams", () => {
     expect(clientSendsToProject({ _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: "yes" } } })).toBe(false);
     expect(clientSendsToProject({})).toBe(false);
     expect(clientSendsToProject(undefined)).toBe(false);
+  });
+
+  test("a folder without .metaproject/index.md is refused with the missing file and what to do, by name and by path", () => {
+    const folder = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-no-index-"))), "Web App");
+    mkdirSync(path.join(folder, ".metaproject"), { recursive: true });
+    try {
+      const fromDesktop: AssistantProject = { path: folder, displayName: "Web App", registered: false, desktop: true };
+      const refuse = (project: string, projects: AssistantProject[]): string | undefined =>
+        tools({ sendToProject: answering({ kind: "result", result: { opened: true } }), projects })["project_session_send"]!.refuseBeforeApproval?.({ project, text: "hi" })?.output;
+      for (const name of ["@web-app", "web-app"]) {
+        expect(refuse(name, [fromDesktop])).toBe(
+          `project_session_send refused: ${folder} has no .metaproject/index.md, so keryx does not know the name "${name}". Name it by its path, or run \`keryx init\` there; nothing was sent`,
+        );
+      }
+      expect(refuse(folder, [])).toContain(`${folder} has no .metaproject/index.md, so keryx does not know it as a project. Open it in Keryx Desktop`);
+      // It still answers to its path, and a name nobody has, two folders share, or an initialized folder has is said as before.
+      expect(refuse(folder, [fromDesktop])).toBeUndefined();
+      expect(refuse("@other", [fromDesktop])).toContain("is not a project keryx or Keryx Desktop knows");
+      expect(refuse("@web-app", [fromDesktop, { ...fromDesktop, path: path.dirname(folder) }])).toContain("is not a project keryx or Keryx Desktop knows");
+      writeFileSync(path.join(folder, ".metaproject", "index.md"), "# Index\n");
+      expect(refuse("@web-app", [fromDesktop])).toContain("is not a project keryx or Keryx Desktop knows");
+    } finally {
+      rmSync(path.dirname(folder), { recursive: true, force: true });
+    }
   });
 
   test("refused before approval: an empty text, an unknown, an ambiguous or a missing project", () => {
