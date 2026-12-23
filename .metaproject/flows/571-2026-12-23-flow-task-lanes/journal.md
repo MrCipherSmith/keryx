@@ -83,6 +83,6 @@
 
 ## 2026-12-23 T13 landed
 - T13 landed through pull request 1778, merge commit `4df585922`, all checks green on head `5887ffe96`. One round with 8 reviewers: one `minor` (no test for what `flow task plan` prints about the model), fixed and rechecked by the testing reviewer.
-- The owner merged it by hand: auto mode blocked the lane's combined `gh pr ready && gh pr merge` command. Earlier lanes ran the two as separate commands. The mode file should say to run them separately.
+- The owner merged it by hand: auto mode blocked the lane's combined `gh pr ready && gh pr merge` command. A blocked merge is the operator's to decide: the lane reports it and waits, and does not look for a form of the command that passes.
 - `flow task plan` stores the model record on the task and `flow status` shows it; the resolver is injected from the command layer and all three tiers are resolved before the flow lock, reading the provider catalogue at most once. The hand trial used flow number 573.
 - Not verified: nothing calls `flow task plan` from inside the keryx shell process today, so `host: "keryx-shell"` is never passed directly.
