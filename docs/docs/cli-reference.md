@@ -5218,9 +5218,9 @@ number above zero, else 3. The list is not cut to the limit.
 
 ```console
 2 task(s) can start now
-  • worker limit: 3 (flow.max_task_workers)
   → T6 Change b (implement) shares files with T7: start one of them
   → T7 Both (docs) shares files with T6: start one of them
+  • worker limit: 3 (flow.max_task_workers)
 ```
 
 Each task held back gets a line with the cause: `waiting on T5`,

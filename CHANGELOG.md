@@ -45,7 +45,7 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx review ingest` without `--review-id` no longer creates a second package while a round of the same pull request is open. It refuses and names the round to record into.
 - When a review is refused because it is not in English, the message quotes the first line that is not.
 - `keryx review start --flow <id>` is refused with exit 1 before anything is written, so a script that passes the flag now fails. Before, the flag was accepted and dropped, and the round was linked to no flow. The message names the command that links a round: `keryx review ingest --flow <id> --review-id <id>`. `review attach --flow` and `review ingest --flow` work as before.
-- Attempts are counted as tries, not log entries: a `started` entry and the `failed` or `blocked` entry that ends it are one try. `flow status`, `flow next` (also `resume.attempts` in `--json`), `flow task attempt` and `review loop --task` all show that number. Before, a failed try counted twice in them. The stored `tasks[].attempts.count` is still the number of log entries.
+- Attempts are counted as tries, not log entries: a `started` entry and the `failed` or `blocked` entry that ends it are one try. `flow status`, `flow next` (also `resume.attempts` in `--json`), `flow task attempt` and `review loop --task` all show that number. Before, a try with both entries counted twice in them. The stored `tasks[].attempts.count` is still the number of log entries.
 - `keryx review loop --flow <id> --task <Tn>` with an unknown task id now exits 1 and lists the known ids. Before, it accepted the id, compared every round and printed no attempt count.
 
 ### Security
