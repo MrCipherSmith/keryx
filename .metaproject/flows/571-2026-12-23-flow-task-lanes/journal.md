@@ -79,3 +79,10 @@
 - Answer: «Дописать (Recommended)». The option read: the mode authorizes pushing the lane branches and the flow branch the flow created itself; the base branch, a release and other branches still need a separate ask.
 - `plan.md` section "Authority" and decision 2 are updated to match. The rule text lands with T10 (pull request 1779).
 - T10's review also gave the mode its own confirmation field `delivery_confirmed`, so agreeing to lanes never counts as an ask to merge into the base branch. That is stricter than the plan and stays.
+- 2026-12-23T12:45:43.274Z - task-done: T13: Wire the tier resolver into flow task plan (AC3, AC10)
+
+## 2026-12-23 T13 landed
+- T13 landed through pull request 1778, merge commit `4df585922`, all checks green on head `5887ffe96`. One round with 8 reviewers: one `minor` (no test for what `flow task plan` prints about the model), fixed and rechecked by the testing reviewer.
+- The owner merged it by hand: auto mode blocked the lane's combined `gh pr ready && gh pr merge` command. Earlier lanes ran the two as separate commands. The mode file should say to run them separately.
+- `flow task plan` stores the model record on the task and `flow status` shows it; the resolver is injected from the command layer and all three tiers are resolved before the flow lock, reading the provider catalogue at most once. The hand trial used flow number 573.
+- Not verified: nothing calls `flow task plan` from inside the keryx shell process today, so `host: "keryx-shell"` is never passed directly.
