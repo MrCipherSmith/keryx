@@ -400,25 +400,6 @@ describe("a send failure or a timeout", () => {
       expect(listMirror(dir)).toEqual([]);
     });
 
-    test("is not added to the line about a credential question, whether that line was sent or refused", async () => {
-      const credential = (id: string) =>
-        request(id, {
-          kind: "ask", tool: "_keryx/ask_user", class: "question-clarify", project: "/work/project",
-          args: { question: "What is the database password?", options: [{ id: "a", label: "A", description: "", recommended: false }], allowFreeform: true },
-        });
-      submitRequest(credential("told"), dir);
-      await escalate();
-      await flush();
-      submitRequest(credential("refused"), dir);
-      api.failNext("sendMessage", refused());
-      await escalate();
-      await escalate();
-      await flush();
-      expect(api.sent.map((message) => message.text)).toEqual(["A question in project is about credentials, answer it in Keryx Desktop."]);
-      expect(listMirror(dir)).toEqual([]);
-      for (const id of ["told", "refused"]) expect(requestStatus(id, dir)).toMatchObject({ status: "pending" });
-    });
-
     test("is queued only when the retries are over, and waits out a failing Telegram", async () => {
       submitRequest(request("r1", { project: "/work/project" }), dir);
       for (let attempt = 1; attempt <= MAX_SEND_ATTEMPTS; attempt += 1) {
@@ -469,6 +450,80 @@ describe("a send failure or a timeout", () => {
       clock += REQUEST_NOTE_TTL_MS + 1;
       await flush();
       expect(api.sent).toHaveLength(1);
+    });
+  });
+
+  describe("the line about a credential question", () => {
+    const LINE = "A question in project is about credentials, answer it in Keryx Desktop.";
+    const QUEUED = `ℹ️ <i>${LINE}</i>`;
+    const registry = () => RequestRegistry.load(fileRequestStore(dir)).registry;
+    /** Submits the question; the id of its registry record. */
+    const ask = (): string => {
+      const record = registry().open({ source: { kind: "project-session", sessionId: "s1" }, kind: "question" });
+      submitRequest(
+        request("q1", {
+          kind: "ask", tool: "_keryx/ask_user", class: "question-clarify", project: "/work/project", registryId: record.id,
+          args: { question: "What is the database password?", options: [{ id: "a", label: "A", description: "", recommended: false }], allowFreeform: true },
+        }),
+        dir,
+      );
+      return record.id;
+    };
+    /** The assistant process's polls for `ms`, the mirror's queue included. */
+    const poll = async (ms: number): Promise<void> => {
+      for (const until = clock + ms; clock < until; clock += 5_000) {
+        await escalate(stubProvider(), 24 * 60 * 60_000);
+        await flushMirror({ bot: api, telegram: TELEGRAM, dir, now: () => clock });
+      }
+    };
+    /** Telegram answers nothing until the function it returns is called. */
+    const down = (): (() => void) => {
+      const send = api.sendMessage.bind(api);
+      api.sendMessage = () => Promise.reject(new BotApiError("network", "sendMessage: request failed"));
+      return () => {
+        api.sendMessage = send;
+      };
+    };
+    const texts = () => api.sent.map((message) => message.text);
+
+    test.each([
+      ["up", 0, LINE],
+      ["down for 30 seconds", 30_000, LINE],
+      ["down for an hour", 3_600_000, QUEUED],
+    ] as const)("is posted once with Telegram %s", async (_name, outage, text) => {
+      ask();
+      const up = outage > 0 ? down() : () => undefined;
+      await poll(outage);
+      expect(texts()).toEqual([]);
+      up();
+      await poll(3_600_000);
+      expect(texts()).toEqual([text]);
+      expect(listMirror(dir)).toEqual([]);
+      expect(requestStatus("q1", dir)).toMatchObject({ status: "pending" });
+    });
+
+    test("is queued once when Telegram refuses it", async () => {
+      ask();
+      api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 400 Bad Request", { status: 400 }));
+      await escalate();
+      await escalate();
+      expect(listMirror(dir)).toHaveLength(1);
+      await poll(3_600_000);
+      expect(texts()).toEqual([QUEUED]);
+    });
+
+    test.each([["while the line is still tried", 20_000, 0], ["when it is already queued", 600_000, 1]] as const)("is not posted when the question was answered %s", async (_name, after, queued) => {
+      const record = ask();
+      const up = down();
+      await poll(after);
+      expect(listMirror(dir)).toHaveLength(queued);
+      expect(registry().settle(record, "answered", { by: "owner", where: "desktop" }).ok).toBe(true);
+      resolveRequest("q1", { status: "answered", answer: { decision: "allow" }, decidedBy: "operator", reason: ANSWERED_IN_DESKTOP_REASON }, dir);
+      await poll(600_000);
+      up();
+      await poll(600_000);
+      expect(texts()).toEqual([]);
+      expect(listMirror(dir)).toEqual([]);
     });
   });
 

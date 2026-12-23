@@ -193,10 +193,12 @@ function waitsInDesktop(request: AssistantRequest): boolean {
 /**
  * Tell the topic, once for each row, that a credential question waits: the project, never the question. The mark is
  * written first, so a restart does not send it again. A transient failure takes it back and is tried again as a card's
- * post is (`SendRetryState`); a refusal, or the cap, keeps it.
+ * post is (`SendRetryState`); a refusal, or the cap, keeps it and leaves the line to the mirror's queue, which waits
+ * for Telegram and drops it once the question is closed.
  */
 async function tellCredentialQuestionWaits(row: AssistantRequest, deps: EscalationDeps): Promise<void> {
   const now = deps.now ?? Date.now;
+  const text = `A question in ${projectTitle(row)} is about credentials, answer it in Keryx Desktop.`;
   const mark = path.join(assistantInboxDir(deps.dir), `${row.id}.notice.json`);
   if (existsSync(mark)) return;
   const retry = readSendRetry(row.id, deps.dir);
@@ -206,7 +208,7 @@ async function tellCredentialQuestionWaits(row: AssistantRequest, deps: Escalati
     writeOwnerOnlyFileAtomic(mark, "{}\n");
     await sendToTopics(
       { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
-      { text: `A question in ${projectTitle(row)} is about credentials, answer it in Keryx Desktop.` },
+      { text },
       isAssistantChatRequest(row) ? undefined : row.sessionId,
     );
     clearSendRetry(row.id, deps.dir);
@@ -225,6 +227,18 @@ async function tellCredentialQuestionWaits(row: AssistantRequest, deps: Escalati
       }
     }
     clearSendRetry(row.id, deps.dir);
+    // With no mark on disk the next poll comes here again, and would queue the line each time.
+    const status = requestStatus(row.id, deps.dir);
+    if (existsSync(mark) && status.ok && status.status === "pending") queueRequestNote(row, text, deps, now());
+  }
+}
+
+/** Leave `text`, a line about `row`, to the mirror's queue: posted when Telegram takes it, dropped when the request is closed first. */
+function queueRequestNote(row: AssistantRequest, text: string, deps: EscalationDeps, now: number): void {
+  try {
+    queueMirror(deps.dir, "note", text, now, undefined, row.registryId === undefined ? {} : { requestId: row.registryId });
+  } catch {
+    deps.onEvent?.("note-failed", row.id);
   }
 }
 
@@ -1157,13 +1171,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
   };
 
   /** `row` was closed `undelivered` by this call, so this runs once for it, also over a restart. */
-  const tellUndelivered = (row: AssistantRequest): void => {
-    try {
-      queueMirror(deps.dir, "note", undeliveredNote(row), now(), undefined, row.registryId === undefined ? {} : { requestId: row.registryId });
-    } catch {
-      event("note-failed", row.id);
-    }
-  };
+  const tellUndelivered = (row: AssistantRequest): void => queueRequestNote(row, undeliveredNote(row), deps, now());
 
   for (const row of listPending(deps.dir)) {
     if (deps.isStopped?.() === true) break;
