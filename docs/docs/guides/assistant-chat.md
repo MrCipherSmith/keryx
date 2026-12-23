@@ -262,7 +262,7 @@ When a message you send the assistant in Telegram makes a project session work, 
 - **A text the assistant passes on** (`project_session_send`), also to a new session, and one that waits in the session's queue. The same goes for a text that follows a stop.
 - **What follows from it.** When the session answers and the assistant sends it more, that asks too. So do the child agents and the `keryx shell` the work starts, also when the assistant chat starts them itself.
 - **Errands.** Each send of an errand keeps where it began, over a restart too. **Continue** and **Raise its limit** pressed on a card count as a message from Telegram.
-- **Schedules.** `schedule_create` and `schedule_run` are refused for a schedule in **trust** or **auto**, because nobody can be asked during its run. A schedule in **ask** can be made and run. Schedules you made before keep their own rules.
+- **Schedules.** `schedule_create`, `schedule_resume` and `schedule_run` are refused for a schedule in **trust** or **auto**, because nobody can be asked during its run. A schedule in **ask** can be made, resumed and run. Schedules that are on already keep their own rules.
 
 The questions come as cards from the assistant, in Desktop and in Telegram, and wait five minutes by default; then they are denied. The card in Desktop says that the work started from a Telegram message. Only you answer them: the assistant does not, whatever [rights](#rights) it has. The assistant's own calls in the chat follow the chat's mode as before, so its routine reads raise no questions, and `project_session_ask` starts no work and asks nothing.
 

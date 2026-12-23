@@ -676,8 +676,8 @@ function scheduleSpec(verb: ScheduleVerb, seams: OtherConfirmSeams): OperatorCon
         const verified = await scheduleVerification(ctx.projectRoot, name);
         if (!verified.ok) return { refusal: `${verb} refused: ${cardSafe(verified.reason)}` };
       }
-      // A run started now is this turn's work. A digest runs no agent, so it has nothing to ask about.
-      if (verb === "run" && row.entry.action.digest === undefined) {
+      // A run started now, and the ones a resumed timer starts, are this turn's work. A digest runs no agent, so it has nothing to ask about.
+      if ((verb === "run" || verb === "resume") && row.entry.action.digest === undefined) {
         const unasked = unattendedOriginRefusal(ctx.workOrigin, row.entry.action.dispatch.permissionMode);
         if (unasked !== undefined) return { refusal: unasked };
       }
