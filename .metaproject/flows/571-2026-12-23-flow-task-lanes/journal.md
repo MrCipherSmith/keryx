@@ -72,3 +72,10 @@
 - Follow-ups outside this flow, not fixed: `flow implemented --pr` and the flow's own pull request URL reach `gh` unchecked for the repository; `flow complete` and `flow check-complete` read the same pull request twice; a `gh` timeout leaves the process lingering about 25 s; `flow base set` accepts a branch that is a task's lane; the macOS terminal test "switching sessions restores the full context" timed out once and passed twice.
 - 2026-12-23T12:11:27.587Z - task-attempt: T10: started (attempt 1) — 571-T10, lane session
 - 2026-12-23T12:11:28.322Z - task-attempt: T13: started (attempt 1) — 571-T13, lane session
+
+## 2026-12-23 Owner's decision: the mode also covers pushing the flow branch
+- Raised by the T10 lane: conduct rule 2 let the mode push lane branches but did not mention the flow branch, which must be on the remote before a pull request can be opened into it.
+- Question put to the owner: «Flow 571, правило о полномочиях агента: выбор режима task-prs разрешает пушить ветки lane, но про саму ветку flow в нём ничего нет, а без её пуша в неё нельзя открыть PR. Дописать в правило, что выбор режима разрешает пушить и ветку flow?»
+- Answer: «Дописать (Recommended)». The option read: the mode authorizes pushing the lane branches and the flow branch the flow created itself; the base branch, a release and other branches still need a separate ask.
+- `plan.md` section "Authority" and decision 2 are updated to match. The rule text lands with T10 (pull request 1779).
+- T10's review also gave the mode its own confirmation field `delivery_confirmed`, so agreeing to lanes never counts as an ask to merge into the base branch. That is stricter than the plan and stays.
