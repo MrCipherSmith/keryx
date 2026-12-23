@@ -1,0 +1,60 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Diagnostics, lease and TUI changes keep their layers. One minor: the full-screen shell classifies slash lines for the lost-lease notice differently from its own router and from the readline shell.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [
+    {
+      "id": "F-101",
+      "severity": "minor",
+      "file": "src/tui/tui-shell.ts",
+      "line": null,
+      "quote": "isShellCommand: !skipSlashRouting && findAgentCommand(line, \"agent\") !== undefined,",
+      "problem": "The rule `needsLostLeaseNotice` is shared, but its input `isShellCommand` is decided differently per surface. The readline agent loop asks only after its slash branch has consumed the line, so any `/...` line counts as a command. The full-screen shell asks before routing and counts only commands registered for agent mode, while its own router treats every line starting with \"/\" as a command and never starts a turn for it.",
+      "impact": "After the lease is lost, a mistyped `/foo` or a chat-only `/models` in the full-screen shell prints \"Not saved: ...\" and then \"Unknown command\" (or the unavailable-command text), although no message was sent; the readline shell prints only the latter. The notice is spurious but costs the operator nothing, hence minor.",
+      "suggested_fix": "Use the router's own predicate: `isShellCommand: !skipSlashRouting && line.startsWith(\"/\")`. `fromOperator` already excludes agent-shaped lines, so this matches the unknown-command branch exactly. Alternatively move the check to the point where a line is accepted as a message.",
+      "evidence": "src/tui/tui-shell.ts: the notice call sits at the top of runLine; further down `if (!skipSlashRouting && !agentShaped && line.startsWith(\"/\"))` prints describeUnavailableCommand(...) ?? \"Unknown command\" and returns. src/commands/agent-commands.ts findAgentCommand returns undefined for an unknown token or a command of the other mode. src/commands/shell.ts runAgentRepl reaches its check only after the slash branch has ended in `continue`. Read, not run.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "lost-lease-notice-slash-classification",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/tui/tui-shell.ts (runLine)",
+          "src/commands/shell.ts (runShell)",
+          "src/commands/shell.ts (runAgentRepl)"
+        ],
+        "enumeration_method": "every non-test caller of needsLostLeaseNotice in the diff; the two readline sites are correct"
+      }
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 1,
+    "info": 0
+  }
+}
+```
+
+## Architecture Review, wave 2
+
+Stack: generic TypeScript (CLI, TUI, ACP server). 0 blocker, 0 major, 1 minor, 0 info.
+
+Verified clean (by reading the head):
+- `TURN_PHASES` is the only table of phases and limits; the turn loop uses its derived `TurnPhase` type, so an unknown phase does not type-check.
+- Call ownership is ambient (`inTurn`, AsyncLocalStorage) and stays inside src/lib/call-diagnostics.ts; the call sites in call-watchdog.ts and `executeCallRegistered` needed no change.
+- `session.lease_lost` has one emitter, `markLost` in src/session/lease.ts, guarded by `lost || released`.
+- `TuiLeaseHolder.noteSaveRefused` delegates to the shared watch and holds no second copy of the once-per-loss state.
+- The notice rule and its text live in src/session/lease.ts; the TUI and both readline loops import them.
+
+output/hub-remote-sessions/native-command-coverage.json was checked by pattern, not line by line: with digests masked, every changed line is a digest replacement (270 `receiptDigest` pairs and 81 sha pairs). src/session/native-coverage.generated.ts is outside the slices; its diff changes two digests.
+
+Related: F-001 in wave 1 covers the second emitter of `session.save_refused`.
+
+Not checked: the full-screen shell was not run, so F-101 rests on reading the code.

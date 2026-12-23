@@ -1,0 +1,175 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "27 findings over two passes: 27 confirmed (24 executed, 3 site-checked), 0 refuted, 0 unverifiable",
+  "verifications": [
+    {
+      "finding": "review-degradation-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": ".metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-major-turn-end-outcome-1.txt: with `recovery: {}` an authentication error returns finishReason interrupted + providerError and journals turn.end outcome=interrupted (expected provider-error); same with `recovery: {maxRetries: 2}` after retries run out. Control without recovery passes as provider-error. Search confirms the hosts passing recovery: tui-shell.ts:11960, shell.ts:2951 and :3063, acp/server.ts:4647; the hosts themselves were not run."
+    },
+    {
+      "finding": "review-logic-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": ".metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-major-turn-end-outcome-1.txt: provider error under recovery is journaled interrupted (both `{}` and maxRetries). The two neighbouring exits were run too, own probe in the scratch checkout, `bun test --timeout 20000 src/commands/agent.test.ts -t VPROBE`: overload 403 retry limit -> result {finishReason:interrupted} with no providerError, turn.end interrupted; failed no-progress wrap-up request -> {finishReason:no-progress}, turn.end completed. Hosts passing recovery found by search: tui-shell.ts:11960, shell.ts:2951 and :3063, acp/server.ts:4647; the hosts themselves were not run."
+    },
+    {
+      "finding": "review-architecture-w1:F-001",
+      "verdict": "confirmed",
+      "method": "site-check",
+      "evidence": "`rg \"session\\.(save_refused|lease_lost)\" src`: exactly two non-test emitters of session.save_refused, src/session/lease.ts:506 (behind refusalJournaled) and src/acp/server.ts:4677 (own literal, no such guard); `rg \"noteSaveRefused|LeaseLossWatch|watchLeaseLoss\" src/acp` returns nothing; the LeaseLossWatch comment in lease.ts says the refusal is journaled here so every surface leaves the same trace. Nothing was run; the finding claims split ownership and a wrong comment, which the search settles."
+    },
+    {
+      "finding": "review-architecture-w2:F-101",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "own probe in the scratch checkout, `bun test src/lib/zz-vprobe.test.ts`: with a lost lease and the shell's own isShellCommand expression, needsLostLeaseNotice is true for `/foo` and `/models` and false for `/new`; describeUnavailableCommand(`/models`,agent) returns the chat-only text. The probe also checks in tui-shell.ts that this expression precedes the `line.startsWith(\"/\")` unknown-command branch. The full-screen shell itself was not launched (needs a TTY), so the printed pair of lines was not observed."
+    },
+    {
+      "finding": "review-degradation-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": ".metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-probe-chat-agent-message-1.txt: the existing runShell lost-lease test with one added line `<hc from=\"peer\">...` gives 3 LOST_LEASE_INPUT_NOTICE lines where 2 are expected, so the chat loop answers the agent line. shell.ts:1327 passes fromOperator: true; shell.ts:3631 and tui-shell.ts:10237 use looksLikeHcMessage; pr-context.md line 31 says agent messages get no notice."
+    },
+    {
+      "finding": "review-degradation-w2:F-101",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "own probe in the scratch checkout, `bun test src/lib/zz-vprobe.test.ts`: two turns with sessions sess-A/sess-B each begin call `call_0`; journal rows are {kind:call.begin,id:call_0,name} and {id:call_0~2,...}, call.stage {id,stage}, call.end {id,outcome,ageMs}; snapshot.calls and dump.calls carry id/name/stage/ages only. No turnId or sessionId in any of them; the assertion that they name one FAILED. CHANGELOG says of the acp journal that its rows name the session."
+    },
+    {
+      "finding": "review-degradation-w2:F-102",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Same script (40 rounds, one plain tool call each) run on head and on an extracted base f36105b: labels per round 13 on head, 5 on base; the 120-line `recent` of a snapshot holds 10 round starts on head, 24 on base (the finding says about 9 and 24). ringSize 300 and SNAPSHOT_RECENT 120 are unchanged."
+    },
+    {
+      "finding": "review-degradation-w2:F-103",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "own probe in the scratch checkout, `bun test --timeout 20000 src/commands/agent.test.ts -t VPROBE`: a spawn_subagent tool run through runAgentTurn calls ctx.onReviewerWait(true); registry shows `spawn_subagent@reviewer-question`; clock +10 min 1 s, tick() -> dumps+1, `diag stall suspected: spawn_subagent#s1@reviewer-question`. The registry-only probe in .metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-probes-diagnostics-1.txt agrees (1 `stall` dump at 10 min, expected 0). Base f36105b has the same HUMAN_STAGES = [approval] (call-diagnostics.ts:103), so pre-existing as stated."
+    },
+    {
+      "finding": "review-highload-w2:F-101",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Simulated journal with the real createCallDiagnostics + file rotation, ticks every 30 s of fake time, 2 sessions x 8 subagents (18 open turns, 32 calls): 8.1 KB per snapshot, 0.97 MB/h, and a session.lease_lost row written at the start is in neither the file nor `.1` after about 2.1 h. Without the turn list: 0.52 MB/h, gone after about 3.8 h. One idle turn: 0.035 MB/h, still there at 4 h. Synthetic constant load, not a live acp process."
+    },
+    {
+      "finding": "review-highload-w2:F-102",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": ".metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-probes-diagnostics-1.txt: a tool wait whose call ends at 11 min is dumped at the next tick, no grace. Reachability, own probe in the scratch checkout, `bun test --timeout 20000 src/commands/agent.test.ts -t VPROBE` (3 of 3 runs): real turn, ask_user answered after 11 min of fake time, live slate, tick() on every event-loop pass -> turn.stall phase=call.exec phaseAgeMs=660000 while the answer is being stored. Ticking was continuous, so this shows the window exists, not how often a 30 s watcher hits it."
+    },
+    {
+      "finding": "review-logic-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": ".metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-major-turn-end-outcome-1.txt: maxRounds 1, one batch -> journaled phases `batch.end/r1 batch.end/r1` (expected one). own probe in the scratch checkout, `bun test --timeout 20000 src/commands/agent.test.ts -t VPROBE` with askUser not wired: ring shows batch.end r1 | operator.wait r1 | batch.end r1, so the second row comes from the restore even when nobody is asked."
+    },
+    {
+      "finding": "review-logic-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "own probe in the scratch checkout, `bun test --timeout 20000 src/commands/agent.test.ts -t VPROBE`: no-progress wrap-up ends `model.request batch=r5 | stop-hook`, turn.end lastPhase=model.request, no model.done; the subagent submit_result wrap-up (last request offers only submit_result) shows the same. The assertion that model.done precedes stop-hook FAILED for both."
+    },
+    {
+      "finding": "review-logic-w2:F-101",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "own probe in the scratch checkout, `bun test src/lib/zz-vprobe.test.ts`: two turns with sessions sess-A/sess-B each begin call `call_0`; journal rows are {kind:call.begin,id:call_0,name} and {id:call_0~2,...}, call.stage {id,stage}, call.end {id,outcome,ageMs}; snapshot.calls and dump.calls carry id/name/stage/ages only. No turnId or sessionId in any of them; the assertion that they name one FAILED."
+    },
+    {
+      "finding": "review-logic-w2:F-102",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "own probe in the scratch checkout, `bun test --timeout 20000 src/commands/agent.test.ts -t VPROBE`: a spawn_subagent tool run through runAgentTurn calls ctx.onReviewerWait(true); registry shows `spawn_subagent@reviewer-question`; clock +10 min 1 s, tick() -> dumps+1, `diag stall suspected: spawn_subagent#s1@reviewer-question`. The registry-only probe in .metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-probes-diagnostics-1.txt agrees (1 `stall` dump at 10 min, expected 0). Base f36105b has the same HUMAN_STAGES = [approval] (call-diagnostics.ts:103), so pre-existing as stated."
+    },
+    {
+      "finding": "review-testing-practices-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Probe (probe-tests.diff) applied to src/commands/agent.test.ts at the head, `bun test src/commands/agent.test.ts -t PROBE`: the authentication provider_error stream with `recovery: {}` returns {finishReason:\"interrupted\", providerError:{message:\"no key\",kind:\"authentication\"}} and journals turn.end outcome \"interrupted\"; the same with `{maxRetries: 2}` after an exhausted retryable error. Without recovery it journals provider-error. Recorded run: .metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/research-evidence/verify-major-turn-end-outcome-1.txt; repeated by this pass with the same rows. All four class_scope sites exist and pass `recovery` (tui-shell.ts:11960, shell.ts:2951, shell.ts:3063, acp/server.ts:4647); the hosts themselves were not launched."
+    },
+    {
+      "finding": "review-testing-practices-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Mutants A02 and A05, each alone with `bun test --timeout 20000 src/commands/agent*.test.ts` (45 files): 841 pass, 0 fail, exit 0. Control A03 (provider-error replaced by completed) went red, so the runs can detect a mutant. A probe turn whose io.onHistoryChange throws journals outcome \"error\" at the head and \"completed\" under A05, so A05 is a real behaviour change no test sees."
+    },
+    {
+      "finding": "review-testing-practices-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Mutants A17, A18, A21, A23, A27, A33, A35, each alone with `bun test --timeout 20000 src/commands/agent*.test.ts` (45 files): 841 pass, 0 fail, exit 0 every time. Control A03 went red. A script with the turn's own call in flight for 11 minutes in batch.spawn.wait gives no dump when callIds are passed and one false dump when they are not, which is the A21 impact; the impact of the other six was not reproduced separately."
+    },
+    {
+      "finding": "review-testing-practices-w1:F-004",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Non-test files under src that the pull request changes were restored to f36105b7c in the scratch checkout; `bun test src/commands/agent.test.ts`: 175 pass, 6 fail, and the named test is not among the failures; run alone with -t \"registered as that turn's own\": 1 pass, 0 fail. On the base there is no turnBegin (`git show f36105b7c:src/lib/call-diagnostics.ts` has 0 matches), so it passes without the behaviour it names."
+    },
+    {
+      "finding": "review-testing-practices-w1:F-005",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Mutants S01 and S06, each alone with `bun test --timeout 20000 src/commands/shell*.test.ts` (30 files): 480 pass, 0 fail, exit 0."
+    },
+    {
+      "finding": "review-testing-practices-w1:F-006",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Mutants A26, A28, A29, A36, A38, each alone with `bun test --timeout 20000 src/commands/agent*.test.ts` (45 files): 841 pass, 0 fail, exit 0. C03 with src/commands/acp*.test.ts (2 files): 47 pass, 0 fail, exit 0."
+    },
+    {
+      "finding": "review-testing-practices-w2:F-101",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Mutants D53, D40, D42, D43, D44, D46, D47, each alone with `bun test --timeout 20000` on call-diagnostics.test.ts, call-diagnostics-continuous.test.ts, agent.test.ts, session/lease.test.ts, acp/session-lease.test.ts: 259 pass, 0 fail, exit 0. Control D01 went red (3 fail). A script with two turns parked in batch.spawn.settled gives a dump at 10 minutes at the head and none under D53, so the mutant does switch the report off."
+    },
+    {
+      "finding": "review-testing-practices-w2:F-102",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Mutants D32, D16, D17, D03, D14, D30, D31, each alone with `bun test --timeout 20000` on call-diagnostics.test.ts, call-diagnostics-continuous.test.ts, agent.test.ts, session/lease.test.ts, acp/session-lease.test.ts: 259 pass, 0 fail, exit 0. Control D01 went red. A script with two turns stalling 5 minutes apart gives 2 dumps by minute 15 at the head and 1 under D32, which is the missed second report the finding describes."
+    },
+    {
+      "finding": "review-testing-practices-w2:F-103",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Mutants TL1 and T01, each alone with `bun test --timeout 20000` on 13 src/tui test files (*lease*, *session*, *hold*, tui-shell*): 372 pass, 0 fail, exit 0. The finding says 14 suites; this pass's file set was 13."
+    },
+    {
+      "finding": "review-pr-contract-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Script calling createCallDiagnostics().start({continuous: true, maxFileBytes: 2000}) at the head and writing events: before rotation row 1 is session.start with a pid; after the first rotation the current file starts with a session.save_refused row and has no pid, which is only in the .1 copy; after further rotations neither file has a pid. The cap was lowered from 1 MB to reach rotation; the code path is the same. The guide sentence is in docs/docs/guides/shell-startup.md (\"its first row holds the process id\")."
+    },
+    {
+      "finding": "review-pr-contract-w1:F-002",
+      "verdict": "confirmed",
+      "method": "site-check",
+      "evidence": "`git log` with Co-Authored-By trailers over f36105b7c..841f07f4b: seven commits, and 997a0a073, 39167c0ba, 197de4ac9 and dd53e9297 carry `Co-Authored-By: <AI model name> <noreply@anthropic.com>`. pr-context.md, the collected PR body, ends with `_Generated by [Claude Code](https://claude.ai/code)_`. agent-conduct.mdc line 18 forbids both forms. The live PR body was not fetched."
+    },
+    {
+      "finding": "review-pr-contract-w2:F-101",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Script at the head with turnBegin(\"t1\", {sessionId: \"SESS\"}), turnPhase(batch.end), turnEnd: the journal's turn.begin row has sessionId; the turn.phase row is {turnId, phase, batchId} and the turn.end row is {turnId, outcome, ageMs, lastPhase}, both without sessionId. The collected PR body says \"Rows name the saved session\" and the CHANGELOG diff says \"its rows name the session\"."
+    },
+    {
+      "finding": "review-pr-contract-w2:F-102",
+      "verdict": "confirmed",
+      "method": "site-check",
+      "evidence": "`git log`: 06eb360d8 has parents 997a0a073 and f36105b7c, subject \"Merge origin/main into feat-/funny-archimedes-6akzur\". `git merge-base --is-ancestor 06eb360 f36105b7c` and the same against the local origin/main both return 1; the only branches containing it are this PR's. `git show 06eb360:src/lib/call-diagnostics.ts` has 2 turnBegin lines, the base has 0. The collected PR body says \"Checked against `main` at 06eb360\" and \"none of this exists on `main`\"."
+    }
+  ],
+  "stats": {
+    "confirmed": 14,
+    "refuted": 0,
+    "unverifiable": 0,
+    "not_checked": 0
+  }
+}

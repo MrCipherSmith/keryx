@@ -1,0 +1,628 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "The diagnostics and lease rules are well pinned: 47 of 68 mutants are killed, including every lease.ts mutant. Three minor gaps: stall rules of seven phases (batch.spawn.settled among them), parts of the turn.stall report, and the full-screen lease holder.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [
+    {
+      "id": "F-101",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "\"batch.spawn.settled\": { wait: \"short\", journaled: true },",
+      "problem": "The stall rule of the phase the incident describes, results settled and nothing written back, is not pinned. Changing it to `long` (never judged, D53) leaves the suite green. The same holds for `start`, `batch.start`, `batch.aborted`, `call.result`, `call.accepted` and `stop-hook` (D40, D42, D43, D44, D46, D47). Only `model.done`, `call.persist` and `batch.end` have a stall test.",
+      "impact": "An edit to the table could switch off the report this pull request exists for, with no failing test.",
+      "suggested_fix": "Drive the test from `TURN_PHASES`: for each phase, advance the clock past the limit and compare with an expected list of phases that report.",
+      "evidence": "Seven mutants green, eight table mutants of the same shape red (D41, D45, D48 to D52, D54), run against call-diagnostics.test.ts, call-diagnostics-continuous.test.ts, agent.test.ts, lease.test.ts and acp/session-lease.test.ts.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    },
+    {
+      "id": "F-102",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "const ids = new Set([...suspects.map((c) => c.id), ...stuckTurns.map((t) => `turn:${t.id}`)]);",
+      "problem": "Parts of the turn report are unpinned: the turn ids in this set (D32), the session and call id in the `turn.stall` row (D16, D17), the check that the call in flight is one the phase waits on (D03), the `~n` key for a repeated turn id (D14), and clearing batch and call ids on a new phase (D30, D31).",
+      "impact": "Without the turn ids here, a second turn that stalls within 15 minutes of the first would not be reported until the repeat window. Without the session id, a Desktop `turn.stall` row could not be traced to its session.",
+      "suggested_fix": "Add a test with two turns stalling five minutes apart, expecting a report for each, and compare the whole `turn.stall` row of a turn that has a session and a call id.",
+      "evidence": "Seven mutants green in the five suites listed in F-101. The neighbours went red: ownership (D01, D02), `~n` call keys (D04), report cap (D08, D26), limits (D05 to D07), journal filter (D13), event ids (D20, D21).",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    },
+    {
+      "id": "F-103",
+      "severity": "minor",
+      "file": "src/tui/tui-session-lease.ts",
+      "line": null,
+      "quote": "      watch.noteSaveRefused();",
+      "problem": "`createTuiLeaseHolder().noteSaveRefused` has no test. Emptying it (TL1), or removing its call in the full-screen `saveSession` (T01), leaves the suites green. The recorded limit covers only the shell's call to the notice rule; the holder can be tested without a terminal and already has a test file.",
+      "impact": "The full-screen Shell could stop journaling refused saves, the trace this change adds for the incident, with nothing failing.",
+      "suggested_fix": "In src/tui/tui-session-lease.test.ts, hold a lease, take it over on disk, call `noteSaveRefused()` twice and expect the `session.save_refused` counter to rise by one.",
+      "evidence": "TL1 and T01: 0 fail in 14 suites under src/tui (lease, session, hold and tui-shell tests). The same method on `watchLeaseLoss` is pinned (L03, L04, L09 red).",
+      "confidence": "high",
+      "reviewer": "review-testing-practices"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 3,
+    "info": 0
+  },
+  "mutant_candidates": [
+    {
+      "id": "D01",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "turnId: opts?.turnId ?? currentTurn.getStore()",
+      "replacement": "turnId: opts?.turnId",
+      "kind": "behavior"
+    },
+    {
+      "id": "D02",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "c.turnId === t.id && t.waitingOn.includes(baseCallId(c.id))",
+      "replacement": "t.waitingOn.includes(baseCallId(c.id))",
+      "kind": "behavior"
+    },
+    {
+      "id": "D03",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "c.turnId === t.id && t.waitingOn.includes(baseCallId(c.id))",
+      "replacement": "c.turnId === t.id",
+      "kind": "behavior"
+    },
+    {
+      "id": "D04",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "t.waitingOn.includes(baseCallId(c.id))",
+      "replacement": "t.waitingOn.includes(c.id)",
+      "kind": "behavior"
+    },
+    {
+      "id": "D05",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "if (wait === \"long\" || (wait === \"tools\" && ownCallInFlight(t))) return false;",
+      "replacement": "if (wait === \"tools\" && ownCallInFlight(t)) return false;",
+      "kind": "behavior"
+    },
+    {
+      "id": "D06",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "if (wait === \"long\" || (wait === \"tools\" && ownCallInFlight(t))) return false;",
+      "replacement": "if (wait === \"long\") return false;",
+      "kind": "behavior"
+    },
+    {
+      "id": "D07",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "(wait === \"operator\" ? stallMs * HUMAN_STAGE_FACTOR : stallMs)",
+      "replacement": "stallMs",
+      "kind": "behavior"
+    },
+    {
+      "id": "D08",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "t.stallReports < MAX_TURN_STALL_REPORTS && isStuck(t)",
+      "replacement": "isStuck(t)",
+      "kind": "behavior"
+    },
+    {
+      "id": "D09",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "      turn.stallReports = 0;\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D10",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "if (suspects.length === 0 && stuckTurns.length === 0) {",
+      "replacement": "if (suspects.length === 0) {",
+      "kind": "behavior"
+    },
+    {
+      "id": "D11",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "if (phase === \"stop-hook\") turn.endedIn = turn.phase;",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D12",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "if (turn.recent.length > TURN_RECENT) turn.recent.shift();",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D13",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "if (phaseRule(phase).journaled !== true) return;",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D14",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D15",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "opts?.sessionId ?? (parent === undefined ? undefined : turns.get(parent)?.sessionId)",
+      "replacement": "opts?.sessionId",
+      "kind": "behavior"
+    },
+    {
+      "id": "D16",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "        turnId: t.id,\n        ...(t.sessionId !== undefined ? { sessionId: t.sessionId } : {}),\n",
+      "replacement": "        turnId: t.id,\n",
+      "kind": "behavior"
+    },
+    {
+      "id": "D17",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "        ...(t.callId !== undefined ? { callId: t.callId } : {}),\n      });",
+      "replacement": "      });",
+      "kind": "behavior"
+    },
+    {
+      "id": "D18",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\")",
+      "replacement": "dump(\"turn-stall\")",
+      "kind": "behavior"
+    },
+    {
+      "id": "D19",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\")",
+      "replacement": "dump(\"stall\")",
+      "kind": "behavior"
+    },
+    {
+      "id": "D20",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "...(ids?.sessionId !== undefined ? { sessionId: ids.sessionId } : {}),",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D21",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "...(ids?.turnId !== undefined ? { turnId: ids.turnId } : {}),",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D22",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "    turns: turnSnapshots(now()),\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D23",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "turn.phaseSince = now();",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D24",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "...(ids?.callIds ?? []), ",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D25",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "...(ids?.callId !== undefined ? [ids.callId] : [])]",
+      "replacement": "]",
+      "kind": "behavior"
+    },
+    {
+      "id": "D26",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "t.stallReports += 1;",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D27",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "lastPhase: turn.endedIn ?? turn.phase",
+      "replacement": "lastPhase: turn.phase",
+      "kind": "behavior"
+    },
+    {
+      "id": "D28",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "      if (turn === undefined) return;\n      if (phase",
+      "replacement": "      if (turn === undefined) throw new Error(id);\n      if (phase",
+      "kind": "behavior"
+    },
+    {
+      "id": "D29",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "      if (turn === undefined) return;\n      turns.delete(id);",
+      "replacement": "      if (turn === undefined) throw new Error(id);\n      turns.delete(id);",
+      "kind": "behavior"
+    },
+    {
+      "id": "D30",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "turn.batchId = ids?.batchId;",
+      "replacement": "turn.batchId = ids?.batchId ?? turn.batchId;",
+      "kind": "behavior"
+    },
+    {
+      "id": "D31",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "turn.callId = ids?.callId;",
+      "replacement": "turn.callId = ids?.callId ?? turn.callId;",
+      "kind": "behavior"
+    },
+    {
+      "id": "D32",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "...stuckTurns.map((t) => `turn:${t.id}`)",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D33",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "recent: [...(turns.get(t.id)?.recent ?? [])]",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "D40",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  start: { wait: \"short\" },",
+      "replacement": "  start: { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D41",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"model.done\": { wait: \"short\" },",
+      "replacement": "  \"model.done\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D42",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.start\": { wait: \"short\" },",
+      "replacement": "  \"batch.start\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D43",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.aborted\": { wait: \"short\" },",
+      "replacement": "  \"batch.aborted\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D44",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"call.result\": { wait: \"short\" },",
+      "replacement": "  \"call.result\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D45",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"call.persist\": { wait: \"short\" },",
+      "replacement": "  \"call.persist\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D46",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"call.accepted\": { wait: \"short\" },",
+      "replacement": "  \"call.accepted\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D47",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"stop-hook\": { wait: \"short\" },",
+      "replacement": "  \"stop-hook\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D48",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"tasks.wait\": { wait: \"long\" },",
+      "replacement": "  \"tasks.wait\": { wait: \"short\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D49",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"call.exec\": { wait: \"tools\" },",
+      "replacement": "  \"call.exec\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D50",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"operator.wait\": { wait: \"operator\" },",
+      "replacement": "  \"operator.wait\": { wait: \"long\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D51",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"model.request\": { wait: \"long\" },",
+      "replacement": "  \"model.request\": { wait: \"short\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D52",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.spawn.wait\": { wait: \"tools\", journaled: true },",
+      "replacement": "  \"batch.spawn.wait\": { wait: \"long\", journaled: true },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D55",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.spawn.wait\": { wait: \"tools\", journaled: true },",
+      "replacement": "  \"batch.spawn.wait\": { wait: \"tools\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D53",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.spawn.settled\": { wait: \"short\", journaled: true },",
+      "replacement": "  \"batch.spawn.settled\": { wait: \"long\", journaled: true },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D56",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.spawn.settled\": { wait: \"short\", journaled: true },",
+      "replacement": "  \"batch.spawn.settled\": { wait: \"short\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D54",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.end\": { wait: \"short\", journaled: true },",
+      "replacement": "  \"batch.end\": { wait: \"long\", journaled: true },",
+      "kind": "behavior"
+    },
+    {
+      "id": "D57",
+      "file": "src/lib/call-diagnostics.ts",
+      "anchor": "  \"batch.end\": { wait: \"short\", journaled: true },",
+      "replacement": "  \"batch.end\": { wait: \"short\" },",
+      "kind": "behavior"
+    },
+    {
+      "id": "L01",
+      "file": "src/session/lease.ts",
+      "anchor": "    callDiagnostics.event(\"session.lease_lost\", undefined, { sessionId });\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "L02",
+      "file": "src/session/lease.ts",
+      "anchor": "event(\"session.lease_lost\", undefined, { sessionId })",
+      "replacement": "event(\"session.lease_lost\")",
+      "kind": "behavior"
+    },
+    {
+      "id": "L03",
+      "file": "src/session/lease.ts",
+      "anchor": "      if (refusalJournaled) return;\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "L04",
+      "file": "src/session/lease.ts",
+      "anchor": "      current = next;\n      refusalJournaled = false;\n",
+      "replacement": "      current = next;\n",
+      "kind": "behavior"
+    },
+    {
+      "id": "L05",
+      "file": "src/session/lease.ts",
+      "anchor": "return line.fromOperator && !line",
+      "replacement": "return !line",
+      "kind": "behavior"
+    },
+    {
+      "id": "L06",
+      "file": "src/session/lease.ts",
+      "anchor": " && !line.isShellCommand",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "L07",
+      "file": "src/session/lease.ts",
+      "anchor": " && line.fromQueue !== true",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "L08",
+      "file": "src/session/lease.ts",
+      "anchor": " && !line.canPersist()",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "L09",
+      "file": "src/session/lease.ts",
+      "anchor": "current === undefined ? {} : { sessionId: current.sessionId }",
+      "replacement": "{}",
+      "kind": "behavior"
+    },
+    {
+      "id": "TL1",
+      "file": "src/tui/tui-session-lease.ts",
+      "anchor": "      watch.noteSaveRefused();\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "T01",
+      "file": "src/tui/tui-shell.ts",
+      "anchor": "        sessionLease.noteSaveRefused();\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "T02",
+      "file": "src/tui/tui-shell.ts",
+      "anchor": "isShellCommand: !skipSlashRouting && findAgentCommand(line, \"agent\") !== undefined,",
+      "replacement": "isShellCommand: false,",
+      "kind": "behavior"
+    },
+    {
+      "id": "T03",
+      "file": "src/tui/tui-shell.ts",
+      "anchor": "fromOperator: origin === \"operator\" && source === undefined && !looksLikeHcMessage(line),",
+      "replacement": "fromOperator: origin === \"operator\",",
+      "kind": "behavior"
+    },
+    {
+      "id": "T04",
+      "file": "src/tui/tui-shell.ts",
+      "anchor": "        fromQueue,\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "T05",
+      "file": "src/tui/tui-shell.ts",
+      "anchor": "        io.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n",
+      "replacement": "",
+      "kind": "behavior"
+    },
+    {
+      "id": "T06",
+      "file": "src/tui/tui-shell.ts",
+      "anchor": "runLine(line, origin, source, false, line, true)",
+      "replacement": "runLine(line, origin, source)",
+      "kind": "behavior"
+    },
+    {
+      "id": "T07",
+      "file": "src/tui/tui-shell.ts",
+      "anchor": "      callDiagnostics.record(`session lease lost turn_active=${foregroundOperation.isActive}`);\n",
+      "replacement": "",
+      "kind": "behavior"
+    }
+  ]
+}
+```
+
+The parent runs are in the wave 1 file.
+
+## Checked and clean
+
+- `src/session/lease.ts`: all nine mutants are red, including each operand of the notice rule and the once-per-lease reset.
+- `output/hub-remote-sessions/native-command-coverage.json`: apart from hashes and line numbers, the base and head versions differ in nothing; regenerated data, as described.
+
+## Green but not reported
+
+- T02 to T05: the full-screen Shell's call to the notice rule, a limit the pull request records.
+- T07: a label kept only in memory.
+
+## Not checked
+
+- The full-screen Shell was not launched. Its two edited tests compare source text, so they pin wording, not behaviour.
+
+I ran the mutants with a small script in my own scratch checkout, not with `keryx review mutate`; each ran with `--bail` against the nearest suites. None of the listed mutants was left unrun. Execution took roughly 750 s of the 900 s budget.
+
+## Mutation table
+
+| id | file | result |
+|---|---|---|
+| D01 | src/lib/call-diagnostics.ts | red: turn tracking > another turn's call with the same provider id does not hide a turn's stall [0.45ms] |
+| D02 | src/lib/call-diagnostics.ts | red: turn tracking > another turn's call with the same provider id does not hide a turn's stall [0.32ms] |
+| D03 | src/lib/call-diagnostics.ts | **green** |
+| D04 | src/lib/call-diagnostics.ts | red: turn tracking > a call registered under a collision key (id~n) still counts as the turn's own [0.25ms] |
+| D05 | src/lib/call-diagnostics.ts | red: turn tracking > a long model request is not a turn stall [0.25ms] |
+| D06 | src/lib/call-diagnostics.ts | red: turn tracking > waiting on tool calls is a stall only once none of the turn's own calls is in flight [0.27ms] |
+| D07 | src/lib/call-diagnostics.ts | red: turn tracking > an operator wait gets the longer human limit [0.23ms] |
+| D08 | src/lib/call-diagnostics.ts | red: turn tracking > a turn nobody ends stops reporting after the cap, and a new phase starts the count over [0.41ms] |
+| D09 | src/lib/call-diagnostics.ts | red: turn tracking > a turn nobody ends stops reporting after the cap, and a new phase starts the count over [0.35ms] |
+| D10 | src/lib/call-diagnostics.ts | red: turn tracking > a turn parked in a bookkeeping phase with nothing in flight is dumped as a turn stall [0.23ms] |
+| D11 | src/lib/call-diagnostics.ts | red: turn tracking > the journal gets the coarse path, the session and how the turn ended [1.00ms] |
+| D12 | src/lib/call-diagnostics.ts | red: turn tracking > a dump keeps a stalled turn's own last steps when other turns have filled the ring [2.27ms] |
+| D13 | src/lib/call-diagnostics.ts | red: turn tracking > the journal gets the coarse path, the session and how the turn ended [1.22ms] |
+| D14 | src/lib/call-diagnostics.ts | **green** |
+| D15 | src/lib/call-diagnostics.ts | red: turn tracking > a call begun anywhere inside a turn, across awaits, belongs to it; a nested turn owns its own [0.48ms] |
+| D16 | src/lib/call-diagnostics.ts | **green** |
+| D17 | src/lib/call-diagnostics.ts | **green** |
+| D18 | src/lib/call-diagnostics.ts | red: stall watcher > dumps once when a call sits in one stage past the limit, again only after the repeat window [0.61ms] |
+| D19 | src/lib/call-diagnostics.ts | red: turn tracking > a turn parked in a bookkeeping phase with nothing in flight is dumped as a turn stall [0.38ms] |
+| D20 | src/lib/call-diagnostics.ts | red: a session opened from disk reports its lost lease once, by name, even when it is loaded again [8.83ms] |
+| D21 | src/lib/call-diagnostics.ts | red: turn tracking > the journal gets the coarse path, the session and how the turn ended [1.66ms] |
+| D22 | src/lib/call-diagnostics.ts | red: continuous diagnostics journal the turn path with correlation ids [4.94ms] |
+| D23 | src/lib/call-diagnostics.ts | red: turn tracking > a new phase restarts the stall clock [0.33ms] |
+| D24 | src/lib/call-diagnostics.ts | red: turn tracking > waiting on tool calls is a stall only once none of the turn's own calls is in flight [0.38ms] |
+| D25 | src/lib/call-diagnostics.ts | red: turn tracking > a call registered under a collision key (id~n) still counts as the turn's own [0.24ms] |
+| D26 | src/lib/call-diagnostics.ts | red: turn tracking > a turn nobody ends stops reporting after the cap, and a new phase starts the count over [0.45ms] |
+| D27 | src/lib/call-diagnostics.ts | red: turn tracking > the journal gets the coarse path, the session and how the turn ended [1.17ms] |
+| D28 | src/lib/call-diagnostics.ts | red: turn tracking > journals turn begin, phases with batch/call ids, and end [0.51ms] |
+| D29 | src/lib/call-diagnostics.ts | red: turn tracking > journals turn begin, phases with batch/call ids, and end [0.47ms] |
+| D30 | src/lib/call-diagnostics.ts | **green** |
+| D31 | src/lib/call-diagnostics.ts | **green** |
+| D32 | src/lib/call-diagnostics.ts | **green** |
+| D33 | src/lib/call-diagnostics.ts | red: turn tracking > a dump keeps a stalled turn's own last steps when other turns have filled the ring [1.37ms] |
+| D40 | src/lib/call-diagnostics.ts | **green** |
+| D41 | src/lib/call-diagnostics.ts | red: turn tracking > a turn nobody ends stops reporting after the cap, and a new phase starts the count over [0.31ms] |
+| D42 | src/lib/call-diagnostics.ts | **green** |
+| D43 | src/lib/call-diagnostics.ts | **green** |
+| D44 | src/lib/call-diagnostics.ts | **green** |
+| D45 | src/lib/call-diagnostics.ts | red: turn tracking > a turn parked in a bookkeeping phase with nothing in flight is dumped as a turn stall [0.26ms] |
+| D46 | src/lib/call-diagnostics.ts | **green** |
+| D47 | src/lib/call-diagnostics.ts | **green** |
+| D48 | src/lib/call-diagnostics.ts | red: turn tracking > the hold on background tasks is not a turn stall [0.22ms] |
+| D49 | src/lib/call-diagnostics.ts | red: turn tracking > another turn's call in flight does not hide a turn's stall [0.22ms] |
+| D50 | src/lib/call-diagnostics.ts | red: turn tracking > an operator wait gets the longer human limit [0.32ms] |
+| D51 | src/lib/call-diagnostics.ts | red: turn tracking > a long model request is not a turn stall [0.29ms] |
+| D52 | src/lib/call-diagnostics.ts | red: turn tracking > waiting on tool calls is a stall only once none of the turn's own calls is in flight [0.29ms] |
+| D55 | src/lib/call-diagnostics.ts | red: turn tracking > the journal gets the coarse path, the session and how the turn ended [1.36ms] |
+| D53 | src/lib/call-diagnostics.ts | **green** |
+| D56 | src/lib/call-diagnostics.ts | red: turn tracking > the journal gets the coarse path, the session and how the turn ended [1.73ms] |
+| D54 | src/lib/call-diagnostics.ts | red: turn tracking > a turn nobody ends stops reporting after the cap, and a new phase starts the count over [0.27ms] |
+| D57 | src/lib/call-diagnostics.ts | red: turn tracking > the journal gets the coarse path, the session and how the turn ended [2.34ms] |
+| L01 | src/session/lease.ts | red: a lease taken over mid-session stops the persist and tells the client [4.91ms] |
+| L02 | src/session/lease.ts | red: a session opened from disk reports its lost lease once, by name, even when it is loaded again [9.75ms] |
+| L03 | src/session/lease.ts | red: a lost lease (review F1) > watchLeaseLoss journals the loss, and the first refused save once per lost lease [1.60ms] |
+| L04 | src/session/lease.ts | red: a lost lease (review F1) > watchLeaseLoss journals the loss, and the first refused save once per lost lease [2.35ms] |
+| L05 | src/session/lease.ts | red: a lost lease (review F1) > the 'Not saved' notice is for the operator's own message, once, after the loss [0.59ms] |
+| L06 | src/session/lease.ts | red: a lost lease (review F1) > the 'Not saved' notice is for the operator's own message, once, after the loss [0.58ms] |
+| L07 | src/session/lease.ts | red: a lost lease (review F1) > the 'Not saved' notice is for the operator's own message, once, after the loss [0.59ms] |
+| L08 | src/session/lease.ts | red: a lost lease (review F1) > the 'Not saved' notice is for the operator's own message, once, after the loss [0.47ms] |
+| L09 | src/session/lease.ts | red: a lost lease (review F1) > a loss is journaled once per lease, with its session, however many listen [2.39ms] |
+| TL1 | src/tui/tui-session-lease.ts | **green** |
+| T01 | src/tui/tui-shell.ts | **green** |
+| T02 | src/tui/tui-shell.ts | **green** |
+| T03 | src/tui/tui-shell.ts | **green** |
+| T04 | src/tui/tui-shell.ts | **green** |
+| T05 | src/tui/tui-shell.ts | **green** |
+| T06 | src/tui/tui-shell.ts | red: held turns: release drains the queue (specification §5.2 step 5, AC4) > the shell builds the turn loop with every real input in place (behaviour: turn-loop.test.ts) [0.70ms] |
+| T07 | src/tui/tui-shell.ts | **green** |

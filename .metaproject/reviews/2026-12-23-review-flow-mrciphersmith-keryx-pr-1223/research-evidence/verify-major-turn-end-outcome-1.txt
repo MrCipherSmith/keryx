@@ -1,0 +1,83 @@
+# keryx review verify-run
+finding: major-turn-end-outcome
+command: cd /home/user/keryx/.claude/worktrees/review-1223-probe && bun test --timeout 20000 src/commands/agent.test.ts -t PROBE
+cwd: /home/user/keryx
+time: 2026-12-23T10:04:31.391Z
+exit: 1
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+result {"finishReason":"interrupted","providerError":{"message":"no key","kind":"authentication"}} end {"ts":"2026-12-23T10:04:31.372Z","kind":"turn.end","turnId":"turn-e6d4ba5f4365","outcome":"interrupted","ageMs":1,"lastPhase":"model.done"}
+result {"finishReason":"interrupted","providerError":{"message":"down","kind":"unavailable"}} end {"ts":"2026-12-23T10:04:31.376Z","kind":"turn.end","turnId":"turn-f32f4347cb72","outcome":"interrupted","ageMs":1,"lastPhase":"model.done"}
+phases batch.end/r1 batch.end/r1
+--- stderr ---
+
+src/commands/agent.test.ts:
+5781 |   expect((await probeEnd([authError as never], {})).end).toMatchObject({ outcome: "provider-error" });
+5782 | });
+5783 | test("PROBE provider-error with recovery as the shells pass it", async () => {
+5784 |   const r = await probeEnd([authError as never], { recovery: {} });
+5785 |   console.log("result", JSON.stringify(r.result), "end", JSON.stringify(r.end));
+5786 |   expect(r.end).toMatchObject({ outcome: "provider-error" });
+                       ^
+error: expect(received).toMatchObject(expected)
+
+  {
+-   "outcome": "provider-error",
++   "ageMs": 1,
++   "kind": "turn.end",
++   "lastPhase": "model.done",
++   "outcome": "interrupted",
++   "ts": "2026-12-23T10:04:31.372Z",
++   "turnId": "turn-e6d4ba5f4365",
+  }
+
+- Expected  - 1
++ Received  + 6
+
+      at <anonymous> (/home/user/keryx/.claude/worktrees/review-1223-probe/src/commands/agent.test.ts:5786:17)
+(fail) PROBE provider-error with recovery as the shells pass it [4.25ms]
+5787 | });
+5788 | test("PROBE provider-error after maxRetries as Desktop passes it", async () => {
+5789 |   const down = [{ kind: "provider_error" as const, error: { kind: "unavailable" as const, retryable: true, message: "down" } }];
+5790 |   const r = await probeEnd([down, down, down] as never, { recovery: { maxRetries: 2, wait: async () => {}, random: () => 0 } });
+5791 |   console.log("result", JSON.stringify(r.result), "end", JSON.stringify(r.end));
+5792 |   expect(r.end).toMatchObject({ outcome: "provider-error" });
+                       ^
+error: expect(received).toMatchObject(expected)
+
+  {
+-   "outcome": "provider-error",
++   "ageMs": 1,
++   "kind": "turn.end",
++   "lastPhase": "model.done",
++   "outcome": "interrupted",
++   "ts": "2026-12-23T10:04:31.376Z",
++   "turnId": "turn-f32f4347cb72",
+  }
+
+- Expected  - 1
++ Received  + 6
+
+      at <anonymous> (/home/user/keryx/.claude/worktrees/review-1223-probe/src/commands/agent.test.ts:5792:17)
+(fail) PROBE provider-error after maxRetries as Desktop passes it [2.44ms]
+5796 |   const { provider } = scriptedProvider([[{ kind: "tool_call_start", toolCallId: "c1", toolName: "noop" }, { kind: "tool_call_end", toolCallId: "c1", input: "{}" }, { kind: "model_end" }], [{ kind: "text_delta", text: "sum" }, { kind: "model_end" }]]);
+5797 |   const { io } = collectingIoForSpawnTests();
+5798 |   const rows = await journalRowsDuring(() => runAgentTurn(io, { ...baseDeps(provider), tools: [tool], maxRounds: 1 } as never, [], "hello"));
+5799 |   const phases = rows.filter((r) => r.kind === "turn.phase").map((r) => `${r.phase}/${r.batchId}`);
+5800 |   console.log("phases", phases.join(" "));
+5801 |   expect(phases.filter((p) => p.startsWith("batch.end"))).toHaveLength(1);
+                                                                 ^
+error: expect(received).toHaveLength(expected)
+
+Expected length: 1
+Received length: 2
+
+      at <anonymous> (/home/user/keryx/.claude/worktrees/review-1223-probe/src/commands/agent.test.ts:5801:59)
+(fail) PROBE one batch.end row per batch at the round limit [8.84ms]
+
+ 1 pass
+ 181 filtered out
+ 3 fail
+ 4 expect() calls
+Ran 4 tests across 1 file. [299.00ms]

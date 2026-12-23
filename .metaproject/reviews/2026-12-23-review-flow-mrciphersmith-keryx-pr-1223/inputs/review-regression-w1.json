@@ -1,0 +1,437 @@
+{
+ "review_context": {
+  "request": {
+   "text": "Re-review of pull request 1223 with the project's review-orchestrator after fixes; review only",
+   "mode": "diff",
+   "range": "f36105b7c638a86c3d909422f54a66810c935964..841f07f4b39157e987784cdb1d83c5e8687f7cef"
+  },
+  "git": {
+   "repo": "MrCipherSmith/keryx",
+   "branch": "feat-/funny-archimedes-6akzur",
+   "base": "f36105b7c638a86c3d909422f54a66810c935964",
+   "head": "841f07f4b39157e987784cdb1d83c5e8687f7cef",
+   "merge_base": "f36105b7c638a86c3d909422f54a66810c935964",
+   "new_since_last_human_checkpoint": "023b59009..841f07f4b"
+  },
+  "pr": {
+   "number": 1223,
+   "url": "https://github.com/MrCipherSmith/keryx/pull/1223",
+   "title": "fix(diagnostics): journal the agent turn path and make lost saves visible",
+   "state": "open",
+   "body": "## What & Why\n\nIncident: a parent turn ran five concurrent `spawn_subagent` calls. All five ended with `call.end outcome=ok`, yet no tool answer reached history or `archive.jsonl`, no `tool-output/` file was written, and operator input typed afterwards was not kept. The continuous journal looked healthy (`calls=[]`, started == settled, no loop lag), because:\n\n- the stall watcher judged only calls in flight, so a turn parked *between* calls was invisible;\n- the steps between \"tool returned\" and the next model request lived only in the in-memory ring, which the journal excludes;\n- lease loss, refused saves and spill/Trail writes skipped for a detached slate ref were all silent.\n\nA source read rules out `executeWaves`, `runWithCallWatchdog` and `withFileLock` as an unbounded wait. The leading hypothesis is that the session lease was lost during the batch, which explains every symptom, but it is not proven. This PR does not change that behaviour. It makes the next occurrence diagnosable and stops the shell from dropping input without telling the operator. Checked against `main` at 06eb360: the incident path (subagent concurrency 10, the silent `saveSession` return after lease loss, the silent spill skip) is unchanged there, and none of this exists on `main`.\n\n### Turn trace (`src/lib/call-diagnostics.ts`, `src/commands/agent.ts`)\n\n- `turnBegin` / `turnPhase` / `turnEnd`. `runAgentTurn` opens and closes a trace for every turn (TUI, readline Shell, Desktop, triggers, `/goal`).\n- **The journal keeps the coarse path only:** `turn.begin`, `turn.phase` for `batch.spawn.wait`, `batch.spawn.settled` and `batch.end` (turn and batch `r<round>` ids; ids only, no content), `turn.end` with its outcome (`completed`, `interrupted`, `provider-error`, `error`) and the phase the work ended in, and `turn.stall`. Rows name the saved session. Per-call phases (`call.exec`, `call.result`, `call.persist`, `call.accepted`, `model.request`, `model.done`, \u2026) stay in memory and appear in stall dumps, with each open turn's own last 20 steps, so the turn trace adds no journal row per tool call. All phases and their limits are one typed table, `TURN_PHASES`.\n- **Stall rules.** A turn is reported as `turn.stall` (with a dump) when it sits \u2265 the stall window (10 min) in a bookkeeping phase, or in a tool-wait phase (`batch.spawn.wait`, `call.exec`) when none of **its own** calls is in flight. A call belongs to the turn it is made in (`inTurn`, async context), so another turn's call never hides a stall, even with the same provider id. A long `model.request` is not flagged; `model.done` marks the end of a stream, so parking after it is.\n- **Operator waits.** The round-limit question, a `UserPromptSubmit` hook's approval card and a reviewer's question run in an `operator.wait` phase with the human limit (3 \u00d7 the stall window, as for a call's `approval` stage). The phase before it is restored afterwards. The hold on background tasks is its own phase, bounded by `KERYX_SHELL_HOLD_MS`.\n- **Bounded reports.** At most 3 `turn.stall` reports per turn phase, so a turn whose owner was abandoned and never ends cannot dump forever; a new phase starts the count over.\n- A detached slate ref journals `session.detached.output_skipped` once per turn, also when the lost lease cancels the turn during a parallel batch.\n\n### Lost lease (`src/session/lease.ts`, `src/tui/*`, `src/commands/shell.ts`)\n\n- The lease journals `session.lease_lost` once, where the loss is found, whichever surface holds it. `noteSaveRefused()` journals the first refused save once per lost lease, in the full-screen and the readline Shell.\n- An operator message sent after the lease was lost gets a \"Not saved\" notice (`LOST_LEASE_INPUT_NOTICE`) in the full-screen Shell and both readline loops. Shell commands such as `/new` (the way out) do not. Neither do agent messages, or a queued line when it runs. The rule is `needsLostLeaseNotice` in `src/session/lease.ts`.\n\n### Keryx Desktop (`src/commands/acp.ts`, `src/acp/*`)\n\n- `keryx acp` now runs the diagnostics watcher, so turns served to Desktop (or an editor over ACP) reach a journal and `turn.stall` can fire. One journal per process, `diagnostics/acp-<id>.events.ndjson`; its rows name the session. The path is not printed: Desktop shows the end of stderr as the reason a process stopped.\n- A Desktop session that loses its lease journals `session.lease_lost`, and each turn refused for it journals `session.save_refused`. The client was already told about the refusal.\n\n### Docs\n\n`docs/docs/guides/shell-startup.md`, CHANGELOG (Unreleased \u2192 Fixed), and the regenerated native-coverage inventory.\n\n### Known limits\n\n- This PR adds diagnostics and a visible notice. It does not fix the hang itself, whose cause is still unproven.\n- `keryx acp` leaves one journal file per process start, and nothing removes old ones yet.\n- The full-screen Shell's call to the notice rule has no behaviour test: that shell cannot be launched without a terminal. The rule itself, and both readline loops, are tested.\n\n## Checklist\n\n- [x] PR title follows Conventional Commits (`type(scope): summary`)\n- [ ] `bun run check` passes (typecheck + tests). Not run as one command. Typecheck, lint, doc links and the native-coverage check pass on 841f07f. Locally, `src/commands`, `src/acp`, `src/lib`, `src/session`, `src/tui` and `src/harness/tool` were run; the remaining failures were also seen without this commit in that container (root user, process-group stop), apart from two that failed only under parallel load: a CLI test that timed out at 5 s and passes on its own, and the `background-job-registry` flake fixed in #1768. CI is reported by the checks below.\n- [x] Tests added or updated: five parallel spawns \u2192 five contiguous tool answers \u2192 a second model request, with the trace closed; a detached ref answers every call and journals the skip once, a live ref journals none; the coarse journal rows and `turn.stall`; stall rules (own calls only, `~n` keys, operator wait limit, report cap, `model.done`); `operator.wait` at the round-limit question and at the hook approval card; `watchLeaseLoss` journaling; the lost-lease notice rule; the Desktop journal and its lease events; lease loss during a parallel batch; turn outcomes; call ownership across turns; the notice in both readline loops.\n- [x] Docs updated (`docs/docs/guides/shell-startup.md`)\n- [x] Keeps zero runtime dependencies and the offline-first, deterministic core intact\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_",
+   "base": "main",
+   "head": "841f07f4b39157e987784cdb1d83c5e8687f7cef"
+  },
+  "scope": {
+   "mode": "diff",
+   "files": [
+    "CHANGELOG.md",
+    "docs/docs/guides/shell-startup.md",
+    "output/hub-remote-sessions/native-command-coverage.json",
+    "src/acp/server.ts",
+    "src/acp/session-lease.test.ts",
+    "src/commands/acp.process.test.ts",
+    "src/commands/acp.test.ts",
+    "src/commands/acp.ts",
+    "src/commands/agent-lifecycle-hooks.test.ts",
+    "src/commands/agent.test.ts",
+    "src/commands/agent.ts",
+    "src/commands/shell-agent-repl.test.ts",
+    "src/commands/shell-initial-prompt.test.ts",
+    "src/commands/shell-lease.test.ts",
+    "src/commands/shell.ts",
+    "src/lib/call-diagnostics-continuous.test.ts",
+    "src/lib/call-diagnostics.test.ts",
+    "src/lib/call-diagnostics.ts",
+    "src/session/lease.test.ts",
+    "src/session/lease.ts",
+    "src/tui/tui-hold.test.ts",
+    "src/tui/tui-session-lease.ts",
+    "src/tui/tui-shell.ts"
+   ],
+   "changed_lines": 1880,
+   "risk_areas": [
+    "agent turn loop",
+    "process-wide diagnostics singleton and async context",
+    "session lease / save path",
+    "two shells plus the ACP server sharing one rule"
+   ]
+  },
+  "requirements": {
+   "source": "PR body (no linked issue or task doc)",
+   "acceptance_criteria": [
+    "runAgentTurn opens and closes a trace for every turn, whichever surface runs it, with the true outcome (completed, interrupted, provider-error, error) and the phase the work ended in",
+    "The journal keeps only turn.begin, the coarse turn.phase rows, turn.end and turn.stall; per-call phases stay in memory and dumps",
+    "Stall rules: own calls only; bookkeeping and tool-wait phases; operator waits have the 3x limit; hold on background tasks is not judged; at most 3 reports per phase",
+    "A lost lease is journaled once, first refused save once per lost lease, skipped detached output once per turn, including when the lost lease cancels a parallel batch",
+    "An operator message sent after the lease was lost gets one Not saved notice in the full-screen shell and both readline loops; shell commands, agent messages and queued lines when run do not",
+    "keryx acp runs the watcher and writes one journal per process whose rows name the session; its path is not printed",
+    "No content (prompts, responses, arguments, file contents) in journal rows"
+   ]
+  },
+  "rules": [
+   ".metaproject/rules/activity/review.mdc",
+   ".metaproject/rules/core/async-patterns.mdc",
+   ".metaproject/rules/core/concurrency-patterns.mdc",
+   ".metaproject/rules/core/error-handling.mdc",
+   ".metaproject/rules/core/clean-architecture.mdc",
+   ".metaproject/rules/activity/test.mdc",
+   ".metaproject/rules/stacks/ts-js-node"
+  ],
+  "cross_repo": [],
+  "memory": {
+   "query": "diagnostics journal turn trace stall watcher, session lease loss, keryx acp Desktop, agent turn loop spawn batch",
+   "status_filter": "accepted",
+   "searched": true,
+   "entries": [
+    {
+     "status": "accepted",
+     "path": "lessons/a-fix-round-needs-its-own-review-three-consecutive-rounds-each-introduced-a-blocker.md",
+     "title": "A fix round needs its own review: three consecutive rounds each introduced a blocker",
+     "type": "lesson",
+     "score": 1.369,
+     "summary": "On PR #215 (flow 127, project registry) three consecutive review-fix rounds each introduced a new blocker while closing the previous one. The defect was not in any single fix; it was in treating a fix as finished once it addressed the reported symptom."
+    }
+   ]
+  },
+  "routing": {
+   "selected_reviewers": [
+    "review-architecture",
+    "review-degradation",
+    "review-highload",
+    "review-logic",
+    "review-performance",
+    "review-regression",
+    "review-security-code",
+    "review-testing-practices"
+   ],
+   "skipped_reviewers": [
+    "review-style",
+    "review-clean-code"
+   ],
+   "reasons": {
+    "review-architecture": "keryx review required --depth auto (full)",
+    "review-degradation": "keryx review required --depth auto (full)",
+    "review-highload": "keryx review required --depth auto (full)",
+    "review-logic": "keryx review required --depth auto (full)",
+    "review-performance": "keryx review required --depth auto (full)",
+    "review-regression": "keryx review required --depth auto (full)",
+    "review-security-code": "keryx review required --depth auto (full)",
+    "review-testing-practices": "keryx review required --depth auto (full)",
+    "review-style": "role off without --style",
+    "review-clean-code": "role off without --style"
+   }
+  },
+  "token_policy": {
+   "context_mode": "light",
+   "omissions": [
+    "src/session/native-coverage.generated.ts (generated)"
+   ],
+   "budget": {
+    "wave_bytes": 150000
+   },
+   "model_plan": {
+    "detector_ran": true,
+    "strategy": "adaptive",
+    "current_model": "session-model"
+   }
+  }
+ },
+ "reviewer": "review-regression",
+ "conduct": "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+ "scope_mode": "diff",
+ "slices": [
+  "slice-01"
+ ],
+ "model": {
+  "tier": "deep",
+  "tier_reasons": [
+   "base:standard",
+   "floor:blast-radius",
+   "resolve:ranking-refused"
+  ],
+  "tier_resolution": "session-fallback",
+  "model_discovery": {
+   "provider": "anthropic",
+   "candidates": [],
+   "ranked": [],
+   "session_rank": null,
+   "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+  },
+  "routed": false,
+  "dispatchable": false
+ },
+ "budget": {
+  "max_prompt_tokens": null,
+  "max_findings": 15
+ },
+ "branch": "feat-/funny-archimedes-6akzur",
+ "base_sha": "f36105b7c638a86c3d909422f54a66810c935964",
+ "pr_context": "/home/user/keryx/.metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/pr-context.md",
+ "round": 1,
+ "allowed_tools": "read-only",
+ "exec_budget_s": 0,
+ "layers": {
+  "version": 1,
+  "files": [
+   "src/acp/server.ts",
+   "src/commands/acp.ts",
+   "src/commands/agent.ts",
+   "src/commands/shell.ts",
+   "src/lib/call-diagnostics.ts",
+   "src/session/lease.ts",
+   "src/tui/tui-session-lease.ts",
+   "src/tui/tui-shell.ts"
+  ],
+  "prHead": "841f07f4b39157e987784cdb1d83c5e8687f7cef",
+  "graphCommit": "841f07f4b39157e987784cdb1d83c5e8687f7cef",
+  "maxBytes": 8192,
+  "affected": {
+   "depth": 1,
+   "files": [
+    "fixtures/routing-shell-pty.ts",
+    "scripts/benchmark/long-runner-turn.test.ts",
+    "scripts/benchmark/run-ablation-long.ts",
+    "scripts/benchmark/run-ablation-mutating.ts",
+    "scripts/benchmark/run-ablation-raw.ts",
+    "scripts/benchmark/run-ablation.ts",
+    "scripts/benchmark/run-containment.ts",
+    "scripts/benchmark/run-safety.ts",
+    "scripts/stress/keryx-shell-stress.ts",
+    "src/acp/agent-io.ts",
+    "src/acp/assistant-leg.ts",
+    "src/acp/assistant-profile.test.ts",
+    "src/acp/assistant-service.test-helpers.ts",
+    "src/acp/assistant-service.ts",
+    "src/acp/assistant-shell-audit.ts",
+    "src/acp/child-channel-review.test.ts",
+    "src/acp/child-channel-wiring.test.ts",
+    "src/acp/hub-share.test.ts",
+    "src/acp/hub-share.ts",
+    "src/acp/models.ts",
+    "src/acp/permission.test.ts",
+    "src/acp/permission.ts",
+    "src/acp/restore-origin-note-nonce.server.test.ts",
+    "src/acp/restore-origin-note.server.test.ts",
+    "src/acp/server-harness.test-helpers.ts",
+    "src/acp/session-lease.test.ts",
+    "src/acp/session.ts",
+    "src/acp/shell-command-runners.ts",
+    "src/acp/shell-goal.ts",
+    "src/acp/shell-profile.test-helpers.ts",
+    "src/acp/shell-providers.test.ts",
+    "src/acp/shell-session-switch.test.ts",
+    "src/acp/terminal-result.server.test.ts",
+    "src/acp/terminal-result.test.ts",
+    "src/assistant/classifier.ts",
+    "src/assistant/session-feed.ts",
+    "src/bus/client.test.ts",
+    "src/bus/client.ts",
+    "src/bus/delivery.integration.test.ts",
+    "src/cli-registry.ts",
+    "src/cli.test.ts",
+    "src/cli.ts",
+    "src/commands/acp.test.ts",
+    "src/commands/agent-action-boundary.test.ts",
+    "src/commands/agent-approval-binding.test.ts",
+    "src/commands/agent-bus-notification.test.ts",
+    "src/commands/agent-context-window.test.ts",
+    "src/commands/agent-destructive-gate.test.ts",
+    "src/commands/agent-fewer-prompts.test.ts",
+    "src/commands/agent-instruction-roster.test.ts",
+    "src/commands/agent-lifecycle-hooks.test.ts",
+    "src/commands/agent-model-effort.test.ts",
+    "src/commands/agent-orchestrator-log.test.ts",
+    "src/commands/agent-output-limit.test.ts",
+    "src/commands/agent-permission-mode.test.ts",
+    "src/commands/agent-plan-notes.test.ts",
+    "src/commands/agent-plan-staleness.test.ts",
+    "src/commands/agent-question-axis.test.ts",
+    "src/commands/agent-review-gate.test.ts",
+    "src/commands/agent-rewind-seam.test.ts",
+    "src/commands/agent-task-notification.test.ts",
+    "src/commands/agent-tool-call-budget.test.ts",
+    "src/commands/agent-trust-orchestration.test.ts",
+    "src/commands/agent-untrusted-batch.test.ts",
+    "src/commands/agent.context-guard.test.ts",
+    "src/commands/agent.error-hint.test.ts",
+    "src/commands/agent.host-contracts.test.ts",
+    "src/commands/agent.overflow-retry.test.ts",
+    "src/commands/agent.recovery.test.ts",
+    "src/commands/agent.repeat-guard-prune.test.ts",
+    "src/commands/agent.restore-note.test.ts",
+    "src/commands/agent.restored-history.test.ts",
+    "src/commands/agent.slate-trail.test.ts",
+    "src/commands/agent.test-helpers.ts",
+    "src/commands/agent.test.ts",
+    "src/commands/agent.working-memory.test.ts",
+    "src/commands/agents-external.ts",
+    "src/commands/approval-cause.ts",
+    "src/commands/call-watchdog.ts",
+    "src/commands/goal-command.test.ts",
+    "src/commands/goal-command.ts",
+    "src/commands/help-grouped.test.ts",
+    "src/commands/issue-workspace.ts",
+    "src/commands/mcp-tool-surface.test.ts",
+    "src/commands/mcp-untrusted.test.ts",
+    "src/commands/model-probe.ts"
+   ]
+  },
+  "symbols": [],
+  "relatedTests": [
+   "scripts/benchmark/long-runner-turn.test.ts",
+   "src/acp/assistant-address-book-method.server.test.ts",
+   "src/acp/assistant-mentions.server.test.ts",
+   "src/acp/assistant-profile.test.ts",
+   "src/acp/child-channel-review.test.ts",
+   "src/acp/child-channel-server.test.ts",
+   "src/acp/child-channel-wiring.test.ts",
+   "src/acp/hub-sessions-cancel.server.test.ts",
+   "src/acp/hub-share.test.ts",
+   "src/acp/mcp-servers.process.test.ts",
+   "src/acp/permission-timeout.server.test.ts",
+   "src/acp/permission.test.ts",
+   "src/acp/restore-origin-note-nonce.server.test.ts",
+   "src/acp/restore-origin-note-rewind.server.test.ts",
+   "src/acp/restore-origin-note.server.test.ts",
+   "src/acp/restored-system-line.server.test.ts",
+   "src/acp/server-archive.test.ts",
+   "src/acp/server-mcp.test.ts",
+   "src/acp/server-models.test.ts",
+   "src/acp/server-remember-model.test.ts",
+   "src/acp/server-service-turn.test.ts",
+   "src/acp/server-side.test.ts",
+   "src/acp/server-thought-level.test.ts",
+   "src/acp/server-turn-mark.test.ts",
+   "src/acp/session-lease.test.ts",
+   "src/acp/shell-providers.test.ts",
+   "src/acp/shell-session-switch.test.ts",
+   "src/acp/telegram-session.server.test.ts",
+   "src/acp/terminal-result.server.test.ts",
+   "src/acp/terminal-result.test.ts",
+   "src/acp/turn-recovery.server.test.ts",
+   "src/acp/unanswered-message.server.test.ts",
+   "src/bus/client.test.ts",
+   "src/bus/delivery.integration.test.ts",
+   "src/cli.test.ts",
+   "src/commands/acp.process.test.ts",
+   "src/commands/acp.test.ts",
+   "src/commands/agent-action-boundary.test.ts",
+   "src/commands/agent-approval-binding.test.ts",
+   "src/commands/agent-approval-context-p0.test.ts",
+   "src/commands/agent-approval-context.test.ts",
+   "src/commands/agent-bus-notification.test.ts",
+   "src/commands/agent-commands.confusable.test.ts",
+   "src/commands/agent-commands.test.ts",
+   "src/commands/agent-context-window.test.ts",
+   "src/commands/agent-destructive-gate.test.ts",
+   "src/commands/agent-fewer-prompts.test.ts",
+   "src/commands/agent-granted-json.test.ts",
+   "src/commands/agent-hooks.test.ts",
+   "src/commands/agent-instruction-roster.test.ts",
+   "src/commands/agent-lifecycle-hooks.test.ts",
+   "src/commands/agent-model-effort.test.ts",
+   "src/commands/agent-orchestrator-log.test.ts",
+   "src/commands/agent-output-limit.test.ts",
+   "src/commands/agent-permission-mode.test.ts",
+   "src/commands/agent-plan-notes.test.ts",
+   "src/commands/agent-plan-staleness.test.ts",
+   "src/commands/agent-question-axis.test.ts",
+   "src/commands/agent-review-gate.test.ts",
+   "src/commands/agent-rewind-seam.test.ts",
+   "src/commands/agent-task-notification.test.ts",
+   "src/commands/agent-tool-call-budget.test.ts",
+   "src/commands/agent-trust-orchestration.test.ts",
+   "src/commands/agent-untrusted-batch.test.ts",
+   "src/commands/agent.context-guard.test.ts",
+   "src/commands/agent.error-hint.test.ts",
+   "src/commands/agent.host-contracts.test.ts",
+   "src/commands/agent.overflow-retry.test.ts",
+   "src/commands/agent.recovery.test.ts",
+   "src/commands/agent.repeat-guard-prune.test.ts",
+   "src/commands/agent.restore-note.test.ts",
+   "src/commands/agent.restored-history.test.ts",
+   "src/commands/agent.slate-trail.test.ts",
+   "src/commands/agent.test.ts",
+   "src/commands/agent.working-memory.test.ts",
+   "src/commands/agents-catalog-commands.test.ts",
+   "src/commands/agents-external-antigravity.test.ts",
+   "src/commands/agents-external-run.test.ts",
+   "src/commands/agents-external-summary.test.ts",
+   "src/commands/agents-external-write.test.ts",
+   "src/commands/agents-external.test.ts",
+   "src/commands/agents.monitor.test.ts",
+   "src/commands/goal-command.test.ts",
+   "src/commands/help-grouped.test.ts",
+   "src/commands/interactive-agent-questions.test.ts",
+   "src/commands/interactive-agent-tools.test.ts",
+   "src/commands/mcp-tool-surface.test.ts"
+  ],
+  "wiki": [
+   {
+    "page": "architecture/agent-bus.md",
+    "title": "Agent Bus"
+   },
+   {
+    "page": "architecture/external-child-channel.md",
+    "title": "External Child Channel"
+   },
+   {
+    "page": "architecture/os-sandbox.md",
+    "title": "OS Sandbox"
+   },
+   {
+    "page": "components/src-acp.md",
+    "title": "Module src/acp"
+   },
+   {
+    "page": "components/src-commands.md",
+    "title": "Module src/commands"
+   },
+   {
+    "page": "components/src-session.md",
+    "title": "Module src/session"
+   },
+   {
+    "page": "components/src-tui.md",
+    "title": "Module src/tui"
+   }
+  ],
+  "memory": [
+   {
+    "path": "lessons/theme-switch-repaint.md",
+    "type": "lesson",
+    "title": "Theme switch repaints already-rendered chrome via old-slot value matching",
+    "status": "accepted",
+    "module": "src/tui"
+   }
+  ],
+  "truncated": [
+   {
+    "section": "affected",
+    "shown": 86,
+    "total": 228,
+    "command": "keryx gdgraph affected 'src/acp/server.ts' --depth 2 --data-dir '.metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/layers/graph'"
+   },
+   {
+    "section": "relatedTests",
+    "shown": 87,
+    "total": 197,
+    "command": "keryx test related 'src/acp/server.ts'"
+   }
+  ],
+  "unavailable": []
+ },
+ "metaproject": {
+  "memory": [
+   {
+    "status": "accepted",
+    "path": "lessons/a-fix-round-needs-its-own-review-three-consecutive-rounds-each-introduced-a-blocker.md",
+    "title": "A fix round needs its own review: three consecutive rounds each introduced a blocker",
+    "type": "lesson",
+    "score": 1.369,
+    "summary": "On PR #215 (flow 127, project registry) three consecutive review-fix rounds each introduced a new blocker while closing the previous one. The defect was not in any single fix; it was in treating a fix as finished once it addressed the reported symptom."
+   }
+  ]
+ }
+}
