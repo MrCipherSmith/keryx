@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { openLeasedSession, switchPreservedSession } from "../session/lease";
 import { createTuiLeaseHolder } from "./tui-session-lease";
-import { SessionSwitchOwner, assertSessionSwitchActive } from "./session-switch";
+import { SessionSwitchOwner, assertSessionSwitchActive, outgoingSessionGuard } from "./session-switch";
 const roots: string[] = [];
 const leases: Array<{ release(): void }> = [];
 afterEach(() => { for (const lease of leases.splice(0)) lease.release(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -70,4 +70,21 @@ test("lost ownership is refused before opening any target", async () => {
   const owner = new SessionSwitchOwner(); let opened = false;
   await expect(owner.run(async signal => { assertSessionSwitchActive(signal, false); opened = true; })).rejects.toThrow("ownership lost");
   expect(opened).toBe(false);
+});
+
+test("a session lost before the switch can be left; one lost during it, or a shell that is closing, refuses", () => {
+  const live = new AbortController();
+  const lost = outgoingSessionGuard(() => false);
+  expect(lost.owned).toBe(false);
+  expect(() => lost.assertActive(live.signal)).not.toThrow();
+
+  let holds = true;
+  const held = outgoingSessionGuard(() => holds);
+  expect(held.owned).toBe(true);
+  expect(() => held.assertActive(live.signal)).not.toThrow();
+  holds = false;
+  expect(() => held.assertActive(live.signal)).toThrow("ownership lost during switch");
+
+  live.abort();
+  expect(() => lost.assertActive(live.signal)).toThrow();
 });

@@ -112,16 +112,20 @@ function listFiles(dir: string): Record<string, string> {
 describe("the lease holder of the full-screen shell", () => {
   test("journals the first save refused after the lease was lost", () => {
     const refused = (): number => callDiagnostics.snapshot("test").metrics.events["session.save_refused"] ?? 0;
-    const holder = createTuiLeaseHolder();
+    const holder = createTuiLeaseHolder({ dataDir });
     const opened = open();
     holder.hold(opened.lease);
     rmSync(opened.lease.lockPath, { recursive: true, force: true });
     plantHolder(opened.handle.summary.id);
     expect(holder.canPersist()).toBe(false);
     const before = refused();
-    holder.noteSaveRefused();
-    holder.noteSaveRefused();
+    const unsaved = [{ role: "user" as const, content: "typed after the loss" }];
+    const kept = holder.saveRefused({ source: opened.handle, context: unsaved, archive: unsaved });
+    expect(holder.saveRefused({ source: opened.handle, context: unsaved, archive: unsaved })).toBeUndefined();
     expect(refused() - before).toBe(1);
+    expect(kept).toContain("kept in a new session");
+    expect(holder.keepsMessages()).toBe(true);
+    holder.hold(undefined);
   });
 });
 

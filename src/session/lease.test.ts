@@ -1,14 +1,17 @@
 // Session lease (agent bus P0, spec §6, AC8/AC9 groundwork for AC1/AC2/AC5).
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import type { NormalizedMessage } from "../harness/provider/types";
 import { callDiagnostics } from "../lib/call-diagnostics";
 import { readLeaseOwnerSync } from "../lib/fs";
 import {
+  createLostSessionCopy,
   describeLeaseLoss,
   gateBoxByLease,
+  type LeaseLossWatch,
   latestUnleasedSession,
   openLeasedSession,
   processInstanceId,
@@ -26,7 +29,7 @@ import {
   watchLeaseLoss,
   whilePersisting,
 } from "./lease";
-import { createSession, type SessionHandle, shortSessionId } from "./store";
+import { createSession, listSessions, persistHistory, type SessionHandle, shortSessionId } from "./store";
 
 const SCHEMA_PATH = path.join(
   import.meta.dir,
@@ -446,7 +449,7 @@ describe("a lost lease (review F1)", () => {
     const line = describeLeaseLoss(result.lease);
     expect(line).toContain(`session ${short} was taken over by instance ${rival.instanceId.slice(0, 8)} (pid 424242)`);
     expect(line).toContain("this shell no longer saves it");
-    expect(line).toContain(`Use /new, or restart with -r ${short} --fork to keep your turns.`);
+    expect(line).toContain(`Use /new, or restart with -r ${short} --fork to go on from what was saved.`);
   });
 
   test("watchLeaseLoss: canPersist turns false, notify fires once, and a new lease is watched afresh", () => {
@@ -480,7 +483,7 @@ describe("a lost lease (review F1)", () => {
       opened.lease.onLost(() => {});
       takeOverOnDisk(opened.handle.summary.id);
       expect(watch.canPersist()).toBe(false);
-      watch.noteSaveRefused();
+      watch.saveRefused();
       const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").trim().split("\n")
         .map((line) => JSON.parse(line) as { kind: string; sessionId?: string })
         .filter((row) => row.kind.startsWith("session.") && row.kind !== "session.start");
@@ -503,6 +506,79 @@ describe("a lost lease (review F1)", () => {
     expect(needsLostLeaseNotice({ ...lost, canPersist: () => true })).toBe(false);
   });
 
+  /** A session with one saved turn, lost to another instance, and what its shell holds: that turn and an unsaved one. */
+  function lostSession(): { source: SessionHandle; watch: LeaseLossWatch; files: () => string[]; context: NormalizedMessage[] } {
+    const opened = track(openLeasedSession({ cwd, dataDir }));
+    const saved: NormalizedMessage[] = [{ role: "user", content: "saved question" }];
+    const source = persistHistory(opened.handle, saved, { archive: saved });
+    const watch = watchLeaseLoss(() => {}, { dataDir });
+    watch.track(opened.lease);
+    takeOverOnDisk(source.summary.id);
+    expect(watch.canPersist()).toBe(false);
+    return {
+      source,
+      watch,
+      files: () => ["context.jsonl", "archive.jsonl", "summary.json"].map((name) => readFileSync(path.join(source.dir, name), "utf8")),
+      context: [...saved, { role: "tool", content: "subagent report", toolCallId: "c1" }],
+    };
+  }
+
+  test("a refused save keeps the unsaved messages in one new leased session, and leaves the lost one alone", () => {
+    const { source, watch, files, context } = lostSession();
+    const before = files();
+    const line = watch.saveRefused({ source, context, archive: context });
+    const later: NormalizedMessage[] = [...context, { role: "user", content: "typed later" }];
+    expect(watch.saveRefused({ source, context: later, archive: later })).toBeUndefined();
+
+    const copies = listSessions(cwd, dataDir).filter((entry) => entry.parentSessionId === source.summary.id);
+    expect(copies).toHaveLength(1);
+    const copy = copies[0]!;
+    expect(line).toContain(`keryx shell -r ${shortSessionId(copy.id)}`);
+    expect(copy.title).toBe("saved question (unsaved turns)");
+    const stored = readFileSync(path.join(path.dirname(source.dir), copy.id, "archive.jsonl"), "utf8");
+    expect(stored).toContain("subagent report");
+    expect(stored).toContain("typed later");
+    expect(files()).toEqual(before);
+    expect(watch.keepsMessages()).toBe(true);
+
+    // Held while this shell writes it; given back when the shell moves to another session.
+    const lock = sessionLeasePath(cwd, copy.id, dataDir);
+    expect(existsSync(lock)).toBe(true);
+    watch.track(undefined);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  test("no session is made when the lost one already has every message", () => {
+    const { source, watch, context } = lostSession();
+    const saved = context.slice(0, 1);
+    expect(watch.saveRefused({ source, context: saved, archive: saved })).toBeUndefined();
+    expect(listSessions(cwd, dataDir)).toHaveLength(1);
+  });
+
+  test("a copy that cannot be made is tried once, and messages are then reported as not kept", () => {
+    const { source, watch, context } = lostSession();
+    const file = path.join(dataDir, "not-a-directory");
+    writeFileSync(file, "");
+    const failing = createLostSessionCopy({ dataDir: file });
+    expect(failing.save({ source, context, archive: context })).toBeUndefined();
+    expect(failing.keeps).toBe(false);
+    rmSync(file);
+    expect(failing.save({ source, context, archive: context })).toBeUndefined();
+    expect(failing.keeps).toBe(false);
+    watch.track(undefined);
+  });
+
+  test("a copy taken over by another shell is not written either", () => {
+    const { source, watch, context } = lostSession();
+    watch.saveRefused({ source, context, archive: context });
+    const copy = listSessions(cwd, dataDir).find((entry) => entry.parentSessionId === source.summary.id)!;
+    takeOverOnDisk(copy.id);
+    const later: NormalizedMessage[] = [...context, { role: "user", content: "typed later" }];
+    watch.saveRefused({ source, context: later, archive: later });
+    expect(readFileSync(path.join(path.dirname(source.dir), copy.id, "archive.jsonl"), "utf8")).not.toContain("typed later");
+    expect(watch.keepsMessages()).toBe(false);
+  });
+
   test("watchLeaseLoss journals the loss, and the first refused save once per lost lease", () => {
     const events = (): Record<string, number> => callDiagnostics.snapshot("test").metrics.events;
     const lostBefore = events()["session.lease_lost"] ?? 0;
@@ -513,8 +589,8 @@ describe("a lost lease (review F1)", () => {
     takeOverOnDisk(first.handle.summary.id);
     expect(watch.canPersist()).toBe(false);
     expect((events()["session.lease_lost"] ?? 0) - lostBefore).toBe(1);
-    watch.noteSaveRefused();
-    watch.noteSaveRefused();
+    watch.saveRefused();
+    watch.saveRefused();
     expect((events()["session.save_refused"] ?? 0) - refusedBefore).toBe(1);
 
     // The next lease, once lost, is reported afresh.
@@ -522,7 +598,7 @@ describe("a lost lease (review F1)", () => {
     watch.track(second.lease);
     takeOverOnDisk(second.handle.summary.id);
     expect(watch.canPersist()).toBe(false);
-    watch.noteSaveRefused();
+    watch.saveRefused();
     expect((events()["session.lease_lost"] ?? 0) - lostBefore).toBe(2);
     expect((events()["session.save_refused"] ?? 0) - refusedBefore).toBe(2);
   });
