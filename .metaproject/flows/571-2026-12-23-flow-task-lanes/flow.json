@@ -11,7 +11,7 @@
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
   "status": "in-progress",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T08:07:17.572Z",
+  "updatedAt": "2026-12-23T10:00:12.266Z",
   "source": {
     "type": "description",
     "ref": null
@@ -100,7 +100,7 @@
       "id": "T5",
       "title": "Delivery mode and flow branch in the flow state (AC1)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -114,7 +114,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR 1766 merged into feat/flow-task-lanes as 691091731; macOS real-host check cancelled by GitHub three times, merged without it on the owner's decision"
     },
     {
       "id": "T6",
@@ -125,8 +127,14 @@
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-23T10:00:10.788Z",
+            "outcome": "started",
+            "detail": "571-T6, lane session"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -161,8 +169,14 @@
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-23T10:00:11.530Z",
+            "outcome": "started",
+            "detail": "571-T8, lane session"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -177,8 +191,14 @@
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-23T10:00:12.266Z",
+            "outcome": "started",
+            "detail": "571-T9, lane session"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -319,6 +339,26 @@
       "at": "2026-12-23T08:07:17.572Z",
       "event": "task-attempt",
       "detail": "T7: started (attempt 1) — 571-T7, lane session"
+    },
+    {
+      "at": "2026-12-23T09:58:51.991Z",
+      "event": "task-done",
+      "detail": "T5: Delivery mode and flow branch in the flow state (AC1)"
+    },
+    {
+      "at": "2026-12-23T10:00:10.788Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 571-T6, lane session"
+    },
+    {
+      "at": "2026-12-23T10:00:11.530Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 571-T8, lane session"
+    },
+    {
+      "at": "2026-12-23T10:00:12.266Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 571-T9, lane session"
     }
   ],
   "acKinds": {
