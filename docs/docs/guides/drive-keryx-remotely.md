@@ -481,7 +481,7 @@ have no own-answer button.
 - Press `✍ Свой ответ` and keryx posts a message that asks you to reply to it. Reply
   to **that message** (Telegram's Reply, not a new line) with your text. The text is
   returned to the agent as your own answer, not as an option. The question message
-  is edited to `Own answer (user <id>, <time>)`: it records who answered and when, not
+  is edited to `Own answer (you, <time>)`: it records who answered and when, not
   the text (the shell's transcript and the journal show the text, redacted). The
   reply must come from the same person who was asked. If the dock answered in the
   same moment, the shell drops your text and the message is corrected to say so.
