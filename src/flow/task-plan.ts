@@ -11,6 +11,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { checkGraphStaleness, createGdgraphService } from "../gdgraph/service";
 import { assignTier, MODEL_TIERS, type ModelTier } from "../gdskills/model-tier";
+import { resolveTaskTierModel, type TaskTierModel } from "../gdskills/task-tier-model";
 import { parseAcKinds } from "./ac-kinds";
 import type { FlowTask, TaskKind } from "./types";
 
@@ -22,15 +23,14 @@ export type TaskTierRecord = {
   override?: { reason: string } | undefined;
 };
 
-/** The part of a model resolution record that `flow status` reads. */
-export type TaskModelRecord = {
-  provider: string | null;
-  model: string | null;
-  /** True when the dispatch names no model and the worker keeps the session's. */
-  inherit: boolean;
-  source: string;
-  reason: string;
-};
+/** The model resolution record stored on a task, as the resolver returned it. */
+export type TaskModelRecord = TaskTierModel;
+
+/**
+ * The model each tier means here. Injected: the resolver reads the session, the
+ * host and the provider catalogue, which live in the command layer.
+ */
+export type TaskModelResolver = (cwd: string) => Promise<Readonly<Record<ModelTier, TaskModelRecord>>>;
 
 /** A task of a light kind with at most this many files may take `light`. */
 export const LIGHT_MAX_TASK_FILES = 3;
@@ -198,12 +198,25 @@ export function parseTierChoice(raw: string): ModelTier | "auto" {
 }
 
 /**
- * The model for a task's tier. The resolver is flow 571's T7
- * (`taskTierModelHere`, pull request 1767), which is not in the flow branch yet:
- * this is its one call site. Until then no model is recorded.
+ * Every tier's model, because the task's tier is only known under the flow lock.
+ * A resolver that throws does not refuse the plan: each tier keeps the session's
+ * model and says why.
  */
-async function resolveTaskModel(_cwd: string, _tier: ModelTier): Promise<TaskModelRecord | undefined> {
-  return undefined;
+async function resolveTaskModels(
+  cwd: string,
+  resolve: TaskModelResolver,
+): Promise<Readonly<Record<ModelTier, TaskModelRecord>>> {
+  try {
+    return await resolve(cwd);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    const fallback = (tier: ModelTier): TaskModelRecord => ({
+      ...resolveTaskTierModel({ tier, session: { providerId: "", modelId: "" }, host: "other" }),
+      reason_id: "resolver-failed",
+      reason: `model resolution failed (${why}); the task keeps the session's model`,
+    });
+    return { light: fallback("light"), standard: fallback("standard"), deep: fallback("deep") };
+  }
 }
 
 export type TaskPlanRequest = {
@@ -229,12 +242,25 @@ export function checkTierFlags(request: Pick<TaskPlanRequest, "tier" | "reason">
 }
 
 /** What a plan needs from the file system and the code graph. */
-export type PreparedTaskPlan = { files: string[]; dependants: DependantsSignal };
+export type PreparedTaskPlan = {
+  files: string[];
+  dependants: DependantsSignal;
+  /** Absent when no resolver was given; the task then records no model. */
+  models?: Readonly<Record<ModelTier, TaskModelRecord>> | undefined;
+};
 
-/** Read before the flow lock is taken: the graph and git can be slow, and other writers wait only seconds. */
-export async function prepareTaskPlan(cwd: string, request: TaskPlanRequest): Promise<PreparedTaskPlan> {
+/**
+ * Read before the flow lock is taken: the graph, git and model discovery can be
+ * slow, and other writers wait only seconds.
+ */
+export async function prepareTaskPlan(
+  cwd: string,
+  request: TaskPlanRequest,
+  resolve?: TaskModelResolver,
+): Promise<PreparedTaskPlan> {
   const files = await normalizeTaskFiles(cwd, request.files);
-  return { files, dependants: await readDependants(cwd, files) };
+  const dependants = await readDependants(cwd, files);
+  return { files, dependants, ...(resolve ? { models: await resolveTaskModels(cwd, resolve) } : {}) };
 }
 
 /**
@@ -242,13 +268,12 @@ export async function prepareTaskPlan(cwd: string, request: TaskPlanRequest): Pr
  * `criteria` is the text of `acceptance-criteria.md`. The caller holds the flow
  * lock and saves.
  */
-export async function applyTaskPlan(
-  cwd: string,
+export function applyTaskPlan(
   task: FlowTask,
   criteria: string,
   request: TaskPlanRequest,
   prepared: PreparedTaskPlan,
-): Promise<string> {
+): string {
   const choice = checkTierFlags(request);
   const { files, dependants } = prepared;
 
@@ -293,7 +318,7 @@ export async function applyTaskPlan(
       }
     : { value: computed.tier, reasons: computed.reasons };
 
-  const model = await resolveTaskModel(cwd, task.tier.value);
+  const model = prepared.models?.[task.tier.value];
   // Never keep a model that was resolved for an earlier tier.
   if (model) task.model = model;
   else delete task.model;

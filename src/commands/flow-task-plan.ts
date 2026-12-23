@@ -1,6 +1,10 @@
 /** Flow 571: `flow task plan` and the per-task plan lines of `flow status`. */
 import { style, symbols } from "../lib/ui";
 import type { FlowService, FlowTask } from "../flow/types";
+import type { ModelTier } from "../gdskills/model-tier";
+import type { TaskTierModel } from "../gdskills/task-tier-model";
+import { discoverSessionCatalogue } from "./session-catalogue";
+import { taskTierModelHere, type TaskTierModelHereInput } from "./skills-tier-model";
 
 const PLAN_ARGS =
   'keryx flow task plan <id> <taskId> --files <a,b,…> [--ac AC1,AC2] [--security] [--tier light|standard|deep|auto --reason "<why>"]';
@@ -39,6 +43,29 @@ function parsePlan(args: string[]): { positionals: string[]; values: Map<string,
   return { positionals, values, security };
 }
 
+/**
+ * The resolver `flow task plan` runs with: every tier for this session and host,
+ * reading the provider catalogue once. A caller inside the keryx shell process
+ * passes `host: "keryx-shell"`; commands the shell runs are detected.
+ */
+export async function taskModelsHere(
+  cwd: string,
+  options: Omit<TaskTierModelHereInput, "tier" | "cwd"> = {},
+): Promise<Record<ModelTier, TaskTierModel>> {
+  const read =
+    options.discover ??
+    ((session) => discoverSessionCatalogue(session, { env: options.env ?? process.env, configDir: options.configDir }));
+  let catalogue: ReturnType<typeof read> | undefined;
+  const at = (tier: ModelTier) =>
+    taskTierModelHere({ ...options, tier, cwd, discover: (session) => (catalogue ??= read(session)) });
+  const light = await at("light");
+  const standard = await at("standard");
+  const deep = await at("deep");
+  // The notes are about the host's settings, so they are the same for every tier.
+  for (const note of light.notes) console.error(`note: ${note}`);
+  return { light: light.record, standard: standard.record, deep: deep.record };
+}
+
 /** `args` is what follows `flow task plan`. */
 export async function runTaskPlan(service: FlowService, args: string[]): Promise<void> {
   const { positionals, values, security } = parsePlan(args);
@@ -64,8 +91,8 @@ export async function runTaskPlan(service: FlowService, args: string[]): Promise
 }
 
 function modelLabel(model: NonNullable<FlowTask["model"]>): string {
-  const name = model.inherit || model.model === null ? "session model" : model.model;
-  return model.provider === null ? name : `${name} (${model.provider})`;
+  if (model.inherit || model.model === null) return `session's model (${model.reason})`;
+  return model.provider === null ? model.model : `${model.model} (${model.provider})`;
 }
 
 /** The rows under a task in `flow status`; none for a task with no recorded plan or lane. */
