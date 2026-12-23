@@ -81,9 +81,11 @@ function globReaches(name: string, samples: readonly string[] = GLOB_SAMPLES): b
 /** Whether `target` names a credential file or folder. */
 export function isCredentialPath(target: string): boolean {
   const written = target.trim().toLowerCase().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/(?<=.)\/$/, "");
+  // On its own `library/mail` is a folder of the project; the owner's is written `Library`.
+  const projectLibrary = /^(?:\.{1,2}\/+)*library\//.test(target.trim());
   return withoutBraces(written).some((path) => {
     if (path.length === 0 || EXAMPLE.test(path)) return false;
-    const mailbox = MAILBOX.exec(path)?.[1];
+    const mailbox = projectLibrary ? undefined : MAILBOX.exec(path)?.[1];
     if (mailbox !== undefined && (MAILBOX_NAMES.includes(mailbox) || globReaches(mailbox, MAILBOX_NAMES))) return true;
     return CREDENTIAL_PATHS.some((pattern) => pattern.test(path)) || path.split("/").some((part) => globReaches(part));
   });

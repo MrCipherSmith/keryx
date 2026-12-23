@@ -266,7 +266,7 @@ What you write to the assistant in Telegram yourself is your own instruction. Th
 | Deletes or overwrites files; pushes to git, rewrites history, publishes, releases or deploys | A card, only you | A card, only you |
 | Deletes data from a database (`DROP`, `TRUNCATE`, a `DELETE` without `WHERE`, `prisma migrate reset`, `FLUSHALL`), or sends a file to another machine | A card, only you | A card, only you |
 | Adds, updates or removes a dependency, in any package manager. Installing what the lockfile or manifest already names is ordinary work | A card, only you | A card, only you |
-| Sends an HTTP `DELETE` (`curl -X DELETE`, `gh api -X DELETE`, `fetch` or `axios` in inline code), closes a pull request or an issue, deletes anything with `gh`, sends mail or messages (`mail`, `mailx`, `sendmail`, `osascript`) | A card, only you | A card, only you |
+| Sends an HTTP `DELETE` (`curl -X DELETE`, `gh api -X DELETE`, `fetch` or `axios` in inline code; not to a `localhost` or `127.0.0.1` address written out), closes a pull request or an issue, deletes anything with `gh`, sends mail or messages (`mail`, `mailx`, `sendmail`, `osascript`) | A card, only you | A card, only you |
 | Touches credentials (`.env`, `~/.ssh`, `~/.aws`, a password store, a token command), or reads your mail and messages (`~/Library/Mail`, `~/Library/Messages`) | A card, only you | A card, only you |
 | Edits a file that decides what runs (`.git`, hooks, `package.json`, CI workflows, agent and editor configuration), or changes keryx's own rights, preferences and limits | A card, only you | A card, only you |
 | Starts another agent, managed or from a command (`claude`, `codex`, `keryx shell`) | A card, only you, or a refusal where Ask mode does not start one | A card, only you |

@@ -51,6 +51,25 @@ const OTHER: readonly RegExp[] = [
   /\b(system|exec|popen\w*|spawn|fork|shell_exec|passthru|proc_open|unlink|rmdir|rename|truncate|eval|instance_eval|file_put_contents|fwrite|remove)\b|`|\bqx\b|\bFileUtils\b|\bFile\.(delete|write|open|rename)|\bIO\.|\bopen\s*\(|\bos\.|\/\w*e\w*\s*(;|$)/,
 ];
 
+const LOCAL_URL = /^(https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]|(?:[\w-]+\.)+localhost)(?::\d+)?(?:[/?#].*)?$/is;
+/** Whether `text` is a URL, its host written out, of this machine: `localhost:3000/a`, `http://127.0.0.1`, `http://api.localhost/a`. */
+export const isLocalUrl = (text: string): boolean => LOCAL_URL.test(text);
+
+const FETCH_DELETE = /(\bfetch\s*\(\s*(['"`])([^'"`\s]+)\2\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?)(['"]?)\bmethod\4\s*:\s*(['"`])delete\5/gi;
+const CLIENT_DELETE = /\.delete(\s*\(\s*(['"`])(https?:[^'"`\s]+)\2\s*[,)])/gi;
+const AXIOS_CALL = /\baxios(?:\.request)?\s*\(\s*\{(?:[^{}]|\{[^{}]*\})*\}/g;
+
+/** `code` with every HTTP DELETE to a URL of this machine written as a plain read: that is routine development. A URL in a variable stays. */
+export function withoutLocalDeletes(code: string): string {
+  return code
+    .replace(FETCH_DELETE, (whole: string, before: string, _quote, url: string) => (isLocalUrl(url) ? before : whole))
+    .replace(CLIENT_DELETE, (whole: string, rest: string, _quote, url: string) => (isLocalUrl(url) ? `.get${rest}` : whole))
+    .replace(AXIOS_CALL, (call) => {
+      const url = /\burl['"]?\s*:\s*(['"`])([^'"`\s]+)\1\s*[,}]/.exec(call)?.[2];
+      return url !== undefined && isLocalUrl(url) && !/\b(baseURL|proxy)\b/.test(call) ? call.replace(/(['"]?)\bmethod\1\s*:\s*(['"`])delete\2/i, "") : call;
+    });
+}
+
 const RUNS_CODE = "runs code written on the command line that can change files, start programs or send data";
 
 /** Why code run by interpreter `interpreter` asks the owner, or undefined when no known risky call is in it. */

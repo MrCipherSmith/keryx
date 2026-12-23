@@ -43,7 +43,7 @@ import {
   type SimpleCommandRead,
 } from "../lib/command-risk";
 import { credentialUse, expandsSecret, isCredentialPath, wordNamesCredential } from "../lib/credential-access";
-import { databaseRisk, inlineCodeOf, inlineCodeRisk, isSqlClient, losesData } from "../lib/inline-code-risk";
+import { databaseRisk, inlineCodeOf, inlineCodeRisk, isLocalUrl, isSqlClient, losesData, withoutLocalDeletes } from "../lib/inline-code-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { extractPatchText, parsePatchTargets } from "../lib/patch-risk";
 import { redirectionsOf } from "../lib/shell-syntax";
@@ -392,13 +392,41 @@ function deletesOverHttp(words: readonly string[]): boolean {
   return args.some((word, i) => /^delete$/i.test(method.exec(word)?.[2] ?? "") || (/^delete$/i.test(word) && /^(-[A-Za-z]*X|--request|--method)$/.test(args[i - 1] ?? "")));
 }
 
+const DELETE_REQUEST: Risk = { kind: "sends", reason: "sends a DELETE request to a server" };
+/** Options of curl and wget whose value is the next word; `other` can name a host or a file of URLs. An option not here leaves its value among the URLs. */
+const FETCH_OPTIONS = {
+  curl: { short: "AbcCdDeEFHmoQrTuUwXyYz", long: /^--(request|header|data(-\w+)*|json|form(-string)?|user|user-agent|cookie(-jar)?|output|max-time|connect-timeout|retry(-delay|-max-time)?|write-out|cacert|cert|key)$/, other: /^(-[A-Za-z]*[xK]|--(proxy|preproxy|socks|config|connect-to|resolve))/ },
+  wget: { short: "OoPtTU", long: /^--(method|header|body-data|body-file|user|password|user-agent|output-document|timeout|tries)$/, other: /^(-[A-Za-z]*[ie]|--(input-file|execute|config))/ },
+} as const;
+
+/** Whether every URL that curl or wget `words` calls is written out and of this machine. */
+function callsOnlyLocal(words: readonly string[]): boolean {
+  const options = FETCH_OPTIONS[base(words[0]) === "wget" ? "wget" : "curl"];
+  const urls: string[] = [];
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word.startsWith("--url=")) urls.push(word.slice(6));
+    else if (!word.startsWith("-")) urls.push(word);
+    else if (word.startsWith("--")) {
+      if (options.other.test(word)) return false;
+      if (options.long.test(word)) i += 1;
+    } else {
+      // The first letter that takes a value has the rest of the word, or else the next one.
+      const at = [...word].findIndex((letter, j) => j > 0 && options.short.includes(letter));
+      if (options.other.test(at < 0 ? word : word.slice(0, at + 1))) return false;
+      if (at === word.length - 1) i += 1;
+    }
+  }
+  return urls.length > 0 && urls.every(isLocalUrl);
+}
+
 /** A file sent to a host that is not this machine. */
 function sendRisk(words: readonly string[], input: Input): Risk | undefined {
   const name = base(words[0]);
   const args = words.slice(1);
   const operands = operandsOf(words);
   if (MAILERS.has(name)) return args.length > 0 && args.every((word) => ONLY_SAYS.has(word)) ? undefined : { kind: "sends", reason: "sends a mail" };
-  if (deletesOverHttp(words)) return { kind: "sends", reason: "sends a DELETE request to a server" };
+  if (deletesOverHttp(words) && !callsOnlyLocal(words)) return DELETE_REQUEST;
   if (name === "nc" || name === "ncat" || name === "netcat") return input.file !== undefined && !short(args, "l") && !operands.some((word) => LOCAL_HOST.test(word)) ? SENDS : undefined;
   if (name !== "curl" && name !== "wget") return undefined;
   const sends = name === "wget"
@@ -504,7 +532,7 @@ const FROM_NETWORK: Risk = { kind: "unreadable", reason: "runs code from the net
 function textRisks(runner: string, text: string, folders: readonly string[], line: Line, depth: number): Risk[] {
   if (depth >= SCRIPT_DEPTH_MAX) return [{ kind: "unreadable", reason: UNREADABLE }];
   if (runsLines(runner)) return commandRisks(text, folders, line, depth + 1);
-  const risk = inlineCodeRisk(runner === "ts-node" ? "node" : runner, text);
+  const risk = inlineCodeRisk(runner === "ts-node" ? "node" : runner, withoutLocalDeletes(text));
   return risk === undefined ? [] : [risk];
 }
 
@@ -644,6 +672,8 @@ const CARRIED_HEADS = (word: string | undefined): boolean =>
 function perFileRisk(words: readonly string[], folders: readonly string[], line: Line, depth: number): Risk | undefined {
   const name = base(words[0]);
   if ((name === "cp" || name === "mv" || name === "install") && !has(words, "-n", "--no-clobber")) return { kind: "overwrite", reason: "can overwrite files keryx cannot name" };
+  // `xargs curl -X DELETE http://localhost/a` adds URLs that are not on the line; with `{}` it only fills the word in.
+  if (deletesOverHttp(words) && !words.some((word) => word.includes("{}"))) return DELETE_REQUEST;
   return wordsRisk(words, folders, line, depth);
 }
 
