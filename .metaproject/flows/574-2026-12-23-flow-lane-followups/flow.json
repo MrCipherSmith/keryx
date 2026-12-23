@@ -11,7 +11,7 @@
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
   "status": "in-progress",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T16:19:56.650Z",
+  "updatedAt": "2026-12-23T17:10:14.199Z",
   "source": {
     "type": "description",
     "ref": null
@@ -235,14 +235,60 @@
       "id": "T7",
       "title": "review loop --task compares only the rounds of that task",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T8"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 9,
+        "log": [
+          {
+            "at": "2026-12-23T16:20:21.383Z",
+            "outcome": "started",
+            "detail": "Lane fix/flow-lane-followups-t7"
+          },
+          {
+            "at": "2026-12-23T16:31:45.073Z",
+            "outcome": "failed",
+            "detail": "Review round 1 on 22470050f: lane rounds recorded as report with a bare number, or as owner/repo#n, are left out (major); readTaskAttemptCount has no production caller (minor)"
+          },
+          {
+            "at": "2026-12-23T16:31:46.387Z",
+            "outcome": "started",
+            "detail": "Fix round 1, same lane"
+          },
+          {
+            "at": "2026-12-23T16:36:39.561Z",
+            "outcome": "failed",
+            "detail": "Review round 2 on e57f0a600: round 1 closed; the fix lost bare numbers for a lane on another host (major, five reviewers), and that path has no test (minor)"
+          },
+          {
+            "at": "2026-12-23T16:36:41.126Z",
+            "outcome": "started",
+            "detail": "Fix round 2, same lane"
+          },
+          {
+            "at": "2026-12-23T16:41:27.161Z",
+            "outcome": "failed",
+            "detail": "Review round 3 on e5d3791c7: code clean; the test table patches the target kind instead of recording it (minor, from a kind the dispatch invented)"
+          },
+          {
+            "at": "2026-12-23T16:41:28.557Z",
+            "outcome": "started",
+            "detail": "Fix round 3, test only, same lane"
+          },
+          {
+            "at": "2026-12-23T16:57:06.513Z",
+            "outcome": "failed",
+            "detail": "CI on 81aad7756: Tests (1/5) red, one test of T7 expects a throw that reviewCommand turns into exit 1; the code is right"
+          },
+          {
+            "at": "2026-12-23T16:57:08.161Z",
+            "outcome": "started",
+            "detail": "Fix the test of the unknown task id, same lane"
+          }
+        ]
       },
       "acRefs": [
         "AC3"
@@ -253,18 +299,21 @@
         "src/commands/review.ts",
         "src/flow/verify-exec-files.test.ts",
         "src/review/loop-task.test.ts",
-        "src/review/loop.ts"
+        "src/review/loop.test.ts",
+        "src/review/loop.ts",
+        "src/review/managed.ts"
       ],
       "tier": {
         "value": "deep",
         "reasons": [
           "kind:implement",
-          "files:4",
-          "dependants:68 (1 file(s) not in the graph)",
+          "files:6",
+          "dependants:96 (1 file(s) not in the graph)",
           "criteria:none-sensitive",
-          "attempt:1",
+          "attempt:5",
           "base:standard",
-          "floor:blast-radius"
+          "floor:blast-radius",
+          "raise:fix-attempt-capped"
         ]
       },
       "model": {
@@ -278,7 +327,12 @@
         "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
         "excluded": [],
         "placement": null
-      }
+      },
+      "lane": {
+        "branch": "fix/flow-lane-followups-t7",
+        "pr": "https://github.com/MrCipherSmith/keryx/pull/1789"
+      },
+      "disposition": "completed"
     },
     {
       "id": "T8",
@@ -477,29 +531,29 @@
       "files": [
         "CHANGELOG.md",
         "docs/docs/cli-reference.md",
+        "docs/docs/guides/flow-task-lanes.md",
         "docs/docs/guides/review-with-a-record.md"
       ],
       "tier": {
-        "value": "light",
+        "value": "standard",
         "reasons": [
           "kind:docs",
-          "files:3",
-          "dependants:0 (3 file(s) not in the graph)",
+          "files:4",
+          "dependants:0 (4 file(s) not in the graph)",
           "criteria:none-sensitive",
           "attempt:1",
-          "base:standard",
-          "light:small-scope"
+          "base:standard"
         ]
       },
       "model": {
-        "tier": "light",
+        "tier": "standard",
         "host": "claude-code",
         "provider": "anthropic",
-        "model": "haiku",
+        "model": "sonnet",
         "inherit": false,
         "source": "host-alias",
         "reason_id": "host-alias",
-        "reason": "Claude Code takes its own class word: tier light is \"haiku\", which the host resolves to its newest model of that class",
+        "reason": "Claude Code takes its own class word: tier standard is \"sonnet\", which the host resolves to its newest model of that class",
         "excluded": [],
         "placement": null
       }
@@ -891,6 +945,106 @@
       "at": "2026-12-23T16:19:56.650Z",
       "event": "task-planned",
       "detail": "T7: tier deep, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:20:21.383Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — Lane fix/flow-lane-followups-t7"
+    },
+    {
+      "at": "2026-12-23T16:20:22.040Z",
+      "event": "task-lane-set",
+      "detail": "T7: fix/flow-lane-followups-t7"
+    },
+    {
+      "at": "2026-12-23T16:27:30.488Z",
+      "event": "task-planned",
+      "detail": "T7: tier standard, 5 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:27:40.506Z",
+      "event": "task-planned",
+      "detail": "T7: tier deep, 5 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:28:49.163Z",
+      "event": "task-lane-set",
+      "detail": "T7: fix/flow-lane-followups-t7 -> https://github.com/MrCipherSmith/keryx/pull/1789"
+    },
+    {
+      "at": "2026-12-23T16:31:45.073Z",
+      "event": "task-attempt",
+      "detail": "T7: failed (attempt 1) — Review round 1 on 22470050f: lane rounds recorded as report with a bare number, or as owner/repo#n, are left out (major); readTaskAttemptCount has no production caller (minor)"
+    },
+    {
+      "at": "2026-12-23T16:31:45.860Z",
+      "event": "task-planned",
+      "detail": "T7: tier deep, 6 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:31:46.387Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 2) — Fix round 1, same lane"
+    },
+    {
+      "at": "2026-12-23T16:36:39.562Z",
+      "event": "task-attempt",
+      "detail": "T7: failed (attempt 2) — Review round 2 on e57f0a600: round 1 closed; the fix lost bare numbers for a lane on another host (major, five reviewers), and that path has no test (minor)"
+    },
+    {
+      "at": "2026-12-23T16:36:40.624Z",
+      "event": "task-planned",
+      "detail": "T7: tier deep, 6 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:36:41.126Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 3) — Fix round 2, same lane"
+    },
+    {
+      "at": "2026-12-23T16:41:27.161Z",
+      "event": "task-attempt",
+      "detail": "T7: failed (attempt 3) — Review round 3 on e5d3791c7: code clean; the test table patches the target kind instead of recording it (minor, from a kind the dispatch invented)"
+    },
+    {
+      "at": "2026-12-23T16:41:28.013Z",
+      "event": "task-planned",
+      "detail": "T7: tier deep, 6 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:41:28.557Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 4) — Fix round 3, test only, same lane"
+    },
+    {
+      "at": "2026-12-23T16:57:06.513Z",
+      "event": "task-attempt",
+      "detail": "T7: failed (attempt 4) — CI on 81aad7756: Tests (1/5) red, one test of T7 expects a throw that reviewCommand turns into exit 1; the code is right"
+    },
+    {
+      "at": "2026-12-23T16:57:07.623Z",
+      "event": "task-planned",
+      "detail": "T7: tier deep, 6 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:57:08.161Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 5) — Fix the test of the unknown task id, same lane"
+    },
+    {
+      "at": "2026-12-23T17:09:24.068Z",
+      "event": "task-lane-set",
+      "detail": "T7: fix/flow-lane-followups-t7 -> https://github.com/MrCipherSmith/keryx/pull/1789"
+    },
+    {
+      "at": "2026-12-23T17:09:30.261Z",
+      "event": "task-done",
+      "detail": "T7: review loop --task compares only the rounds of that task"
+    },
+    {
+      "at": "2026-12-23T17:10:14.199Z",
+      "event": "task-planned",
+      "detail": "T10: tier standard, 4 file(s)"
     }
   ],
   "acKinds": {

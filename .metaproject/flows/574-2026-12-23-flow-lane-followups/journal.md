@@ -135,3 +135,42 @@
 ## 2026-12-23 T7: tier depends on a fresh graph
 - The first re-plan after T8 landed gave T7 standard/sonnet, because the code graph was stale. After `gdgraph build` the same command gave deep/opus (68 dependants), as accepted. T7 runs on opus.
 - `src/flow/verify-exec-files.test.ts` is added to its files: T7 removes the last entry of flow 574 there.
+- 2026-12-23T16:20:21.383Z - task-attempt: T7: started (attempt 1) — Lane fix/flow-lane-followups-t7
+- 2026-12-23T16:20:22.040Z - task-lane-set: T7: fix/flow-lane-followups-t7
+- 2026-12-23T16:27:30.488Z - task-planned: T7: tier standard, 5 file(s)
+- T7 gets `src/review/managed.ts` for one `export` (`samePrRef`): the dispatch told it to reuse a function that is private there.
+- 2026-12-23T16:27:40.506Z - task-planned: T7: tier deep, 5 file(s)
+- 2026-12-23T16:28:49.163Z - task-lane-set: T7: fix/flow-lane-followups-t7 -> https://github.com/MrCipherSmith/keryx/pull/1789
+- 2026-12-23T16:31:45.073Z - task-attempt: T7: failed (attempt 1) — Review round 1 on 22470050f: lane rounds recorded as report with a bare number, or as owner/repo#n, are left out (major); readTaskAttemptCount has no production caller (minor)
+- 2026-12-23T16:31:45.860Z - task-planned: T7: tier deep, 6 file(s)
+- 2026-12-23T16:31:46.387Z - task-attempt: T7: started (attempt 2) — Fix round 1, same lane
+
+## 2026-12-23 T7 round 1: one contradiction between reviewers
+- Testing read "a bare-number `report` round is not matched" as intended and asked for a test of it; logic, degradation and regression call it the defect. Decided: it matches. `report` is the default kind of `review ingest`, and leaving out a round of the lane hides a repetition.
+- The matching uses `pullRequestOf` of `src/review/prior-round.ts`, passed in from the command, instead of `samePrRef`.
+- `src/review/loop.test.ts` is added to the files: its attempt tests move to the function the command runs.
+- 2026-12-23T16:36:39.562Z - task-attempt: T7: failed (attempt 2) — Review round 2 on e57f0a600: round 1 closed; the fix lost bare numbers for a lane on another host (major, five reviewers), and that path has no test (minor)
+- 2026-12-23T16:36:40.624Z - task-planned: T7: tier deep, 6 file(s)
+- 2026-12-23T16:36:41.126Z - task-attempt: T7: started (attempt 3) — Fix round 2, same lane
+- 2026-12-23T16:41:27.161Z - task-attempt: T7: failed (attempt 3) — Review round 3 on e5d3791c7: code clean; the test table patches the target kind instead of recording it (minor, from a kind the dispatch invented)
+- 2026-12-23T16:41:28.013Z - task-planned: T7: tier deep, 6 file(s)
+- 2026-12-23T16:41:28.557Z - task-attempt: T7: started (attempt 4) — Fix round 3, test only, same lane
+- 2026-12-23T16:57:06.513Z - task-attempt: T7: failed (attempt 4) — CI on 81aad7756: Tests (1/5) red, one test of T7 expects a throw that reviewCommand turns into exit 1; the code is right
+- 2026-12-23T16:57:07.623Z - task-planned: T7: tier deep, 6 file(s)
+- 2026-12-23T16:57:08.161Z - task-attempt: T7: started (attempt 5) — Fix the test of the unknown task id, same lane
+- 2026-12-23T17:09:24.068Z - task-lane-set: T7: fix/flow-lane-followups-t7 -> https://github.com/MrCipherSmith/keryx/pull/1789
+- 2026-12-23T17:09:30.261Z - task-done: T7: review loop --task compares only the rounds of that task
+
+## 2026-12-23 Lane landed: T7 (AC3)
+- Pull request https://github.com/MrCipherSmith/keryx/pull/1789, merge commit 867ee16cb, 17:09:28Z.
+- Tier and model: deep/opus.
+- Rounds: 5. Round 1 unclean (8 reviewers). Round 2: one major, the round 1 fix lost bare numbers for a lane on another host (5 of 5 reviewers), and that path had no test. Round 3: one minor in the tests. Round 4 clean on 81aad7756, then CI was red on one wrong test. Round 5 clean on a82bcaefa (one reviewer).
+- CI found one defect no reviewer saw: a test expected a throw where `reviewCommand` exits 1. It was there since the first commit; three fix pushes had cancelled CI before its shard ended.
+- Commits without a round: none.
+- Not run in any round: mutation pass, local tests.
+
+## 2026-12-23 Base merged into the flow branch
+- `feat/flow-task-lanes` moved while this flow ran (flow 571's documentation of the mode). Merged as db2ba4e07 without conflicts, because T10 corrects sentences that exist only there.
+- T10 gets one more file, `docs/docs/guides/flow-task-lanes.md`: it says keryx refuses only the recorded base, which T5 made wrong.
+- 2026-12-23T17:10:14.199Z - task-planned: T10: tier standard, 4 file(s)
+- With four files the tier of T10 is standard/sonnet; the accepted plan had light/haiku with three. The computed tier is used.
