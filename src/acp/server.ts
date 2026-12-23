@@ -4642,8 +4642,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // turn slot while it runs, like a turn: `/model` builds a provider, and a
     // prompt slipping in beside it would race the switch. A terminal-results prompt's text is the
     // client's display text, never read: it is not a command either.
-    // A Hub message is literal input, as in the terminal: a remote line never runs a command.
-    const command = terminalResults === undefined && !resumePreparation && hubText === undefined && projectReply === undefined ? parseAcpSlashPrompt(promptField) : undefined;
+    // A Hub message is literal input, as in the terminal: a remote line never runs a command. Nor does a text the assistant
+    // chat sent: `/mode auto` from it would change what this session asks about, and an older Desktop sends it as typed.
+    const command = terminalResults === undefined && !resumePreparation && !fromAssistant && hubText === undefined && projectReply === undefined ? parseAcpSlashPrompt(promptField) : undefined;
     if (command !== undefined) {
       const slot: AcpActiveTurn = { controller: new AbortController(), cancelled: false, permissionRequestIds: new Set() };
       activeTurns.set(sessionId, slot);

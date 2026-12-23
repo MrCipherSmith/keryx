@@ -24,10 +24,12 @@ import { TERMINAL_CONTINUATION_LINE } from "./terminal-result";
 
 const T = 60_000;
 const cleanups: (() => Promise<void> | void)[] = [];
+// A test may end while its child's last turn still runs; closing the server waits for that turn, longer than a hook's
+// usual 5 s on a loaded machine.
 afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!();
   removeFixtureFiles();
-});
+}, T);
 
 type Call = readonly [tool: string, input: unknown];
 /** One call, or several of one turn, each after the result of the one before. */

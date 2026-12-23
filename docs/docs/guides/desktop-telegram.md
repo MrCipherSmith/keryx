@@ -83,7 +83,7 @@ When the session, a subagent or a child agent asks for approval, the topic gets 
 - **The first answer counts,** from the topic, Desktop, Team Hub or the assistant's bot. The other copies close, and the topic says where it was answered.
 - **Some requests stay in Desktop.** The topic then says that a request waits and why, without its text:
   - a command Keryx marks as destructive, such as one with `sudo`, or `rm` on a home folder;
-  - one that publishes, such as `git push`;
+  - one that publishes or sends a file to another machine, such as `git push`;
   - a start of another agent: an external child agent, or a known agent program in a command, such as `claude -p` or `codex exec`;
   - one that reads or passes on credentials: known files such as `.env`, `~/.aws/credentials` or an SSH key, known commands such as `gh auth token`, or a password on the command line;
   - one whose program Keryx cannot read, such as downloaded or decoded text sent to a shell;

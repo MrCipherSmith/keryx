@@ -278,7 +278,7 @@ const LEADING_SYNTAX = /^(?:(?:if|then|elif|else|while|until|do|coproc|!)\s+|\d*
 const MAX_STRUCTURAL_NESTING = 16;
 
 /** Index of the backtick closing a substitution whose body starts at `from`, or `text.length` when it never closes. */
-function closingBacktick(text: string, from: number): number {
+export function closingBacktick(text: string, from: number): number {
   for (let i = from; i < text.length; i++) {
     if (text[i] === "\\") i++;
     else if (text[i] === "`") return i;
@@ -287,7 +287,7 @@ function closingBacktick(text: string, from: number): number {
 }
 
 /** Index of the `)` closing a group whose body starts at `from`, or `text.length` when it never closes. Quote-aware, per open paren. */
-function closingParen(text: string, from: number): number {
+export function closingParen(text: string, from: number): number {
   const quotes: Array<'"' | "'" | undefined> = [undefined];
   for (let i = from; i < text.length; i++) {
     const ch = text[i]!;
