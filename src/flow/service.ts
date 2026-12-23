@@ -1438,7 +1438,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     async taskPlan({ cwd, id, taskId, ...request }): Promise<FlowState> {
       checkTierFlags(request);
       if (request.reason !== undefined) validateSingleLineReason(request.reason);
-      const prepared = await prepareTaskPlan(cwd, request);
+      const prepared = await prepareTaskPlan(cwd, request, deps.taskModels);
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow task plan", flow));
         await assertAcIntact(cwd, dir, flow);
@@ -1451,7 +1451,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         }
         const file = acPath(cwd, dir);
         const criteria = (await pathExists(file)) ? await readFile(file, "utf8") : "";
-        return save(cwd, dir, flow, "task-planned", await applyTaskPlan(cwd, task, criteria, request, prepared));
+        return save(cwd, dir, flow, "task-planned", applyTaskPlan(task, criteria, request, prepared));
       });
     },
 

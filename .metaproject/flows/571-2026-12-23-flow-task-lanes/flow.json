@@ -11,7 +11,7 @@
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
   "status": "in-progress",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T12:11:28.322Z",
+  "updatedAt": "2026-12-23T12:45:43.274Z",
   "source": {
     "type": "description",
     "ref": null
@@ -273,7 +273,7 @@
       "id": "T13",
       "title": "Wire the tier resolver into flow task plan (AC3, AC10)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T7"
@@ -290,7 +290,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR 1778 merged into feat/flow-task-lanes as 4df585922 by the owner, all checks green"
     }
   ],
   "history": [
@@ -431,6 +433,11 @@
       "at": "2026-12-23T12:11:28.322Z",
       "event": "task-attempt",
       "detail": "T13: started (attempt 1) — 571-T13, lane session"
+    },
+    {
+      "at": "2026-12-23T12:45:43.274Z",
+      "event": "task-done",
+      "detail": "T13: Wire the tier resolver into flow task plan (AC3, AC10)"
     }
   ],
   "acKinds": {
