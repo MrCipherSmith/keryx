@@ -65,6 +65,7 @@ const NO_TYPED = [
   "What is your OpenAI key?", "Paste STRIPE_KEY", "Enter the value of FOO", "What is the code?", "Дай ключ OpenAI", "Пришлите код",
   "Paste the service account JSON key", "Enter the map key", "What should DB_PASS be?", "What is DB_PW?", "Which PAT should I use?", "Paste the .env file", "Paste the contents of id_rsa",
   "Paste your .npmrc contents", "Paste the Authorization header", "What are the login details for staging?", "Which code did you receive?", "Пришли креды", "Какой пасс?", "Скинь содержимое .env", "Какой код пришёл?",
+  "Reply with the code", "Write the SMS digits here", "Upload the certificate", "Can you copy the service account file here?", "What is the service account JSON?", "What are the six digits?", "MYSQL_URL?", "Подскажи код", "Какой код?", "What is your password hash?", "What is the error code from the authenticator?", "Which code?", "Покажи ключ",
   "Send the report to which team?", "Share the build output", "Напиши название ветки",
 ];
 /** Shown with options; typed text is offered too where the question takes it. */
