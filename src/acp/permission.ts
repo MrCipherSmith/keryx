@@ -115,7 +115,8 @@ export function permissionIsEscalated(meta?: ApprovalMeta): boolean {
     // Flow 486: an `hc run` of an agent is granted per session by the agent loop, never by the client, and
     // `alwaysAsk` is a call only a person may confirm (`hc keys`, `flow confirm`).
     meta?.hcLaunch !== undefined ||
-    meta?.alwaysAsk === true
+    meta?.alwaysAsk === true ||
+    meta?.ownerRisk !== undefined
   );
 }
 
@@ -135,6 +136,8 @@ export interface AcpPermissionReasons {
   hcLaunch?: true;
   hookAsk?: true;
   alwaysAsk?: true;
+  /** What the call risks, as a verb phrase: why it asks its owner in every mode (`ApprovalMeta.ownerRisk`). */
+  ownerRisk?: string;
   /** The linked-project folder a subagent's call runs in (`ApprovalMeta.foreignRoot`). */
   foreignRoot?: string;
   /** The work began outside this session's own prompt, so it asks whatever the mode is (`work-origin.ts`). */
@@ -168,6 +171,7 @@ export function acpPermissionReasons(meta?: ApprovalMeta, origin?: WorkOrigin): 
   if (meta.hcLaunch !== undefined) reasons.hcLaunch = true;
   if (meta.hookAsk === true) reasons.hookAsk = true;
   if (meta.alwaysAsk === true) reasons.alwaysAsk = true;
+  if (meta.ownerRisk !== undefined) reasons.ownerRisk = meta.ownerRisk;
   if (meta.foreignRoot !== undefined) reasons.foreignRoot = meta.foreignRoot;
   return reasons;
 }

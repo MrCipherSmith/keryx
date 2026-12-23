@@ -466,7 +466,7 @@ export class RemoteClient {
    * approval and the Telegram user who pressed, so the shell can audit it and report what became of an
    * "Always" press with {@link reportApprovalResult}. Same fail-closed rule: no press is a deny.
    */
-  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; denyOnly?: boolean; openInDesktop?: boolean; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
+  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; denyOnly?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
     if (!this.connected || options.signal?.aborted === true) {
       return { decision: "deny", undelivered: true };
     }
@@ -477,6 +477,7 @@ export class RemoteClient {
       ...(options.remember === undefined ? {} : { remember: options.remember }),
       ...(options.denyOnly === true ? { denyOnly: true } : {}),
       ...(options.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(options.inDesktop === true ? { inDesktop: true } : {}),
     };
     let approvalId: string;
     try {
@@ -572,7 +573,7 @@ export class RemoteClient {
     text: string,
     rows: string[][],
     timeoutMs: number,
-    options: { forUserId?: number; own?: boolean; openInDesktop?: boolean; signal?: AbortSignal; claim?: ChoiceClaim } = {},
+    options: { forUserId?: number; own?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal?: AbortSignal; claim?: ChoiceClaim } = {},
   ): Promise<ChoiceAnswer> {
     const none: ChoiceAnswer = { kind: "none" };
     if (!this.connected) {
@@ -589,6 +590,7 @@ export class RemoteClient {
       ...(options.forUserId === undefined ? {} : { forUserId: options.forUserId }),
       ...(options.own === true ? { own: true } : {}),
       ...(options.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(options.inDesktop === true ? { inDesktop: true } : {}),
     };
     let promptId: string;
     try {

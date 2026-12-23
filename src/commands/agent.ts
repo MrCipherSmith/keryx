@@ -358,6 +358,11 @@ export interface ApprovalMeta {
    * an approver without a card shows its ordinary shell dialog, which already refuses to remember that command.
    */
   alwaysAsk?: boolean;
+  /**
+   * What the call risks ({@link AgentIO.ownerRisk}), as a verb phrase ("deletes files"). A floor like
+   * {@link publishLease}: no mode, saved rule or session grant answers it, and an approver shows it as the reason.
+   */
+  ownerRisk?: string;
   /** Flow 295 (AC7): the confirmation card, one line per element, for an `alwaysAsk` call. */
   card?: readonly string[];
   /**
@@ -591,6 +596,12 @@ export interface AgentIO {
    * getter, never a missing `requestApproval`.
    */
   permissionMode?: () => PermissionMode;
+  /**
+   * Why this call asks the owner whatever the mode is, as a verb phrase, or undefined: what a turn begun by the owner's
+   * message to the assistant is held to (`assistant/owner-risk.ts`). `cwd` is the folder the tool works in, when it has
+   * one. A `general` subagent's calls are judged by it too. A throw asks.
+   */
+  ownerRisk?: (tool: string, input: Readonly<Record<string, unknown>>, cwd: string | undefined) => string | undefined;
   /**
    * Fires with `true` when a turn that belongs to an automatic review starts and
    * with `false` when it ends, so a host can show the run mode beside the
@@ -5404,6 +5415,7 @@ async function runAgentTurnCore(
             io.mcpGrantsApply?.() === false ? undefined : (io.hcLaunchGrants ??= new Set<string>()),
             deps.publishFloor,
             untrustedSource,
+            io.ownerRisk,
           );
         } catch (err) {
           // AC4 (flow 354, L-12): same posture as the concurrent path's own
@@ -6276,6 +6288,13 @@ async function runConcurrentSpawnBatch(
       undefined,
       undefined,
       deps.unattended === true ? undefined : io.beforeMutation,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      io.ownerRisk,
     );
 
   const plan = planWaves(tasks, {
@@ -6603,6 +6622,7 @@ async function executeCallUnbounded(
   publishFloor?: AgentDeps["publishFloor"],
   // What `untrustedOrigin` stands for, so the denial names it: a managed child's message when that is all the turn holds.
   untrustedSource: UntrustedSource = "external",
+  ownerRisk?: AgentIO["ownerRisk"],
 ): Promise<InteractiveToolResult> {
   const mark = (name: string): void => {
     if (stage !== undefined) stage.current = name;
@@ -6719,6 +6739,16 @@ async function executeCallUnbounded(
     }
   }
   const hookInteractive = hooks?.runtime.interactive ?? true;
+  let risky: string | undefined;
+  try {
+    risky = ownerRisk?.(call.name, input, tool.workingDirectory);
+    if (risky === undefined && ownerRisk !== undefined && call.name === "use_tool" && typeof input.tool_name === "string" && mcpToolDestructive?.(input.tool_name) === true) {
+      risky = "calls a tool its server marks as destructive";
+    }
+  } catch {
+    risky = "could not be judged by keryx";
+  }
+  const riskField = risky === undefined ? {} : { ownerRisk: risky };
   // Flow 295 (F8): set only in the write branch below, after the operator's yes.
   let confirmationToken: string | undefined;
   // Flow 456: where the operator answered an operator-confirmed card (`InteractiveToolContext.confirmationVia`).
@@ -6819,6 +6849,7 @@ async function executeCallUnbounded(
       !sacReviewConfirmation &&
       !publishLease &&
       hcLaunch === undefined &&
+      risky === undefined &&
       !isReadOnly &&
       !untrustedOrigin &&
       !gated.hookAsked &&
@@ -6840,8 +6871,8 @@ async function executeCallUnbounded(
       trustedMcpTools.delete(mcpFqn);
     }
     const mcpGranted = mcpFqn !== undefined && trustedMcpTools?.has(mcpFqn) === true;
-    const trustedMcp = mode === "trust" && mcpGranted;
-    const mcpTrustPossible = mcpFqn !== undefined && mode === "trust" && !gated.hookAsked && currentMcpFingerprint !== undefined;
+    const trustedMcp = mode === "trust" && mcpGranted && risky === undefined;
+    const mcpTrustPossible = risky === undefined && mcpFqn !== undefined && mode === "trust" && !gated.hookAsked && currentMcpFingerprint !== undefined;
     const mcpTrustEligible = mcpTrustPossible && !mcpDestructive;
     if (gated.decision === "deny") {
       return {
@@ -6855,7 +6886,7 @@ async function executeCallUnbounded(
     // external content in this turn the call asks even for a trusted tool.
     if (
       reviewScoped ||
-      (gated.decision === "auto" && !untrustedGate) ||
+      (gated.decision === "auto" && !untrustedGate && risky === undefined) ||
       (trustedMcp && !untrustedGate && !gated.hookAsked && !isReadOnly)
     ) {
       review?.record("automatic", call.name, reviewScoped ? `review command: ${command}` : `approved by mode ${mode}: ${command}`);
@@ -6874,12 +6905,13 @@ async function executeCallUnbounded(
               ...(publishLease && publishLeaseDetail.length > 0 ? { publishLeaseDetail } : {}),
               ...(hcLaunch !== undefined ? { hcLaunch } : {}),
               ...(sacReviewConfirmation ? { alwaysAsk: true } : {}),
+              ...riskField,
               ...(gated.hookAsked ? { hookAsk: true } : {}),
               ...(untrustedGate ? { untrustedOrigin: true } : {}),
               cause: classifyApprovalCause({
                 destructive,
                 credentials,
-                confirmation: sacReviewConfirmation,
+                confirmation: sacReviewConfirmation || risky !== undefined,
                 publishLease,
                 hcLaunch: hcLaunch !== undefined,
                 hookAsk: gated.hookAsked,
@@ -6950,7 +6982,7 @@ async function executeCallUnbounded(
     // Nor to approve input the tool would then refuse as invalid.
     const invalidBeforeApproval = await tool.validateBeforeApproval?.(input);
     if (invalidBeforeApproval !== undefined) return invalidBeforeApproval;
-    if (gated.decision === "auto" && !untrustedOrigin) {
+    if (gated.decision === "auto" && !untrustedOrigin && risky === undefined) {
       review?.record("automatic", call.name, `approved by mode ${mode}`);
       onAutoApproved?.(call.name, call.input, { destructive: false, credentials: false });
     } else {
@@ -6963,9 +6995,10 @@ async function executeCallUnbounded(
               fingerprint,
               risk,
               destructive: false,
+              ...riskField,
               ...(gated.hookAsked ? { hookAsk: true } : {}),
               ...(untrustedOrigin ? { untrustedOrigin: true } : {}),
-              cause: classifyApprovalCause({ hookAsk: gated.hookAsked, untrusted: untrustedOrigin }),
+              cause: classifyApprovalCause({ confirmation: risky !== undefined, hookAsk: gated.hookAsked, untrusted: untrustedOrigin }),
             });
       mark("approved");
       review?.record("manual", call.name, `operator ${isApprovalFor(response, fingerprint) ? "approved" : "refused"}`);
@@ -7040,6 +7073,7 @@ async function executeCallUnbounded(
       !destructive &&
       !credentials &&
       card === undefined &&
+      risky === undefined &&
       !isReadOnly &&
       !untrustedOrigin &&
       !gated.hookAsked &&
@@ -7047,12 +7081,12 @@ async function executeCallUnbounded(
     // Auto mode answers a card whose effect stays in local review state (`autoModeGrant`): the operator chose Auto so the
     // review decides these itself. It holds after untrusted content too: the card is built from the real state, not the
     // model's words, and every GitHub write keeps its own card. A hook's ask still asks.
-    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && !gated.hookAsked;
+    const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && !gated.hookAsked && risky === undefined;
     if (autoModeCard) {
       review?.record("automatic", call.name, "card answered by Auto mode");
       onAutoApproved?.(call.name, call.input, { destructive, credentials });
       confirmationVia = "auto";
-    } else if (reviewScoped || (gated.decision === "auto" && !untrustedOrigin)) {
+    } else if (reviewScoped || (gated.decision === "auto" && !untrustedOrigin && risky === undefined)) {
       review?.record(
         "automatic",
         call.name,
@@ -7074,12 +7108,13 @@ async function executeCallUnbounded(
               ...(card !== undefined
                 ? { alwaysAsk: true, card, ...(cardTitle !== undefined ? { cardTitle } : {}), ...(cardChoice !== undefined ? { cardChoice } : {}) }
                 : {}),
+              ...riskField,
               ...(gated.hookAsked ? { hookAsk: true } : {}),
               ...(untrustedOrigin ? { untrustedOrigin: true } : {}),
               cause: classifyApprovalCause({
                 destructive,
                 credentials,
-                confirmation: card !== undefined,
+                confirmation: card !== undefined || risky !== undefined,
                 hookAsk: gated.hookAsked,
                 untrusted: untrustedOrigin,
               }),
@@ -7128,7 +7163,7 @@ async function executeCallUnbounded(
     // Flow 426 AC1: the session's own notes never wait on untrusted content in trust, auto or review-auto.
     const slateLift = !gated.hookAsked && isTrustRoutineTool(call.name) && (mode === "trust" || mode === "auto" || reviewAutoActive());
     const readUntrusted = untrustedOrigin && !slateLift;
-    if (gated.decision === "ask" || readUntrusted) {
+    if (gated.decision === "ask" || readUntrusted || risky !== undefined) {
       const fingerprint = toolCallHash(call.name, call.input);
       const response =
         requestApproval === undefined
@@ -7137,9 +7172,10 @@ async function executeCallUnbounded(
               fingerprint,
               risk,
               destructive: false,
+              ...riskField,
               ...(gated.hookAsked ? { hookAsk: true } : {}),
               ...(readUntrusted ? { untrustedOrigin: true } : {}),
-              cause: classifyApprovalCause({ hookAsk: gated.hookAsked, untrusted: readUntrusted }),
+              cause: classifyApprovalCause({ confirmation: risky !== undefined, hookAsk: gated.hookAsked, untrusted: readUntrusted }),
             });
       if (!isApprovalFor(response, fingerprint)) {
         return { output: denialOutput(readUntrusted ? untrustedDenial : `${call.name} not approved by the user; not executed`), isError: true };
@@ -7177,7 +7213,7 @@ async function executeCallUnbounded(
     // A `general` subagent answers its own mutating calls through this turn's gate (spawn-subagent-tool.ts).
     ...(call.name === "spawn_subagent" && requestApproval !== undefined
       ? { parentGate: { requestApproval, ...(permissionMode === undefined ? {} : { permissionMode }), ...(readOnly === undefined ? {} : { readOnly }), ...(onAutoApproved === undefined ? {} : { onAutoApproved }),
-          ...(beforeMutation === undefined ? {} : { beforeMutation }), ...(busLeases === undefined ? {} : { busLeases }) } }
+          ...(beforeMutation === undefined ? {} : { beforeMutation }), ...(busLeases === undefined ? {} : { busLeases }), ...(ownerRisk === undefined ? {} : { ownerRisk }) } }
       : {}),
   });
   if (review !== undefined && call.name === "shell_exec" && typeof input.command === "string") {

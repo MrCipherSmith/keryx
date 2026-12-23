@@ -338,3 +338,23 @@ test("a question the topic never got: the topic is told that it waits, and Deskt
   await turn;
   expect(c.toldModel("left-id")).toBe(true);
 }, T);
+
+test("Detach with an open request: its buttons approve nothing any more, and Desktop still can", async () => {
+  const c = await attached({ rounds: command("touch detached.txt") });
+  const turn = c.run();
+  const ask = await c.ask();
+  const card = await c.card();
+  const first = { ...card, inlineKeyboard: card.inlineKeyboard?.map((row) => [...row]) } as FakeSentMessage;
+  const detach = c.h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "detach", sessionId: c.sessionId });
+  await c.h.waitFor((frame) => frame.id === detach);
+  await until(() => c.keysOf(card) === undefined, "the buttons to go");
+  expect(c.textOf(card)).toContain("answer it in Keryx Desktop");
+  expect(c.textOf(card)).not.toContain("denied");
+  c.press(first, "Allow");
+  await Bun.sleep(80);
+  expect(c.file("detached.txt")).toBe(false);
+  expect(c.withdrawn(ask)).toBe(false);
+  c.h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+  await turn;
+  expect(c.file("detached.txt")).toBe(true);
+}, T);

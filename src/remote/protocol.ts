@@ -487,6 +487,8 @@ export interface ApprovalBody {
   denyOnly?: true;
   /** Desktop only: the request stays open in Keryx Desktop when these buttons expire, and the message says so. */
   openInDesktop?: true;
+  /** The request is a Desktop session's: when the connection to it is lost, the request stays open in Keryx Desktop. */
+  inDesktop?: true;
 }
 
 /** The shell's report of what became of an "Always" press (flow 396): serve edits the message once. */
@@ -511,6 +513,8 @@ export interface PromptBody {
   own?: boolean;
   /** Desktop only: the question stays open in Keryx Desktop when these buttons go, and the message says so. An older serve ignores it. */
   openInDesktop?: true;
+  /** The question is a Desktop session's: when the connection to it is lost, it stays open in Keryx Desktop. */
+  inDesktop?: true;
 }
 
 /** The shell closes a prompt it no longer needs (flow 401): the answer came from the dock, or the turn stopped. */

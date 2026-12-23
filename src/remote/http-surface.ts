@@ -282,6 +282,8 @@ interface PendingApproval {
   denyOnly?: boolean;
   /** The request outlives these buttons in Keryx Desktop. */
   openInDesktop?: boolean;
+  /** A Desktop session's request: a lost connection does not settle it. */
+  inDesktop?: boolean;
   /** Flow 419: the pending reminder, and how many were already posted. */
   reminder?: unknown;
   reminded?: number;
@@ -298,6 +300,8 @@ interface AwaitingApproval {
   who: string;
   /** When the decision was sent, as the final text shows it. */
   sentAt: string;
+  /** See {@link PendingApproval.inDesktop}. */
+  inDesktop?: boolean;
   timer: unknown;
   messageId?: number;
   text?: string;
@@ -839,6 +843,7 @@ export class RemoteHttpSurface {
       ...(remember === undefined ? {} : { remember }),
       ...(denyOnly ? { denyOnly } : {}),
       ...(value.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(value.inDesktop === true || value.openInDesktop === true ? { inDesktop: true } : {}),
     });
     this.scheduleReminder("approval", approvalId);
     // The operator approves what is shown, so the prompt goes out as a code block: nothing in it is read as markup.
@@ -985,6 +990,7 @@ export class RemoteHttpSurface {
       ...(value.forUserId === undefined ? {} : { forUserId: value.forUserId }),
       ...(own ? { own: true } : {}),
       ...(value.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(value.inDesktop === true || value.openInDesktop === true ? { inDesktop: true } : {}),
       timer: this.timers.setTimeout(() => this.expireChoice(promptId), timeoutMs),
     });
     this.scheduleReminder("question", promptId);
@@ -1416,6 +1422,7 @@ export class RemoteHttpSurface {
         decision: approval.decision,
         who: `user ${callback.fromId}`,
         sentAt: when,
+        ...(entry.inDesktop === true ? { inDesktop: true } : {}),
         ...(messageId === undefined ? {} : { messageId }),
         ...(entry.text === undefined ? {} : { text: entry.text }),
         ...(approval.decision === "always" && entry.remember !== undefined ? { remember: entry.remember } : {}),
@@ -1760,8 +1767,12 @@ export class RemoteHttpSurface {
     this.dropAwaiting(approvalId);
     this.rememberDecided(approvalId, entry.sessionId);
     this.finishApproval(approvalId, entry.sessionId, entry.messageId, entry.text, {
-      result: `Sent to the shell at ${entry.sentAt}, not confirmed; the shell denies by itself if it did not receive it.`,
-      shortReply: "Sent to the shell, not confirmed; it denies by itself if it did not receive it.",
+      result: entry.inDesktop === true
+        ? `Sent to Keryx Desktop at ${entry.sentAt}, not confirmed. If the request is still open, answer it in Keryx Desktop.`
+        : `Sent to the shell at ${entry.sentAt}, not confirmed; the shell denies by itself if it did not receive it.`,
+      shortReply: entry.inDesktop === true
+        ? "Sent to Keryx Desktop, not confirmed. If the request is still open, answer it in Keryx Desktop."
+        : "Sent to the shell, not confirmed; it denies by itself if it did not receive it.",
     });
   }
 
@@ -1830,10 +1841,10 @@ export class RemoteHttpSurface {
         if (!this.closed && entry.messageId !== undefined) {
           // The shell is gone, so the question is dead: take its buttons away.
           this.finishApproval(id, stream.sessionId, entry.messageId, entry.text, {
-            result: entry.openInDesktop === true
+            result: entry.inDesktop === true
               ? `Closed at ${clockText(this.now())}: the connection to Desktop was lost and nothing was approved here. If the request is still open, answer it in Keryx Desktop.`
               : `Cancelled at ${clockText(this.now())}: the shell disconnected, so it was denied.`,
-            shortReply: entry.openInDesktop === true
+            shortReply: entry.inDesktop === true
               ? "The connection to Desktop was lost and nothing was approved here. If the request is still open, answer it in Keryx Desktop."
               : "Approval cancelled: the shell disconnected, so it was denied.",
           });
@@ -1851,10 +1862,10 @@ export class RemoteHttpSurface {
         this.dropChoice(id);
         if (!this.closed && entry.messageId !== undefined) {
           this.finishApproval(id, stream.sessionId, entry.messageId, entry.text, {
-            result: entry.openInDesktop === true
+            result: entry.inDesktop === true
               ? `Closed at ${clockText(this.now())}: the connection to Desktop was lost. If the question is still open, answer it in Keryx Desktop.`
               : `Cancelled at ${clockText(this.now())}: the shell disconnected, nothing changed.`,
-            shortReply: entry.openInDesktop === true
+            shortReply: entry.inDesktop === true
               ? "The connection to Desktop was lost. If the question is still open, answer it in Keryx Desktop."
               : "Question cancelled: the shell disconnected, nothing changed.",
           });

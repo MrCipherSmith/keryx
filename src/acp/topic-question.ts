@@ -6,7 +6,7 @@
 //
 // A question about a credential stays in Desktop too: its answer could be a secret typed into Telegram.
 
-import { hasHiddenChars } from "../assistant/escalation";
+import { hasHiddenChars, plainSpaces } from "../assistant/escalation";
 import type { AskUserRequest } from "../lib/ask-user-contract";
 import { asCodeBlock } from "../remote/code-block";
 import { MAX_APPROVAL_PROMPT_CHARS, MAX_BUTTON_TEXT_CHARS, MAX_KEYBOARD_ROWS, OWN_ANSWER_BUTTON_LABEL } from "../remote/protocol";
@@ -47,7 +47,7 @@ export function topicQuestion(request: AskUserRequest): TopicQuestion {
   });
   const asked = [question.trim(), "", ...listed].join("\n");
   if (asksForCredential(asked, own)) return desktop("It is about credentials.");
-  if (hasHiddenChars(asked)) return desktop("It holds hidden characters.");
+  if (hasHiddenChars(plainSpaces(asked))) return desktop("It holds hidden characters.");
   const text = [
     asCodeBlock(asked),
     ...(request.untrustedContent === true ? ["It follows text from outside (a page, a tool or a child agent). Check it with care."] : []),

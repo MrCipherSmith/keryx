@@ -353,3 +353,22 @@ test("a lockfile line whose package name contains a label word keeps its integri
   // BOUNDARY: a real camelCase label still counts.
   expect(redactSensitiveText('apiKey: "kd8Fj2LmQp9xZr4TvWn7Yb3"')).not.toContain("kd8Fj2LmQp9xZr4TvWn7Yb3");
 });
+
+test.each([
+  ["mysql -uroot -phunter2 db", "mysql -uroot -p[REDACTED:secret] db"],
+  ["docker login -u me --password hunter2 host", "docker login -u me --password [REDACTED:secret] host"],
+  ["docker login -u me -p hunter2", "docker login -u me -p [REDACTED:secret]"],
+  ["curl -s -u admin:hunter2 https://example.com", "curl -s -u admin:[REDACTED:secret] https://example.com"],
+  ["sshpass -p hunter2 ssh host", "sshpass -p [REDACTED:secret] ssh host"],
+  ["sshpass -p 'two words' ssh host", "sshpass -p '[REDACTED:secret]' ssh host"],
+  ["tool --token=hunter2", "tool --token=[REDACTED:secret]"],
+])("a password given on a command line is redacted: %s", (line, shown) => {
+  expect(redactSensitiveText(line)).toBe(shown);
+});
+
+test.each([
+  "mkdir -p dist && cp -p a b", "docker run -p 80:80 nginx", "ssh -p 22 host", "mysql -u root -P3306 db", "mysql -u root -p db", "git commit -m 'add --password option'",
+  "mysql -p$DB_PASSWORD db", "docker login --password-stdin", "tool --password <value>", "curl -u admin https://example.com", "grep -rn password src",
+])("a command with no password in it stays as it is: %s", (line) => {
+  expect(redactSensitiveText(line)).toBe(line);
+});

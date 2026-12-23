@@ -47,6 +47,9 @@ test("what only the Desktop operator decides, and what cannot be shown whole, st
   expect(why({ action: "release" })).toBe("It decides something that cannot be undone.");
   expect(why({ question: `Which way? ${"x ".repeat(1_600)}` })).toBe("It is too long to show here.");
   expect(why({ question: "Which\u202e way?" })).toBe("It holds hidden characters.");
+  expect(why({ question: "Which\u2800 way?" })).toBe("It holds hidden characters.");
+  // A no-break space is typography in a question.
+  expect(why({ question: "Which way\u00a0?" })).toBe("shown");
   expect(why({ options: options(..."abcdefghi") })).toBe("It cannot be shown here.");
   expect(why({ options: options(..."abcdefgh") })).toBe("shown");
   expect(why({ options: options(`sk-ant-api03-${"a1B2".repeat(12)}`, "Right") })).toBe("It may hold a secret.");

@@ -723,6 +723,10 @@ describe("schedule tools", () => {
     expect(await cardFor("check-github", "telegram")).not.toHaveProperty("error");
     for (const origin of ["telegram", "hub", "unknown"] as const) expect(await cardFor("unasked", origin)).toMatchObject({ error: expect.stringContaining("an unattended run in trust mode acts without asking") });
     expect(await cardFor("unasked", "session")).not.toHaveProperty("error");
+    // The owner's own message to the assistant gets the card, which says what the run then does.
+    const said = "in trust mode this run acts without asking you";
+    expect(JSON.stringify(await cardFor("unasked", "assistant"))).toContain(said);
+    for (const [name, origin] of [["unasked", "session"], ["check-github", "assistant"]] as const) expect(JSON.stringify(await cardFor(name, origin))).not.toContain(said);
   });
 
   test("resume: work from outside may not turn a schedule that acts unasked back on; one that asks, and one typed here, may", async () => {
@@ -732,6 +736,10 @@ describe("schedule tools", () => {
     expect(await cardFor("check-github", "telegram")).not.toHaveProperty("error");
     for (const origin of ["telegram", "hub", "unknown"] as const) expect(await cardFor("unasked", origin)).toMatchObject({ error: expect.stringContaining("an unattended run in trust mode acts without asking") });
     expect(await cardFor("unasked", "session")).not.toHaveProperty("error");
+    // The owner's own message to the assistant gets the card, which says what the run then does.
+    const said = "in trust mode this run acts without asking you";
+    expect(JSON.stringify(await cardFor("unasked", "assistant"))).toContain(said);
+    for (const [name, origin] of [["unasked", "session"], ["check-github", "assistant"]] as const) expect(JSON.stringify(await cardFor(name, origin))).not.toContain(said);
   });
 
   test("pause: no changes nothing, yes disables the entry and its timer, a second pause is refused", async () => {

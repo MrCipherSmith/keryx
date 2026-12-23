@@ -27,6 +27,32 @@ export function editTargets(input: string): string[] {
   return paths;
 }
 
+/** Argument names that hold a path a read or search reaches. */
+const PATH_KEYS = ["path", "file_path", "filePath", "file", "files", "paths", "dir", "directory", "cwd", "root", "glob", "pattern_path"];
+
+/** The paths a read or search request names, as far as its arguments show them; undefined when they cannot be read. */
+export function readPaths(input: unknown): string[] | undefined {
+  let args: unknown = input;
+  if (typeof args === "string") {
+    const text = args.trim();
+    if (!text.startsWith("{")) return text.length === 0 ? [] : [text];
+    try {
+      args = JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return [];
+  const record = args as Record<string, unknown>;
+  const found: string[] = [];
+  for (const key of PATH_KEYS) {
+    const value = record[key];
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) for (const entry of value) if (typeof entry === "string") found.push(entry);
+  }
+  return found;
+}
+
 /** Folders whose files decide what git or a hook manager runs. */
 const RUN_FOLDERS: ReadonlySet<string> = new Set([".git", ".husky", ".githooks"]);
 

@@ -288,6 +288,9 @@ function sessionNameField(title: string | undefined): { sessionName?: string } {
   return UNNAMED_TITLES.has(name) || redactSensitiveText(name) !== name ? {} : { sessionName: name };
 }
 
+/** Longest {@link AssistantRequest.ownerRisk} a row carries, in characters. */
+const OWNER_RISK_MAX = 300;
+
 /** Longest task text a card carries, in characters. */
 const SESSION_TASK_MAX = 280;
 
@@ -384,6 +387,7 @@ export function approvalRow(context: ApprovalLegContext, asker?: AssistantAsker)
     args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
     ...editSummaryField(context),
     reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
+    ...(context.meta?.ownerRisk === undefined ? {} : { ownerRisk: clip(context.meta.ownerRisk, OWNER_RISK_MAX) }),
     raisedAt: new Date().toISOString(),
     sessionStateRef: context.stateRef,
     ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),

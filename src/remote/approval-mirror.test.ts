@@ -158,6 +158,32 @@ describe("an approval of a Desktop session", () => {
     expect((await asked).decision).toBe("deny");
   });
 
+  test("a connection that ends with the question open does not say it was denied: the request is still in Desktop", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-dsk-0005");
+    void client.askApproval("Run it?", 10_000, { inDesktop: true });
+    const prompt = await untilPrompt(threadId);
+    await client.close();
+    await until(() => current(prompt.message.messageId).text.includes("Closed at "), "the closed card");
+    const text = current(prompt.message.messageId).text;
+    expect(text).toContain("nothing was approved here. If the request is still open, answer it in Keryx Desktop.");
+    expect(text).not.toContain("denied");
+  });
+
+  test("a question whose connection ends says that it may still be open in Desktop", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-dsk-0006");
+    void client.askChoice("Which way?", [["Left"], ["Right"]], 10_000, { inDesktop: true });
+    const find = (): FakeSentMessage | undefined => rig.api.sentTo(threadId).find((message) => message.inlineKeyboard !== undefined);
+    await until(() => find() !== undefined, "the question");
+    const id = find()!.messageId;
+    await client.close();
+    await until(() => current(id).text.includes("Closed at "), "the closed question");
+    expect(current(id).text).toContain("If the question is still open, answer it in Keryx Desktop.");
+  });
+
   test("buttons that expire approve nothing and send the reader to Desktop, where the request is still open", async () => {
     rig = makeRig();
     await rig.startServe();

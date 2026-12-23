@@ -96,7 +96,7 @@ function hasRecursive(words: readonly string[]): boolean {
 const PRIVILEGE: ReadonlySet<string> = new Set(["sudo", "doas", "su", "pkexec", "runas"]);
 
 /** Command words that execute arbitrary script from stdin. */
-const INTERPRETERS: ReadonlySet<string> = new Set([
+export const INTERPRETERS: ReadonlySet<string> = new Set([
   "sh", "bash", "zsh", "ksh", "dash", "fish",
   "python", "python2", "python3", "perl", "ruby", "node", "bun", "deno", "php", "lua",
 ]);
@@ -185,7 +185,7 @@ const ruleContainerEscape: Rule = (v) => {
 };
 
 /** git's own options (before the subcommand, git.c `handle_options`) that take the next word as their value. */
-const GIT_GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+export const GIT_GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source",
 ]);
 /** git's own options that take no value; `--exec-path` and `--list-cmds` take one only glued with `=`. */
@@ -202,7 +202,7 @@ const GIT_GLOBAL_FLAGS: ReadonlySet<string> = new Set([
  * is read through its alias: if the alias names `push`, the line is classified as a push (a false positive); every
  * command a rule here keys on (`push`, `config`, `remote`) is listed.
  */
-const GIT_COMMANDS: ReadonlySet<string> = new Set([
+export const GIT_COMMANDS: ReadonlySet<string> = new Set([
   "add", "am", "annotate", "apply", "archimport", "archive", "backfill", "bisect", "blame", "branch", "bugreport",
   "bundle", "cat-file", "check-attr", "check-ignore", "check-mailmap", "check-ref-format", "checkout", "checkout--worker",
   "checkout-index", "cherry", "cherry-pick", "clean", "clone", "column", "commit", "commit-graph", "commit-tree", "config",
@@ -826,7 +826,7 @@ const WRAPPER_COMMANDS: ReadonlySet<string> = new Set([
 const WRAPPER_FLAGS_WITH_VALUE: ReadonlySet<string> = new Set(["-u", "-g", "-n", "-C", "-p", "-U", "-h", "--unset", "--user", "--group", "--chdir", "-s", "-k", "-o", "-e", "-i0"]);
 
 /** Shells whose `-c '<script>'` argument is another command line to inspect. */
-const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "busybox"]);
+export const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "busybox"]);
 
 /** Directories the OS scheduler reads units from; a write into one installs a timer. */
 const UNIT_DIR_MARKERS: readonly string[] = ["systemd/user", "config/systemd", "launchagents"];
@@ -1341,7 +1341,7 @@ const MAX_SHELL_NESTING = 4;
  * The arguments after the keryx entry of a simple command, or undefined when the command is not keryx. A head the
  * shell has yet to expand (`$K review complete`) counts as keryx: it may be.
  */
-function keryxArgs(words: readonly string[]): string[] | undefined {
+export function keryxArgs(words: readonly string[]): string[] | undefined {
   if (words.length === 0) return undefined;
   if (wordIsOpaque(words[0]!)) return words.slice(1);
   let at = 0;
@@ -1444,6 +1444,11 @@ function wordExpansions(raw: string): WordExpansion[] {
  * it open would lose.
  */
 function walkedSegments(raw: string): Segment[] {
+  return walkedSegmentsWhole(raw).map(segmentWithoutRedirections);
+}
+
+/** {@link walkedSegments} before the redirections are dropped. */
+function walkedSegmentsWhole(raw: string): Segment[] {
   const segments = segmentsOfBothSpellings(raw);
   const seen = new Set(segments.map((seg) => seg.raw));
   const command = joinContinuations(raw);
@@ -1452,7 +1457,40 @@ function walkedSegments(raw: string): Segment[] {
     seen.add(piece);
     segments.push(...splitSegments(piece));
   }
-  return segments.map(segmentWithoutRedirections);
+  return segments;
+}
+
+/** One simple command of a line, as {@link anySimpleCommand} reads it, for a caller that judges it by more than its words. */
+export interface SimpleCommandRead {
+  /** Its text, redirections included. */
+  readonly raw: string;
+  /** Its words with wrappers (`env`, `nice`, `xargs`) and assignments peeled off, redirections dropped. */
+  readonly words: readonly string[];
+  /** Which of `words` the shell has yet to rewrite (`$…`, a backtick, a brace list). */
+  readonly expanded: readonly boolean[];
+  /** Its words before peeling. */
+  readonly rawWords: readonly string[];
+  /** The body of `sh -c '<body>'` or `eval`. */
+  readonly inner?: string;
+}
+
+/** Every simple command of `command`, substitutions and groups opened, `sh -c` bodies handed back as `inner`. */
+export function readSimpleCommands(command: string): SimpleCommandRead[] {
+  return walkedSegmentsWhole(command).map((whole) => {
+    const seg = segmentWithoutRedirections(whole);
+    const rawWords = seg.words.map(unescapeWord);
+    const peeled = peelWrappers(rawWords);
+    const all = wordExpansions(seg.raw);
+    const expanded = all.slice(all.length - peeled.words.length).map(isExpanded);
+    return { raw: whole.raw, words: peeled.words, expanded, rawWords, ...(peeled.inner === undefined ? {} : { inner: peeled.inner }) };
+  });
+}
+
+/** The agent CLIs simple command `words` starts, by its own name or through a runner (`npx @openai/codex`). Pure. */
+export function agentsStartedBy(words: readonly string[]): string[] {
+  const found: string[] = [];
+  collectAgentsOfProgram(words, words.map(() => false as const), found, 0, true, true, true);
+  return found;
 }
 
 function segmentWithoutRedirections(seg: Segment): Segment {
