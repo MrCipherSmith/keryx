@@ -24,10 +24,32 @@ const MASKED: string[] = [
   `curl --data-urlencode "client_secret=${PW}" https://x.dev/token`,
   `curl --data="user[password]=${PW}" https://x.dev/login`,
   `wget --post-data 'passwd=${PW}' https://x.dev/login`,
+  `curl -sSd 'password=${PW}' https://x.dev/login`,
+  `curl -sd password=${PW} https://x.dev/login`,
+  `ldapsearch -xw ${PW} -b dc=example`,
+  `openssl enc -aes-256-cbc -pass "pass:${PW}" -in a`,
+  `openssl enc -aes-256-cbc -pass 'pass:${PW}' -in a`,
+  `mongosh "mongodb://h/db?a=1&b=2" -u me -p ${PW}`,
+  `ldapsearch -D "cn=a;b" -w ${PW}`,
+  `curl -d '{"password":"ab\\"${PW}"}' https://x.dev/login`,
+  `curl -d "{\\"password\\":\\"${PW}\\"}" https://x.dev/login`,
+  `cd /tmp && zip -P ${PW} out.zip a`,
+  `/usr/bin/zip -P ${PW} out.zip a`,
+  `sudo zip -P ${PW} out.zip a`,
+  `bash -c 'zip -P ${PW} out.zip a'`,
+  `(mongosh -p ${PW})`,
+  `docker exec -it db mongosh -u root -p ${PW}`,
+  `docker compose exec db mongo -p ${PW}`,
 ];
 
 const UNTOUCHED: string[] = [
   "mongosh --port 27017 db",
+  "docker run -d --name mongo -p 27017:27017 mongo:7",
+  "docker compose run mongo -p 27017",
+  "git log mongo -p src/x.ts",
+  "grep zip -P 'foo' a",
+  "rg zip src -P 'x.y'",
+  "docker run -p 1:1 bitnami/mongo -p 27017",
   "docker run -p 27017:27017 mongo",
   "htpasswd -c users.txt ann",
   "htpasswd -D users.txt ann",
@@ -52,4 +74,11 @@ describe("a password on a command line", () => {
   test.each(UNTOUCHED)("is not seen where there is none: %s", (command) => {
     expect(redactSensitiveText(command)).toBe(command);
   });
+});
+
+test("a long line is read in linear time", () => {
+  const line = `${"a/".repeat(20_000)} ${"zip ".repeat(5_000)}${"; ".repeat(5_000)}${'"x;y" '.repeat(5_000)}curl -d ${"[".repeat(20_000)}`;
+  const started = performance.now();
+  redactSensitiveText(line);
+  expect(performance.now() - started).toBeLessThan(5_000);
 });

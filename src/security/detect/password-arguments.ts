@@ -19,6 +19,12 @@ const FLAG = String.raw`(?:[ \t]+-[A-Za-z0-9]+(?:[ \t]+\d+)?)`;
 const flagged = (letter: string): string => String.raw`(?=${FLAG}*?[ \t]+-[A-Za-z]*${letter})`;
 /** A program name that is not the end of a file name (`a.zip`). */
 const PROGRAM = String.raw`(?<![\w.-])`;
+/**
+ * The same for a program whose name is also an everyday word (`mongo`, `zip`): only where a command starts (a line,
+ * after `| ; & (`, a `-c` or JSON string), written as a path (`/`, `./`, `~/`), or behind `docker … exec <name>`.
+ */
+const PREFIX = String.raw`(?:(?:sudo|env|nohup|time|exec)[ \t]+|[A-Za-z_]\w*=[^\s"']*[ \t]+)*`;
+const COMMAND = String.raw`(?<=(?:(?:^|[\n|;&(\x60]|(?:-l?c|:)[ \t]*["'])[ \t]*${PREFIX}(?:[^\s"'|;&]*\/)?|(?<![^\s"'])(?:~|\.{1,2})?\/(?:[^\s"'|;&]*\/)?|\b(?:docker|podman|kubectl)(?:-compose|[ \t]+compose)?[ \t]+exec[ \t]+(?:-[^\s]+[ \t]+)*[\w.-]+[ \t]+(?:--[ \t]+)?))`;
 
 const PATTERNS: readonly RegExp[] = [
   // Any program: an option whose name says it.
@@ -30,9 +36,11 @@ const PATTERNS: readonly RegExp[] = [
   String.raw`\bredis-cli\s${REST}-a[ \t]+${VALUE}`,
   String.raw`\bsecurity\s+add-\S+\s${REST}-[wp][ \t]*${VALUE}`,
   String.raw`-pass(?:in|out)?[ \t]+pass:${VALUE}`,
-  String.raw`${PROGRAM}(?:mongosh|mongo|mongodump|mongorestore|mongoexport|mongoimport)\s${REST}-p[ \t]*${VALUE}`,
-  String.raw`${PROGRAM}ldap(?:search|modify|add|delete|whoami|passwd|compare|modrdn)\s${REST}-w[ \t]*${VALUE}`,
-  String.raw`${PROGRAM}(?:zip|unzip)\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
+  String.raw`-pass(?:in|out)?[ \t]+"pass:([^"\n]+)"`,
+  String.raw`-pass(?:in|out)?[ \t]+'pass:([^'\n]+)'`,
+  String.raw`(?=(?:mongosh|mongo|mongodump|mongorestore|mongoexport|mongoimport)\s)${COMMAND}(?:mongosh|mongo|mongodump|mongorestore|mongoexport|mongoimport)\s${REST}-p[ \t]*${VALUE}`,
+  String.raw`${PROGRAM}ldap(?:search|modify|add|delete|whoami|passwd|compare|modrdn)\s${REST}-[A-Za-z]*w[ \t]*${VALUE}`,
+  String.raw`(?=(?:zip|unzip)\s)${COMMAND}(?:zip|unzip)\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
   String.raw`${PROGRAM}openssl\s+(?:enc|aes[\w-]*|des[\w-]*|bf[\w-]*|camellia[\w-]*|chacha20)\s${REST}-k[ \t]+${VALUE}`,
   // `htpasswd -nb user password`, and `htpasswd -b file user password`.
   String.raw`\bhtpasswd${flagged("n")}${flagged("b")}${FLAG}+[ \t]+${WORD}[ \t]+${VALUE}`,
@@ -52,9 +60,9 @@ const AUTHORIZATION: readonly RegExp[] = [
 ];
 
 /** One argument, quoted parts and all, of curl's or wget's options that hold a request body. */
-const BODY_ARGUMENT = /(?<=\s)(?:-d|-F|--data[\w-]*|--form[\w-]*|--json|--post-data|--body-data)(?:=|[ \t]*)((?:"(?:\\[\s\S]|[^"\\]){0,4000}"|'[^']{0,4000}'|[^\s"'|;]+)+)/dg;
+const BODY_ARGUMENT = /(?<=\s)(?:-[A-Za-z]*[dF]|--data[\w-]*|--form[\w-]*|--json|--post-data|--body-data)(?:=|[ \t]*)((?:"(?:\\[\s\S]|[^"\\]){0,4000}"|'[^']{0,4000}'|[^\s"'|;]+)+)/dg;
 /** A field of a form or JSON body whose name says it holds a password, and its value. */
-const BODY_FIELD = /(?:^|[&?{,"'\s[])[\w.[\]-]{0,80}?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key)(?:_?confirmation)?\]?\\?["']?\s*[=:]\s*(?:\\?"((?:[^"\\\n]|\\(?!"))+)\\?"|'([^'\n]+)'|(?![$<[@{])([^\s"'&,}\\]+))/dgi;
+const BODY_FIELD = /(?:^|[&?{,"'\s[])[\w.[\]-]{0,80}?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key)(?:_?confirmation)?\]?\\?["']?\s*[=:]\s*(?:\\"((?:[^"\\\n]|\\(?!"))+)\\"|"((?:\\.|[^"\\\n])+)"|'([^'\n]+)'|(?![$<[@{])([^\s"'&,}\\]+))/dgi;
 
 /** Where `curl -d password=...` and its like hold a password. */
 function bodyFields(content: string): { start: number; end: number; value: string }[] {
@@ -76,17 +84,25 @@ const isValue = (value: string): boolean => !PROSE.test(value) && !value.startsW
 
 const finding = (start: number, end: number, value: string): DetectorMatch => ({ category: "secret", policyId: "secrets.password-argument", severity: "high", confidence: 0.8, start, end, value, mask: "secret", remediation: "Pass the password through a prompt, a file or the environment, not on the command line." });
 
+/** `content` with `; & |` inside quotes blanked, at the same length: a quoted URL or name does not end its command. */
+const quotedSeparatorsBlanked = (content: string): string => content.replace(/"(?:\\.|[^"\\\n])*"|'[^'\n]*'/g, (quoted) => quoted.replace(/[;&|]/g, "_"));
+
 export function detectPasswordArguments(content: string): DetectorMatch[] {
   const matches: DetectorMatch[] = [];
   // Every pattern needs one of these; most text has none.
   if (!/pass|pwd|token|secret|key|mysql|mariadb|curl|wget|https?\s|redis-cli|security\s|login|authorization|mongo|ldap|zip|openssl/i.test(content)) return matches;
-  for (const pattern of [...PATTERNS, ...AUTHORIZATION]) {
-    for (const match of content.matchAll(pattern)) {
-      const group = match.findIndex((value, i) => i > 0 && value !== undefined);
-      const [start, end] = match.indices?.[group] ?? [];
-      const value = match[group];
-      if (start === undefined || end === undefined || value === undefined || !isValue(value)) continue;
-      matches.push(finding(start, end, value));
+  const blanked = quotedSeparatorsBlanked(content);
+  // As written first; then with quoted separators out of the way, for what that reading could not reach.
+  for (const text of blanked === content ? [content] : [content, blanked]) {
+    for (const pattern of [...PATTERNS, ...AUTHORIZATION]) {
+      for (const match of text.matchAll(pattern)) {
+        const group = match.findIndex((value, i) => i > 0 && value !== undefined);
+        const [start, end] = match.indices?.[group] ?? [];
+        if (start === undefined || end === undefined) continue;
+        const value = content.slice(start, end);
+        if (!isValue(value) || (text !== content && matches.some((found) => start < found.end && found.start < end))) continue;
+        matches.push(finding(start, end, value));
+      }
     }
   }
   for (const { start, end, value } of bodyFields(content)) {
