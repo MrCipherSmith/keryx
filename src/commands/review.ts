@@ -263,7 +263,7 @@ import {
 import {
   detectReviewLoop,
   readFlowReviewRounds,
-  readTaskAttemptCount,
+  readTaskReviewRounds,
   renderLoopDetectionMarkdown,
 } from "../review/loop";
 import {
@@ -4023,8 +4023,9 @@ function counts(state: PrCommentState, selection: LearningSelection): Record<str
  *
  * Reads the review packages a flow already has on disk and the attempts recorded
  * for the task in `flow.json` (tries, not log entries), never this session's
- * memory. Exits non-zero when it
- * escalates, and the escalation does not consult the remaining round budget.
+ * memory. With `--task` on a task that has a lane, only that lane's rounds are
+ * compared. Exits non-zero when it escalates, and the escalation does not consult
+ * the remaining round budget.
  */
 async function runLoop(args: string[]): Promise<void> {
   rejectReviewFlags(args, LOOP_FLAGS, "loop --flow <id>");
@@ -4033,9 +4034,12 @@ async function runLoop(args: string[]): Promise<void> {
     throw new Error("Usage: keryx review loop --flow <flow-id> [--task <Tn>]");
   }
   const taskId = optionValue(args, "--task");
-  const rounds = await readFlowReviewRounds(process.cwd(), flowRef);
-  const attempts = taskId === undefined ? undefined : await readTaskAttemptCount(process.cwd(), flowRef, taskId);
-  const detection = detectReviewLoop({ rounds, attempts });
+  const cwd = process.cwd();
+  const detection = detectReviewLoop(
+    taskId === undefined
+      ? { rounds: await readFlowReviewRounds(cwd, flowRef) }
+      : await readTaskReviewRounds({ cwd, flowRef, taskId }),
+  );
   console.log(renderLoopDetectionMarkdown(detection));
   if (detection.escalate) {
     console.error(
@@ -6226,6 +6230,11 @@ ${COMMENTS_USAGE}
   keryx review learn --pr <n> [--dry-run] [--json]
   keryx review learn --reviewer <id> [--dry-run] [--json]
   keryx review loop --flow <flow-id> [--task <Tn>]
+                        Exits 1 when a finding repeats across review rounds, or two rounds in
+                        a row are identical. --task adds the task's attempts and, when the task
+                        has a lane, compares only the rounds of that lane's pull request or
+                        branch and prints how many rounds were left out. A task without a lane
+                        compares every round of the flow; an unknown task id is refused.
   keryx review stack [--json]
   keryx review reviewers [--json]
   keryx review import --from <package-dir|tree> [--only <glob>]... [--dry-run] [--force] [--json]
