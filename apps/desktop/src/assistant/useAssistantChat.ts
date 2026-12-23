@@ -26,6 +26,8 @@ import { CANCEL_REQUEST, type AskUserResult, type ConfigOption, type InitializeR
 import { errMessage } from "../lib/format";
 import type { Unlisten } from "../platform/backend";
 import {
+  assistantBackgroundAvailable,
+  assistantChatRelease,
   assistantChatStart,
   assistantChatStop,
   assistantChatTransport,
@@ -67,7 +69,12 @@ export const DESKTOP_PROJECTS_METHOD = "_keryx/assistant/desktop_projects";
 
 /** What the chat needs from the host; the platform by default, a fake in tests. */
 export interface AssistantChatHost {
-  start(): Promise<AssistantStartInfo>;
+  /** `background`: nobody opened the chat here; refused unless `backgroundAvailable`. */
+  start(background?: boolean): Promise<AssistantStartInfo>;
+  /** The assistant service runs the chat and no other view has it. Absent: this view never attaches on its own. */
+  backgroundAvailable?(): Promise<boolean>;
+  /** This view left the chat. */
+  release?(): Promise<void>;
   stop(): Promise<void>;
   transport: Transport;
   listen(listeners: AssistantChatListeners): Promise<Unlisten>;
@@ -79,6 +86,8 @@ export interface AssistantChatHost {
 
 export const platformChatHost: AssistantChatHost = {
   start: assistantChatStart,
+  backgroundAvailable: assistantBackgroundAvailable,
+  release: assistantChatRelease,
   stop: assistantChatStop,
   transport: assistantChatTransport,
   listen: listenAssistantChat,
@@ -88,6 +97,15 @@ export const platformChatHost: AssistantChatHost = {
 };
 
 export interface AssistantChatOptions {
+  /**
+   * The view is on screen (the default). One mounted hidden attaches to the assistant service in the background, so the
+   * chat can give work to projects before anybody opens it here.
+   */
+  visible?: boolean;
+  /** Opening the view after it was hidden is a first visit again: a chat that ended meanwhile starts, without Restart. */
+  everyVisitFirst?: boolean;
+  /** How often a chat that ended here looks whether it can attach to the assistant service again. */
+  backgroundPollMs?: number;
   /** How long to wait before loading the chat's session again while a turn another view started still runs. */
   busyRetryMs?: number;
   /** The longest `initialize` may take before the chat counts as failed. */
@@ -105,6 +123,10 @@ export interface AssistantChatOptions {
 }
 
 const BUSY_RETRY_MS = 2000;
+/** How often a view looks for the assistant service to attach to. */
+export const BACKGROUND_POLL_MS = 5000;
+/** The longest wait between two background attempts that keep failing. */
+const BACKGROUND_RETRY_MAX_MS = 60_000;
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
 /** New chat, while the assistant service runs the chat. */
@@ -143,6 +165,8 @@ interface Live {
   turn: boolean;
   unlisten: Unlisten | null;
   retry: number;
+  /** The connection was made in the background. */
+  background: boolean;
 }
 
 export function useAssistantChat(host: AssistantChatHost = platformChatHost, options: AssistantChatOptions = {}) {
@@ -158,7 +182,17 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const dialogsRef = useRef<DialogQueue | null>(null);
   if (!dialogsRef.current) dialogsRef.current = new DialogQueue(() => setDialogVersion((v) => v + 1));
   const dialogs = dialogsRef.current;
-  const live = useRef<Live>({ client: null, gen: 0, initialized: false, sessionId: null, turn: false, unlisten: null, retry: 0 });
+  const live = useRef<Live>({ client: null, gen: 0, initialized: false, sessionId: null, turn: false, unlisten: null, retry: 0, background: false });
+  const backgroundPollMs = options.backgroundPollMs ?? BACKGROUND_POLL_MS;
+  const visible = options.visible ?? true;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  /** Only the background attached this view so far: opening it is its first visit, which starts the chat as ever. */
+  const unseen = useRef(!visible);
+  /** The chat's mode is still to be set to the operator's: it is left alone until they open the view. */
+  const modeDue = useRef(false);
+  /** Background attempts since the chat was last ready here. */
+  const attempts = useRef(0);
   const sendSequence = useRef(0);
   /**
    * `submit` and "the chat is loaded", for a message that arrives from Telegram. The message's id travels with it
@@ -170,7 +204,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   /** The chat had a turn this view did not send running (a project's reply) at the last look. */
   const remoteBusy = useRef(false);
   /** `connect` itself, for the reload that finds the session gone and opens the chat again. */
-  const connectRef = useRef<((banner?: string) => Promise<void>) | null>(null);
+  const connectRef = useRef<((banner?: string, background?: boolean) => Promise<void>) | null>(null);
 
   // session/update notifications are applied once per animation frame (a timer covers a hidden view), so a replay
   // or a fast stream is not one render per update; every other action applies the queued ones first.
@@ -220,6 +254,11 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const applyDefaultMode = useCallback(async (client: AcpClient, sessionId: string, modes: { currentModeId?: string; availableModes?: Array<{ id: string }> } | null | undefined) => {
     const wanted = assistantModeToApply(modes);
     if (wanted === undefined) return;
+    // Starting Desktop does not change how the chat Telegram uses asks; opening the chat does.
+    if (!visibleRef.current) {
+      modeDue.current = true;
+      return;
+    }
     try {
       await client.request("session/set_mode", { sessionId, modeId: wanted });
       if (live.current.client === client) dispatch({ t: "updates", updates: [{ sessionId, at: Date.now(), update: { sessionUpdate: "current_mode_update", currentModeId: wanted } }] });
@@ -274,7 +313,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         if (outcome === "loaded") void catchUpRequests(client, gen, sessionId);
         if (outcome === "busy") scheduleReload(client, gen, sessionId);
         // keryx no longer has the session the turn ran in: open the chat again, which starts a new session.
-        else if (outcome === "gone") void connectRef.current?.();
+        else if (outcome === "gone") void connectRef.current?.(undefined, l.background);
         else if (outcome === "failed") dispatch({ t: "banner", level: "error", text: `The assistant chat could not be reloaded (${loadError.current}). Restart to try again.` });
       });
     }, busyRetryMs);
@@ -308,8 +347,11 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     });
   }, [host, tellProjects]);
 
-  const connect = useCallback(async (banner?: string) => {
+  const connect = useCallback(async (banner?: string, background = false) => {
     const l = live.current;
+    l.background = background;
+    if (!background) unseen.current = false;
+    modeDue.current = false;
     const gen = ++l.gen;
     // The queue this view kept from its last connection: it comes back paused (see the header).
     const priorId = l.sessionId;
@@ -409,7 +451,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         return;
       }
       l.unlisten = off;
-      const start = await host.start();
+      const start = await host.start(background);
       if (!current()) return;
       // The attach is done, so no other view receives keryx's replies and none can write the stored id any more. One that
       // finished a New chat between the read above and the attach has written a newer id: this view opens that one, not
@@ -482,6 +524,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       // view listened: ask, and drop the settled ones (slice 5).
       void catchUpRequests(client, gen, sessionId);
       dispatch({ t: "phase", phase: "ready" });
+      attempts.current = 0;
       setStatus({ kind: "ready" });
     } catch (e) {
       if (!current()) return;
@@ -492,7 +535,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   connectRef.current = connect;
 
   useEffect(() => {
-    void connect();
+    void connect(undefined, unseen.current);
     return () => {
       const l = live.current;
       l.gen++;
@@ -505,6 +548,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       l.client?.close("the assistant view closed");
       l.client = null;
       dialogs.dropAll();
+      void host.release?.().catch(() => {});
     };
     // one chat per mounted view; a new host is a new view
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -540,6 +584,51 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       setRestartBusy(false);
     }
   }, [host, connect, drop]);
+
+  // The welcome screen's view is kept only while the background holds it: each opening is a first visit there.
+  const everyVisitFirst = options.everyVisitFirst ?? false;
+  useEffect(() => {
+    if (!visible && everyVisitFirst) unseen.current = true;
+  }, [visible, everyVisitFirst]);
+
+  // The first visit to a view the background attached: what the background could not do, or left alone, is done now.
+  useEffect(() => {
+    if (!visible) return;
+    const l = live.current;
+    if (unseen.current && (status.kind === "exited" || status.kind === "tooOld")) {
+      void connect();
+      return;
+    }
+    if (status.kind !== "ready") return;
+    unseen.current = false;
+    if (modeDue.current && l.client && l.sessionId) {
+      modeDue.current = false;
+      void applyDefaultMode(l.client, l.sessionId, winRef.current.convs[l.sessionId]?.modes);
+    }
+  }, [visible, status, connect, applyDefaultMode]);
+
+  // A chat that ended here (the service restarted, the window that had taken it closed) attaches to the service again by
+  // itself, shown or hidden. It never starts a chat of the app's own: that stays with Restart.
+  useEffect(() => {
+    if (!host.backgroundAvailable || (status.kind !== "exited" && status.kind !== "detached")) return;
+    let timer = 0;
+    let over = false;
+    const look = async () => {
+      const available = await host.backgroundAvailable!().catch(() => false);
+      if (over) return;
+      if (!available || restarting.current) {
+        timer = window.setTimeout(() => void look(), backgroundPollMs);
+        return;
+      }
+      attempts.current += 1;
+      void connect(undefined, true);
+    };
+    timer = window.setTimeout(() => void look(), Math.min(backgroundPollMs * 2 ** attempts.current, Math.max(backgroundPollMs, BACKGROUND_RETRY_MAX_MS)));
+    return () => {
+      over = true;
+      window.clearTimeout(timer);
+    };
+  }, [host, status, connect, backgroundPollMs]);
 
   /** Take the chat back from the view that holds it (Use here). */
   const attach = useCallback(() => {

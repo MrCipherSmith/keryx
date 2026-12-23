@@ -176,9 +176,7 @@ polling down with it.
 
 - **Status:** Implemented (2026-12-23), not checked live. The owner decided that the background chat hands project work to
   an open Desktop, and that with none attached it says so and sends nothing. Opening sessions with Desktop closed stays
-  out of scope. Decisions 13–21 say how, and are provisional.
-- **Follow-up:** Desktop attaches when it starts, without the Assistant view being opened. It is a separate change; until
-  it lands, the owner opens Assistant once.
+  out of scope. Decisions 13–22 say how, and are provisional.
 
 ### Problem
 
@@ -241,22 +239,31 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
     and passes on the project app's, or any app's when there is none. It sends the list again after a child restart, which
     loses it today. When the app leaves, the last list stays, so `projects_list` still answers.
 
+22. **Desktop attaches by itself.** While the service listens and no window has the chat, one window mounts the Assistant
+    view hidden, and it attaches: when Desktop starts, when the service starts later, and again after the service
+    restarted. Every window looks every 5 s; an attempt that fails is repeated ever more rarely, at most once a minute.
+    - The host takes such a start only when a service listens on the socket, and only while no other window has the chat.
+      It runs `keryx assistant attach` and never `keryx acp`, so it starts no chat, and a chat Desktop runs itself is left
+      alone. With the background chat off nothing is mounted.
+    - Attaching opens the hosted session and starts no turn. The view is not shown and takes no focus. The chat's
+      permission mode is left as it is; Desktop's saved mode is applied when the owner opens the view, as before.
+    - When the window that has the chat closes, another one attaches.
+
 ### What the assistant says without Desktop
 
-> project_session_send refused: no Keryx Desktop with the assistant chat open is attached, and this chat reaches project
-> sessions only through it; nothing was sent. Tell the operator to open Keryx Desktop, open Assistant there once, and ask
-> again
+> project_session_send refused: no Keryx Desktop is attached, and this chat reaches project sessions only through it;
+> nothing was sent. Tell the operator to open Keryx Desktop and ask again
 
 The other tools say the same in their own words, before any card is shown, and a done card's **Continue** gives the same
-reason. The text names the Assistant view because Desktop attaches only once that view was opened after it started.
+reason.
 
 ### What does not change
 
 - Every card asks as before. The service passes `send_to_project` on unchanged, with the permission mode and the
   `workOrigin` the child set. Work the owner asked for in Telegram follows the session's mode, never past Trust, and what
   can do harm asks only the owner; work from a forwarded message, or whose origin is unknown, asks before every change.
-- Desktop needs no change: it already declares the flags at `initialize`, runs each request id once, and sends the answers
-  and replies above.
+- Desktop's side of a send: it already declares the flags at `initialize`, runs each request id once, and sends the
+  answers and replies above.
 - A chat Desktop runs itself (`switches.service` off) reads its client's capabilities as before.
 
 ### Tests
@@ -270,4 +277,7 @@ reason. The text names the Assistant view because Desktop attaches only once tha
   from the Telegram message to the request.
 - An errand's reply after a restart is in `assistant-errands.test.ts`, a Continue without Desktop in
   `assistant-tools.test.ts` and `done-card.test.ts`.
+- Desktop attaching by itself: `AssistantChat.dom.test.tsx` (hidden attach, a second window, a service restart, failing
+  attempts, the background chat off) and the `assistant_background_…` and `assistant_service_listens_…` tests in
+  `assistant_chat.rs`.
 - Not covered by them: a real Desktop with real Telegram. That is checked by hand.

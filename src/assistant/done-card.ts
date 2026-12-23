@@ -329,7 +329,7 @@ function refusalWords(dir: string | undefined, card: DoneCard, refusal: NotConti
     const topic = card.message === undefined ? undefined : readSessionTopic(dir, refusal.open, card.message.chatId)?.name;
     return `${path.basename(card.project) || "the project"} has another session open: ${topic ?? `session ${refusal.open.slice(0, 8)}`}. Nothing was sent.`;
   }
-  if (refusal.why === "no-desktop") return "no Keryx Desktop with the assistant chat open is attached. Open Keryx Desktop, open Assistant there once, and write to the session again.";
+  if (refusal.why === "no-desktop") return "no Keryx Desktop is attached. Open Keryx Desktop and write to the session again.";
   return refusal.why === "client-too-old"
     ? "this Keryx Desktop cannot send to one named session. Update it, or write to the session there."
     : "it was not handed to the session.";

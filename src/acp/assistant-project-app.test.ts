@@ -315,7 +315,7 @@ test("with no Desktop every tool says Desktop must be open, before any card, and
   c.telegram("run alpha's tests");
   const refused = await c.read(5);
   for (const tool of ["project_session_send", "project_session_stop", "project_session_ask", "project_session_set_model"]) {
-    expect(refused).toContain(`${tool} refused: no Keryx Desktop with the assistant chat open is attached`);
+    expect(refused).toContain(`${tool} refused: no Keryx Desktop is attached`);
   }
   // Desktop opens in the middle of the turn: the same turn's next send reaches it.
   const app = await desktop(DESKTOP);
@@ -375,7 +375,7 @@ test("Desktop closed while the send's card is open: the confirmed send is refuse
   await until(() => cards(plain).length === 1, "the card");
   app.attachment.detach();
   answer(plain, cards(plain)[0]?.id, { outcome: { outcome: "selected", optionId: "allow_once" } });
-  expect(await c.read(2)).toContain("no Keryx Desktop with the assistant chat open is attached");
+  expect(await c.read(2)).toContain("no Keryx Desktop is attached");
   expect([...sends(app), ...sends(plain)]).toEqual([]);
 }, T);
 
