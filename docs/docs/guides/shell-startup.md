@@ -50,6 +50,11 @@ path and any write failure. The path is
 `<runtime.cacheDir>/diagnostics/<shell-session-id>.events.ndjson`; this internal
 Shell ID can differ from the saved conversation ID.
 
+Each `keryx acp` process (Keryx Desktop, or an editor over ACP) writes the same
+kind of journal, `diagnostics/acp-<id>.events.ndjson` in the keryx config
+directory, for all the sessions it serves. It prints the path on stderr. There,
+`session.save_refused` is written for each turn that was not saved.
+
 The journal records call start, stage and completion events, active-call
 snapshots every 30 seconds, and Work modal opening, painting, layout, closing
 and errors. Work measurements contain counts, dimensions and flags, not item

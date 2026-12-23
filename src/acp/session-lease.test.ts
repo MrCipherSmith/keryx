@@ -10,6 +10,7 @@ import path from "node:path";
 import type { NormalizedEvent, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { createSession, loadContext, persistHistory } from "../session";
 import { openLeasedSession, processInstanceId, sessionLeasePath } from "../session/lease";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { ACP_PROTOCOL_VERSION } from "./protocol";
 import { harness } from "./server-harness.test-helpers";
 
@@ -129,11 +130,16 @@ test("a lease taken over mid-session stops the persist and tells the client", as
     await initialize(h);
     const newId = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
     const sessionId = String((await h.waitFor((f) => f.id === newId)).result?.["sessionId"]);
+    const events = (): Record<string, number> => callDiagnostics.snapshot("test").metrics.events;
+    const before = { lost: events()["session.lease_lost"] ?? 0, refused: events()["session.save_refused"] ?? 0 };
     holdByAnotherInstance(h, sessionId);
 
     const promptId = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "new question" }] });
     const reply = await h.waitFor((f) => f.id === promptId);
     expect(reply.error?.data?.["reason"]).toBe("session-lease-lost");
+    // The diagnostics journal says so too: the loss once, and the turn that was not saved.
+    expect((events()["session.lease_lost"] ?? 0) - before.lost).toBe(1);
+    expect((events()["session.save_refused"] ?? 0) - before.refused).toBe(1);
     expect(reply.error?.message).toContain("was taken over by");
     expect(loadContext(h.projectDir, sessionId, dataDirOf(h)).map((m) => m.content)).not.toContain("new question");
   } finally {

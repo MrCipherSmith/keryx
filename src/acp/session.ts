@@ -11,6 +11,7 @@
 
 import type { NormalizedMessage } from "../harness/provider/types";
 import { listSessions, repairInjectedTitle, resolveProjectRoot, TranscriptUnreadableError, type SessionHandle } from "../session";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { openLeasedSession, releaseSessionLease, type SessionLeaseHandle } from "../session/lease";
 import type { AcpClientCapabilities } from "./protocol";
 
@@ -149,6 +150,7 @@ export class AcpSessionRegistry {
       clientCapabilities,
       lease,
     };
+    state.lease.onLost(() => callDiagnostics.event("session.lease_lost"));
     this.sessions.set(state.sessionId, state);
     return state;
   }
@@ -234,6 +236,7 @@ export class AcpSessionRegistry {
       ...(recordedModel !== undefined ? { recordedModel } : {}),
       lease: opened.lease,
     };
+    state.lease.onLost(() => callDiagnostics.event("session.lease_lost"));
     this.sessions.set(state.sessionId, state);
     return state;
   }
