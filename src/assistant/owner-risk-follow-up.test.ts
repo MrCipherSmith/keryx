@@ -29,7 +29,9 @@ const CASES: readonly (readonly [asks: string, says: string, passes: readonly st
   [`node -e "const re = db; re.exec('x')"`, "runs code written", [`node -e "const re = new RegExp('a'); let m; while (m = re.exec(s)) n++"`]],
   [`python3 -c "import sqlite3; c.execute('delete from x')"`, "deletes data from a database", [`python3 -c "import sqlite3; c.execute('delete from x where id = 1')"`, `python3 -c "import sqlite3; c.execute(\\"select * from log where msg like '%delete from x%'\\")"`]],
   ["psql db < a.sql", "runs an SQL file", ["psql -c 'select 1' > out.txt", "echo 'select 1' | psql"]],
-  ["cat a.sql | psql db", "runs an SQL file", ["cat a.sql | grep psql", "cat a.sql | wc -l"]],
+  ["cat a.sql | psql db", "runs an SQL file", ["cat a.sql | grep psql", "cat a.sql | wc -l", `git commit -m "cat a | psql"`, `rg 'cat x | psql' docs`, "ls # cat a | psql"]],
+  [`cat "my file.sql" | psql db`, "runs an SQL file", []],
+  [`bash -c "cat a.sql | psql db"`, "runs an SQL file", []],
   ["docker exec -i db psql < a.sql", "runs an SQL file", ["docker exec -i db psql -c 'select 1'"]],
   [`node -e "require('axios').post('https://x.dev/a', { a: 1 })"`, "runs code written", [`node -e "require('axios').get('https://x.dev/a')"`, `node -e "require('axios').post('http://localhost:3000/a', { a: 1 })"`]],
   [`python3 -c "import os as o; o.remove('a')"`, "runs code written", [`python3 -c "import os as o; print(o.getcwd())"`, `python3 -c "print(1)"`]],
@@ -51,6 +53,13 @@ const CASES: readonly (readonly [asks: string, says: string, passes: readonly st
 ];
 
 describe("forms added to the owner's risk rule", () => {
+  test("a 40 KB line full of `cat` is read quickly", () => {
+    const started = performance.now();
+    judge(`${"cat ".repeat(10_000)}${" ".repeat(2_000)}`);
+    judge(`echo ${'\\"'.repeat(10_000)} cat a`);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   test("a long argument with no comma is read in linear time", () => {
     const started = performance.now();
     judge(`node -e "${"axios.post(".repeat(2000)}${"a".repeat(100_000)}"`);

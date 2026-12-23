@@ -40,6 +40,18 @@ const MASKED: string[] = [
   `(mongosh -p ${PW})`,
   `docker exec -it db mongosh -u root -p ${PW}`,
   `docker compose exec db mongo -p ${PW}`,
+  `docker run -it --rm mongo:7 mongosh -h x -p ${PW}`,
+  `docker exec -u root db mongosh -p ${PW}`,
+  `docker exec -e A=b db mongodump -p ${PW}`,
+  `docker compose -f a.yml exec db mongosh -p ${PW}`,
+  `kubectl exec -n ns pod -- mongosh -p ${PW}`,
+  `ssh host mongosh -p ${PW}`,
+  `timeout 5 mongosh -p ${PW}`,
+  `npx mongosh -p ${PW}`,
+  `find . | xargs zip -P ${PW} a`,
+  `find . -print0 | xargs -0 -n 1 zip -P ${PW} a`,
+  `timeout -k 1 5s zip -P ${PW} out.zip a`,
+  `nice -n 10 zip -P ${PW} out.zip a`,
 ];
 
 const UNTOUCHED: string[] = [

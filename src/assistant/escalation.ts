@@ -189,11 +189,15 @@ function waitsInDesktop(request: AssistantRequest): boolean {
 
 /**
  * Tell the topic, once for each row, that a credential question waits: the project, never the question. The mark is
- * written first, so a restart does not send it again; a send that fails takes it back and is tried on a later call.
+ * written first, so a restart does not send it again. A transient failure takes it back and is tried again as a card's
+ * post is (`SendRetryState`); a refusal, or the cap, keeps it.
  */
 async function tellCredentialQuestionWaits(row: AssistantRequest, deps: EscalationDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
   const mark = path.join(assistantInboxDir(deps.dir), `${row.id}.notice.json`);
   if (existsSync(mark)) return;
+  const retry = readSendRetry(row.id, deps.dir);
+  if (retry !== undefined && retry.nextAt > now()) return;
   try {
     ensureAssistantDir(deps.dir, INBOX_DIRNAME);
     writeOwnerOnlyFileAtomic(mark, "{}\n");
@@ -202,13 +206,22 @@ async function tellCredentialQuestionWaits(row: AssistantRequest, deps: Escalati
       { text: `A question in ${projectTitle(row)} is about credentials, answer it in Keryx Desktop.` },
       isAssistantChatRequest(row) ? undefined : row.sessionId,
     );
+    clearSendRetry(row.id, deps.dir);
   } catch (error) {
     deps.onEvent?.("send-failed", `${row.id}: ${describeError(error)}`);
-    try {
-      unlinkSync(mark);
-    } catch {
-      // None was written.
+    const attempts = (retry?.attempts ?? 0) + 1;
+    const firstFailedAt = retry?.firstFailedAt ?? now();
+    const transient = !(isBotApiError(error) && error.kind === "rejected");
+    if (transient && attempts < MAX_SEND_ATTEMPTS && now() - firstFailedAt < SEND_RETRY_WINDOW_MS) {
+      try {
+        writeSendRetry(row.id, { attempts, firstFailedAt, nextAt: sendRetryAt(error, attempts, now()), reason: "credential-notice", model: null }, deps.dir);
+        unlinkSync(mark);
+        return;
+      } catch {
+        // Without a kept count the cap could not hold: it is not tried again.
+      }
     }
+    clearSendRetry(row.id, deps.dir);
   }
 }
 

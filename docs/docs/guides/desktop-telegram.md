@@ -79,7 +79,7 @@ When the session, a subagent or a child agent asks for approval, the topic gets 
   - a command Keryx marks as destructive, such as one with `sudo`, or `rm` on a home folder;
   - one that publishes or sends a file to another machine, such as `git push`;
   - a start of another agent: an external child agent, or a known agent program in a command, such as `claude -p` or `codex exec`;
-  - one that reads or passes on credentials: known files such as `.env`, `~/.aws/credentials` or an SSH key, known commands such as `gh auth token`, or a password on the command line (also `mongosh -p`, `htpasswd -b`, `ldapsearch -w`, `zip -P`, `openssl enc -k` and `curl -d password=…`; `mongosh`, `mongo` and `zip` are read where they start a command, are written as a path or follow `docker … exec <name>`);
+  - one that reads or passes on credentials: known files such as `.env`, `~/.aws/credentials` or an SSH key, known commands such as `gh auth token`, or a password on the command line (also `mongosh -p`, `htpasswd -b`, `ldapsearch -w`, `zip -P`, `openssl enc -k` and `curl -d password=…`; `mongo` and `zip` are read where they start a command, are written as a path or follow `docker … exec <name>`);
   - one whose program Keryx cannot read, such as downloaded or decoded text sent to a shell;
   - what needs a confirmation of its own.
 - **This recognizes known forms; it is not a guarantee.** A command can do the same in a form Keryx does not know, for example through a script in the project, and then it gets buttons. Other deletions, such as `rm` on a project folder, get buttons too. Read the command before you allow it.

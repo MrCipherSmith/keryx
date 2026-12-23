@@ -20,11 +20,15 @@ const flagged = (letter: string): string => String.raw`(?=${FLAG}*?[ \t]+-[A-Za-
 /** A program name that is not the end of a file name (`a.zip`). */
 const PROGRAM = String.raw`(?<![\w.-])`;
 /**
- * The same for a program whose name is also an everyday word (`mongo`, `zip`): only where a command starts (a line,
+ * The same for a program whose name is also an everyday word (`mongo`, `zip`; `zip` also behind `xargs`, `timeout N`, `nice`): only where a command starts (a line,
  * after `| ; & (`, a `-c` or JSON string), written as a path (`/`, `./`, `~/`), or behind `docker … exec <name>`.
  */
 const PREFIX = String.raw`(?:(?:sudo|env|nohup|time|exec)[ \t]+|[A-Za-z_]\w*=[^\s"']*[ \t]+)*`;
-const COMMAND = String.raw`(?<=(?:(?:^|[\n|;&(\x60]|(?:-l?c|:)[ \t]*["'])[ \t]*${PREFIX}(?:[^\s"'|;&]*\/)?|(?<![^\s"'])(?:~|\.{1,2})?\/(?:[^\s"'|;&]*\/)?|\b(?:docker|podman|kubectl)(?:-compose|[ \t]+compose)?[ \t]+exec[ \t]+(?:-[^\s]+[ \t]+)*[\w.-]+[ \t]+(?:--[ \t]+)?))`;
+const command = (prefix: string): string => String.raw`(?<=(?:(?:^|[\n|;&(\x60]|(?:-l?c|:)[ \t]*["'])[ \t]*${prefix}(?:[^\s"'|;&]*\/)?|(?<![^\s"'])(?:~|\.{1,2})?\/(?:[^\s"'|;&]*\/)?|\b(?:docker|podman|kubectl)(?:-compose|[ \t]+compose)?[ \t]+exec[ \t]+(?:-[^\s]+[ \t]+)*[\w.-]+[ \t]+(?:--[ \t]+)?))`;
+const COMMAND = command(PREFIX);
+/** What also runs `zip` from in front of it, with its own options. */
+const RUNNERS = String.raw`(?:(?:xargs|nice|timeout)(?:[ \t]+(?:-[^\s"'|;&]+(?:[ \t]+(?:\d+[smhd]?|\{\}))?|\d+(?:\.\d+)?[smhd]?|\{\}))*[ \t]+)?`;
+const ZIP_COMMAND = command(`${PREFIX}${RUNNERS}`);
 
 const PATTERNS: readonly RegExp[] = [
   // Any program: an option whose name says it.
@@ -38,9 +42,11 @@ const PATTERNS: readonly RegExp[] = [
   String.raw`-pass(?:in|out)?[ \t]+pass:${VALUE}`,
   String.raw`-pass(?:in|out)?[ \t]+"pass:([^"\n]+)"`,
   String.raw`-pass(?:in|out)?[ \t]+'pass:([^'\n]+)'`,
-  String.raw`(?=(?:mongosh|mongo|mongodump|mongorestore|mongoexport|mongoimport)\s)${COMMAND}(?:mongosh|mongo|mongodump|mongorestore|mongoexport|mongoimport)\s${REST}-p[ \t]*${VALUE}`,
+  String.raw`(?=mongo\s)${COMMAND}mongo\s${REST}-p[ \t]*${VALUE}`,
+  String.raw`${PROGRAM}(?:mongosh|mongodump|mongorestore|mongoexport|mongoimport)\s${REST}-p[ \t]*${VALUE}`,
   String.raw`${PROGRAM}ldap(?:search|modify|add|delete|whoami|passwd|compare|modrdn)\s${REST}-[A-Za-z]*w[ \t]*${VALUE}`,
-  String.raw`(?=(?:zip|unzip)\s)${COMMAND}(?:zip|unzip)\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
+  String.raw`(?=zip\s)${ZIP_COMMAND}zip\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
+  String.raw`${PROGRAM}unzip\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
   String.raw`${PROGRAM}openssl\s+(?:enc|aes[\w-]*|des[\w-]*|bf[\w-]*|camellia[\w-]*|chacha20)\s${REST}-k[ \t]+${VALUE}`,
   // `htpasswd -nb user password`, and `htpasswd -b file user password`.
   String.raw`\bhtpasswd${flagged("n")}${flagged("b")}${FLAG}+[ \t]+${WORD}[ \t]+${VALUE}`,

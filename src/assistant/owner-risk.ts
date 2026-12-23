@@ -425,8 +425,12 @@ function sqlFileRisk(words: readonly string[], input: Input): Risk | undefined {
   return named || (input.file !== undefined && !HARMLESS_TARGET.test(input.file)) ? SQL_FILE : undefined;
 }
 
-/** `cat file | psql` is the same. */
-const pipesFileToPsql = (text: string): boolean => /\bcat\s+[^|;&<\n]+\|\s*(?:(?:docker|docker-compose|kubectl)\s[^|;&\n]*\s)?psql\b/.test(text);
+/** Quoted text and comments, where a pipe is only words; an unclosed quote takes the rest, in one pass. */
+const QUOTED_OR_COMMENT = /\\[\s\S]|(?<!\S)#[^\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'[^']*(?:'|$)/g;
+
+/** `cat file | psql` is the same. Bounded: a long line stays fast. */
+const pipesFileToPsql = (text: string): boolean =>
+  /\bcat[ \t]{1,20}[^|;&<\n]{1,1000}\|\s{0,20}(?:(?:docker|docker-compose|kubectl)[ \t][^|;&\n]{0,400}[ \t])?psql\b/.test(withoutHeredocs(text).replace(QUOTED_OR_COMMENT, "_"));
 
 /** An unquoted heredoc puts `${GITHUB_TOKEN}` itself into its text. */
 function heredocSecret(raw: string, line: Line): boolean {

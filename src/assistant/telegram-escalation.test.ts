@@ -4,6 +4,7 @@
 // and the full request, Allow is never offered for what was not shown, a question names the option
 // Allow selects, and the model is held to the row's remaining time.
 
+import { BotApiError } from "../remote/types";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -276,6 +277,31 @@ describe("a question offers one button per option (owner decision 2026-12-18)", 
     const rendered = renderEscalation(askRow([{ id: "a", label: "A", recommended: false }], {}, { question: "Paste the value here", allowFreeform: true }), { reason: "suggest-only" });
     expect(rendered.verbs).toEqual(["deny", "opt"]);
     expect(rendered.text).toContain("Own answer allowed: no");
+  });
+
+  test("the line about a credential question waits out a rate limit, and a refusal ends it", async () => {
+    const secret = (id: string) => askRow([{ id: "a", label: "A", recommended: false }], { id }, { question: "What is the database password?" });
+    expect(submitRequest(secret("limited"), dir)).toEqual({ ok: true });
+    let at = deps().now?.() ?? Date.now();
+    const clock = () => ({ ...deps(), now: () => at });
+    api.rateLimitNext("sendMessage", 60, 1);
+    for (let tick = 0; tick < 10; tick += 1) {
+      await escalatePending(clock());
+      at += 1_000;
+    }
+    expect(api.callCount("sendMessage")).toBe(1);
+    at += 60_000;
+    await escalatePending(clock());
+    await escalatePending(clock());
+    expect(api.callCount("sendMessage")).toBe(2);
+
+    expect(submitRequest(secret("refused"), dir)).toEqual({ ok: true });
+    api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 400 Bad Request"), 100);
+    for (let tick = 0; tick < 10; tick += 1) {
+      await escalatePending(clock());
+      at += 60_000;
+    }
+    expect(api.callCount("sendMessage")).toBe(3);
   });
 
   test("a question about a credential gets one line without its text and no card; an ordinary one beside it is posted", async () => {
