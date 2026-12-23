@@ -888,9 +888,13 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
             const contextNotes = ["Existing Flow for this issue. Use --new only to create separate work."];
             // Flow 571: said, not silently dropped — the existing flow keeps its own mode.
             if (delivery !== undefined && delivery !== readDelivery(flow)) {
+              // The command is offered only where it would not be refused.
+              const elsewhere = path.resolve(cwd) === path.resolve(input.cwd) ? "" : ` from ${cwd}`;
               contextNotes.push(
-                `--delivery ${delivery} was not applied: the flow delivers as ${readDelivery(flow)}. ` +
-                  `Change it with keryx flow delivery set ${flow.id} ${delivery} --reason "<why>".`,
+                `--delivery ${delivery} was not applied: the flow delivers as ${readDelivery(flow)}.` +
+                  (startedTask(flow.tasks)
+                    ? " Its work has started, so the mode is fixed."
+                    : ` Change it${elsewhere} with keryx flow delivery set ${flow.id} ${delivery} --reason "<why>".`),
               );
             }
             return { flow, dir: path.relative(input.cwd, path.join(flowsRoot(cwd), dir)), existingCwd: cwd, contextNotes };

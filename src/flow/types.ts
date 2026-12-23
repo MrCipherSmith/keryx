@@ -876,7 +876,7 @@ export interface FlowService {
   acKinds(input: { cwd: string; id: string }): Promise<{ report: AcKindReport; errors: readonly AcKindError[] }>;
   implemented(input: { cwd: string; id: string; prUrl: string; fixOf?: string | undefined }): Promise<FlowState>;
   baseSet(input: { cwd: string; id: string; base: string; reason: string }): Promise<FlowState>;
-  /** Flow 571: change the delivery mode. Refused once any task has an attempt. */
+  /** Flow 571: change the delivery mode. Refused once a task has an attempt or a code task is done. */
   deliverySet(input: { cwd: string; id: string; delivery: string; reason: string }): Promise<FlowState>;
   /** Flow 571: record or repair the flow branch of a `task-prs` flow. */
   branchSet(input: { cwd: string; id: string; branch: string; reason: string }): Promise<FlowState>;

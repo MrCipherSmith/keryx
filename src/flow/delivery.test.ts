@@ -266,6 +266,34 @@ describe("the delivery mode", () => {
   );
 
   test(
+    "a done `test` or `docs` task fixes the mode, a done `review` task does not",
+    async () => {
+      const root = await repo();
+      const id = await ready(root);
+      const task = (kind: string) => (flow: Record<string, unknown>) =>
+        void (flow.tasks = [{ id: "T1", title: "t", kind, status: "done", disposition: "completed" }]);
+      const set = () => keryx(root, "flow", "delivery", "set", id, "task-prs", "--reason", "r");
+      for (const kind of ["test", "docs"]) {
+        await patch(root, task(kind));
+        expect({ kind, code: (await set()).code }).toEqual({ kind, code: 1 });
+      }
+      await patch(root, task("review"));
+      expect((await set()).code).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "`flow init --delivery=task-prs` is read like the spaced spelling",
+    async () => {
+      const root = await repo();
+      expect((await keryx(root, "flow", "init", "--title", "T", "--delivery=task-prs")).code).toBe(0);
+      expect((await record(root)).delivery).toBe("task-prs");
+    },
+    TIMEOUT,
+  );
+
+  test(
     "both commands are refused on a closed flow and over edited criteria",
     async () => {
       for (const spoil of [
@@ -299,6 +327,14 @@ describe("the delivery mode", () => {
       expect(again.existingCwd).toBeDefined();
       expect(again.contextNotes.join("\n")).toContain("--delivery task-prs was not applied");
       expect(again.flow.delivery).toBeUndefined();
+      expect(again.contextNotes.join("\n")).toContain("keryx flow delivery set");
+
+      await patch(root, (flow) => {
+        flow.tasks = [{ id: "T1", title: "t", kind: "implement", status: "done", disposition: "completed" }];
+      });
+      const started = await service.init({ cwd: root, issue, delivery: "task-prs" });
+      expect(started.contextNotes.join("\n")).toContain("the mode is fixed");
+      expect(started.contextNotes.join("\n")).not.toContain("keryx flow delivery set");
     },
     TIMEOUT,
   );
@@ -371,6 +407,7 @@ describe("the flow branch", () => {
         "refs/tags/x",
         "HEAD",
         "-x",
+        "@",
         "refs/heads/-x",
         "a b",
       ]) {
@@ -404,6 +441,38 @@ describe("the flow branch", () => {
         const refused = await keryx(root, "flow", "branch", "set", id, "--branch", "main", "--reason", "r");
         expect({ base, code: refused.code }).toEqual({ base, code: 1 });
       }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "a local branch named under a remote's name is a local branch, as flow branch and as base",
+    async () => {
+      const root = await repo();
+      await git(root, "remote", "add", "alice", root);
+      await git(root, "branch", "alice/topic");
+      await git(root, "branch", "alice/integration");
+      const id = await ready(root, "--delivery", "task-prs", "--base", "alice/integration");
+      const set = (branch: string) => keryx(root, "flow", "branch", "set", id, "--branch", branch, "--reason", "r");
+      expect((await set("alice/integration")).code).toBe(1);
+      expect((await set("integration")).code).toBe(0);
+      expect((await set("alice/topic")).code).toBe(0);
+      expect((await record(root)).branch).toBe("alice/topic");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "`flow base set` refuses the flow branch written with a remote prefix",
+    async () => {
+      const root = await repo();
+      await git(root, "remote", "add", "upstream", root);
+      const id = await ready(root, "--delivery", "task-prs", "--base", "main");
+      expect((await keryx(root, "flow", "branch", "set", id, "--branch", "feat/other", "--reason", "r")).code).toBe(0);
+      const refused = await keryx(root, "flow", "base", "set", id, "--base", "upstream/feat/other", "--reason", "r");
+      expect(refused.code).toBe(1);
+      expect(refused.out).toContain("cannot be the flow branch");
+      expect((await record(root)).baseBranch).toBe("main");
     },
     TIMEOUT,
   );
