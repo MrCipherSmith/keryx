@@ -113,8 +113,8 @@ export function readyTasks(tasks: readonly FlowTask[]): Exclude<ReadyDecision, {
     .filter((task) => (task.dependsOn ?? []).some((dependency) => dependency.toUpperCase() === task.id.toUpperCase()))
     .map((task) => task.id.toUpperCase());
   const cycle = [...new Set([...tasksInCycles(open), ...selfDependent])].sort();
-  const inFlight = held.some((entry) => entry.reason === "attempt-open" || entry.task.lane !== undefined);
-  const kind = ready.length > 0 ? "ready" : cycle.length === 0 && inFlight ? "waiting" : "blocked";
+  // Whatever holds files is in flight, also a task held for its dependencies.
+  const kind = ready.length > 0 ? "ready" : cycle.length === 0 && busy.length > 0 ? "waiting" : "blocked";
   return { kind, ready, held, cycle };
 }
 

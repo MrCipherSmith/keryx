@@ -92,6 +92,15 @@ describe("readyTasks", () => {
     expect(readyTasks([task("T1", { attempts: attempted("started") })]).kind).toBe("waiting");
   });
 
+  test("an attempt started before its dependency is done is still in flight", () => {
+    const decision = readyTasks([
+      task("T1", { files: ["a.ts"], dependsOn: ["T2"], attempts: attempted("started") }),
+      task("T2", { files: ["a.ts"] }),
+    ]);
+    expect(decision.kind).toBe("waiting");
+    expect(held(decision)).toEqual({ T1: ["waiting-on-dependencies", ["T2"]], T2: ["files-held", ["T1"]] });
+  });
+
   test.each([
     [" src/a.ts ", "src/a.ts"],
     ["src\\a.ts", "src/a.ts"],
