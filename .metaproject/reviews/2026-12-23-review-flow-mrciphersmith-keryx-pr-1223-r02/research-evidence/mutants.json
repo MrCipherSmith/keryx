@@ -1,0 +1,821 @@
+[
+ {
+  "id": "A01",
+  "file": "src/commands/agent.ts",
+  "anchor": "coreResult.finishReason === \"interrupted\" || options.signal?.aborted === true ?",
+  "replacement": "coreResult.finishReason === \"interrupted\" ?",
+  "kind": "behavior"
+ },
+ {
+  "id": "A02",
+  "file": "src/commands/agent.ts",
+  "anchor": "coreResult.finishReason === \"interrupted\" || options.signal?.aborted === true ?",
+  "replacement": "options.signal?.aborted === true ?",
+  "kind": "behavior"
+ },
+ {
+  "id": "A03",
+  "file": "src/commands/agent.ts",
+  "anchor": "coreResult.providerError !== undefined ? \"provider-error\" : \"completed\"",
+  "replacement": "\"completed\"",
+  "kind": "behavior"
+ },
+ {
+  "id": "A04",
+  "file": "src/commands/agent.ts",
+  "anchor": "    callDiagnostics.turnEnd(turnKey, turnOutcome);\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A05",
+  "file": "src/commands/agent.ts",
+  "anchor": "let turnOutcome: TurnOutcome = \"error\";",
+  "replacement": "let turnOutcome: TurnOutcome = \"completed\";",
+  "kind": "behavior"
+ },
+ {
+  "id": "A06",
+  "file": "src/commands/agent.ts",
+  "anchor": "const sessionId = options.reviewSessionId ?? (",
+  "replacement": "const sessionId = (",
+  "kind": "behavior"
+ },
+ {
+  "id": "A07",
+  "file": "src/commands/agent.ts",
+  "anchor": "await callDiagnostics.inTurn(turnKey, () =>",
+  "replacement": "await ((fn: () => Promise<RunAgentTurnResult>) => fn())(() =>",
+  "kind": "behavior"
+ },
+ {
+  "id": "A08",
+  "file": "src/commands/agent.ts",
+  "anchor": "    callDiagnostics.turnPhase(turnKey, \"stop-hook\");\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A09",
+  "file": "src/commands/agent.ts",
+  "anchor": "      turnPhase(before.phase, before.ids);\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A10",
+  "file": "src/commands/agent.ts",
+  "anchor": "if (detachedOutputNoted || options",
+  "replacement": "if (options",
+  "kind": "behavior"
+ },
+ {
+  "id": "A11",
+  "file": "src/commands/agent.ts",
+  "anchor": " || liveSessionDir(options) !== undefined) return;\n    detached",
+  "replacement": ") return;\n    detached",
+  "kind": "behavior"
+ },
+ {
+  "id": "A12",
+  "file": "src/commands/agent.ts",
+  "anchor": "      ...(turnKey !== undefined ? { turnId: turnKey } : {}),\n    });",
+  "replacement": "    });",
+  "kind": "behavior"
+ },
+ {
+  "id": "A13",
+  "file": "src/commands/agent.ts",
+  "anchor": "await whileOperatorAnswers(() => approver(\"user_prompt\"",
+  "replacement": "await (<T>(f: () => Promise<T>) => f())(() => approver(\"user_prompt\"",
+  "kind": "behavior"
+ },
+ {
+  "id": "A14",
+  "file": "src/commands/agent.ts",
+  "anchor": "await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()))",
+  "replacement": "await offerRoundLimitReset(deps, roundState, system, currentPermissionMode())",
+  "kind": "behavior"
+ },
+ {
+  "id": "A15",
+  "file": "src/commands/agent.ts",
+  "anchor": "await whileOperatorAnswers(() => askOperator(assistantText))",
+  "replacement": "await askOperator(assistantText)",
+  "kind": "behavior"
+ },
+ {
+  "id": "A16",
+  "file": "src/commands/agent.ts",
+  "anchor": "      // turn that parks here is a stall rather than a long model request.\n      turnPhase(\"model.done\", { batchId: `r${roundState.round}` });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A17",
+  "file": "src/commands/agent.ts",
+  "anchor": "        turnPhase(\"tasks.wait\", { batchId: `r${roundState.round}` });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A18",
+  "file": "src/commands/agent.ts",
+  "anchor": "        if (onAbort !== undefined) signal?.removeEventListener(\"abort\", onAbort);\n        turnPhase(\"model.done\", { batchId: `r${roundState.round}` });\n",
+  "replacement": "        if (onAbort !== undefined) signal?.removeEventListener(\"abort\", onAbort);\n",
+  "kind": "behavior"
+ },
+ {
+  "id": "A19",
+  "file": "src/commands/agent.ts",
+  "anchor": "    turnPhase(\"batch.start\", { batchId });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A20",
+  "file": "src/commands/agent.ts",
+  "anchor": "    if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A21",
+  "file": "src/commands/agent.ts",
+  "anchor": "turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) })",
+  "replacement": "turnPhase(\"batch.spawn.wait\", { batchId })",
+  "kind": "behavior"
+ },
+ {
+  "id": "A22",
+  "file": "src/commands/agent.ts",
+  "anchor": "    if (runsSpawnBatch) turnPhase(\"batch.spawn.settled\", { batchId });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A23",
+  "file": "src/commands/agent.ts",
+  "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\"",
+  "replacement": "turnPhase(\"batch.spawn.wait\"",
+  "kind": "behavior"
+ },
+ {
+  "id": "A24",
+  "file": "src/commands/agent.ts",
+  "anchor": "        turnPhase(\"batch.aborted\", { batchId, callId: call.id });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A25",
+  "file": "src/commands/agent.ts",
+  "anchor": "if (concurrentSpawnResults !== undefined) noteDetachedOutput(batchId, call.id);",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A26",
+  "file": "src/commands/agent.ts",
+  "anchor": "if (concurrentSpawnResults !== undefined) noteDetachedOutput(batchId, call.id);",
+  "replacement": "noteDetachedOutput(batchId, call.id);",
+  "kind": "behavior"
+ },
+ {
+  "id": "A27",
+  "file": "src/commands/agent.ts",
+  "anchor": "        turnPhase(\"call.exec\", { batchId, callId: call.id });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A28",
+  "file": "src/commands/agent.ts",
+  "anchor": "      turnPhase(\"call.result\", { batchId, callId: call.id });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A29",
+  "file": "src/commands/agent.ts",
+  "anchor": "      turnPhase(\"call.persist\", { batchId, callId: call.id });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A30",
+  "file": "src/commands/agent.ts",
+  "anchor": "      // once instead of letting the outputs vanish without a trace.\n      noteDetachedOutput(batchId, call.id);\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A31",
+  "file": "src/commands/agent.ts",
+  "anchor": "      turnPhase(\"call.accepted\", { batchId, callId: call.id });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A32",
+  "file": "src/commands/agent.ts",
+  "anchor": "    turnPhase(\"batch.end\", { batchId });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "A33",
+  "file": "src/commands/agent.ts",
+  "anchor": "    turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n    const outcome",
+  "replacement": "    const outcome",
+  "kind": "behavior"
+ },
+ {
+  "id": "A34",
+  "file": "src/commands/agent.ts",
+  "anchor": "        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n        tracePhase",
+  "replacement": "        tracePhase",
+  "kind": "behavior"
+ },
+ {
+  "id": "A35",
+  "file": "src/commands/agent.ts",
+  "anchor": "        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n        const wrapUp",
+  "replacement": "        const wrapUp",
+  "kind": "behavior"
+ },
+ {
+  "id": "A36",
+  "file": "src/commands/agent.ts",
+  "anchor": "!untrustedGateBlocksSpawns && maxToolCalls === undefined;",
+  "replacement": "!untrustedGateBlocksSpawns;",
+  "kind": "behavior"
+ },
+ {
+  "id": "A37",
+  "file": "src/commands/agent.ts",
+  "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls",
+  "replacement": "spawnConcurrencyCandidates.length >= 2 && maxToolCalls",
+  "kind": "behavior"
+ },
+ {
+  "id": "A38",
+  "file": "src/commands/agent.ts",
+  "anchor": "before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined",
+  "replacement": "undefined",
+  "kind": "behavior"
+ },
+ {
+  "id": "S01",
+  "file": "src/commands/shell.ts",
+  "anchor": "      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: providerName",
+  "replacement": "      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: providerName",
+  "kind": "behavior"
+ },
+ {
+  "id": "S02",
+  "file": "src/commands/shell.ts",
+  "anchor": "      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: deps.providerId",
+  "replacement": "      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n        archive,\n        provider: deps.providerId",
+  "kind": "behavior"
+ },
+ {
+  "id": "S03",
+  "file": "src/commands/shell.ts",
+  "anchor": "      system(LOST_LEASE_INPUT_NOTICE);\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "S04",
+  "file": "src/commands/shell.ts",
+  "anchor": "      fromOperator: !looksLikeHcMessage(line),",
+  "replacement": "      fromOperator: true,",
+  "kind": "behavior"
+ },
+ {
+  "id": "S05",
+  "file": "src/commands/shell.ts",
+  "anchor": "      agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "S06",
+  "file": "src/commands/shell.ts",
+  "anchor": "      agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n    }\n    // Flow 275 T8 (AC5): a `turns` lease holds this line instead of starting\n    // a turn \u2014 `/bus` above is unaffected, it dispatched before this check.\n    if (isHeld()) {\n      heldQueue.push(line);\n",
+  "replacement": "      if (!isHeld()) agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n    }\n    // Flow 275 T8 (AC5): a `turns` lease holds this line instead of starting\n    // a turn \u2014 `/bus` above is unaffected, it dispatched before this check.\n    if (isHeld()) {\n      heldQueue.push(line);\n",
+  "kind": "behavior"
+ },
+ {
+  "id": "C01",
+  "file": "src/commands/acp.ts",
+  "anchor": "    continuous: true,\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "C02",
+  "file": "src/commands/acp.ts",
+  "anchor": "const stopDiagnostics = startAcpDiagnostics();",
+  "replacement": "const stopDiagnostics = (): void => {};",
+  "kind": "behavior"
+ },
+ {
+  "id": "C03",
+  "file": "src/commands/acp.ts",
+  "anchor": "    stopDiagnostics();\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "V01",
+  "file": "src/acp/server.ts",
+  "anchor": "        callDiagnostics.event(\"session.save_refused\", undefined, { sessionId });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "V02",
+  "file": "src/acp/server.ts",
+  "anchor": "event(\"session.save_refused\", undefined, { sessionId })",
+  "replacement": "event(\"session.save_refused\")",
+  "kind": "behavior"
+ },
+ {
+  "id": "D01",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "turnId: opts?.turnId ?? currentTurn.getStore()",
+  "replacement": "turnId: opts?.turnId",
+  "kind": "behavior"
+ },
+ {
+  "id": "D02",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "c.turnId === t.id && t.waitingOn.includes(baseCallId(c.id))",
+  "replacement": "t.waitingOn.includes(baseCallId(c.id))",
+  "kind": "behavior"
+ },
+ {
+  "id": "D03",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "c.turnId === t.id && t.waitingOn.includes(baseCallId(c.id))",
+  "replacement": "c.turnId === t.id",
+  "kind": "behavior"
+ },
+ {
+  "id": "D04",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "t.waitingOn.includes(baseCallId(c.id))",
+  "replacement": "t.waitingOn.includes(c.id)",
+  "kind": "behavior"
+ },
+ {
+  "id": "D05",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "if (wait === \"long\" || (wait === \"tools\" && ownCallInFlight(t))) return false;",
+  "replacement": "if (wait === \"tools\" && ownCallInFlight(t)) return false;",
+  "kind": "behavior"
+ },
+ {
+  "id": "D06",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "if (wait === \"long\" || (wait === \"tools\" && ownCallInFlight(t))) return false;",
+  "replacement": "if (wait === \"long\") return false;",
+  "kind": "behavior"
+ },
+ {
+  "id": "D07",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "(wait === \"operator\" ? stallMs * HUMAN_STAGE_FACTOR : stallMs)",
+  "replacement": "stallMs",
+  "kind": "behavior"
+ },
+ {
+  "id": "D08",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "t.stallReports < MAX_TURN_STALL_REPORTS && isStuck(t)",
+  "replacement": "isStuck(t)",
+  "kind": "behavior"
+ },
+ {
+  "id": "D09",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "      turn.stallReports = 0;\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D10",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "if (suspects.length === 0 && stuckTurns.length === 0) {",
+  "replacement": "if (suspects.length === 0) {",
+  "kind": "behavior"
+ },
+ {
+  "id": "D11",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "if (phase === \"stop-hook\") turn.endedIn = turn.phase;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D12",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "if (turn.recent.length > TURN_RECENT) turn.recent.shift();",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D13",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "if (phaseRule(phase).journaled !== true) return;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D14",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D15",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "opts?.sessionId ?? (parent === undefined ? undefined : turns.get(parent)?.sessionId)",
+  "replacement": "opts?.sessionId",
+  "kind": "behavior"
+ },
+ {
+  "id": "D16",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "        turnId: t.id,\n        ...(t.sessionId !== undefined ? { sessionId: t.sessionId } : {}),\n",
+  "replacement": "        turnId: t.id,\n",
+  "kind": "behavior"
+ },
+ {
+  "id": "D17",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "        ...(t.callId !== undefined ? { callId: t.callId } : {}),\n      });",
+  "replacement": "      });",
+  "kind": "behavior"
+ },
+ {
+  "id": "D18",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\")",
+  "replacement": "dump(\"turn-stall\")",
+  "kind": "behavior"
+ },
+ {
+  "id": "D19",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\")",
+  "replacement": "dump(\"stall\")",
+  "kind": "behavior"
+ },
+ {
+  "id": "D20",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "...(ids?.sessionId !== undefined ? { sessionId: ids.sessionId } : {}),",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D21",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "...(ids?.turnId !== undefined ? { turnId: ids.turnId } : {}),",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D22",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "    turns: turnSnapshots(now()),\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D23",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "turn.phaseSince = now();",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D24",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "...(ids?.callIds ?? []), ",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D25",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "...(ids?.callId !== undefined ? [ids.callId] : [])]",
+  "replacement": "]",
+  "kind": "behavior"
+ },
+ {
+  "id": "D26",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "t.stallReports += 1;",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D27",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "lastPhase: turn.endedIn ?? turn.phase",
+  "replacement": "lastPhase: turn.phase",
+  "kind": "behavior"
+ },
+ {
+  "id": "D28",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "      if (turn === undefined) return;\n      if (phase",
+  "replacement": "      if (turn === undefined) throw new Error(id);\n      if (phase",
+  "kind": "behavior"
+ },
+ {
+  "id": "D29",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "      if (turn === undefined) return;\n      turns.delete(id);",
+  "replacement": "      if (turn === undefined) throw new Error(id);\n      turns.delete(id);",
+  "kind": "behavior"
+ },
+ {
+  "id": "D30",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "turn.batchId = ids?.batchId;",
+  "replacement": "turn.batchId = ids?.batchId ?? turn.batchId;",
+  "kind": "behavior"
+ },
+ {
+  "id": "D31",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "turn.callId = ids?.callId;",
+  "replacement": "turn.callId = ids?.callId ?? turn.callId;",
+  "kind": "behavior"
+ },
+ {
+  "id": "D32",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "...stuckTurns.map((t) => `turn:${t.id}`)",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D33",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "recent: [...(turns.get(t.id)?.recent ?? [])]",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "D40",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  start: { wait: \"short\" },",
+  "replacement": "  start: { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D41",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"model.done\": { wait: \"short\" },",
+  "replacement": "  \"model.done\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D42",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.start\": { wait: \"short\" },",
+  "replacement": "  \"batch.start\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D43",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.aborted\": { wait: \"short\" },",
+  "replacement": "  \"batch.aborted\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D44",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"call.result\": { wait: \"short\" },",
+  "replacement": "  \"call.result\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D45",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"call.persist\": { wait: \"short\" },",
+  "replacement": "  \"call.persist\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D46",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"call.accepted\": { wait: \"short\" },",
+  "replacement": "  \"call.accepted\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D47",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"stop-hook\": { wait: \"short\" },",
+  "replacement": "  \"stop-hook\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D48",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"tasks.wait\": { wait: \"long\" },",
+  "replacement": "  \"tasks.wait\": { wait: \"short\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D49",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"call.exec\": { wait: \"tools\" },",
+  "replacement": "  \"call.exec\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D50",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"operator.wait\": { wait: \"operator\" },",
+  "replacement": "  \"operator.wait\": { wait: \"long\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D51",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"model.request\": { wait: \"long\" },",
+  "replacement": "  \"model.request\": { wait: \"short\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D52",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.spawn.wait\": { wait: \"tools\", journaled: true },",
+  "replacement": "  \"batch.spawn.wait\": { wait: \"long\", journaled: true },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D55",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.spawn.wait\": { wait: \"tools\", journaled: true },",
+  "replacement": "  \"batch.spawn.wait\": { wait: \"tools\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D53",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.spawn.settled\": { wait: \"short\", journaled: true },",
+  "replacement": "  \"batch.spawn.settled\": { wait: \"long\", journaled: true },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D56",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.spawn.settled\": { wait: \"short\", journaled: true },",
+  "replacement": "  \"batch.spawn.settled\": { wait: \"short\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D54",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.end\": { wait: \"short\", journaled: true },",
+  "replacement": "  \"batch.end\": { wait: \"long\", journaled: true },",
+  "kind": "behavior"
+ },
+ {
+  "id": "D57",
+  "file": "src/lib/call-diagnostics.ts",
+  "anchor": "  \"batch.end\": { wait: \"short\", journaled: true },",
+  "replacement": "  \"batch.end\": { wait: \"short\" },",
+  "kind": "behavior"
+ },
+ {
+  "id": "L01",
+  "file": "src/session/lease.ts",
+  "anchor": "    callDiagnostics.event(\"session.lease_lost\", undefined, { sessionId });\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "L02",
+  "file": "src/session/lease.ts",
+  "anchor": "event(\"session.lease_lost\", undefined, { sessionId })",
+  "replacement": "event(\"session.lease_lost\")",
+  "kind": "behavior"
+ },
+ {
+  "id": "L03",
+  "file": "src/session/lease.ts",
+  "anchor": "      if (refusalJournaled) return;\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "L04",
+  "file": "src/session/lease.ts",
+  "anchor": "      current = next;\n      refusalJournaled = false;\n",
+  "replacement": "      current = next;\n",
+  "kind": "behavior"
+ },
+ {
+  "id": "L05",
+  "file": "src/session/lease.ts",
+  "anchor": "return line.fromOperator && !line",
+  "replacement": "return !line",
+  "kind": "behavior"
+ },
+ {
+  "id": "L06",
+  "file": "src/session/lease.ts",
+  "anchor": " && !line.isShellCommand",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "L07",
+  "file": "src/session/lease.ts",
+  "anchor": " && line.fromQueue !== true",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "L08",
+  "file": "src/session/lease.ts",
+  "anchor": " && !line.canPersist()",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "L09",
+  "file": "src/session/lease.ts",
+  "anchor": "current === undefined ? {} : { sessionId: current.sessionId }",
+  "replacement": "{}",
+  "kind": "behavior"
+ },
+ {
+  "id": "TL1",
+  "file": "src/tui/tui-session-lease.ts",
+  "anchor": "      watch.noteSaveRefused();\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "T01",
+  "file": "src/tui/tui-shell.ts",
+  "anchor": "        sessionLease.noteSaveRefused();\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "T02",
+  "file": "src/tui/tui-shell.ts",
+  "anchor": "isShellCommand: !skipSlashRouting && findAgentCommand(line, \"agent\") !== undefined,",
+  "replacement": "isShellCommand: false,",
+  "kind": "behavior"
+ },
+ {
+  "id": "T03",
+  "file": "src/tui/tui-shell.ts",
+  "anchor": "fromOperator: origin === \"operator\" && source === undefined && !looksLikeHcMessage(line),",
+  "replacement": "fromOperator: origin === \"operator\",",
+  "kind": "behavior"
+ },
+ {
+  "id": "T04",
+  "file": "src/tui/tui-shell.ts",
+  "anchor": "        fromQueue,\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "T05",
+  "file": "src/tui/tui-shell.ts",
+  "anchor": "        io.onSystem?.(LOST_LEASE_INPUT_NOTICE);\n",
+  "replacement": "",
+  "kind": "behavior"
+ },
+ {
+  "id": "T06",
+  "file": "src/tui/tui-shell.ts",
+  "anchor": "runLine(line, origin, source, false, line, true)",
+  "replacement": "runLine(line, origin, source)",
+  "kind": "behavior"
+ },
+ {
+  "id": "T07",
+  "file": "src/tui/tui-shell.ts",
+  "anchor": "      callDiagnostics.record(`session lease lost turn_active=${foregroundOperation.isActive}`);\n",
+  "replacement": "",
+  "kind": "behavior"
+ }
+]
