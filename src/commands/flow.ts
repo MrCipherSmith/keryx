@@ -42,6 +42,7 @@ import { githubAdapter } from "../flow/tracker/github";
 import { repairMovedFlowReviewRecords } from "../review/flow-move";
 import { runCheckAc, tryAdvisoryCheckAc } from "./flow-check-ac";
 import { FLOW_DELIVERY_HELP, deliveryFlag, deliveryLines, runBranch, runDelivery } from "./flow-delivery";
+import { FLOW_READY_HELP, runReady } from "./flow-ready";
 import { FLOW_TASK_PLAN_HELP, runTaskPlan, taskPlanLines } from "./flow-task-plan";
 import { createCodeHealthService } from "../health/service";
 import { securityFlowGate } from "../security/guard";
@@ -882,6 +883,7 @@ function reportOtherUnresolved(
  */
 async function runNext(args: string[]): Promise<void> {
   const id = requireId(args);
+  if (args.includes("--ready")) return runReady(getService(), id, args.includes("--json"));
   const decision = await getService().next({ cwd: process.cwd(), id });
 
   if (args.includes("--json")) {
@@ -1966,6 +1968,7 @@ function printHelp(): void {
     "keryx flow freeze <id> --yes   (or KERYX_NONINTERACTIVE=1: skip the no-verification-kind prompt; the warning is journaled)",
     "keryx flow start <id>",
     "keryx flow next <id> [--json]   (first task not done whose dependsOn are all done; a closed flow answers `closed`)",
+    FLOW_READY_HELP,
   'keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2]',
     FLOW_TASK_PLAN_HELP,
     'keryx flow task done <id> <taskId> [--disposition completed|blocked|failed|skipped] [--reason "<why>"]',
