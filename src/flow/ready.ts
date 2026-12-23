@@ -6,10 +6,8 @@
  * each task it holds back what holds it. Pure over a loaded task list: it reads
  * `files` and `lane`, and writes nothing.
  */
-import { closedFlowNextText, taskResumeState, tasksInCycles, type TaskResumeState } from "./machine";
+import { taskResumeState, tasksInCycles, type TaskResumeState } from "./machine";
 import type { FlowState, FlowTask } from "./types";
-
-export { closedFlowNextText };
 
 /** Why a task that is not done cannot start now. `with` names the tasks behind it. */
 export type HeldTask = { task: FlowTask; with: string[] } & (
