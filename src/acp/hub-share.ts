@@ -13,7 +13,7 @@ import { parseShellExecCommand } from "../lib/shell-permissions";
 import { SHELL_TOOL_NAMES } from "../lib/shell-tool-names";
 import { liveShellLimits, type LiveShellContext, type LiveShellDecision } from "../remote-control/live-shell";
 import { type LiveShellTurnOrigin } from "../remote-control/live-shell-origin";
-import { hubShareMessages } from "../tui/remote-control-text";
+import { hubShareMessages, hubShareOpenFailure } from "../tui/remote-control-text";
 import type { AcpPermissionOption } from "./protocol";
 
 type Transport = typeof import("../lib/hub-machine/live-shell-share");
@@ -150,9 +150,8 @@ export class AcpHubShares {
           configDir: this.deps.configDir,
           pollMs: this.deps.pollMs,
         });
-      } catch {
-        // Not enrolled, ambiguous, or unreadable credentials: one answer, as in the terminal.
-        return this.#text.notEnrolled;
+      } catch (cause) {
+        return hubShareOpenFailure(this.#text, cause);
       }
       entry.share = share;
       this.#entries.set(sessionId, entry);

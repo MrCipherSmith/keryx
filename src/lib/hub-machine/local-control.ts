@@ -1,11 +1,12 @@
 import {createServer,createConnection,type Socket} from 'node:net';
-import {chmodSync,existsSync,lstatSync,unlinkSync,linkSync} from 'node:fs';
+import {chmodSync,lstatSync,unlinkSync,linkSync} from 'node:fs';
+import {Database} from 'bun:sqlite';
 import path from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {randomBytes} from 'node:crypto';
 import {parseClosedJson,validateControl,type Control,type ProtocolResult} from '../../remote-control/protocol';
 import {isRefusalCode,type ReceiptErrorCode} from '../../session/refusal';
-import {ensurePrivateDirectory} from './secure-state';
+import {ensurePrivateDirectory,protectedWrite,validateProtectedFile} from './secure-state';
 import {MachineError,machineFailure} from './errors';
 
 /** Local owner RPC v1. This contract is never accepted on Hub/serve HTTP or machine WebSockets. */
@@ -31,7 +32,7 @@ export type LocalOwnerValue=
  |{kind:'settled-crashed-command';commandId:string;sessionId:string;command:string;outcome:CrashedCommandOutcome;receipt:{status:'applied'|'admitted'|'not-applied'|'rejected';errorCode:ReceiptErrorCode};resubmit:'no'|'yes'|'if-absent'};
 export type LocalOwnerResult=ProtocolResult<LocalOwnerValue>;
 /** A local recovery may wait out a full owned-process stop (TERM, then KILL after five seconds) plus its bounded finalizers. */
-const REQUEST_BYTES=16384,REPLY_BYTES=65536,DEADLINE_MS=15000;
+const REQUEST_BYTES=16384,REPLY_BYTES=65536,DEADLINE_MS=15000,PROBE_MS=1000;
 const id=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value);
 const digest=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const obj=(value:unknown):value is Record<string,unknown>=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -75,8 +76,40 @@ export function localControlPath(configDir:string):string{return path.join(confi
 function socketIdentity(file:string){const st=lstatSync(file);if(!st.isSocket()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o077)!==0)throw new MachineError('unsafe-local-control');return{dev:st.dev,ino:st.ino};}
 function same(file:string,identity:{dev:number;ino:number}):boolean{try{const current=socketIdentity(file);return current.dev===identity.dev&&current.ino===identity.ino;}catch{return false;}}
 function checkedParent(configDir:string):string{if(!path.isAbsolute(configDir)||path.normalize(configDir)!==configDir)throw new MachineError('unsafe-config-path');ensurePrivateDirectory(configDir);const file=localControlPath(configDir);if(Buffer.byteLength(file)>103)throw new MachineError('local-control-path-too-long');return file;}
+const errno=(cause:unknown):string|undefined=>(cause as NodeJS.ErrnoException|null)?.code;
+/** One exact socket file: an inode number alone can be reused by the socket published after it. */
+function socketFingerprint(file:string):string|null{
+ try{socketIdentity(file);const st=lstatSync(file,{bigint:true});return`${st.dev}:${st.ino}:${st.ctimeNs}`;}catch(cause){if(errno(cause)==='ENOENT')return null;throw cause;}
+}
+/** Only a refused connection proves that no process listens. A connection, a timeout or any other error counts as a live owner. */
+function nobodyListens(file:string):Promise<boolean>{
+ return new Promise(resolve=>{const socket=createConnection(file);const finish=(refused:boolean)=>{clearTimeout(timer);socket.destroy();resolve(refused);};const timer=setTimeout(()=>finish(false),PROBE_MS);socket.once('connect',()=>finish(false));socket.on('error',cause=>finish(errno(cause)==='ECONNREFUSED'));});
+}
+/** The socket a killed owner left at `file`, or null when nothing is there. Anything that is not provably such a leftover refuses the start. */
+async function leftoverSocket(file:string):Promise<string|null>{
+ const found=socketFingerprint(file);if(found===null)return null;
+ if(!await nobodyListens(file))throw new MachineError('local-control-busy');
+ return found;
+}
+/**
+ * Serializes the replacement of a leftover across processes. The lock belongs to the database, not to a file's existence, so it ends
+ * with its process and cannot be left behind itself. `run` is synchronous: nothing else in this process runs while it is held.
+ */
+function withReplaceLock(configDir:string,run:()=>void):void{
+ const file=path.join(configDir,'owner-control.lock.sqlite');
+ try{protectedWrite(file,'',true);}catch(cause){if(errno(cause)!=='EEXIST')throw cause;}
+ validateProtectedFile(file,65536);const db=new Database(file,{create:false,strict:true});
+ try{db.exec('PRAGMA busy_timeout=5000');db.transaction(run).immediate();}finally{db.close();}
+}
+/** Puts `staging` at `file` without ever replacing a socket other than the exact `leftover`. */
+function publish(configDir:string,staging:string,file:string,leftover:string|null):void{
+ if(leftover===null){linkSync(staging,file);return;}
+ // While the leftover is in place no process can publish, and only a holder of this lock removes it: between the check and the
+ // unlink the path cannot come to name another start's socket.
+ withReplaceLock(configDir,()=>{const current=socketFingerprint(file);if(current!==null){if(current!==leftover)throw new MachineError('local-control-busy');unlinkSync(file);}linkSync(staging,file);});
+}
 export async function startLocalOwnerControl(options:{configDir:string;handle:(request:LocalOwnerRequest)=>Promise<LocalOwnerResult>}):Promise<{stop():Promise<void>}>{
- const file=checkedParent(options.configDir);if(existsSync(file))throw new MachineError('local-control-busy');const sockets=new Set<Socket>();
+ const file=checkedParent(options.configDir);const leftover=await leftoverSocket(file);const sockets=new Set<Socket>();
  const server=createServer(socket=>{sockets.add(socket);socket.on('error',()=>socket.destroy());socket.once('close',()=>sockets.delete(socket));socket.setTimeout(DEADLINE_MS,()=>socket.destroy());let bytes=0,body='',settled=false;const decoder=new StringDecoder('utf8');
   const reply=(requestId:string,result:LocalOwnerResult)=>{let response=JSON.stringify({v:1,requestId,result:validLocalOwnerResult(result)?result:error('invalid-local-response')});if(Buffer.byteLength(response)>REPLY_BYTES)response=JSON.stringify({v:1,requestId,result:error('quota-exceeded')});socket.end(response+'\n');};
   socket.on('data',chunk=>{if(settled)return;bytes+=chunk.length;if(bytes>REQUEST_BYTES){settled=true;reply('invalid',error('quota-exceeded'));return;}body+=decoder.write(chunk);if(!body.includes('\n'))return;settled=true;socket.pause();const [line,...extra]=body.split('\n');const parsed=parseClosedJson(line??'',REQUEST_BYTES);if(extra.join('').trim()||!parsed.ok){reply('invalid',error('invalid-local-request'));return;}const request=parseLocalOwnerRequest(parsed.value);if(!request.ok){reply('invalid',request);return;}void Promise.resolve().then(()=>options.handle(request.value)).then(result=>reply(request.value.requestId,result),cause=>reply(request.value.requestId,error(machineFailure(cause,'local-control-failed').code)));});
@@ -85,7 +118,7 @@ export async function startLocalOwnerControl(options:{configDir:string;handle:(r
  // socket through an atomic no-replace hard link, then remove that private staging name.
  // Closing the listener cannot unlink the published endpoint, even after substitution.
  const staging=path.join(options.configDir,'.o-'+randomBytes(8).toString('base64url'));
- try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(staging,()=>{server.off('error',reject);resolve();});});chmodSync(staging,0o600);linkSync(staging,file);unlinkSync(staging);}catch(cause){await new Promise<void>(resolve=>server.close(()=>resolve()));throw new MachineError('local-control-busy',{cause});}
+ try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(staging,()=>{server.off('error',reject);resolve();});});chmodSync(staging,0o600);publish(options.configDir,staging,file,leftover);unlinkSync(staging);}catch(cause){await new Promise<void>(resolve=>server.close(()=>resolve()));throw errno(cause)==='EEXIST'?new MachineError('local-control-busy',{cause}):machineFailure(cause,'local-control-failed');}
  const identity=socketIdentity(file);let stopped=false;
  return{async stop(){if(stopped)return;stopped=true;for(const socket of sockets)socket.destroy();await new Promise<void>((resolve,reject)=>server.close(cause=>cause?reject(cause):resolve()));if(!same(file,identity))throw new MachineError('local-control-owner-mismatch');unlinkSync(file);}};
 }

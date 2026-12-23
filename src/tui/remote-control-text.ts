@@ -30,6 +30,8 @@ export function hubShareMessages(surface: "terminal" | "desktop"): {
   readonly leaseLost: string;
   readonly starting: string;
   readonly notEnrolled: string;
+  readonly ambiguousCheckout: string;
+  readonly startFailed: string;
   /** The summary Hub shows for an approval it may not answer. */
   readonly localApproval: string;
 } {
@@ -43,9 +45,18 @@ export function hubShareMessages(surface: "terminal" | "desktop"): {
       ? "◇ This shell no longer owns the session. Reopen it before sharing with Team Hub."
       : "◇ This connection no longer owns the session. Reopen it before sharing with Team Hub.",
     starting: `◇ Connecting to Team Hub and sharing this ${noun}'s recent messages…`,
-    notEnrolled: "◇ Hub sharing requires exactly one enrolled working copy for this folder and valid machine credentials.",
+    notEnrolled: "◇ Hub sharing is not set up for this folder. Allow it with `keryx hub machine allow` on this machine, then try again.",
+    ambiguousCheckout: "◇ This folder is allowed on more than one Team Hub, so keryx cannot tell which one to share with.",
+    startFailed: "◇ Hub sharing could not start: this machine's Team Hub enrollment or credentials could not be read.",
     localApproval: `The ${surface} is waiting for an approval.`,
   };
+}
+
+/** Why a share could not be opened, from the error `LiveShellShare.open` threw. */
+export function hubShareOpenFailure(text: ReturnType<typeof hubShareMessages>, cause: unknown): string {
+  const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
+  if (code === "hub-checkout-not-enrolled") return text.notEnrolled;
+  return code === "hub-checkout-ambiguous" ? text.ambiguousCheckout : text.startFailed;
 }
 
 /** The label a line from Telegram carries in the transcript echo and the queue. */
