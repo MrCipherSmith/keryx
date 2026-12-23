@@ -1,0 +1,8 @@
+[
+  {
+    "id": "review-regression-w1:fu1",
+    "status": "refuted",
+    "evidence": "research-evidence/base-failures.txt",
+    "reason": "The four tests were run on base f36105b7c in the same container and all four fail there too, so this pull request does not cause them."
+  }
+]

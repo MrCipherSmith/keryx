@@ -570,6 +570,12 @@ const READ_EXEMPTIONS: ReadonlyArray<Exemption> = [
       "approvalIds' readdirSync enumerates approval record names and reads no file contents, so no bound applies to it; every file read in this module is NOT excused and goes through the bounded helpers",
     calls: ["readdirSync("],
   },
+  {
+    file: "lib/diagnostics-journal.ts",
+    reason:
+      "pruneAcpDiagnostics' readdirSync enumerates diagnostics file names to remove old ones and reads no file contents, so no bound applies to it; a file read in this module is NOT excused and goes through the bounded helpers",
+    calls: ["readdirSync("],
+  },
 ];
 
 /** The seam the mutation test drives. Kept named for the reason in the writers guard. */

@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "maxBytes": 150000,
+  "waveBytes": 150000,
+  "source": "diff",
+  "slices": [
+    {
+      "id": "slice-01",
+      "path": "slice-01.diff",
+      "bytes": 140182,
+      "contentHash": "74bec44a112a69c7c386592c74e676c54ec8c3e1804cb69b53593615382f56a9",
+      "files": [
+        "CHANGELOG.md",
+        "docs/docs/guides/shell-startup.md",
+        "src/acp/server.ts",
+        "src/acp/session.ts",
+        "src/acp/session-lease.test.ts",
+        "src/commands/acp.test.ts",
+        "src/commands/agent-lifecycle-hooks.test.ts",
+        "src/commands/agent.test.ts",
+        "src/commands/acp.ts",
+        "src/commands/agent.ts",
+        "src/commands/shell.ts",
+        "src/lib/call-diagnostics-continuous.test.ts",
+        "src/lib/call-diagnostics.test.ts",
+        "src/lib/call-diagnostics.ts",
+        "src/session/lease.test.ts",
+        "src/session/lease.ts",
+        "src/tui/tui-session-lease.test.ts"
+      ],
+      "domain": ". [docs], docs [docs], src/acp +8 more",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style",
+        "review-testing-practices"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: src/acp/session.ts",
+          "risk class auth/permissions: src/acp/session.ts",
+          "risk class auth/permissions: src/acp/session.ts",
+          "risk class auth/permissions: src/session/lease.ts",
+          "risk class auth/permissions: src/session/lease.ts",
+          "source code: src/acp/server.ts, src/acp/session.ts, src/commands/acp.ts (+4)"
+        ]
+      }
+    },
+    {
+      "id": "slice-02",
+      "path": "slice-02.diff",
+      "bytes": 82792,
+      "contentHash": "716cf8a6992946675afc0bb738f28b9cb304233c98910237457a3f7c855c2868",
+      "files": [
+        "src/tui/tui-session-lease.ts",
+        "src/tui/tui-shell.ts",
+        "output/hub-remote-sessions/native-command-coverage.json"
+      ],
+      "domain": "src/tui, output",
+      "split": "domain",
+      "roles": [
+        "review-architecture",
+        "review-backend",
+        "review-clean-code",
+        "review-degradation",
+        "review-frontend",
+        "review-highload",
+        "review-logic",
+        "review-performance",
+        "review-regression",
+        "review-security-code",
+        "review-style"
+      ],
+      "depth": "deep",
+      "risk": {
+        "score": 0.9,
+        "why": [
+          "risk class auth/permissions: src/tui/tui-session-lease.ts",
+          "risk class auth/permissions: src/tui/tui-session-lease.ts",
+          "risk class auth/permissions: output/hub-remote-sessions/native-command-coverage.json",
+          "source code: src/tui/tui-session-lease.ts, src/tui/tui-shell.ts"
+        ]
+      }
+    }
+  ],
+  "omissions": [
+    {
+      "path": "src/session/native-coverage.generated.ts",
+      "reason": "generated",
+      "detail": "generated: filename ends with \".generated.ts\"",
+      "bytes": 0
+    }
+  ],
+  "totals": {
+    "slices": 2,
+    "bytes": 222974,
+    "files": 20,
+    "omittedFiles": 1,
+    "omittedBytes": 0,
+    "droppedBlocks": 0
+  },
+  "host": "claude-code",
+  "structuralJsonFiles": [
+    "output/hub-remote-sessions/native-command-coverage.json"
+  ]
+}

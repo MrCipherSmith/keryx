@@ -1,0 +1,77 @@
+range: f36105b7c638...023b59009b1a (base from flag)
+recompute: yes — no previous blast radius on this flow: the first round always computes one
+SCOPE: degradation
+
+QUESTION: after this change, is the code worse than on the base branch: in behaviour, in defaults, in speed or in
+structure, and can that be shown? Scope is the diff plus the consumers below. The consumer list is the code
+graph's, not yours: trace those, and say so when you traced fewer.
+
+CHANGED SHARED EXPORTS (17):
+  - src/acp/server.ts  runAcpServer
+  - src/acp/session-lease.test.ts  (every export)
+  - src/acp/session.ts  AcpSessionRegistry
+  - src/commands/acp.test.ts  (every export)
+  - src/commands/acp.ts  acpCommand, startAcpDiagnostics
+  - src/commands/agent-lifecycle-hooks.test.ts  (every export)
+  - src/commands/agent.test.ts  (every export)
+  - src/commands/agent.ts  runAgentTurn
+  - src/commands/shell.ts  runAgentRepl, runLeasedChatShell, runShell, shellCommand
+  - src/lib/call-diagnostics-continuous.test.ts  (every export)
+  - src/lib/call-diagnostics.test.ts  (every export)
+  - src/lib/call-diagnostics.ts  CallDiagnostics, DiagSnapshot, DiagTurn, MAX_TURN_STALL_REPORTS, TurnPhaseIds, TurnSnapshot, callDiagnostics, createCallDiagnostics
+  - src/session/lease.test.ts  (every export)
+  - src/session/lease.ts  LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss
+  - src/tui/tui-session-lease.test.ts  (every export)
+  - src/tui/tui-session-lease.ts  TuiLeaseHolder, createTuiLeaseHolder, needsLostLeaseNotice
+  - src/tui/tui-shell.ts  launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices
+
+CONSUMERS (40 of 220; the files that import the module holding each changed export, or a barrel re-exporting it; most imported first, cap 40):
+  - src/harness/tool/builtin/interactive-tools.ts  imports src/commands/agent.ts  [fan-in 132]
+  - src/remote/remote.test-helpers.ts  imports src/session/lease.ts  [fan-in 90]
+  - src/acp/shell-profile.test-helpers.ts  imports src/acp/server.ts  [fan-in 63]
+  - src/commands/agent.test-helpers.ts  imports src/commands/agent.ts  [fan-in 59]
+  - src/harness/tool/builtin/spawn-subagent-tool.ts  imports src/commands/agent.ts  [fan-in 40]
+  - src/acp/server-harness.test-helpers.ts  imports src/acp/server.ts  [fan-in 33]
+  - src/bus/client.ts  imports src/session/lease.ts  [fan-in 30]
+  - src/remote/client.ts  imports src/session/lease.ts  [fan-in 29]
+  - src/acp/permission.ts  imports src/commands/agent.ts  [fan-in 21]
+  - src/remote/hub.ts  imports src/session/lease.ts  [fan-in 21]
+  - src/commands/trigger-dispatch.ts  imports src/commands/agent.ts  [fan-in 20]
+  - src/session/native-runtime.ts  imports src/commands/agent.ts  [fan-in 20]
+  - src/review/review-system.ts  imports src/commands/agent.ts  [fan-in 19]
+  - src/session/host-types.ts  imports src/commands/agent.ts  [fan-in 19]
+  - src/acp/models.ts  imports src/commands/agent.ts  [fan-in 14]
+  - src/commands/trigger-agent-task.ts  imports src/commands/agent.ts  [fan-in 14]
+  - src/assistant/session-feed.ts  imports src/session/lease.ts  [fan-in 13]
+  - src/cli.ts  imports src/commands/shell.ts  [fan-in 12]
+  - src/session/host.ts  imports src/commands/agent.ts  [fan-in 10]
+  - src/tui/settings-model.ts  imports src/commands/agent.ts  [fan-in 10]
+  - src/acp/assistant-leg.ts  imports src/commands/agent.ts  [fan-in 9]
+  - src/cli-registry.ts  imports src/commands/acp.ts  [fan-in 9]
+  - src/session/organize.ts  imports src/session/lease.ts  [fan-in 9]
+  - src/acp/shell-command-runners.ts  imports src/acp/session.ts  [fan-in 8]
+  - src/commands/approval-cause.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/goal-command.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/review-agents-runtime/host.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/shell-approval.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/shell-types.ts  imports src/session/lease.ts  [fan-in 8]
+  - src/harness/external/acp-permission.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/session/commands/reasoning.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/tui/foreground-operation.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/acp/agent-io.ts  imports src/commands/agent.ts  [fan-in 7]
+  - src/commands/agents-external.ts  imports src/commands/agent.ts  [fan-in 7]
+  - src/session/native-runtime-production.ts  imports src/commands/agent.ts  [fan-in 7]
+  - src/session/sync/fixture.test-support.ts  imports src/session/lease.ts  [fan-in 7]
+  - src/lib/hub-machine/bridge.ts  imports src/session/lease.ts  [fan-in 6]
+  - src/review/arbiter-floor.ts  imports src/commands/agent.ts  [fan-in 6]
+  - src/acp/assistant-service.ts  imports src/session/lease.ts  [fan-in 5]
+  - src/commands/sessions.ts  imports src/session/lease.ts  [fan-in 5]
+
+CAP: the cap of 40 dropped 180 of 220 consumers; the first 20 dropped ones are listed, the rest are counted, and none were traced. The cap is one budget shared by all changed exports, not one per export.
+NOT TRACED (180): src/session/lease-choice.ts, src/session/question-service.ts, src/tui/settings-state.ts, src/tui/sidebar-cards.ts, src/commands/review-session-lease.ts, src/harness/external/acp-client.ts, src/harness/external/acp-run.ts, src/lib/phase-trace.ts, src/session/commands/terminal-adapter.ts, src/session/issues/issue-turn.ts, src/tui/diag-command.ts, src/tui/operator-confirmations.ts, src/assistant/classifier.ts, src/commands/call-watchdog.ts, src/commands/rewindable-turn.ts, src/harness/probe/native-turn.ts, scripts/benchmark/run-containment.ts, scripts/benchmark/run-safety.ts, src/acp/assistant-service.test-helpers.ts, src/acp/hub-share.ts, and 160 more
+
+omitted with a reason: 140 unrelated-symbol, 0 hub-damped, 0 text-hub, 198 test-consumer. They are context, not owed a chunk pass.
+198 tests exercise the changed code — run them: `bun test scripts/benchmark/long-runner-turn.test.ts src/acp/assistant-address-book-method.server.test.ts src/acp/assistant-mentions.server.test.ts src/acp/assistant-profile.test.ts src/acp/assistant-service-attach.test.ts src/acp/assistant-service.test.ts src/acp/broker-request-registry.test.ts src/acp/child-channel-review.test.ts src/acp/child-channel-server.test.ts src/acp/child-channel-wiring.test.ts src/acp/hook-notices.test.ts src/acp/hub-sessions-cancel.server.test.ts src/acp/hub-sessions.test.ts src/acp/mcp-servers.process.test.ts src/acp/permission-timeout.server.test.ts src/acp/restore-origin-note-nonce.server.test.ts src/acp/restore-origin-note-rewind.server.test.ts src/acp/restore-origin-note.server.test.ts src/acp/restored-system-line.server.test.ts src/acp/server-archive.test.ts src/acp/server-mcp.test.ts src/acp/server-models.test.ts src/acp/server-remember-model.test.ts src/acp/server-service-turn.test.ts src/acp/server-side.test.ts src/acp/server-thought-level.test.ts src/acp/server-turn-mark.test.ts src/acp/session-mcp.test.ts src/acp/session-review-store.test.ts src/acp/session-reviews.test.ts src/acp/session-sync-status.test.ts src/acp/session.test.ts src/acp/shell-profile.test.ts src/acp/shell-session-organize.test.ts src/acp/shell-session-switch.test.ts src/acp/telegram-session.server.test.ts src/acp/telegram-session.test.ts src/acp/terminal-result.server.test.ts src/acp/turn-recovery.server.test.ts src/acp/unanswered-message.server.test.ts src/agents/compile.spawn-subagent.test.ts src/bus/delivery.integration.test.ts src/cli.test.ts src/commands/acp.process.test.ts src/commands/agent-action-boundary.test.ts src/commands/agent-approval-binding.test.ts src/commands/agent-approval-context-p0.test.ts src/commands/agent-approval-context.test.ts src/commands/agent-bus-notification.test.ts src/commands/agent-commands.confusable.test.ts src/commands/agent-commands.test.ts src/commands/agent-context-window.test.ts src/commands/agent-destructive-gate.test.ts src/commands/agent-fewer-prompts.test.ts src/commands/agent-granted-json.test.ts src/commands/agent-hooks.test.ts src/commands/agent-instruction-roster.test.ts src/commands/agent-model-effort.test.ts src/commands/agent-orchestrator-log.test.ts src/commands/agent-output-limit.test.ts src/commands/agent-permission-mode.test.ts src/commands/agent-plan-notes.test.ts src/commands/agent-plan-staleness.test.ts src/commands/agent-question-axis.test.ts src/commands/agent-review-gate.test.ts src/commands/agent-rewind-seam.test.ts src/commands/agent-task-notification.test.ts src/commands/agent-tool-call-budget.test.ts src/commands/agent-trust-orchestration.test.ts src/commands/agent-untrusted-batch.test.ts src/commands/agent.context-guard.test.ts src/commands/agent.error-hint.test.ts src/commands/agent.host-contracts.test.ts src/commands/agent.overflow-retry.test.ts src/commands/agent.recovery.test.ts src/commands/agent.repeat-guard-prune.test.ts src/commands/agent.restore-note.test.ts src/commands/agent.restored-history.test.ts src/commands/agent.slate-trail.test.ts src/commands/agent.working-memory.test.ts src/commands/agents-catalog-commands.test.ts src/commands/agents-external-antigravity.test.ts src/commands/agents-external-run.test.ts src/commands/agents-external-summary.test.ts src/commands/agents-external-write.test.ts src/commands/agents-external.test.ts src/commands/agents.monitor.test.ts src/commands/call-watchdog.test.ts src/commands/goal-command.test.ts src/commands/help-grouped.test.ts src/commands/interactive-agent-questions.test.ts src/commands/interactive-agent-tools.test.ts src/commands/mcp-tool-surface.test.ts src/commands/mcp-untrusted.test.ts src/commands/operator-confirm-rosters.test.ts src/commands/operator-confirm-tools.test.ts src/commands/review-agents-serve.test.ts src/commands/review-agents.test.ts src/commands/schedule-security.test.ts src/commands/schedule-tools.test.ts src/commands/shell-agent-repl.test.ts src/commands/shell-approval.test.ts src/commands/shell-bus.process.test.ts src/commands/shell-bus.test.ts src/commands/shell-chat-preservation.test.ts src/commands/shell-chat-session-sync.test.ts src/commands/shell-cli-validation.test.ts src/commands/shell-events.test.ts src/commands/shell-grant-refresh.test.ts src/commands/shell-headless-sigint.test.ts src/commands/shell-hub-sessions.test.ts src/commands/shell-initial-prompt.test.ts src/commands/shell-launch.test.ts src/commands/shell-lease.process.test.ts src/commands/shell-lease.test.ts src/commands/shell-pause.process.test.ts src/commands/shell-preservation-signal.test.ts src/commands/shell-pty-launch.smoke.test.ts src/commands/shell-restored-session.test.ts src/commands/shell-restored-system-line.test.ts src/commands/shell-session-sync.test.ts src/commands/shell-slash-registry.test.ts src/commands/shell-starting-line.test.ts src/commands/shell-startup-exit.test.ts src/commands/shell-subcommand-route.test.ts src/commands/shell-subcommands-repl.test.ts src/commands/shell-subscription-selection.test.ts src/commands/shell-task-registry-wiring.test.ts src/commands/shell-task-tools.test.ts src/commands/shell.test.ts src/commands/trigger-agent-task-gate.test.ts src/commands/trigger-agent-task-report.test.ts src/commands/trigger-agent-task.test.ts src/commands/trigger-unattended.test.ts src/decisions/quality.test.ts src/harness/probe/native-turn.test.ts src/harness/provider/make-provider.accounts.test.ts src/harness/tool/builtin/review-remediation-architecture.test.ts src/harness/tool/builtin/reviewer-deadline.test.ts src/harness/tool/builtin/shell-exec-spill.test.ts src/harness/tool/builtin/spawn-subagent-audit.test.ts src/harness/tool/builtin/spawn-subagent-backstop.test.ts src/harness/tool/builtin/spawn-subagent-child-slate.test.ts src/harness/tool/builtin/spawn-subagent-childtools.test.ts src/harness/tool/builtin/spawn-subagent-cwd.test.ts src/harness/tool/builtin/spawn-subagent-external-seam.test.ts src/harness/tool/builtin/spawn-subagent-isolation.test.ts src/harness/tool/builtin/spawn-subagent-lifecycle.test.ts src/harness/tool/builtin/spawn-subagent-linked.test.ts src/harness/tool/builtin/spawn-subagent-native-budget.e2e.test.ts src/harness/tool/builtin/spawn-subagent-parallel-hang.test.ts src/harness/tool/builtin/spawn-subagent-pools.test.ts src/harness/tool/builtin/spawn-subagent-routing.test.ts src/harness/tool/builtin/spawn-subagent-tool.hooks.test.ts src/harness/tool/builtin/spawn-subagent-tool.provider-class.test.ts src/harness/tool/builtin/spawn-subagent-tool.reasoning-guard.test.ts src/harness/tool/builtin/spawn-subagent-tool.test.ts src/intake/intake-card.test.ts src/lib/hub-machine/bridge.control.network.test.ts src/lib/hub-machine/bridge.network.test.ts src/lib/hub-machine/context-native.test.ts src/lib/hub-machine/production.test.ts src/lib/phase-trace.test.ts src/lib/provider-accounts.policy.test.ts src/lib/reasoning-effort.test.ts src/metrics/skill-runs/step-table.test.ts src/remote/telegram-permission.test.ts src/review/agents/keryx-general-worker.test.ts src/review/agents/native-adapter.test.ts src/review/memory-outside-stage.test.ts src/rewind/history.test.ts src/security/web-taint-durable-boundary.test.ts src/session/commands/catalogue-owners.test.ts src/session/commands/handlers.test.ts src/session/commands/reasoning.test.ts src/session/host.rewind.test.ts src/session/host.test.ts src/session/lease-choice.test.ts src/session/model-identity.test.ts src/session/native-runtime.analysis.test.ts src/session/native-runtime.approval.test.ts src/session/native-runtime.cancel.test.ts src/session/native-runtime.plan-notes.test.ts src/session/native-runtime.production.test.ts src/session/native-runtime.routing.test.ts src/session/store.test.ts src/session/sync/emit-points.test.ts src/tui/chat-shell.test.ts src/tui/connect-accounts.test.ts src/tui/diag-command.test.ts src/tui/hub-session-picker.test.ts src/tui/hub-session-switch.test.ts src/tui/model-session-picker-modal.test.ts src/tui/session-picker-acp.test.ts src/tui/session-switch.test.ts src/tui/sidebar-cards.test.ts src/tui/tui-shell.test.ts src/wiki/deep-enrich.test.ts`
+tests to run: /home/user/keryx/.claude/worktrees/review-1223-main/.metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/tests-to-run.json
+cap: 31 of 269 candidate files were NOT reviewed (blast_radius_max_files=40). They are listed in the record. Cut blast radius: run the waves — keryx review chunks plan --package .metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223
+unresolved: 4 changed file(s) are absent from the code graph; their blast radius is unknown, not empty.

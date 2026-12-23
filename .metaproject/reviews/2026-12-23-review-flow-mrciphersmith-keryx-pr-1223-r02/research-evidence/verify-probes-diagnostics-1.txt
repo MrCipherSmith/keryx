@@ -1,0 +1,48 @@
+# keryx review verify-run
+finding: probes-diagnostics
+command: cd /home/user/keryx/.claude/worktrees/review-1223-probe && bun test --timeout 20000 src/lib/call-diagnostics.test.ts -t PROBE
+cwd: /home/user/keryx
+time: 2026-12-23T10:04:32.729Z
+exit: 1
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+dumps 1 [ "stall" ]
+dumps 1
+--- stderr ---
+
+src/lib/call-diagnostics.test.ts:
+438 |   let t = 0; const lines: string[] = [];
+439 |   const d = createCallDiagnostics({ now: () => t, sink: (l) => lines.push(l) });
+440 |   d.begin("s1", "spawn_subagent"); d.stage("s1", "reviewer-question");
+441 |   t = 10 * 60_000; d.tick();
+442 |   console.log("dumps", lines.length, lines.map((l) => (JSON.parse(l) as { reason: string }).reason));
+443 |   expect(lines).toHaveLength(0);
+                      ^
+error: expect(received).toHaveLength(expected)
+
+Expected length: 0
+Received length: 1
+
+      at <anonymous> (/home/user/keryx/.claude/worktrees/review-1223-probe/src/lib/call-diagnostics.test.ts:443:17)
+(fail) PROBE a reviewer question on the parent call is not a stall at 10 minutes [1.06ms]
+448 |   const turn = d.turnBegin("t1");
+449 |   d.turnPhase(turn, "call.exec", { callId: "c" });
+450 |   const c = d.inTurn(turn, () => d.begin("c", "ask_user", { watched: false }));
+451 |   t = 11 * 60_000; d.end(c, "ok"); t += 1; d.tick();
+452 |   console.log("dumps", lines.length);
+453 |   expect(lines).toHaveLength(0);
+                      ^
+error: expect(received).toHaveLength(expected)
+
+Expected length: 0
+Received length: 1
+
+      at <anonymous> (/home/user/keryx/.claude/worktrees/review-1223-probe/src/lib/call-diagnostics.test.ts:453:17)
+(fail) PROBE a tool wait right after its 10 minute call settled is not a stall [0.70ms]
+
+ 0 pass
+ 28 filtered out
+ 2 fail
+ 2 expect() calls
+Ran 2 tests across 1 file. [30.00ms]

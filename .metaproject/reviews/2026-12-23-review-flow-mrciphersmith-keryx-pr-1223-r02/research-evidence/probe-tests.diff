@@ -1,0 +1,79 @@
+diff --git a/src/commands/agent.test.ts b/src/commands/agent.test.ts
+index 8d0c6cbec..7e624b539 100644
+--- a/src/commands/agent.test.ts
++++ b/src/commands/agent.test.ts
+@@ -5769,3 +5769,34 @@ test("AC4 control: outside a managed review a blocked plan item still stops foll
+   expect(followThroughNudges(history)).toBe(0);
+   expect(requests).toHaveLength(1);
+ });
++
++const probeEnd = async (events: Parameters<typeof scriptedProvider>[0], options: Record<string, unknown>) => {
++  const { io } = collectingIoForSpawnTests();
++  let result: unknown;
++  const rows = await journalRowsDuring(async () => { result = await runAgentTurn(io, baseDeps(scriptedProvider(events).provider), [], "hello", options as never); });
++  return { result, end: rows.find((r) => r.kind === "turn.end"), rows };
++};
++const authError = [{ kind: "provider_error" as const, error: { kind: "authentication" as const, retryable: false, message: "no key" } }];
++test("PROBE provider-error without recovery", async () => {
++  expect((await probeEnd([authError as never], {})).end).toMatchObject({ outcome: "provider-error" });
++});
++test("PROBE provider-error with recovery as the shells pass it", async () => {
++  const r = await probeEnd([authError as never], { recovery: {} });
++  console.log("result", JSON.stringify(r.result), "end", JSON.stringify(r.end));
++  expect(r.end).toMatchObject({ outcome: "provider-error" });
++});
++test("PROBE provider-error after maxRetries as Desktop passes it", async () => {
++  const down = [{ kind: "provider_error" as const, error: { kind: "unavailable" as const, retryable: true, message: "down" } }];
++  const r = await probeEnd([down, down, down] as never, { recovery: { maxRetries: 2, wait: async () => {}, random: () => 0 } });
++  console.log("result", JSON.stringify(r.result), "end", JSON.stringify(r.end));
++  expect(r.end).toMatchObject({ outcome: "provider-error" });
++});
++test("PROBE one batch.end row per batch at the round limit", async () => {
++  const tool = { definition: { name: "noop", description: "n", inputSchema: { type: "object" as const }, risk: "read" as const }, invoke: async () => ({ output: "x", isError: false }) };
++  const { provider } = scriptedProvider([[{ kind: "tool_call_start", toolCallId: "c1", toolName: "noop" }, { kind: "tool_call_end", toolCallId: "c1", input: "{}" }, { kind: "model_end" }], [{ kind: "text_delta", text: "sum" }, { kind: "model_end" }]]);
++  const { io } = collectingIoForSpawnTests();
++  const rows = await journalRowsDuring(() => runAgentTurn(io, { ...baseDeps(provider), tools: [tool], maxRounds: 1 } as never, [], "hello"));
++  const phases = rows.filter((r) => r.kind === "turn.phase").map((r) => `${r.phase}/${r.batchId}`);
++  console.log("phases", phases.join(" "));
++  expect(phases.filter((p) => p.startsWith("batch.end"))).toHaveLength(1);
++});
+diff --git a/src/commands/shell-lease.test.ts b/src/commands/shell-lease.test.ts
+index 0fb01b9f3..8d0f17514 100644
+--- a/src/commands/shell-lease.test.ts
++++ b/src/commands/shell-lease.test.ts
+@@ -513,7 +513,7 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
+           rmSync(lease.lockPath, { recursive: true, force: true });
+           rival = holdElsewhere(lease.sessionId);
+           yield "second turn";
+-          yield "third turn";
++          yield "third turn"; yield '<hc from="peer">an agent, not the operator</hc>';
+           yield "/compact";
+         })(),
+         write: () => {},
+diff --git a/src/lib/call-diagnostics.test.ts b/src/lib/call-diagnostics.test.ts
+index 5d5773d7a..b6d960ea7 100644
+--- a/src/lib/call-diagnostics.test.ts
++++ b/src/lib/call-diagnostics.test.ts
+@@ -433,3 +433,22 @@ describe("turn tracking", () => {
+     }
+   });
+ });
++
++test("PROBE a reviewer question on the parent call is not a stall at 10 minutes", () => {
++  let t = 0; const lines: string[] = [];
++  const d = createCallDiagnostics({ now: () => t, sink: (l) => lines.push(l) });
++  d.begin("s1", "spawn_subagent"); d.stage("s1", "reviewer-question");
++  t = 10 * 60_000; d.tick();
++  console.log("dumps", lines.length, lines.map((l) => (JSON.parse(l) as { reason: string }).reason));
++  expect(lines).toHaveLength(0);
++});
++test("PROBE a tool wait right after its 10 minute call settled is not a stall", () => {
++  let t = 0; const lines: string[] = [];
++  const d = createCallDiagnostics({ now: () => t, sink: (l) => lines.push(l) });
++  const turn = d.turnBegin("t1");
++  d.turnPhase(turn, "call.exec", { callId: "c" });
++  const c = d.inTurn(turn, () => d.begin("c", "ask_user", { watched: false }));
++  t = 11 * 60_000; d.end(c, "ok"); t += 1; d.tick();
++  console.log("dumps", lines.length);
++  expect(lines).toHaveLength(0);
++});

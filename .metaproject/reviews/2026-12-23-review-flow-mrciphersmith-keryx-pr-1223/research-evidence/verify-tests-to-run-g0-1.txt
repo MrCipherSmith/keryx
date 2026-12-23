@@ -1,0 +1,138 @@
+# keryx review verify-run
+finding: tests-to-run-g0
+command: bun test src/lib/hub-machine/bridge.network.test.ts src/commands/shell.test.ts src/cli.test.ts src/acp/terminal-result.server.test.ts src/commands/shell-bus.test.ts src/acp/shell-session-switch.test.ts src/commands/shell-hub-sessions.test.ts src/tui/hub-session-picker.test.ts src/commands/shell-pty-launch.smoke.test.ts src/bus/delivery.integration.test.ts src/lib/provider-accounts.policy.test.ts src/acp/telegram-session.server.test.ts src/commands/agents-external-run.test.ts src/commands/trigger-agent-task-gate.test.ts src/commands/shell-lease.test.ts src/acp/child-channel-review.test.ts src/harness/provider/make-provider.accounts.test.ts src/commands/trigger-agent-task-report.test.ts src/commands/review-agents.test.ts src/harness/tool/builtin/spawn-subagent-cwd.test.ts src/commands/agents-external-write.test.ts src/commands/shell-session-sync.test.ts src/security/web-taint-durable-boundary.test.ts src/harness/tool/builtin/spawn-subagent-routing.test.ts src/acp/assistant-service-attach.test.ts src/commands/shell-lease.process.test.ts src/metrics/skill-runs/step-table.test.ts src/acp/child-channel-server.test.ts src/wiki/deep-enrich.test.ts src/commands/shell-slash-registry.test.ts src/session/commands/catalogue-owners.test.ts src/commands/agent-plan-notes.test.ts src/commands/agent.host-contracts.test.ts src/commands/agent.restored-history.test.ts src/commands/mcp-tool-surface.test.ts src/commands/shell-events.test.ts src/acp/telegram-session.test.ts src/harness/tool/builtin/spawn-subagent-audit.test.ts src/harness/tool/builtin/spawn-subagent-isolation.test.ts scripts/benchmark/long-runner-turn.test.ts src/harness/tool/builtin/shell-exec-spill.test.ts src/acp/assistant-mentions.server.test.ts src/session/native-runtime.routing.test.ts src/acp/assistant-address-book-method.server.test.ts src/harness/tool/builtin/spawn-subagent-native-budget.e2e.test.ts src/commands/agent-approval-binding.test.ts src/harness/tool/builtin/review-remediation-architecture.test.ts src/lib/hub-machine/context-native.test.ts src/acp/restore-origin-note-rewind.server.test.ts src/commands/agent.repeat-guard-prune.test.ts src/harness/probe/native-turn.test.ts src/commands/agent.error-hint.test.ts src/harness/tool/builtin/spawn-subagent-parallel-hang.test.ts src/acp/restored-system-line.server.test.ts src/session/model-identity.test.ts src/commands/shell-startup-exit.test.ts src/harness/tool/builtin/spawn-subagent-tool.reasoning-guard.test.ts src/acp/hook-notices.test.ts src/commands/shell-starting-line.test.ts src/commands/agents.monitor.test.ts src/commands/agent-action-boundary.test.ts src/commands/agent-instruction-roster.test.ts src/session/native-runtime.plan-notes.test.ts src/commands/shell-headless-sigint.test.ts src/commands/shell-subscription-selection.test.ts src/lib/reasoning-effort.test.ts 
+cwd: /home/user/keryx
+time: 2026-12-23T08:11:50.366Z
+exit: 1
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-disconnected
+bridge notice machine-request-aborted
+bridge notice machine-stopping
+bridge notice machine-disconnected
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice machine-stopping
+bridge notice project-context-setup-required
+bridge notice machine-stopping
+bridge notice quota-exceeded
+bridge notice recovery-required
+--- stderr ---
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-test-config-y6ljC6/keryx/diagnostics/16cfc2d4-979f-42d8-a997-112a4f521e62.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-test-config-y6ljC6/keryx/diagnostics/68089f83-be3b-40c1-b16c-d31d434e3b6f.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-nhKF2R/diagnostics/3f31dde6-cf78-4585-ad4c-cf06fc9a5d0f.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-nhKF2R/diagnostics/fd50e42f-9c82-4bce-978e-e066f990bbd2.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-D6vJl3/diagnostics/612297c7-0ece-4b62-99c1-4ab3d69b6cbd.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-eGEUrD/diagnostics/41ebe982-8413-4eeb-99f5-115cd667fa10.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-NLZvDP/diagnostics/6be8b0a9-652d-4825-8a7a-eaf504dd0147.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-90Ej6o/diagnostics/5c6ec8b8-8c96-4f10-a537-68f414802523.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-DZtshu/diagnostics/612b1db0-3977-4e61-8274-8f3369e7a6d5.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-BqZHst/diagnostics/905cbc45-ab04-4bef-a31d-1b39b96e35ca.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-sync-doLGN2/diagnostics/835865f5-7671-473a-89cc-10ffc1eee377.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: continuous diagnostics -> /tmp/keryx-test-config-y6ljC6/keryx/diagnostics/2961253c-8ca8-4ac7-b926-004ed5d09fb5.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/commands/agents-external-run.test.ts:
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/security/web-taint-durable-boundary.test.ts:
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] done · components/src-alpha.md (draft)
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] failed · components/src-alpha.md (draft)
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] done · components/src-alpha.md (draft)
+[enrich 1/1 100%] start · components/src-alpha.md (draft)
+[enrich 1/1 100%] model · components/src-alpha.md (draft)
+[enrich 1/1 100%] failed · components/src-alpha.md (draft)
+
+src/lib/hub-machine/bridge.network.test.ts:
+29 |  const policy:Control['LocalMachinePolicy']={version:2,hubId,enabled:true,maxConcurrentRuns:2,checkouts:[{projectId:f.project.id,checkoutId:'checkout',localBindingId:'binding',path:cwd,profileIds:['fixture']}],allowAdHocSessions:true,allowedCandidateIds:['scripted:m'],profiles:[{profileId:'fixture',allowAdHocTurns:true,consentVersion:1,allowedCandidateIds:['scripted:m']}]};
+30 |  return {root,cwd,configDir,hubId,machine,policy};
+31 | }
+32 | // Real processes and sockets under a loaded parallel run can take seconds to settle. Every wait expects success, so the budget is time-based and generous; a passing wait still returns on the first matching read.
+33 | setDefaultTimeout(30_000);
+34 | async function wait<T>(read:()=>Promise<T>,done:(value:T)=>boolean,attempts=150):Promise<T>{const deadline=Date.now()+Math.max(attempts*10,10_000);for(;;){const value=await read();if(done(value))return value;if(Date.now()>=deadline)throw new Error('bridge observation timeout');await Bun.sleep(10);}}
+                                                                                                                                                                                                                                                       ^
+error: bridge observation timeout
+      at wait (/home/user/keryx/src/lib/hub-machine/bridge.network.test.ts:34:243)
+      at async <anonymous> (/home/user/keryx/src/lib/hub-machine/bridge.network.test.ts:142:23)
+(fail) actual supervised cancellation retains the earlier owned patch as an honest partial result [10714.92ms]
+
+ 974 pass
+ 7 skip
+ 1 fail
+ 6364 expect() calls
+Ran 982 tests across 66 files. [247.18s]

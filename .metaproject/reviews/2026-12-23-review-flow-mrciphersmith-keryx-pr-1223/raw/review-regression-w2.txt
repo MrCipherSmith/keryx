@@ -1,0 +1,33 @@
+STATUS: DONE
+
+```json REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "No existing behaviour found broken by the TUI lease/notice changes or the regenerated inventory in slice-02. Limits: the blast-radius cap dropped 31 candidate files (operator chose not to run the chunk passes) and 4 changed files are absent from the code graph, so their radius is unknown, not empty. The graph has no runtime edges; I followed three by hand (stderr of a spawned `keryx acp` into Desktop, the dev bridge and the assistant service; the journal files; the /diag reader). No tests were run by me.",
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  },
+  "slices": [
+    {
+      "id": "slice-02",
+      "coverage": "TUI hunks read line by line; the generated JSON diff was checked by script over all 351 changed pointers (81 source sha256 values, 270 receiptDigest values), not read row by row"
+    }
+  ]
+}
+```
+
+## Summary
+
+No findings.
+
+- `runLine` in `src/tui/tui-shell.ts` now checks the lease for every submitted line. When the loss had not been noticed yet, the existing `onLost` handler runs there instead of at the next heartbeat or save; it does the same work. The line is still dispatched, and commands (including `/new` and `/exit`) reach the same branches.
+- `saveSession` still returns without writing when the lease is lost.
+- `TuiLeaseHolder` gained a method; its only production constructor implements it.
+- `native-command-coverage.json`: the same 351 pointers changed on both sides, only source hashes and receipt digests. The new `tui-shell.ts` hash matches the file at the head. The receipt digests were not recomputed.
+
+Limits: the blast-radius cap dropped 31 candidate files (operator chose not to run the chunk passes) and 4 changed files are absent from the code graph, so their radius is unknown, not empty. The graph has no runtime edges; I followed three by hand (stderr of a spawned `keryx acp` into Desktop, the dev bridge and the assistant service; the journal files; the /diag reader). No tests were run by me.

@@ -1,0 +1,87 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "No blocker or major. Two minors against base: Desktop journal call rows cannot be tied to a session, and dumps cover less than half the earlier history. One pre-existing minor: a reviewer's question is still dumped as a stall after 10 minutes. The consumer cap dropped 178 of 218 consumers.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [
+    {
+      "id": "F-101",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "persist(\"call.begin\", { id: key, name });",
+      "problem": "`call.begin`, `call.stage` and `call.end` rows, and the calls in snapshot rows, carry no turn or session id, although the registry now stores `turnId` for each call. In the new Desktop journal, which holds the rows of every session one process serves, a call row cannot be tied to its session. The CHANGELOG and the `startAcpDiagnostics` comment say the rows name the session.",
+      "impact": "On base a journal belonged to one shell. With two Desktop sessions working at once the reader has to guess whose call hung, and ids do not help: a compatible provider that sends no ids gets made-up ones such as `call_0` in every turn.",
+      "suggested_fix": "Add `turnId` to the `call.begin` row and to snapshot calls when it is known; `turn.begin` then gives the session. Otherwise narrow the CHANGELOG and comment to the rows that do name it, as the guide already does.",
+      "evidence": "Read base and head: the `call.begin` row is `{ id, name }` on both (base call-diagnostics.ts:295, head :457), while head sets `turnId` on the DiagCall one line above. src/commands/acp.ts starts one journal per process and src/acp/server.ts:492 allows 8 held sessions. Made-up ids: src/harness/provider/compat/openai-compat-provider.ts:1272. Refute: docs/docs/guides/shell-startup.md lists only `turn.begin`, `turn.stall` and `session.*` as naming the conversation, so the guide is accurate; the CHANGELOG and the code comment are not.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "base-diff",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "journal-call-rows-no-turn-id"
+    },
+    {
+      "id": "F-102",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "record(`turn ${id} ${label}`);",
+      "problem": "Every turn phase also goes into the shared ring, whose sizes did not change (300 kept, 120 written to a dump). A round with one plain tool call added 5 labels on base and adds 13 now, so the `recent` part of a dump covers about 9 such rounds instead of 24.",
+      "impact": "A stall or `/diag` dump shows less than half the earlier history that it did on base, and several new labels repeat existing ones (`tool X result shown` and `call.result`, `model request start` and `model.request`). The per-turn list keeps only 20 steps, about two and a half rounds, so it does not make up for it.",
+      "suggested_fix": "Raise `ringSize` and `SNAPSHOT_RECENT` in proportion, or keep phases only in the per-turn list and make that longer.",
+      "evidence": "Counted by reading, not measured. Base labels per round: model request start, dispatch, returned, result shown, output spilled. Head adds model.request, model.done, batch.start, call.exec, call.result, call.persist, call.accepted, batch.end. Constants: base call-diagnostics.ts:100 and :144, head :201 and :264. Refute: the `recent` field on DiagTurn says the shared ring is soon filled by other turns, which explains the per-turn list but not the unchanged ring size.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "diagnostics-ring-diluted-by-turn-phases"
+    },
+    {
+      "id": "F-103",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "const HUMAN_STAGES: ReadonlySet<string> = new Set([\"approval\"]);",
+      "problem": "A reviewer's question to the operator still produces a `stall` dump after 10 minutes. The parent's `spawn_subagent` call sits in stage `reviewer-question`, which is not in `HUMAN_STAGES`, so the call rule reports it. The new 30-minute `operator.wait` limit covers only the child turn.",
+      "impact": "A slow answer writes a false stall dump, repeated every 15 minutes while it waits, although the call watchdog itself stops its clock for this stage. Base does the same; the change leaves the wait it set out to exempt half covered.",
+      "suggested_fix": "Add `reviewer-question` to `HUMAN_STAGES` in this file.",
+      "evidence": "Read: src/commands/agent.ts:7286 marks the stage; src/commands/call-watchdog.ts:50-52 pauses for it; `spawn_subagent` calls are registered as watched (call-watchdog.ts:58), and the filter at call-diagnostics.ts:407 applies the 10-minute limit. Base has the same set at :103 and the same filter at :272, so this is pre-existing.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace",
+      "blocking_merge": false,
+      "location_class": "pre-existing",
+      "dedupe_key": "reviewer-question-stage-not-human"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 3,
+    "info": 0
+  }
+}
+```
+
+## Summary, wave 2
+
+Traced without a finding:
+- `begin`, `stage`, `end`, `event`: existing callers (call-watchdog, spawn-subagent-tool, sidebar-cards, diag-command) use unchanged arguments; the new ones are optional.
+- `LeaseLossWatch` and `TuiLeaseHolder`: the new required method is provided by the only two factories, `watchLeaseLoss` and `createTuiLeaseHolder`.
+- Lease loss: journaled once behind the existing `lost` guard, before listeners run.
+- Queued lines in the full-screen shell: a line typed before the loss and run after it gets no notice of its own. The loss message is printed once and base printed no more, so it is not worse than base.
+- `native-command-coverage.json`: with digests masked, the diff is 270 `receiptDigest` and 81 `sha` lines, removed and added in equal number. It is regenerated data.
+
+Consumer coverage: the payload lists 40 of 218 consumers and dropped 178, which were not traced as a list. For the 40 I checked what each imports from the changed module. Those that run changed code are spawn-subagent-tool, trigger-dispatch, trigger-agent-task, native-runtime, goal-command, session/host, the ACP server harness and the CLI registry. The rest import types, constants or functions the diff does not change. Call sites found by search rather than from the list: tui-shell.ts, shell.ts, acp/server.ts, wiki/deep-enrich.ts.
+
+Not checked: nothing was run (read-only, exec budget 0). The saved test logs show 0 failures in the changed test files, and 3 and 1 failures in `verify-tests-to-run-s2-1.txt` and `-s3-1.txt` (process stop and cancellation tests). I did not check whether those also fail on base.

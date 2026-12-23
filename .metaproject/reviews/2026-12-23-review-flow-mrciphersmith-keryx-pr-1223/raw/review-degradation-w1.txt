@@ -1,0 +1,170 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "Slice-01 read in full. Two major and four minor findings; nothing blocks the merge by the canonical rubric. Evidence is by reading only: no code or tests were run by this reviewer.\n\nConsumers: the payload lists 40 of 220; the cap dropped 180, which were not swept. Of the 40, most import only types or constants from agent.ts or lease.ts, checked by their import lines. The behavioural ones were read only as far as the findings needed: the runAgentTurn callers (spawn-subagent-tool, goal-command, native-runtime, trigger-agent-task) for the call site, not their whole bodies. src/lib/hub-machine/bridge.ts showed no direct import of a changed module in my import search and was not traced further. Criteria came from the PR body.\n\nVerified clean:\n- Turn trace closing: `runAgentTurn` calls `turnEnd` in `finally`, so every return and throw of `runAgentTurnCore` closes the trace.\n- `whileOperatorAnswers`: restores the previous phase in `finally`; used at `stopAtRoundLimit` and the UserPromptSubmit card.\n- `runsSpawnBatch`: same condition as the inline one on base, so batch dispatch is unchanged.\n- Recovery wait and review-gate wait inside `model.done`: the recovery delay is bounded by constants in agent.ts, and each retry sets `model.request` again.\n- Both readline `save` functions: same early returns as base, plus one journal call.\n- Watcher timer in `keryx acp`: unref'd in `start()`, stopped in `finally`; journal write errors are returned, not thrown. A second signal exits without `session.stop`.\n- acp.process.test.ts and mcp-servers.process.test.ts set HOME and XDG_CONFIG_HOME to a sandbox, so the new journal stays out of the developer's config directory there.\n- Supplied test output: 5 failures in the three files the brief names as also failing on base; I did not re-check the base runs.\n\nSeen, not filed: `session.detached.output_skipped` is written for the first call of a detached turn even when its output is too small to have been spilled.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "const ownCallInFlight = (t: DiagTurn): boolean => t.waitingOn.some((id) => inFlight.has(id));",
+      "problem": "The description and the code comment say another turn's calls never hide a stall. `inFlight` holds every in-flight call of the process with its `~n` suffix stripped, and a turn owns a call only by matching that provider id. Two adapters mint ids that repeat in every response when the provider sends none: `call_<index>` (openai-compat) and `<tool>#<index>` (gemini). Another turn's `call_0` therefore counts as this turn's own call.",
+      "impact": "With such a provider, a turn parked in `call.exec` or `batch.spawn.wait` after its calls settled is not reported while a subagent, an abandoned child or another ACP session runs a call with the same id. That is the missed stall this change was written to expose.",
+      "suggested_fix": "Tie a call to its turn by the registry key returned from `begin()` (or pass the turn key into `begin`) instead of comparing stripped provider ids. Add a test where the other turn's call has the same id.",
+      "evidence": "Read: src/harness/provider/compat/openai-compat-provider.ts `id: toolCallId ?? `call_${key...}``; src/harness/provider/gemini/gemini-provider.ts `?? `${callName}#${functionCallIndexInRound}`` (its comment says the id is absent on plenty of live responses); agent.ts `executeCallRegistered` calls `begin(id, name)` with that id. Refute: looked for a turn key on DiagCall or in `begin`, there is none; `begin`'s own doc says provider ids are not unique across turns. The added test for another turn uses the distinct id `child-call`, so it cannot see this. Not run.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "turn-stall-provider-id-collision",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace",
+      "class_scope": {
+        "sites": [
+          "src/lib/call-diagnostics.ts: ownCallInFlight",
+          "src/lib/call-diagnostics.test.ts: another turn's call in flight does not hide a turn's stall"
+        ],
+        "enumeration_method": "read every use of waitingOn, baseCallId and inFlight in call-diagnostics.ts, and every tool_call_start emitter in src/harness/provider found with keryx ctx rg --all (search-derived)"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "file": "docs/docs/guides/shell-startup.md",
+      "line": null,
+      "quote": "mark the moment this Shell stopped saving the conversation; an operator\nmessage sent after that is answered with a \"Not saved\" notice (a shell\ncommand such as `/new` is not).",
+      "problem": "The guide promises, for every Shell session, that an operator message sent after the lease was lost gets a \"Not saved\" notice. Only the full-screen shell prints it. Neither readline loop (agent or `--chat`) uses `LOST_LEASE_INPUT_NOTICE`; there a later message still gets only the one-time loss line. The CHANGELOG entry reads the same way, right after naming both shells.",
+      "impact": "An operator in `keryx shell --no-tui` or `--chat` whose session was taken over keeps typing, gets answers, and none of it is saved. The documented per-message notice never appears, so they can take its absence as a sign that saving works.",
+      "suggested_fix": "Print the notice in both readline loops when an operator message is accepted and `leaseWatch.canPersist()` is false, or limit the guide and the CHANGELOG to the full-screen shell.",
+      "evidence": "keryx ctx rg for LOST_LEASE_INPUT_NOTICE and needsLostLeaseNotice: the only print site is src/tui/tui-shell.ts `runLine`. In src/commands/shell.ts I read every leaseWatch use: `noteSaveRefused` in the two `save` functions and guards, no notice. Refute: the PR body points to a rule under src/tui, but it does not say readline is excluded, and the guide says \"this Shell\". The missing readline notice itself is the same on base; the new claim is what is wrong.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "lost-lease-notice-readline",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace",
+      "class_scope": {
+        "sites": [
+          "docs/docs/guides/shell-startup.md",
+          "CHANGELOG.md",
+          "src/commands/shell.ts: runShell chat loop",
+          "src/commands/shell.ts: runAgentRepl loop"
+        ],
+        "enumeration_method": "keryx ctx rg for the notice constant and its rule over src, plus every leaseWatch use in shell.ts, the only other interactive shell surface that uses watchLeaseLoss"
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "turnPhase(\"model.done\", { batchId: `r${roundState.round}` });",
+      "problem": "The turn stays in `model.done` until the next phase, and `model.done` is judged as a millisecond bookkeeping step. Two legitimate long waits sit inside it: `deps.requestReviewerContext` (a reviewer's question to the operator) and the text-only hold for a running background task (`resolveShellHoldMs`, 30 minutes by default). Neither enters `operator.wait` or another long phase.",
+      "impact": "In a Desktop review run, a reviewer question left unanswered for 10 minutes writes a `turn.stall` naming `model.done` for a healthy child turn, up to three times. The operator-wait limit is 30 minutes for the other cards. On base there was no such row.",
+      "suggested_fix": "Run `requestReviewerContext` through `whileOperatorAnswers`, and give the background-task hold its own long phase.",
+      "evidence": "Traced: agent.ts `await deps.requestReviewerContext(assistantText)` -> ReviewerActivity.requestContext -> desktopReviewerQuestion -> askDesktopOperator, wired in shell.ts `shellCommand`, the process that starts the watcher. Refute: base already writes a `stall` dump for the parent spawn call in stage `reviewer-question` (HUMAN_STAGES holds only `approval`), so the added harm is the wrong turn row; hence minor. For the hold, I found only unattended turns using it and no unattended caller that starts the watcher, so that site is latent. Not run.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "model-done-covers-operator-wait",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "record(`turn ${id} ${phase}${ids?.batchId !== undefined ? ` batch=${ids.batchId}` : \"\"}${ids?.callId !== undefined ? ` call=${ids.callId}` : \"\"}`);",
+      "problem": "Every turn phase now goes into the same ring the trace labels use, while the ring (300 lines) and the dump tail (120 lines) keep their base sizes. A round with one plain tool call wrote 5 lines on base (model request start, dispatch, returned, result shown, output spilled). It now writes 13: those plus model.request, model.done, batch.start, call.exec, call.result, call.persist, call.accepted and batch.end.",
+      "impact": "A stall or `/diag` dump now reaches back about 9 such rounds instead of about 24, so the events before a hang are more likely to be gone from the dump. Parallel subagents share the ring and shorten it further.",
+      "suggested_fix": "Raise `ringSize` and `SNAPSHOT_RECENT` in proportion, or keep turn phases in their own ring.",
+      "evidence": "Counted tracePhase calls in agent.ts at base (`git show f36105b7:src/commands/agent.ts`) and turnPhase calls at head for a round with one non-spawn call; both size constants are the same at base and head. Refute: some phase lines are near-duplicates of trace lines, so they add ids but do not replace the older lines.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "diag-ring-dilution",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "src/acp/session.ts",
+      "line": null,
+      "quote": "lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+      "problem": "`load()` adds a loss listener on every call, but `openLeasedSession` returns the existing lease handle when this process already holds the session. A reload of a held session therefore adds a second listener to the same handle, and the unsubscribe function is dropped.",
+      "impact": "With the editor profile, a session reloaded N times on one connection journals one lease loss as N+1 `session.lease_lost` rows, so the journal suggests several losses. No session data is affected.",
+      "suggested_fix": "Register the listener only when the lease handle is new to the registry (compare with the current entry's `lease`), or keep the unsubscribe and call it before replacing the entry.",
+      "evidence": "Read: lease.ts `leaseSession` returns `existing` when held; `onLost` adds each closure to a Set; server.ts `handleSessionLoad` returns early for a held session only under `if (shellProfile)`, and its comment says an editor-profile reload of a session it holds is the same hold. Refute: the shell profile is guarded by `loadHeldSession`, so Desktop is not affected. The added lease test loads no session twice.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "acp-lease-lost-duplicate-listener",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-006",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "logError(`keryx: continuous diagnostics -> ${journal}`);",
+      "problem": "Every `keryx acp` start now writes this line to stderr. Desktop keeps the stderr tail and shows it as the detail of an exit.",
+      "impact": "When the assistant chat's process ends without printing anything else (killed, for example), the banner now reads \"The assistant chat stopped (exit code N). keryx: continuous diagnostics -> <path>\". A routine path stands where the reason belongs. In a project session, \"Show output\" now appears for an exit that printed nothing.",
+      "suggested_fix": "Have Desktop drop this known line from the exit detail, or send the path over the protocol or into the log file only.",
+      "evidence": "Traced: process.rs stderr -> tail -> ProcessEvent::Exit.stderr_tail -> assistantChatModel.ts `detail: exit.stderrTail.trim()` -> AssistantChat.tsx `{status.detail ? ...}`; SessionView.tsx ExitBanner uses the same tail. Refute: found no filter on that path. The stderr line is intended by the PR; its effect on the banner is not mentioned.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "acp-stderr-exit-detail",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace"
+    }
+  ],
+  "slices": [
+    "slice-01"
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 2,
+    "minor": 4,
+    "info": 0
+  }
+}
+```
+
+- **F-001** (major, diff-vs-description) `src/lib/call-diagnostics.ts`: turn-stall-provider-id-collision
+- **F-002** (major, diff-vs-description) `docs/docs/guides/shell-startup.md`: lost-lease-notice-readline
+- **F-003** (minor, behaviour-delta) `src/commands/agent.ts`: model-done-covers-operator-wait
+- **F-004** (minor, behaviour-delta) `src/lib/call-diagnostics.ts`: diag-ring-dilution
+- **F-005** (minor, behaviour-delta) `src/acp/session.ts`: acp-lease-lost-duplicate-listener
+- **F-006** (minor, behaviour-delta) `src/commands/acp.ts`: acp-stderr-exit-detail
+
+Slice-01 read in full. Two major and four minor findings; nothing blocks the merge by the canonical rubric. Evidence is by reading only: no code or tests were run by this reviewer.
+
+Consumers: the payload lists 40 of 220; the cap dropped 180, which were not swept. Of the 40, most import only types or constants from agent.ts or lease.ts, checked by their import lines. The behavioural ones were read only as far as the findings needed: the runAgentTurn callers (spawn-subagent-tool, goal-command, native-runtime, trigger-agent-task) for the call site, not their whole bodies. src/lib/hub-machine/bridge.ts showed no direct import of a changed module in my import search and was not traced further. Criteria came from the PR body.
+
+Verified clean:
+- Turn trace closing: `runAgentTurn` calls `turnEnd` in `finally`, so every return and throw of `runAgentTurnCore` closes the trace.
+- `whileOperatorAnswers`: restores the previous phase in `finally`; used at `stopAtRoundLimit` and the UserPromptSubmit card.
+- `runsSpawnBatch`: same condition as the inline one on base, so batch dispatch is unchanged.
+- Recovery wait and review-gate wait inside `model.done`: the recovery delay is bounded by constants in agent.ts, and each retry sets `model.request` again.
+- Both readline `save` functions: same early returns as base, plus one journal call.
+- Watcher timer in `keryx acp`: unref'd in `start()`, stopped in `finally`; journal write errors are returned, not thrown. A second signal exits without `session.stop`.
+- acp.process.test.ts and mcp-servers.process.test.ts set HOME and XDG_CONFIG_HOME to a sandbox, so the new journal stays out of the developer's config directory there.
+- Supplied test output: 5 failures in the three files the brief names as also failing on base; I did not re-check the base runs.
+
+Seen, not filed: `session.detached.output_skipped` is written for the first call of a detached turn even when its output is too small to have been spilled.
+
+Routing audit: graph_used: yes (affected call-diagnostics.ts, blast-radius payload); wiki_used: no (not-relevant); ctx_used: yes; raw_rg_used: yes (grep on known single files).

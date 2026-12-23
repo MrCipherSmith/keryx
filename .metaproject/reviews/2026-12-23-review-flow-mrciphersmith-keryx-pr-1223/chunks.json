@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "reviewer": "review-regression",
+  "tier": "middle",
+  "source": "blast-radius.json",
+  "maxFiles": 40,
+  "maxBytes": 150000,
+  "dropped": 31,
+  "droppedKey": "2a793c8d486c5191",
+  "fileBytes": {
+    ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r05/layers/graph/storage/calls.jsonl": 44240656,
+    ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r06/layers/graph/storage/calls.jsonl": 44243513,
+    ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r07/layers/graph/storage/calls.jsonl": 44251884,
+    ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052/layers/graph/storage/calls.jsonl": 44207435,
+    ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1058/layers/graph/storage/calls.jsonl": 44341957,
+    ".metaproject/reviews/2026-10-19-review-flow-pr/layers/graph/storage/calls.jsonl": 44341957,
+    "fixtures/routing-shell-pty.ts": 4860,
+    "scripts/benchmark/run-ablation-long.ts": 17715,
+    "scripts/native-lifecycle-parity.ts": 24584,
+    "scripts/smoke/keryx-native-machine.ts": 7656,
+    "scripts/stress/keryx-shell-stress.ts": 38974,
+    "scripts/verify-native-coverage.ts": 78005,
+    "src/acp/shell-command-runners.ts": 29244,
+    "src/acp/shell-profile.test-helpers.ts": 7296,
+    "src/acp/shell-roster.ts": 11646,
+    "src/cli.ts": 10793,
+    "src/commands/help.ts": 2179,
+    "src/commands/issues.ts": 3823,
+    "src/commands/learn-probe.ts": 6431,
+    "src/commands/review-agents-runtime/host.ts": 46168,
+    "src/commands/review-agents-runtime/keryx-general-worker-entry.ts": 6446,
+    "src/commands/review-watch.ts": 7551,
+    "src/commands/trigger.ts": 44107,
+    "src/lib/hub-machine/bridge.test-support.ts": 18767,
+    "src/lib/hub-machine/bridge.ts": 154633,
+    "src/lib/hub-machine/production.ts": 6282,
+    "src/session/commands/handlers.ts": 12451,
+    "src/session/host-types.ts": 13308,
+    "src/session/host.production.test-support.ts": 10994,
+    "src/session/native-runtime-production.ts": 16648,
+    "src/wiki/enrich.ts": 81788
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "files": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r05/layers/graph/storage/calls.jsonl"
+      ],
+      "bytes": 44240656
+    },
+    {
+      "id": "chunk-002",
+      "files": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r06/layers/graph/storage/calls.jsonl"
+      ],
+      "bytes": 44243513
+    },
+    {
+      "id": "chunk-003",
+      "files": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r07/layers/graph/storage/calls.jsonl"
+      ],
+      "bytes": 44251884
+    },
+    {
+      "id": "chunk-004",
+      "files": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052/layers/graph/storage/calls.jsonl"
+      ],
+      "bytes": 44207435
+    },
+    {
+      "id": "chunk-005",
+      "files": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1058/layers/graph/storage/calls.jsonl"
+      ],
+      "bytes": 44341957
+    },
+    {
+      "id": "chunk-006",
+      "files": [
+        ".metaproject/reviews/2026-10-19-review-flow-pr/layers/graph/storage/calls.jsonl"
+      ],
+      "bytes": 44341957
+    },
+    {
+      "id": "chunk-007",
+      "files": [
+        "fixtures/routing-shell-pty.ts",
+        "scripts/benchmark/run-ablation-long.ts",
+        "scripts/stress/keryx-shell-stress.ts",
+        "src/acp/shell-profile.test-helpers.ts",
+        "src/session/commands/handlers.ts",
+        "src/lib/hub-machine/bridge.test-support.ts",
+        "src/session/host-types.ts"
+      ],
+      "bytes": 113371
+    },
+    {
+      "id": "chunk-008",
+      "files": [
+        "src/commands/trigger.ts",
+        "src/cli.ts",
+        "src/wiki/enrich.ts"
+      ],
+      "bytes": 136688
+    },
+    {
+      "id": "chunk-009",
+      "files": [
+        "src/acp/shell-command-runners.ts",
+        "src/commands/review-agents-runtime/host.ts",
+        "src/session/native-runtime-production.ts"
+      ],
+      "bytes": 92060
+    },
+    {
+      "id": "chunk-010",
+      "files": [
+        "src/lib/hub-machine/bridge.ts"
+      ],
+      "bytes": 154633
+    },
+    {
+      "id": "chunk-011",
+      "files": [
+        "src/lib/hub-machine/production.ts",
+        "src/acp/shell-roster.ts",
+        "src/commands/learn-probe.ts",
+        "src/commands/review-agents-runtime/keryx-general-worker-entry.ts",
+        "scripts/verify-native-coverage.ts",
+        "src/commands/help.ts",
+        "src/commands/issues.ts",
+        "src/commands/review-watch.ts",
+        "scripts/native-lifecycle-parity.ts"
+      ],
+      "bytes": 146947
+    },
+    {
+      "id": "chunk-012",
+      "files": [
+        "src/session/host.production.test-support.ts",
+        "scripts/smoke/keryx-native-machine.ts"
+      ],
+      "bytes": 18650
+    }
+  ]
+}

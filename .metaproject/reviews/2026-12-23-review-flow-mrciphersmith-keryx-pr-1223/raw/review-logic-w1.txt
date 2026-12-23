@@ -1,0 +1,166 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "The trace opens and closes on every return and throw of runAgentTurn, and the stall rules match the text for the phases they cover. Four gaps remain: turn.end carries no real last phase, the skipped-output event misses the parallel-batch lease loss, one operator wait is judged as bookkeeping, and the readline Shell has no Not saved notice.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "callDiagnostics.turnPhase(turnKey, \"stop-hook\");",
+      "title": "turn.end always says lastPhase=stop-hook and outcome=completed for a turn that returned",
+      "problem": "runAgentTurn moves the trace to \"stop-hook\" after runAgentTurnCore returns and then ends it as \"completed\". Every internal return of the core (interrupted, provider error, budget, no-progress, blocked by a hook) funnels through these lines, so the journaled turn.end row is always lastPhase=\"stop-hook\", outcome=\"completed\". Only a throw keeps the real phase. The phase the turn actually ended in (\"batch.aborted\", \"model.done\", ...) is not in JOURNALED_TURN_PHASES either, so the journal never holds it.",
+      "impact": "An operator interrupting a turn during a spawn batch, or a lease loss cancelling it, leaves a turn.end row identical to that of a normally finished turn. lastPhase, the field added to say where a turn ended, carries no information for any returned turn, which is the evidence this PR is meant to leave.",
+      "suggested_fix": "Keep the phase the core ended in and journal that as lastPhase (for example do not let \"stop-hook\" overwrite it, or record it separately), and pass an outcome that separates interrupted, provider error and budget from completed. Add a runAgentTurn-level test that aborts a turn and reads turn.end.",
+      "evidence": "src/commands/agent.ts runAgentTurn: turnPhase(turnKey, \"stop-hook\"), then turnOutcome = \"completed\", then turnEnd(turnKey, turnOutcome) in finally; src/lib/call-diagnostics.ts turnEnd writes lastPhase: turn.phase. The only journal test of lastPhase calls turnEnd directly on the registry, so it never passes through runAgentTurn.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/commands/agent.ts (runAgentTurn, the only turnBegin/turnEnd caller)"
+        ],
+        "enumeration_method": "Searched callDiagnostics. and turnPhase( in src outside tests: one turnBegin/turnEnd pair, one stop-hook write; read every return of runAgentTurnCore."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "callDiagnostics.event(\"session.detached.output_skipped\", `batch=${batchId} call=${call.id}`);",
+      "title": "session.detached.output_skipped is not journaled when the lease is lost during a parallel spawn batch",
+      "problem": "In both shells the lease-lost listener cancels the running turn as well as detaching the slate ref. After a parallel spawn batch settles, the per-call loop checks isAborted() first, pushes the settled results in the batch.aborted block and returns. It never reaches call.persist, the only place that emits this event. A later turn is given no slateSession at all, so it cannot emit it either. In the shells the event is reachable only when the loss lands during a sequential call.",
+      "impact": "For the incident shape in the PR body (five concurrent spawns, lease lost during the batch), tool-output files and Trail entries are skipped and the promised row is absent. A reader who trusts the docs would conclude that no output was skipped.",
+      "suggested_fix": "Emit the once-per-turn event in the batch.aborted block too, when options.slateSession is set and liveSessionDir(options) is undefined. Test it with a ref detached and a signal aborted while the spawns run.",
+      "evidence": "src/tui/tui-shell.ts sessionLease.onLost: foregroundOperation.cancel(\"session lease lost\"), detachSlateSession(slateSession), slateSession = undefined; the turn signal is foregroundOperation.signal. src/commands/shell.ts watchLeaseLoss callback: activeTurnAbort?.abort(...), same detach; that signal is in the turn's AbortSignal.any. src/commands/agent.ts: the abort block at the head of the per-call loop returns {} before call.persist. The new test passes an already detached ref and no signal, a state neither shell produces. Traced by reading, not run.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/commands/agent.ts (batch.aborted block, silent)",
+          "src/commands/agent.ts (call.persist, emits)"
+        ],
+        "enumeration_method": "Searched liveSessionDir( and output_skipped in agent.ts, and every non-test caller of detachSlateSession (tui-shell.ts, shell.ts, native-runtime.ts); traced the two shells' lease-lost listeners."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "major",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "const answer = await deps.requestReviewerContext(assistantText);",
+      "title": "A reviewer subagent waiting for the operator's answer is reported as a turn.stall after 10 minutes",
+      "problem": "A reviewer child turn that returns NEEDS_CONTEXT awaits the operator here. The trace is still in \"model.done\", a bookkeeping phase with the 10 minute limit. The new operator.wait phase wraps only the round-limit question and the UserPromptSubmit card.",
+      "impact": "In a Desktop review run by keryx shell, where the watcher is on, an operator who takes more than 10 minutes to answer gets a false turn.stall and a dump, up to three times, for a healthy turn. The rule elsewhere is that an operator wait gets 30 minutes.",
+      "suggested_fix": "Wrap the call: await whileOperatorAnswers(() => deps.requestReviewerContext!(assistantText)). Add a test like the round-limit one.",
+      "evidence": "src/commands/shell.ts wires askReviewerContext from desktopReviewerQuestion into createSpawnSubagentTool; spawn-subagent-tool.ts turns it into the child's requestReviewerContext; desk-reviewer-question.ts awaits askDesktopOperator with only the turn signal. LONG_TURN_PHASES and HUMAN_TURN_PHASES in call-diagnostics.ts do not contain model.done. The parent call's own stall check already dumped at stage \"reviewer-question\" before this PR; the child turn.stall is new.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/commands/agent.ts (requestReviewerContext, unwrapped)",
+          "src/commands/agent.ts (task-registry hold wait, up to 30 min in model.done; unattended runs only, no watcher found there)",
+          "src/commands/agent.ts (round-limit question, wrapped)",
+          "src/commands/agent.ts (UserPromptSubmit approver, wrapped)"
+        ],
+        "enumeration_method": "Read every await in runAgentTurnCore outside model.request, batch.spawn.wait and call.exec, and kept those that can pass 10 minutes. Hook timeouts are capped at 60 s and a recovery wait at 5 min. Approvals and ask_user run inside call.exec while their call is registered."
+      }
+    },
+    {
+      "id": "F-004",
+      "severity": "major",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "await runOperatorLine(line);",
+      "title": "The readline Shell never shows the \"Not saved\" notice",
+      "problem": "LOST_LEASE_INPUT_NOTICE and needsLostLeaseNotice are used only in src/tui/tui-shell.ts. The readline loop runs an operator line after the lease was lost with no notice. CHANGELOG and shell-startup.md describe the notice for the Shell, without limiting it to the full-screen one.",
+      "impact": "In the readline Shell, an operator who types a message after the lease is lost gets an answer and no sign that this exchange is not kept. Only the one-time takeover line, printed at the moment of loss, says so. This is the case the notice was added for.",
+      "suggested_fix": "Print the notice in the readline loop before the line is run or held, using needsLostLeaseNotice, and in the --chat loop. Otherwise limit the CHANGELOG and docs to the full-screen Shell.",
+      "evidence": "keryx ctx rg for LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice, and a grep for \"Not saved\": the definition in lease.ts, the rule in tui-session-lease.ts, one call site in tui-shell.ts, tests. shell.ts changes in this PR add only noteSaveRefused. CHANGELOG: \"in the full-screen and the readline Shell alike. An operator message sent after the lease was lost gets a \\\"Not saved\\\" notice\".",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/tui/tui-shell.ts (runLine, shows it)",
+          "src/commands/shell.ts (readline agent loop, missing)",
+          "src/commands/shell.ts (--chat loop, missing)"
+        ],
+        "enumeration_method": "Searched both symbols and the notice text across src, docs and CHANGELOG; matched against the two watchLeaseLoss users in shell.ts and the TUI lease holder."
+      }
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "const inFlight = new Set([...calls.keys()].map(baseCallId));",
+      "title": "Another turn's call with the same provider id still hides a stall",
+      "problem": "Ownership is decided by the provider call id with the ~n suffix removed, across all turns. This file's own begin() comment says provider ids are not unique across turns, and the OpenAI-compatible adapter builds ids such as call_idx:0 when the provider sends none. The PR body and the comment here say another turn's calls never hide a stall.",
+      "impact": "With such ids, a turn parked in call.exec or batch.spawn.wait after its own call settled is treated as waiting while any other turn has a call under the same id. The window is narrow, because the turn must park between call.end and the next phase.",
+      "suggested_fix": "Match on the registry key: record the key begin() returned against the turn. Otherwise soften the claim in the comment and the PR body.",
+      "evidence": "src/harness/provider/compat/openai-compat-provider.ts: id: toolCallId ?? `call_${key...}` with key idx:<index>. The test \"a call registered under a collision key (id~n) still counts as the turn's own\" already has two different calls sharing c1.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-006",
+      "severity": "minor",
+      "file": "src/acp/session.ts",
+      "line": null,
+      "quote": "      lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+      "title": "Reloading a held session in the editor profile journals its lease loss more than once",
+      "problem": "openLeasedSession returns the existing handle for a session this process already holds, and load() adds another onLost listener to it each time. The editor profile reaches registry.load for a held session; the shell profile returns earlier through loadHeldSession.",
+      "impact": "After session/new followed by session/load of the same session, one loss writes two session.lease_lost rows, and one more per reload. The count no longer means lost leases.",
+      "suggested_fix": "Subscribe only when the lease differs from the one already registered for this session id, or keep and call the unsubscribe function.",
+      "evidence": "src/session/lease.ts leaseSession: an unreleased, unlost entry in heldByThisProcess is returned with minted: false; onLost adds to a Set of distinct closures. src/acp/server.ts handleSessionLoad: wasHeld is computed for exactly this editor-profile reload. Traced by reading, not run.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff"
+    }
+  ],
+  "slices": [
+    "slice-01"
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 4,
+    "minor": 2,
+    "info": 0
+  }
+}
+```
+
+## Logic Review
+
+Diff f36105b7..023b5900. Stage 1 spec comparison ran against the 10 acceptance criteria and the PR body. Nothing was executed; all paths were traced by reading.
+
+- [F-001] major: turn.end always says lastPhase=stop-hook and outcome=completed for a turn that returned
+- [F-002] major: session.detached.output_skipped is not journaled when the lease is lost during a parallel spawn batch
+- [F-003] major: A reviewer subagent waiting for the operator's answer is reported as a turn.stall after 10 minutes
+- [F-004] major: The readline Shell never shows the "Not saved" notice
+- [F-005] minor: Another turn's call with the same provider id still hides a stall
+- [F-006] minor: Reloading a held session in the editor profile journals its lease loss more than once
+
+### Acceptance criteria
+
+1. Trace for every turn: met. runAgentTurn is the only entry and closes in `finally`. Trigger processes have a trace but start no watcher, so nothing is journaled there.
+2. Coarse journal, ids only: met for the rows written; lastPhase has no useful value (F-001).
+3. Stall rules: met except for id collisions (F-005) and the reviewer-question wait (F-003). An approval cannot cause a false stall: the call is registered before its approval, for plain tools (`executeCallRegistered`) and spawns (`runWithCallWatchdog`).
+4. Operator waits: the two named sites are met and restore the phase; a third is missed (F-003).
+5. Three reports per phase, reset by a new phase: met.
+6. Detached ref once per turn: partly met (F-002).
+7. Lease loss and first refused save, once per lost lease, in both shells: met through `watchLeaseLoss` and the `save` functions.
+8. Not saved notice: full-screen only (F-004).
+9. ACP journal, path on stderr, nothing on stdout, each refused turn journaled: met. Lease loss can repeat on an editor reload (F-006).
+10. Docs and CHANGELOG: overstate the notice (F-004) and the detached event (F-002).
+
+Checked and not a defect: early returns before the first round (blocked prompt, empty wake) close the trace; compaction calls no model, and its PreCompact hook is capped at 60 s; provider recovery waits are capped at 5 min.

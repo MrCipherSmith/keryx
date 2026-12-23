@@ -1,0 +1,1246 @@
+[
+  {
+    "id": "review-architecture-w1:F-001",
+    "reviewer": "review-architecture",
+    "severity": "minor",
+    "problem": "Journaling a lost lease is implemented twice. `watchLeaseLoss` (src/session/lease.ts) says the loss and the first refused save are \"journaled here, so every surface leaves the same trace\", but the ACP registry bypasses it: `create` and `load` each attach their own `onLost` listener that emits `session.lease_lost`, and server.ts emits `session.save_refused` itself. The copies already differ: the watch writes one refusal per lost lease, ACP one per refused turn, and the ACP listener is never unsubscribed.",
+    "impact": "An editor-profile `session/load` of a session the connection already holds calls `registry.load` again; `openLeasedSession` returns the same lease handle, so a second listener is added and one later take-over writes two `session.lease_lost` rows. No user data is affected. A reader of the journal sees two losses for one, and a change to what is journaled must be made in each copy.",
+    "suggested_fix": "Emit `session.lease_lost` once at the source, in `markLost` in src/session/lease.ts, which already runs once per handle, and drop the emission from `watchLeaseLoss` and both ACP listeners. Alternatively have the registry keep one `LeaseLossWatch` per session. Keep the per-turn refusal in ACP only if intended, and correct the \"every surface\" comment.",
+    "evidence": "Sites: src/session/lease.ts:479 and :490 (watch), src/acp/session.ts:153 and :239 (listeners), src/acp/server.ts:4677 (refusal). Double registration: src/acp/server.ts `handleSessionLoad` returns early for a held session only when `shellProfile`; otherwise it calls `registry.load`. `leaseSession` returns `heldByThisProcess.get(lockPath)` when it is neither released nor lost, and `lostListeners` is a Set of distinct closures. src/session/host.ts:310 is another surface with its own `onLost` that journals nothing. Read from code; not executed.",
+    "confidence": "high",
+    "file": "src/acp/session.ts",
+    "line": 151,
+    "quote": "      lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "lease-loss-journaling-duplicated",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/session/lease.ts:479",
+        "src/session/lease.ts:490",
+        "src/acp/session.ts:153",
+        "src/acp/session.ts:239",
+        "src/acp/server.ts:4677",
+        "src/session/host.ts:310"
+      ],
+      "enumeration_method": "grep over src for `lease_lost|save_refused` and for `onLost|checkLost`, tests excluded"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-architecture-w1:F-001",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "No prior signal that ACP should journal losses outside the shared watch. The registry never unsubscribes, and an editor-profile reload of a held session gets the same lease handle back, so the duplicate row is reachable."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-architecture-w1:F-002",
+    "reviewer": "review-architecture",
+    "severity": "minor",
+    "problem": "A process-wide journal now holds events of several sessions with no session key. The comment says turn ids keep the sessions apart, but `turnBegin` receives only a random `turn-<hex>` id and no row maps it to a session. `session.lease_lost`, `session.save_refused` and `session.detached.output_skipped` carry no id at all: `event(kind, detail)` persists only `kind`, so even the batch and call ids passed for the skipped output stay in memory.",
+    "impact": "With two Desktop sessions open in one `keryx acp` process, a take-over of one writes a bare `session.lease_lost`, and a `turn.stall` names a turn that cannot be tied to a conversation. The journal shows that something was lost but not which session, which is the question this change is meant to answer. In `keryx shell` one process normally drives one conversation, so the gap opens with the ACP use.",
+    "suggested_fix": "Pass the session id as a typed correlation field: `turnBegin(id, { sessionId })`, written on `turn.begin`, and `event(kind, { ids: { sessionId, turnId, batchId, callId } })` with only those named ids persisted. Keep free-form `detail` out of the journal, as now.",
+    "evidence": "src/lib/call-diagnostics.ts: `event(kind, detail)` ends in `persist(kind)`, and `turnBegin` persists only `{ turnId: key }`. src/commands/agent.ts:2906 mints the id from `randomBytes(6)`. src/commands/acp.ts passes `acp-<uuid>` as the watcher's sessionId, so `session.start` names the process, not a conversation. docs/docs/guides/shell-startup.md says the journal is \"for all the sessions it serves\".",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 631,
+    "quote": " * `turn.stall` reports reach the journal only while a watcher runs. One journal per process; turn ids keep",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "acp-journal-rows-lack-session-id",
+    "blocking_merge": false,
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-architecture-w1:F-002",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The base header keeps free-form ring labels out of the journal; that privacy choice does not cover session ids, which are ids. The comment that turn ids keep sessions apart is added by this branch and no row ties a turn to a session."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-architecture-w1:F-003",
+    "reviewer": "review-architecture",
+    "severity": "minor",
+    "problem": "The turn-phase vocabulary is an untyped contract between two modules. src/commands/agent.ts passes free string literals, while src/lib/call-diagnostics.ts decides by those same strings, in four separate sets, whether a phase may be long, waits on tools, waits on a human or is journaled. `turnPhase(id, phase: string)` and `ReadonlySet<string>` leave the two sides unconnected, and an unlisted phase silently counts as millisecond bookkeeping.",
+    "impact": "Whoever adds or renames a phase in the turn loop gets no compiler error. A new long wait would be reported as `turn.stall` after 10 minutes, and a renamed `batch.end` would vanish from the journal. All current names match, so nothing is wrong today.",
+    "suggested_fix": "Export one table from call-diagnostics.ts, for example `TURN_PHASES = { \"model.request\": { wait: \"long\" }, \"call.exec\": { wait: \"tools\" }, \"operator.wait\": { wait: \"human\" }, \"batch.end\": { wait: \"none\", journaled: true }, ... } as const`, derive `TurnPhase = keyof typeof TURN_PHASES`, and type `turnPhase` and agent.ts's wrapper with it.",
+    "evidence": "Compared the literals passed to `turnPhase(` in src/commands/agent.ts (stop-hook, operator.wait, model.request, model.done, batch.start, batch.spawn.wait, batch.spawn.settled, batch.aborted, call.exec, call.result, call.persist, call.accepted, batch.end) with LONG_TURN_PHASES, TOOL_WAIT_TURN_PHASES, HUMAN_TURN_PHASES and JOURNALED_TURN_PHASES.",
+    "confidence": "high",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 139,
+    "quote": "const LONG_TURN_PHASES: ReadonlySet<string> = new Set([\"model.request\", \"batch.spawn.wait\", \"call.exec\"]);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "turn-phase-names-untyped-contract",
+    "blocking_merge": false,
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-architecture-w1:F-003",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "Considered as a challenge: the base stage API is also untyped (stage: string, HUMAN_STAGES). But .metaproject/rules/core/solid-principles.mdc:95 names repeated business-meaning literals without a constant as a minor, and here an unlisted phase silently becomes bookkeeping. The sibling pattern is precedent, not a stated reason."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-architecture-w2:F-004",
+    "reviewer": "review-architecture",
+    "severity": "major",
+    "problem": "The \"Not saved\" rule applies to any interactive Shell but sits in the TUI module and is wired only into the full-screen Shell. The notice text is in src/session/lease.ts beside the shared watch, yet neither readline loop in src/commands/shell.ts uses the text or the rule, although both hold a `leaseWatch` and this change edits both for `noteSaveRefused`.",
+    "impact": "Trigger: in the readline Shell, another shell takes the session over, then the operator sends a message. The turn runs, `save()` returns without writing, and no \"Not saved\" notice appears; the operator has only the one line printed when the lease was lost. The CHANGELOG and the Shell guide promise the notice for a message sent after the loss and do not limit it to the full-screen Shell.",
+    "suggested_fix": "Move `needsLostLeaseNotice` next to `LOST_LEASE_INPUT_NOTICE` in src/session/lease.ts and call it from both readline loops where an operator line is accepted, after slash-command routing. If the notice is meant for the full-screen Shell only, say so in the CHANGELOG and docs/docs/guides/shell-startup.md.",
+    "evidence": "grep for `LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice` over src, tests excluded: definitions in src/session/lease.ts:446 and src/tui/tui-session-lease.ts:31, one use in src/tui/tui-shell.ts:10235-10240, none in src/commands/shell.ts. The readline agent loop passes `operatorLine` to `runAgentTurn` at src/commands/shell.ts:2942; its watch (2515) prints `describeLeaseLoss` once. Read from code; not executed.",
+    "confidence": "high",
+    "file": "src/tui/tui-session-lease.ts",
+    "line": 36,
+    "quote": "  return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "lost-lease-notice-missing-in-readline",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/tui/tui-shell.ts:10235 (wired)",
+        "src/commands/shell.ts:908 (chat loop, not wired)",
+        "src/commands/shell.ts:2515 (agent loop, not wired)"
+      ],
+      "enumeration_method": "grep over src for `watchLeaseLoss(` and `createTuiLeaseHolder(` outside tests to list the Shell surfaces holding a lease watch, then grep for `needsLostLeaseNotice|LOST_LEASE_INPUT_NOTICE` to see which use the notice"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-architecture-w2:F-004",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` (scratch test, drives the real runShell and runAgentRepl from src/commands/shell.ts at 023b59009b with a scripted provider; the lease is taken over after turn 1 and detected before turn 2, then two operator messages are sent) -> 0 pass, 2 fail, both on the assertion that output after the second message contains \"Not saved\". Measured in each loop: model calls=3, first turn in context.jsonl, second and third absent, \"was taken over by\" lines=1 (printed at the loss), \"Not saved\" lines=0. Texts: CHANGELOG.md:25 names \"the full-screen and the readline Shell alike\" for journaling, then says \"An operator message sent after the lease was lost gets a \\\"Not saved\\\" notice\" with no surface limit; docs/docs/guides/shell-startup.md:76-78 says the same of \"this Shell\"; the PR description states it without a limit too, though it places the rule in src/tui/tui-session-lease.ts. Site check (research-evidence/verify-review-architecture-w2-F-004-1.txt): outside tests, LOST_LEASE_INPUT_NOTICE and needsLostLeaseNotice are used only in src/tui/tui-shell.ts:10235-10240, not in src/commands/shell.ts.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The readline Shell already prints the sibling LOST_LEASE_COMPACT_REFUSAL, so a readline notice makes the surfaces more consistent. The CHANGELOG and guide do not limit the notice to the full-screen Shell, and nothing states the omission as a choice."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w1:F-001",
+    "reviewer": "review-degradation",
+    "severity": "major",
+    "problem": "The description and the code comment say another turn's calls never hide a stall. `inFlight` holds every in-flight call of the process with its `~n` suffix stripped, and a turn owns a call only by matching that provider id. Two adapters mint ids that repeat in every response when the provider sends none: `call_<index>` (openai-compat) and `<tool>#<index>` (gemini). Another turn's `call_0` therefore counts as this turn's own call.",
+    "impact": "With such a provider, a turn parked in `call.exec` or `batch.spawn.wait` after its calls settled is not reported while a subagent, an abandoned child or another ACP session runs a call with the same id. That is the missed stall this change was written to expose.",
+    "suggested_fix": "Tie a call to its turn by the registry key returned from `begin()` (or pass the turn key into `begin`) instead of comparing stripped provider ids. Add a test where the other turn's call has the same id.",
+    "evidence": "Read: src/harness/provider/compat/openai-compat-provider.ts `id: toolCallId ?? `call_${key...}``; src/harness/provider/gemini/gemini-provider.ts `?? `${callName}#${functionCallIndexInRound}`` (its comment says the id is absent on plenty of live responses); agent.ts `executeCallRegistered` calls `begin(id, name)` with that id. Refute: looked for a turn key on DiagCall or in `begin`, there is none; `begin`'s own doc says provider ids are not unique across turns. The added test for another turn uses the distinct id `child-call`, so it cannot see this. Not run.",
+    "confidence": "high",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 366,
+    "quote": "const ownCallInFlight = (t: DiagTurn): boolean => t.waitingOn.some((id) => inFlight.has(id));",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "turn-stall-provider-id-collision",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/lib/call-diagnostics.ts: ownCallInFlight",
+        "src/lib/call-diagnostics.test.ts: another turn's call in flight does not hide a turn's stall"
+      ],
+      "enumeration_method": "read every use of waitingOn, baseCallId and inFlight in call-diagnostics.ts, and every tool_call_start emitter in src/harness/provider found with keryx ctx rg --all (search-derived)"
+    },
+    "degradation_class": "diff-vs-description",
+    "evidence_kind": "consumer-trace",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w1:F-001",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts` (createCallDiagnostics, fake clock, the PR's own other-turn case with the other call's id varied) -> 2 pass, 4 fail. In call.exec and in batch.spawn.wait, a turn whose own call has ended gets 3 dumps in 60 min while another turn runs `child-call`, and 0 while the other turn runs a call with the same provider id (`call_idx:0` or `spawn_subagent#0`). `bun run f001.ts` from verifier-pass-2, re-run here: the real compat and Gemini adapters give those repeating ids when the server sends none, and concurrent real runAgentTurn calls register them unchanged. Limits: the compat id is `call_idx:<index>`, not `call_<index>` as the record writes it; a server-sent id is passed through and did not collide; the parked state was set through the diagnostics API; an abandoned child or a second ACP session as the source of the other call was not run separately.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The base doc of begin() already says provider call ids are not unique across turns, and both adapters mint repeating fallback ids. Matching by stripped id contradicts the rule the change states, and keying by turn is a sound fix."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w1:F-002",
+    "reviewer": "review-degradation",
+    "severity": "major",
+    "problem": "The guide promises, for every Shell session, that an operator message sent after the lease was lost gets a \"Not saved\" notice. Only the full-screen shell prints it. Neither readline loop (agent or `--chat`) uses `LOST_LEASE_INPUT_NOTICE`; there a later message still gets only the one-time loss line. The CHANGELOG entry reads the same way, right after naming both shells.",
+    "impact": "An operator in `keryx shell --no-tui` or `--chat` whose session was taken over keeps typing, gets answers, and none of it is saved. The documented per-message notice never appears, so they can take its absence as a sign that saving works.",
+    "suggested_fix": "Print the notice in both readline loops when an operator message is accepted and `leaseWatch.canPersist()` is false, or limit the guide and the CHANGELOG to the full-screen shell.",
+    "evidence": "keryx ctx rg for LOST_LEASE_INPUT_NOTICE and needsLostLeaseNotice: the only print site is src/tui/tui-shell.ts `runLine`. In src/commands/shell.ts I read every leaseWatch use: `noteSaveRefused` in the two `save` functions and guards, no notice. Refute: the PR body points to a rule under src/tui, but it does not say readline is excluded, and the guide says \"this Shell\". The missing readline notice itself is the same on base; the new claim is what is wrong.",
+    "confidence": "high",
+    "file": "docs/docs/guides/shell-startup.md",
+    "line": 76,
+    "quote": "mark the moment this Shell stopped saving the conversation; an operator\nmessage sent after that is answered with a \"Not saved\" notice (a shell\ncommand such as `/new` is not).",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "lost-lease-notice-readline",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "docs/docs/guides/shell-startup.md",
+        "CHANGELOG.md",
+        "src/commands/shell.ts: runShell chat loop",
+        "src/commands/shell.ts: runAgentRepl loop"
+      ],
+      "enumeration_method": "keryx ctx rg for the notice constant and its rule over src, plus every leaseWatch use in shell.ts, the only other interactive shell surface that uses watchLeaseLoss"
+    },
+    "degradation_class": "diff-vs-description",
+    "evidence_kind": "consumer-trace",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w1:F-002",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (docs/docs/guides/shell-startup.md:76-78) says \"this Shell\" and the message \"is answered with a \\\"Not saved\\\" notice\", with no surface limit; CHANGELOG.md:25 makes the same claim right after naming both Shells. Outside tests the notice has one print site, src/tui/tui-shell.ts:10240 (read, not run).",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The guide says 'this Shell' without excluding readline, and neither readline loop prints the notice. No signal that the documented scope was meant to be the full-screen Shell only."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w1:F-003",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "The turn stays in `model.done` until the next phase, and `model.done` is judged as a millisecond bookkeeping step. Two legitimate long waits sit inside it: `deps.requestReviewerContext` (a reviewer's question to the operator) and the text-only hold for a running background task (`resolveShellHoldMs`, 30 minutes by default). Neither enters `operator.wait` or another long phase.",
+    "impact": "In a Desktop review run, a reviewer question left unanswered for 10 minutes writes a `turn.stall` naming `model.done` for a healthy child turn, up to three times. The operator-wait limit is 30 minutes for the other cards. On base there was no such row.",
+    "suggested_fix": "Run `requestReviewerContext` through `whileOperatorAnswers`, and give the background-task hold its own long phase.",
+    "evidence": "Traced: agent.ts `await deps.requestReviewerContext(assistantText)` -> ReviewerActivity.requestContext -> desktopReviewerQuestion -> askDesktopOperator, wired in shell.ts `shellCommand`, the process that starts the watcher. Refute: base already writes a `stall` dump for the parent spawn call in stage `reviewer-question` (HUMAN_STAGES holds only `approval`), so the added harm is the wrong turn row; hence minor. For the hold, I found only unattended turns using it and no unattended caller that starts the watcher, so that site is latent. Not run.",
+    "confidence": "high",
+    "file": "src/commands/agent.ts",
+    "line": 4625,
+    "quote": "turnPhase(\"model.done\", { batchId: `r${roundState.round}` });",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "model-done-covers-operator-wait",
+    "blocking_merge": false,
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "consumer-trace",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w1:F-003",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "requestReviewerContext waits on the operator while the turn is in model.done, judged as bookkeeping. The change gives other operator waits 30 minutes, so wrapping this one is consistent. No signal marks the omission as deliberate."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w1:F-004",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "Every turn phase now goes into the same ring the trace labels use, while the ring (300 lines) and the dump tail (120 lines) keep their base sizes. A round with one plain tool call wrote 5 lines on base (model request start, dispatch, returned, result shown, output spilled). It now writes 13: those plus model.request, model.done, batch.start, call.exec, call.result, call.persist, call.accepted and batch.end.",
+    "impact": "A stall or `/diag` dump now reaches back about 9 such rounds instead of about 24, so the events before a hang are more likely to be gone from the dump. Parallel subagents share the ring and shorten it further.",
+    "suggested_fix": "Raise `ringSize` and `SNAPSHOT_RECENT` in proportion, or keep turn phases in their own ring.",
+    "evidence": "Counted tracePhase calls in agent.ts at base (`git show f36105b7:src/commands/agent.ts`) and turnPhase calls at head for a round with one non-spawn call; both size constants are the same at base and head. Refute: some phase lines are near-duplicates of trace lines, so they add ids but do not replace the older lines.",
+    "confidence": "high",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 458,
+    "quote": "record(`turn ${id} ${phase}${ids?.batchId !== undefined ? ` batch=${ids.batchId}` : \"\"}${ids?.callId !== undefined ? ` call=${ids.callId}` : \"\"}`);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "diag-ring-dilution",
+    "blocking_merge": false,
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "base-diff",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w1:F-004",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The ring is bounded on purpose, but its 300/120 sizes were chosen for the label rate before this change, which more than doubles it for a plain tool round. No signal that the shorter reach was accepted."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w1:F-005",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "`load()` adds a loss listener on every call, but `openLeasedSession` returns the existing lease handle when this process already holds the session. A reload of a held session therefore adds a second listener to the same handle, and the unsubscribe function is dropped.",
+    "impact": "With the editor profile, a session reloaded N times on one connection journals one lease loss as N+1 `session.lease_lost` rows, so the journal suggests several losses. No session data is affected.",
+    "suggested_fix": "Register the listener only when the lease handle is new to the registry (compare with the current entry's `lease`), or keep the unsubscribe and call it before replacing the entry.",
+    "evidence": "Read: lease.ts `leaseSession` returns `existing` when held; `onLost` adds each closure to a Set; server.ts `handleSessionLoad` returns early for a held session only under `if (shellProfile)`, and its comment says an editor-profile reload of a session it holds is the same hold. Refute: the shell profile is guarded by `loadHeldSession`, so Desktop is not affected. The added lease test loads no session twice.",
+    "confidence": "high",
+    "file": "src/acp/session.ts",
+    "line": 237,
+    "quote": "lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+    "locator": {
+      "state": "derived",
+      "method": "whitespace-normalised",
+      "reported_line": null
+    },
+    "dedupe_key": "acp-lease-lost-duplicate-listener",
+    "blocking_merge": false,
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "consumer-trace",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w1:F-005",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "leaseSession returns the existing handle for a held session and load() adds a new closure each time, dropping the unsubscribe. No signal of intent; the fix is sound."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w1:F-006",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "Every `keryx acp` start now writes this line to stderr. Desktop keeps the stderr tail and shows it as the detail of an exit.",
+    "impact": "When the assistant chat's process ends without printing anything else (killed, for example), the banner now reads \"The assistant chat stopped (exit code N). keryx: continuous diagnostics -> <path>\". A routine path stands where the reason belongs. In a project session, \"Show output\" now appears for an exit that printed nothing.",
+    "suggested_fix": "Have Desktop drop this known line from the exit detail, or send the path over the protocol or into the log file only.",
+    "evidence": "Traced: process.rs stderr -> tail -> ProcessEvent::Exit.stderr_tail -> assistantChatModel.ts `detail: exit.stderrTail.trim()` -> AssistantChat.tsx `{status.detail ? ...}`; SessionView.tsx ExitBanner uses the same tail. Refute: found no filter on that path. The stderr line is intended by the PR; its effect on the banner is not mentioned.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 646,
+    "quote": "logError(`keryx: continuous diagnostics -> ${journal}`);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "acp-stderr-exit-detail",
+    "blocking_merge": false,
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "consumer-trace",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w1:F-006",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "Printing the path on stderr is an established convention (keryx shell prints the same line at base), but the finding is about Desktop showing the stderr tail as the reason of an exit. No signal accepts a routine line there, and filtering it in Desktop keeps the convention."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w2:F-007",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "The notice is decided at the top of `runLine`, before `agentShaped` is computed. A herdr-core message typed into the composer has origin `operator` and no source, so it gets the notice, although the rule's comment says a line from another agent does not. `runLine` also runs again when a queued operator line is drained, so a message queued while the main turn is busy prints the notice twice.",
+    "impact": "After a lost lease, the operator sees \"Not saved\" for text they did not send, and sees it twice for one queued message. The notice stops matching one message to one warning.",
+    "suggested_fix": "Compute `agentShaped` first and pass `fromOperator: origin === \"operator\" && source === undefined && !agentShaped`; skip the notice for a line coming from the queue drain.",
+    "evidence": "Traced: `chrome.onSubmit` -> `runLine(line, \"operator\", undefined, false, draft)`; `agentShaped` uses `looksLikeHcMessage(line)` a few lines below the notice; the Main-queue choice calls `turnLoop.enqueue(line, displayLine)` with no origin, and remote-queue-wiring.ts `runQueued` calls `runLine(item.question, item.origin ?? \"operator\", item.source)`. Refute: pasted agent text and Telegram or Hub lines are excluded correctly; only these two paths are not. The added test checks the pure rule, not the caller's arguments.",
+    "confidence": "high",
+    "file": "src/tui/tui-shell.ts",
+    "line": 10236,
+    "quote": "fromOperator: origin === \"operator\" && source === undefined,",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "lost-lease-notice-caller",
+    "blocking_merge": false,
+    "degradation_class": "diff-vs-description",
+    "evidence_kind": "consumer-trace",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w2:F-007",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The base code already treats a herdr-core line as 'not the operator's' through agentShaped, computed just below the notice. The call site departs from that distinction and from its own rule comment; the fix aligns them."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-degradation-w2:F-008",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "`needsLostLeaseNotice` was inserted between `leaseMarker` and its doc comment. The row-marker comment now sits above the notice rule's own comment, and `leaseMarker` has none.",
+    "impact": "A reader or editor hover gets no description for `leaseMarker`, and the first comment above `needsLostLeaseNotice` describes a different function.",
+    "suggested_fix": "Move `needsLostLeaseNotice` with its comment above the row-marker comment, or below `leaseMarker`.",
+    "evidence": "`git show f36105b7:src/tui/tui-session-lease.ts` has the comment directly above `export function leaseMarker`; at the head the new comment and function stand between them.\n\nAlso reported by review-logic (review-logic-w2:F-008, minor): src/tui/tui-session-lease.ts: two consecutive doc blocks precede needsLostLeaseNotice.",
+    "confidence": "high",
+    "file": "src/tui/tui-session-lease.ts",
+    "line": 25,
+    "quote": "/** The row marker for a session's lease state: held rows only; `mine` and `free` are unmarked. */",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "lease-marker-doc-detached",
+    "blocking_merge": false,
+    "degradation_class": "debt",
+    "evidence_kind": "base-diff",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-degradation-w2:F-008",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The row-marker comment was separated from leaseMarker by an insertion. No reading makes that deliberate."
+    },
+    "source": "internal",
+    "reported_by": [
+      "review-degradation",
+      "review-logic"
+    ],
+    "merged_from": [
+      "review-logic-w2:F-008"
+    ]
+  },
+  {
+    "id": "review-highload-w1:F-001",
+    "reviewer": "review-highload",
+    "severity": "major",
+    "problem": "\"Own call\" is decided by provider call id alone, with the ~n collision suffix stripped, against the process-wide call registry. Provider ids are not unique across turns: when the response has no id, the Gemini adapter uses `<tool>#<index in response>` (`spawn_subagent#0`, `shell_exec#0`), and the OpenAI-compatible adapter uses `call_idx:<n>`. Stripping the suffix therefore makes turn B's `spawn_subagent#0~2` count as turn A's `spawn_subagent#0`.",
+    "impact": "Trigger: one `keryx acp` process runs two turns at once (two sessions, or a parent and its in-process subagent) on such a provider. Turn A is parked in batch.spawn.wait or call.exec with its own calls settled, while B has a same-named call in flight. No turn.stall and no dump for A is produced until a tick finds no matching id in flight: delayed by B's long call, or never if B's call hangs. This is the incident the PR targets, and it contradicts the stated rule that another turn's calls never hide a stall.",
+    "suggested_fix": "Record the owning turn on the call: pass the turn key to `begin` (through executeCallRegistered and runWithCallWatchdog), store it on DiagCall, and test `[...calls.values()].some((c) => c.turnId === t.id)` in place of the id comparison. Drop baseCallId. Add a test with two turns that both wait on `spawn_subagent#0`, where only the other turn's call is in flight.",
+    "evidence": "Read, not run. src/lib/call-diagnostics.ts tick(): `new Set([...calls.keys()].map(baseCallId))`, and the `begin` doc comment itself says provider call ids are not unique across turns. src/harness/provider/gemini/gemini-provider.ts: `asString(functionCall.id) ?? `${callName}#${functionCallIndexInRound}``, with the comment that the id is absent on plenty of live responses. src/harness/provider/compat/openai-compat-provider.ts: `toolCallId ?? `call_${key...}`` with toolCallKey returning `idx:<index>`. src/commands/agent.ts passes call.id unchanged to begin and to turnPhase. src/acp/server.ts keeps activeTurns per session, so turns overlap. The existing test 'another turn's call in flight does not hide a turn's stall' uses different ids (c1, child-call), so it does not cover this.",
+    "confidence": "high",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 366,
+    "quote": "const ownCallInFlight = (t: DiagTurn): boolean => t.waitingOn.some((id) => inFlight.has(id));",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "call-diagnostics:own-call-by-provider-id",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/lib/call-diagnostics.ts (tick: inFlight / ownCallInFlight)",
+        "src/commands/agent.ts (turnPhase batch.spawn.wait, callIds)",
+        "src/commands/agent.ts (turnPhase call.exec, callId)"
+      ],
+      "enumeration_method": "Read every use of waitingOn and baseCallId in src/lib/call-diagnostics.ts (one comparison), then the two tool-wait phases in TOOL_WAIT_TURN_PHASES and their turnPhase calls in src/commands/agent.ts. Id sources: ctx rg for toolCallId fallbacks in src/harness/provider; two adapters synthesise repeating ids."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-highload-w1:F-001",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f001.ts` (scratch script; real GeminiProvider and OllamaProvider/OpenAiCompatEngine with stubbed fetch, real runAgentTurn, createCallDiagnostics with injected clock). With no id on the wire, independent requests yield the same ids: gemini `spawn_subagent#0` twice, compat `call_idx:0` twice, even for different tools. Two concurrent real runAgentTurn registered `probe_tool#0` and `probe_tool#0~2` (gemini), `call_idx:0` and `call_idx:0~2` (compat): the adapter id reaches begin unchanged. Turn A in batch.spawn.wait with its own calls ended: control with a different id for B reports A at 10 min; with the colliding id A is reported at 40 min when B's call ends at 40 min, and NEVER in 60 min while B's call hangs. Limits: only when the server omits the call id (an id sent by the server is passed through and did not collide); responses were stubbed, not live; A's park was set through the diagnostics API, not produced by the agent loop.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "Same mechanism as the other own-call findings: the base doc says provider ids are not unique across turns, and the Gemini fallback id repeats per response. ACP turns overlap, so the hidden stall is reachable. Recording the owning turn on the call is the sound design."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-highload-w1:F-002",
+    "reviewer": "review-highload",
+    "severity": "major",
+    "problem": "One journal now serves every session of the `keryx acp` process, but no row names a session. `session.lease_lost` and `session.save_refused` are written with a kind and a timestamp only. turn.begin carries a random turn id that is never tied to a session id, so the turn rows cannot supply the link either.",
+    "impact": "Trigger: a Desktop process holds several sessions with turns running and one lease is taken over. The journal then holds `session.lease_lost` beside interleaved turn rows from the others, and the reader cannot tell which conversation stopped being saved or which turn was refused. In `keryx shell` the file belongs to one shell, so the gap opens with this ACP wiring.",
+    "suggested_fix": "Let `event` take journalable ids, for example `event(kind, detail, { sessionId })`, and persist only that id. Pass the session id at the three ACP sites. Give turnBegin an optional session id, supplied by the ACP turn, and write it on turn.begin. Session ids are ids, not content, so the journal's privacy rule still holds.",
+    "evidence": "Read, not run. src/lib/call-diagnostics.ts event(): `persist(kind)`; even `detail` reaches only the ring. turnBegin persists `{ turnId: key }`, and src/commands/agent.ts builds the key from randomBytes(6). src/acp/session.ts has sessionId in scope at both onLost registrations and does not pass it. The session.start row carries the process journal id `acp-<uuid>`, not a conversation. The startAcpDiagnostics comment says turn ids keep the sessions apart: they separate turns but do not identify a session. The client does receive the session id in the refusal, but the journal does not.",
+    "confidence": "high",
+    "file": "src/acp/server.ts",
+    "line": 4677,
+    "quote": "callDiagnostics.event(\"session.save_refused\");",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "acp-journal:no-session-id",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/acp/session.ts (create: onLost)",
+        "src/acp/session.ts (load: onLost)",
+        "src/acp/server.ts (session.save_refused)",
+        "src/commands/agent.ts (turnBegin)",
+        "src/commands/agent.ts (session.detached.output_skipped)"
+      ],
+      "enumeration_method": "ctx rg --all for callDiagnostics.event( / turnBegin( / begin( over src without tests: 15 matches. Kept those that describe a session or turn and run in the ACP process; the lease.ts sites serve single-session shells."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-highload-w1:F-002",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test ./f002.test.ts` (scratch test; real startAcpDiagnostics journal and ACP server harness, two sessions with overlapping prompts, the lease of one taken over) -> 0 pass, 1 fail on the assertion that the journal contains either session id. Rows: `{\"ts\":...,\"kind\":\"session.lease_lost\"}` and `{\"ts\":...,\"kind\":\"session.save_refused\"}` with no other field; turn.begin/turn.end carry only a random turnId; session.start carries the process id `acp-<uuid>`. The client reply did name the session, the journal did not. The two other sites in class_scope (session/load onLost, session.detached.output_skipped) were not exercised.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "Leaving free-form detail out of the journal is a prior choice, but it concerns content, not session ids. One journal for many sessions begins with this change, and the only comment defending it is the branch's own."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-highload-w1:F-003",
+    "reviewer": "review-highload",
+    "severity": "minor",
+    "problem": "Per-call phases are kept only in the process-wide ring (300 labels, the last 120 in a dump), and a stall is dumped at least 10 minutes after the turn's last phase. The ring is shared by all turns and evicts by age, not by turn.",
+    "impact": "Trigger: one session's turn parks while another session in the same `keryx acp` process keeps working. A round with one plain tool call writes about 13 labels, so about 9 rounds elsewhere push the parked turn out of the 120 dumped labels and about 23 rounds push it out of the ring. The dump then shows the other session's steps. It still names the stalled turn's current phase, batch and call, but not the path that led there, which the docs say a dump contains.",
+    "suggested_fix": "Keep a short per-turn history on DiagTurn (for example the last 30 phase labels with timestamps), include it for stalled turns in the dump, and free it at turnEnd. The shared ring can stay as it is.",
+    "evidence": "Read, not run. src/lib/call-diagnostics.ts: ringSize 300, SNAPSHOT_RECENT 120, DEFAULT_STALL_MS 10 min. Labels per round, counted in src/commands/agent.ts: model.request, 'model request start', model.done, batch.start, call.exec, tool dispatch, tool returned, call.result, 'result shown', call.persist, 'output spilled', call.accepted, batch.end = 13. The tracePhase labels carry no turn id, so the ones that remain cannot be assigned to a session. The figure of 9 rounds in 10 minutes is a count from the code, not a measurement.",
+    "confidence": "medium",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 459,
+    "quote": "if (!JOURNALED_TURN_PHASES.has(phase)) return;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "call-diagnostics:shared-ring-eviction",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/lib/call-diagnostics.ts (record / ring)",
+        "src/lib/call-diagnostics.ts (snapshot: recent)",
+        "src/lib/phase-trace.ts (tracePhase)"
+      ],
+      "enumeration_method": "Read every reader and writer of `ring` in src/lib/call-diagnostics.ts, and ctx rg --all for tracePhase( over src (12 call sites in 3 files), all feeding the one ring."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-highload-w1:F-003",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f003.ts` (scratch script; process-wide callDiagnostics with its default ring, other turn run through the real runAgentTurn with one plain tool call per round). Measured 13 labels per round. Labels of the parked turn left in the dump: 6/6 after 8 rounds elsewhere, 0/6 after 9 or more. After 10 rounds elsewhere and 10 min, tick() wrote a turn-stall dump whose turns[] still holds the parked turn (phase call.persist, batch r1, call cP, phaseChanges 3) and whose only recent label naming it is the watcher's own `diag stall suspected` line. Not measured: eviction from the full 300-label ring (snapshot exposes only 120), and how many rounds a live model completes in 10 minutes. The parked turn's phases were set through the diagnostics API.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "downgraded",
+      "judge": "review-premise",
+      "model": "session-model",
+      "severity": "minor",
+      "original_severity": "major",
+      "intent_signals": [
+        {
+          "ref": "f36105b7:src/lib/call-diagnostics.ts:9",
+          "says": "module header at the base: 'keeps a small amount of state in memory at all times', including 'a ring buffer of the last phase labels'"
+        },
+        {
+          "ref": "f36105b7:src/lib/call-diagnostics.ts:15",
+          "says": "module header at the base: 'Everything here is best-effort'"
+        },
+        {
+          "ref": "02b0f35f",
+          "says": "flow 487 introduced the process-wide phase ring buffer and stall dumps as one bounded design"
+        }
+      ],
+      "reasoning": "A real gap: a busy sibling session can push a parked turn's earlier steps out of the dump, and the guide says those steps appear there. But the shared, bounded, best-effort ring is a deliberate design that predates this change, and the dump still names the stalled turn's phase, batch and call, so what is lost is supporting history."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-highload-w1:F-004",
+    "reviewer": "review-highload",
+    "severity": "minor",
+    "problem": "Each ACP process creates its own `diagnostics/acp-<uuid>.events.ndjson`, plus a `.1` copy and a dump file when those are needed. Rotation bounds one process's files, but no code removes the files of processes that have ended.",
+    "impact": "The directory grows by one to three files per Desktop, assistant or editor launch, up to about 3 MB per process. Whoever looks for an incident must pick the right uuid among all of them, and has to clean up by hand. `keryx shell` already does this once per launch; the change adds the ACP launches.",
+    "suggested_fix": "At start, delete `*.events.ndjson`, `.1` and dump files in `diagnostics/` older than a fixed age (for example 14 days) or beyond a fixed count, best effort. That covers shell and ACP together.",
+    "evidence": "src/lib/diagnostics-journal.ts only renames to `.1`. ctx rg --all for events.ndjson and \"diagnostics\" over src and docs/docs shows no removal of these files. Launchers read: src/commands/assistant.ts, apps/desktop/src-tauri/src/bridge.rs and assistant_chat.rs.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 640,
+    "quote": "sessionId: options.sessionId ?? `acp-${randomUUID()}`,",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "diagnostics:no-retention",
+    "blocking_merge": false,
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-highload-w1:F-004",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "keryx shell already leaves one file per launch, but no comment, doc or commit found states that ended journals are kept on purpose. The documented bound covers one process only. The suggested cleanup would cover shell and ACP alike."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-highload-w1:F-005",
+    "reviewer": "review-highload",
+    "severity": "info",
+    "problem": "The caps chosen for one shell session are reused for a process that can hold 8 or more sessions for days. The journal keeps at most about 2 MB for all of them, and the dump file does not rotate: once it reaches 1 MB, later dumps are dropped for the rest of the process's life (turn.stall rows are still journaled).",
+    "impact": "Evidence of an early lease loss or stall may already be rotated away when someone looks. No run shows how soon, so this is an observation.",
+    "suggested_fix": "Measure the journal's growth in a busy Desktop process. If it is short, pass a larger maxFileBytes from startAcpDiagnostics, and rotate the dump file as the journal does.",
+    "evidence": "startAcpDiagnostics passes no maxFileBytes, so DEFAULT_MAX_FILE_BYTES (1,000,000) applies. The dump sink in src/lib/call-diagnostics.ts throws at the cap; createDiagnosticsJournal renames to a single `.1`. src/acp/server.ts: MAX_HELD_SESSIONS = 8. Growth rate not measured.",
+    "confidence": "medium",
+    "file": "src/commands/acp.ts",
+    "line": 639,
+    "quote": "const stop = diagnostics.start({",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "diagnostics:process-wide-caps",
+    "blocking_merge": false,
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-highload-w1:F-005",
+    "source": "internal"
+  },
+  {
+    "id": "review-logic-w1:F-001",
+    "reviewer": "review-logic",
+    "severity": "major",
+    "problem": "runAgentTurn moves the trace to \"stop-hook\" after runAgentTurnCore returns and then ends it as \"completed\". Every internal return of the core (interrupted, provider error, budget, no-progress, blocked by a hook) funnels through these lines, so the journaled turn.end row is always lastPhase=\"stop-hook\", outcome=\"completed\". Only a throw keeps the real phase. The phase the turn actually ended in (\"batch.aborted\", \"model.done\", ...) is not in JOURNALED_TURN_PHASES either, so the journal never holds it.",
+    "impact": "An operator interrupting a turn during a spawn batch, or a lease loss cancelling it, leaves a turn.end row identical to that of a normally finished turn. lastPhase, the field added to say where a turn ended, carries no information for any returned turn, which is the evidence this PR is meant to leave.",
+    "suggested_fix": "Keep the phase the core ended in and journal that as lastPhase (for example do not let \"stop-hook\" overwrite it, or record it separately), and pass an outcome that separates interrupted, provider error and budget from completed. Add a runAgentTurn-level test that aborts a turn and reads turn.end.",
+    "evidence": "src/commands/agent.ts runAgentTurn: turnPhase(turnKey, \"stop-hook\"), then turnOutcome = \"completed\", then turnEnd(turnKey, turnOutcome) in finally; src/lib/call-diagnostics.ts turnEnd writes lastPhase: turn.phase. The only journal test of lastPhase calls turnEnd directly on the registry, so it never passes through runAgentTurn.",
+    "confidence": "high",
+    "file": "src/commands/agent.ts",
+    "line": 2911,
+    "quote": "callDiagnostics.turnPhase(turnKey, \"stop-hook\");",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "src/commands/agent.ts (runAgentTurn, the only turnBegin/turnEnd caller)"
+      ],
+      "enumeration_method": "Searched callDiagnostics. and turnPhase( in src outside tests: one turnBegin/turnEnd pair, one stop-hook write; read every return of runAgentTurnCore."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-logic-w1:F-001",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts` (real runAgentTurn, scripted provider, process-wide callDiagnostics journaling to a temp dir) -> 1 pass, 3 fail. turn.end read from the journal is outcome=completed lastPhase=stop-hook for a normal turn, a turn aborted during a parallel spawn batch, a turn aborted during the model stream and a turn ended by a provider error; the three failing assertions are that each of the last three differs from normal. Control (passes): a throw out of the core journals outcome=error lastPhase=start. Budget, no-progress and hook-block returns were not run. Only the turn.end row is identical: the aborted batch also lacks its batch.end row.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The core returns normally for interrupted, provider-error and budget turns, so lastPhase is always stop-hook and outcome is completed for all of them. The guide promises 'the last phase reached'; nothing states that collapse as a choice."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-logic-w1:F-002",
+    "reviewer": "review-logic",
+    "severity": "major",
+    "problem": "In both shells the lease-lost listener cancels the running turn as well as detaching the slate ref. After a parallel spawn batch settles, the per-call loop checks isAborted() first, pushes the settled results in the batch.aborted block and returns. It never reaches call.persist, the only place that emits this event. A later turn is given no slateSession at all, so it cannot emit it either. In the shells the event is reachable only when the loss lands during a sequential call.",
+    "impact": "For the incident shape in the PR body (five concurrent spawns, lease lost during the batch), tool-output files and Trail entries are skipped and the promised row is absent. A reader who trusts the docs would conclude that no output was skipped.",
+    "suggested_fix": "Emit the once-per-turn event in the batch.aborted block too, when options.slateSession is set and liveSessionDir(options) is undefined. Test it with a ref detached and a signal aborted while the spawns run.",
+    "evidence": "src/tui/tui-shell.ts sessionLease.onLost: foregroundOperation.cancel(\"session lease lost\"), detachSlateSession(slateSession), slateSession = undefined; the turn signal is foregroundOperation.signal. src/commands/shell.ts watchLeaseLoss callback: activeTurnAbort?.abort(...), same detach; that signal is in the turn's AbortSignal.any. src/commands/agent.ts: the abort block at the head of the per-call loop returns {} before call.persist. The new test passes an already detached ref and no signal, a state neither shell produces. Traced by reading, not run.",
+    "confidence": "high",
+    "file": "src/commands/agent.ts",
+    "line": 5540,
+    "quote": "callDiagnostics.event(\"session.detached.output_skipped\", `batch=${batchId} call=${call.id}`);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "src/commands/agent.ts (batch.aborted block, silent)",
+        "src/commands/agent.ts (call.persist, emits)"
+      ],
+      "enumeration_method": "Searched liveSessionDir( and output_skipped in agent.ts, and every non-test caller of detachSlateSession (tui-shell.ts, shell.ts, native-runtime.ts); traced the two shells' lease-lost listeners."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-logic-w1:F-002",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts` -> 3 pass, 2 fail. Real runAgentRepl, session lease taken over while five parallel spawns run: session.lease_lost=1, session.detached.output_skipped=0, no tool-output file, and the following turn journals no such row either. Real runAgentTurn with detach plus abort during the batch: 0 rows. Controls (pass): detach without abort -> 1 row; lease lost during one sequential call in runAgentRepl -> 1 row; no loss -> tool-output files written. The full-screen Shell was not run; its onLost listener (src/tui/tui-shell.ts:8452-8461) was read and also cancels the turn and detaches the ref.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "Both lease-loss listeners cancel the running turn before detaching the ref, so the loop leaves at batch.aborted before the only emitter. The guide promises the row for this case and no signal excludes the aborted path."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-logic-w1:F-003",
+    "reviewer": "review-logic",
+    "severity": "major",
+    "problem": "A reviewer child turn that returns NEEDS_CONTEXT awaits the operator here. The trace is still in \"model.done\", a bookkeeping phase with the 10 minute limit. The new operator.wait phase wraps only the round-limit question and the UserPromptSubmit card.",
+    "impact": "In a Desktop review run by keryx shell, where the watcher is on, an operator who takes more than 10 minutes to answer gets a false turn.stall and a dump, up to three times, for a healthy turn. The rule elsewhere is that an operator wait gets 30 minutes.",
+    "suggested_fix": "Wrap the call: await whileOperatorAnswers(() => deps.requestReviewerContext!(assistantText)). Add a test like the round-limit one.",
+    "evidence": "src/commands/shell.ts wires askReviewerContext from desktopReviewerQuestion into createSpawnSubagentTool; spawn-subagent-tool.ts turns it into the child's requestReviewerContext; desk-reviewer-question.ts awaits askDesktopOperator with only the turn signal. LONG_TURN_PHASES and HUMAN_TURN_PHASES in call-diagnostics.ts do not contain model.done. The parent call's own stall check already dumped at stage \"reviewer-question\" before this PR; the child turn.stall is new.",
+    "confidence": "high",
+    "file": "src/commands/agent.ts",
+    "line": 4888,
+    "quote": "const answer = await deps.requestReviewerContext(assistantText);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "src/commands/agent.ts (requestReviewerContext, unwrapped)",
+        "src/commands/agent.ts (task-registry hold wait, up to 30 min in model.done; unattended runs only, no watcher found there)",
+        "src/commands/agent.ts (round-limit question, wrapped)",
+        "src/commands/agent.ts (UserPromptSubmit approver, wrapped)"
+      ],
+      "enumeration_method": "Read every await in runAgentTurnCore outside model.request, batch.spawn.wait and call.exec, and kept those that can pass 10 minutes. Hook timeouts are capped at 60 s and a recovery wait at 5 min. Approvals and ask_user run inside call.exec while their call is registered."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-logic-w1:F-003",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f003.test.ts` -> 0 pass, 1 fail. Path driven: desktopReviewerQuestion -> createSpawnSubagentTool askReviewerContext -> child runAgentTurn requestReviewerContext, with a real pending Desktop question. While it waits the child turn is in phase model.done and the parent call at stage reviewer-question. With Date.now moved forward, turn.stall rows are 0 at 9 min, 1 at 10.5 min (phase=model.done, phaseAgeMs=630008), 2 at 26 min, 3 at 42 min and still 3 at 74 min; the turn finished normally once answered. Each of those dumps also names the parent call at reviewer-question, a stall check the finding says predates this PR. The watcher was started by the test; src/commands/shell.ts:4390 starts it in the shell (read, not run).",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "An operator wait sits in a bookkeeping phase, against the change's own 30-minute rule. The base call watcher also omits the reviewer-question stage from HUMAN_STAGES, but no reason is given there, so it is not evidence of a choice."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-logic-w1:F-004",
+    "reviewer": "review-logic",
+    "severity": "major",
+    "problem": "LOST_LEASE_INPUT_NOTICE and needsLostLeaseNotice are used only in src/tui/tui-shell.ts. The readline loop runs an operator line after the lease was lost with no notice. CHANGELOG and shell-startup.md describe the notice for the Shell, without limiting it to the full-screen one.",
+    "impact": "In the readline Shell, an operator who types a message after the lease is lost gets an answer and no sign that this exchange is not kept. Only the one-time takeover line, printed at the moment of loss, says so. This is the case the notice was added for.",
+    "suggested_fix": "Print the notice in the readline loop before the line is run or held, using needsLostLeaseNotice, and in the --chat loop. Otherwise limit the CHANGELOG and docs to the full-screen Shell.",
+    "evidence": "keryx ctx rg for LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice, and a grep for \"Not saved\": the definition in lease.ts, the rule in tui-session-lease.ts, one call site in tui-shell.ts, tests. shell.ts changes in this PR add only noteSaveRefused. CHANGELOG: \"in the full-screen and the readline Shell alike. An operator message sent after the lease was lost gets a \\\"Not saved\\\" notice\".",
+    "confidence": "high",
+    "file": "src/commands/shell.ts",
+    "line": 3631,
+    "quote": "await runOperatorLine(line);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "src/tui/tui-shell.ts (runLine, shows it)",
+        "src/commands/shell.ts (readline agent loop, missing)",
+        "src/commands/shell.ts (--chat loop, missing)"
+      ],
+      "enumeration_method": "Searched both symbols and the notice text across src, docs and CHANGELOG; matched against the two watchLeaseLoss users in shell.ts and the TUI lease holder."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-logic-w1:F-004",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run in this pass (real runShell and runAgentRepl, lease taken over after turn 1, two more messages sent) -> 0 pass, 2 fail on the \"Not saved\" assertion; in each loop model calls=3, second and third turns not saved, takeover lines=1, \"Not saved\" lines=0. Outside tests and definitions the notice is used only in src/tui/tui-shell.ts. CHANGELOG.md:25 and docs/docs/guides/shell-startup.md:76-78 state the notice without limiting it to the full-screen Shell. Same result as research-evidence/verifier-pass-1.txt.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The CHANGELOG names both Shells just before promising the notice, and only the full-screen Shell prints it. Printing it in readline matches the compact refusal, which both already print."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-logic-w1:F-005",
+    "reviewer": "review-logic",
+    "severity": "minor",
+    "problem": "Ownership is decided by the provider call id with the ~n suffix removed, across all turns. This file's own begin() comment says provider ids are not unique across turns, and the OpenAI-compatible adapter builds ids such as call_idx:0 when the provider sends none. The PR body and the comment here say another turn's calls never hide a stall.",
+    "impact": "With such ids, a turn parked in call.exec or batch.spawn.wait after its own call settled is treated as waiting while any other turn has a call under the same id. The window is narrow, because the turn must park between call.end and the next phase.",
+    "suggested_fix": "Match on the registry key: record the key begin() returned against the turn. Otherwise soften the claim in the comment and the PR body.",
+    "evidence": "src/harness/provider/compat/openai-compat-provider.ts: id: toolCallId ?? `call_${key...}` with key idx:<index>. The test \"a call registered under a collision key (id~n) still counts as the turn's own\" already has two different calls sharing c1.",
+    "confidence": "medium",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 365,
+    "quote": "const inFlight = new Set([...calls.keys()].map(baseCallId));",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-logic-w1:F-005",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The id match contradicts the base statement that provider ids are not unique across turns. Matching on the registry key is a sound fix."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-logic-w1:F-006",
+    "reviewer": "review-logic",
+    "severity": "minor",
+    "problem": "openLeasedSession returns the existing handle for a session this process already holds, and load() adds another onLost listener to it each time. The editor profile reaches registry.load for a held session; the shell profile returns earlier through loadHeldSession.",
+    "impact": "After session/new followed by session/load of the same session, one loss writes two session.lease_lost rows, and one more per reload. The count no longer means lost leases.",
+    "suggested_fix": "Subscribe only when the lease differs from the one already registered for this session id, or keep and call the unsubscribe function.",
+    "evidence": "src/session/lease.ts leaseSession: an unreleased, unlost entry in heldByThisProcess is returned with minted: false; onLost adds to a Set of distinct closures. src/acp/server.ts handleSessionLoad: wasHeld is computed for exactly this editor-profile reload. Traced by reading, not run.",
+    "confidence": "high",
+    "file": "src/acp/session.ts",
+    "line": 237,
+    "quote": "      lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-logic-w1:F-006",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The base comment in handleSessionLoad treats an editor-profile reload of a held session as the same hold, which supports one listener per hold rather than one per load."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-logic-w2:F-007",
+    "reviewer": "review-logic",
+    "severity": "minor",
+    "problem": "needsLostLeaseNotice documents that a line from another agent gets no notice. An <hc from=...> line typed by herdr-core arrives with origin \"operator\" and no source. It is recognised only a few lines later, by agentShaped (looksLikeHcMessage), after the notice was printed.",
+    "impact": "After a lost lease, each agent-typed line prints the operator notice, against the documented rule. Nothing is lost; the rule and the call site disagree for the next editor.",
+    "suggested_fix": "Compute agentShaped before the notice and pass fromOperator: origin === \"operator\" && source === undefined && !agentShaped.",
+    "evidence": "src/tui/tui-shell.ts runLine: the notice block comes before const agentShaped = source === undefined && (origin === \"agent-message\" || looksLikeHcMessage(line)).",
+    "confidence": "high",
+    "file": "src/tui/tui-shell.ts",
+    "line": 10236,
+    "quote": "fromOperator: origin === \"operator\" && source === undefined,",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-logic-w2:F-007",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The base comment at agentShaped says such a line is another agent's, not the operator's. The notice ignores that distinction although its own rule documents it."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-performance-w1:F-001",
+    "reviewer": "review-performance",
+    "severity": "minor",
+    "problem": "Every `keryx acp` process now creates a new journal file named with a random UUID, and nothing removes old ones. Rotation limits one process to 1 MB plus one `.1` copy; the number of files in `diagnostics/` has no limit.",
+    "impact": "Keryx Desktop starts an ACP process per project window launch and one for the assistant chat, so the directory gains a file per launch, up to about 2 MB each for a long-lived process (plus a stall dump file of up to about 1 MB). The cost is slow disk growth and a directory that is harder to search for the incident journal. No slowdown of a user path was shown.",
+    "suggested_fix": "When a continuous journal starts, delete `*.events.ndjson`, `*.events.ndjson.1` and stall dump files in `diagnostics/` older than a set age (for example 14 days), best-effort and once per process. Putting it in `createCallDiagnostics().start` covers `keryx shell` too. Skip recent files, which a live process may still be writing.",
+    "evidence": "src/lib/diagnostics-journal.ts builds one file per sessionId and only renames it to `.1` at the cap. `keryx ctx rg` for prune|cleanup|retention|unlinkSync|rmSync over src/lib/config-dir.ts, call-diagnostics.ts, diagnostics-journal.ts and src/tui/diag-command.ts found only two unlinks of temporary files, and the search for \"diagnostics\" as a path segment in src found no other user of the directory. Launch sites: apps/desktop/src-tauri/src/bridge.rs `launch` (one window), assistant_chat.rs ASSISTANT_ACP_ARGS, src/commands/assistant.ts `assistantServiceHost`. `keryx shell` already had the same gap; this change extends it to ACP.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 640,
+    "quote": "sessionId: options.sessionId ?? `acp-${randomUUID()}`,\n    continuous: true,",
+    "locator": {
+      "state": "derived",
+      "method": "whitespace-normalised",
+      "reported_line": null
+    },
+    "dedupe_key": "diagnostics-journal-no-retention",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/commands/acp.ts:startAcpDiagnostics",
+        "src/commands/shell.ts:callDiagnostics.start (pre-existing)"
+      ],
+      "enumeration_method": "keryx ctx rg 'createDiagnosticsJournal|callDiagnostics\\.start|diagnostics\\.start\\(' src: 2 production callers of start"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-performance-w1:F-001",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The shell has the same gap, but no stated decision to keep old journals was found, and the change adds a new class of launches to it. An age-based cleanup at start is ordinary log-retention practice."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-pr-contract-w1:F-001",
+    "reviewer": "review-pr-contract",
+    "severity": "major",
+    "problem": "The guide, the CHANGELOG and the PR body say, without limiting it to the full-screen shell, that an operator message sent after the lease was lost gets a \"Not saved\" notice. Only the TUI prints it. Neither readline loop in src/commands/shell.ts (agent REPL and --chat) does: the only change there is `leaseWatch.noteSaveRefused()`, which writes to the journal, not to the operator.",
+    "impact": "Trigger: `keryx shell --no-tui` (or the readline fallback, or chat mode), another shell takes the session over, the operator types another message. Outcome: the turn runs, nothing of it is saved, and no notice is printed for that message. A reader who trusts the guide takes the missing notice to mean the message was kept. The one-time take-over line printed when the lease is lost is unchanged from base; it is the per-message notice that is missing.",
+    "suggested_fix": "Print LOST_LEASE_INPUT_NOTICE before an operator turn in both readline loops when `leaseWatch.canPersist()` is false (move needsLostLeaseNotice next to the notice in src/session/lease.ts so all surfaces share it), or limit the sentence in the guide, CHANGELOG and PR body to the full-screen shell.",
+    "evidence": "pr-context.md: \"An operator message sent after the lease was lost gets a \\\"Not saved\\\" notice (`LOST_LEASE_INPUT_NOTICE`)\", in a section headed `src/session/lease.ts`, `src/tui/*`, `src/commands/shell.ts`; and \"stops the shell from dropping input without telling the operator\". CHANGELOG says \"in the full-screen and the readline Shell alike\" one sentence before the notice claim. `keryx ctx rg \"LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice\"` finds the declaration in src/session/lease.ts, the rule in src/tui/tui-session-lease.ts, its test, and one use, in src/tui/tui-shell.ts; none in src/commands/shell.ts. Read there: `runOperatorLine` goes from the typed line to runAgentTurn with no lease check that prints, and the chat loop goes from the blank-line check to `history.push({ role: \"user\", ...})` likewise.",
+    "confidence": "high",
+    "file": "docs/docs/guides/shell-startup.md",
+    "line": 76,
+    "quote": "mark the moment this Shell stopped saving the conversation; an operator\nmessage sent after that is answered with a \"Not saved\" notice (a shell\ncommand such as `/new` is not).",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "lost-lease-notice-missing-in-readline",
+    "class_scope": {
+      "sites": [
+        "docs/docs/guides/shell-startup.md (Continuous Shell section, \"answered with a \\\"Not saved\\\" notice\")",
+        "CHANGELOG.md (Unreleased, \"A Shell that stops saving says so\")",
+        "src/commands/shell.ts runOperatorLine (readline agent REPL): no notice",
+        "src/commands/shell.ts chat loop, before history.push of the user line: no notice",
+        "src/tui/tui-shell.ts submit path: notice present"
+      ],
+      "enumeration_method": "keryx ctx rg \"LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice\" and \"watchLeaseLoss\\(|noteSaveRefused\" over src, docs, README.md, CHANGELOG.md, .metaproject/wiki; the three interactive surfaces are the three non-ACP watchLeaseLoss callers (two in shell.ts, one behind createTuiLeaseHolder). ACP answers each refused turn with an error."
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-pr-contract-w1:F-001",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (shell-startup.md:76-78), CHANGELOG.md:25 and the PR body in pr-context.md state the notice without limiting it to the full-screen Shell. `git diff f36105b7 -- src/commands/shell.ts` holds only the two save() guards that now call noteSaveRefused(), which journals. The one print site is src/tui/tui-shell.ts:10240 (read, not run). The loops were driven directly, not through `keryx shell --no-tui`.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The claim in the guide and CHANGELOG is wider than the code, and the PR body's stated aim is to stop dropping input without telling the operator. Either offered fix is sound."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-pr-contract-w1:F-002",
+    "reviewer": "review-pr-contract",
+    "severity": "minor",
+    "problem": "\"The journal does not grow with every tool call\" is not true, and the same guide section says so two paragraphs earlier (\"The journal records call start, stage and completion events\"). Every tool call still writes `call.begin` and `call.end` rows, and a watched call writes `call.stage` rows. What the change keeps out of the journal is the per-call turn phases.",
+    "impact": "A reader sizing the 1 MB rotation, or looking for a call in the journal, is told tool calls add nothing to it. The same sentence is in the CHANGELOG and the PR body.",
+    "suggested_fix": "Say \"so the turn trace adds no row per tool call; call start and completion are still journaled\" in the guide, CHANGELOG and PR body.",
+    "evidence": "src/lib/call-diagnostics.ts at head: `persist(\"call.begin\", { id: key, name });` in begin() and `persist(\"call.end\", { id, outcome, ageMs: now() - call.startedAt });` in end(). src/commands/agent.ts executeCallRegistered calls callDiagnostics.begin/end around every non-spawn tool; spawn_subagent goes through runWithCallWatchdog, which does the same. PR body: \"so the journal does not grow with every tool call\".",
+    "confidence": "high",
+    "file": "docs/docs/guides/shell-startup.md",
+    "line": 69,
+    "quote": "not grow with every tool call. Snapshots list open turns with the phase each",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "journal-does-not-grow-overclaim",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-pr-contract-w1:F-002",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "begin() and end() persist a row for every call, and the same guide section says so. The sentence is wrong as written; the correction is small and sound."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-pr-contract-w1:F-003",
+    "reviewer": "review-pr-contract",
+    "severity": "minor",
+    "problem": "The PR description ends with \"_Generated by [Claude Code](https://claude.ai/code)_\", and commits dd53e929, 197de4ac, 39167c0b and 997a0a07 carry \"Co-Authored-By: [model] <noreply@anthropic.com>\". The project rule .metaproject/rules/process/agent-conduct.mdc, rule 1, forbids both forms.",
+    "impact": "The attribution lines enter the public history on merge; the rule file calls them noise in every log and review. No runtime effect.",
+    "suggested_fix": "Remove the footer from the PR description. For the commits, a squash merge with a clean message avoids rewriting the branch; that is the owner's decision.",
+    "evidence": "pr-context.md, last lines of \"Intent (round 1)\"; `git log f36105b7..023b5900`; agent-conduct.mdc: \"No `Co-Authored-By:` trailer that names an AI model, agent or tool, and no \\\"Generated by …\\\" / \\\"Generated with …\\\" line that names one, in commit messages, PR descriptions\".",
+    "confidence": "high",
+    "file": null,
+    "line": null,
+    "quote": null,
+    "dedupe_key": "ai-attribution-in-pr-and-commits",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-pr-contract-w1:F-003",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The project rule forbids both forms and is in the base. Commit dd53e929 predates the rule's arrival on this branch, but 39167c0b and 997a0a07 follow the merge that brought it in, and the PR footer is current. No exemption applies."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-pr-contract-w2:F-004",
+    "reviewer": "review-pr-contract",
+    "severity": "minor",
+    "problem": "The rule the PR body points to documents that a line \"from another source (hub, Telegram) or another agent\" gets no notice, but this call site counts an agent line that herdr-core typed into the composer as the operator's. Such a line arrives with origin \"operator\" and no source; that is why `agentShaped`, computed a few lines below, also tests `looksLikeHcMessage(line)`.",
+    "impact": "After a lost lease, an `<hc from=\"…\">` line prints the \"Not saved\" notice as if the operator had written it. The notice text is still true, so the cost is a rule comment and a call site that disagree for whoever edits them next.",
+    "suggested_fix": "Compute `agentShaped` before the notice and pass `fromOperator: origin === \"operator\" && source === undefined && !agentShaped`, or drop \"another agent\" from the comment on needsLostLeaseNotice.",
+    "evidence": "src/tui/tui-session-lease.ts, needsLostLeaseNotice comment: \"a line from another source (hub, Telegram) or another agent is answered where it came from\". src/tui/tui-shell.ts: \"Flow 481: another agent's line (herdr-core typed it), not the operator's\" above `const agentShaped = source === undefined && (origin === \"agent-message\" || looksLikeHcMessage(line));`. PR body: \"The rule is `needsLostLeaseNotice` in `src/tui/tui-session-lease.ts`\". By code reading; not run.",
+    "confidence": "medium",
+    "file": "src/tui/tui-shell.ts",
+    "line": 10236,
+    "quote": "fromOperator: origin === \"operator\" && source === undefined,",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "lost-lease-notice-agent-typed-line",
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-pr-contract-w2:F-004",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The rule comment excludes another agent's line and the base code classifies an hc line as one, yet the call site counts it as the operator's. The fix restores agreement."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-testing-practices-w1:F-001",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "No test pins that a new phase restarts the stall clock. Deleting `turn.phaseSince = now()` from `turnPhase` leaves both diagnostics suites green, because every stall test enters its phase at the same fake time the turn began. The test for the report cap does enter a second phase later, but it waits another 10 minutes, so it passes with or without the reset. The same gap covers `turn:<id>` in the freshness set: no test has a second suspect appear inside the 15 minute repeat window.",
+    "impact": "The stall window is the core rule of this change. If a later edit drops the reset, every turn older than 10 minutes would be reported as stalled at its next bookkeeping phase, and the suite would stay green.",
+    "suggested_fix": "Add a test: begin a turn, advance 9 minutes in `model.request`, move to `batch.end`, advance 2 minutes, tick, expect no dump; advance 8 more, tick, expect one. Add a second: turn A stalls and is dumped, turn B stalls 1 minute later, expect a second dump without waiting for the repeat window.",
+    "evidence": "Mutants cd-phase-clock-not-reset and cd-turn-id-not-fresh: exit 0 with `bun test src/lib/call-diagnostics.test.ts src/lib/call-diagnostics-continuous.test.ts`. 26 of 32 mutants in this file were killed by the same command.",
+    "confidence": "high",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 452,
+    "quote": "      turn.phaseSince = now();",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "unpinned-stall-clock",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/lib/call-diagnostics.ts (turnPhase: phaseSince reset)",
+        "src/lib/call-diagnostics.ts (tick: `turn:` ids in the freshness set)"
+      ],
+      "enumeration_method": "mutated every state write and condition the diff adds to call-diagnostics.ts (32 mutants); these are the survivors that change when a stall is reported"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-testing-practices-w1:F-001",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The stall window is the core rule of the change and its clock reset is unpinned. No signal excuses the gap, and the proposed behavioural test is sound."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-testing-practices-w1:F-002",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "The \"Not saved\" notice is tested only as a boolean predicate. Nothing checks that the full-screen shell calls it or prints `LOST_LEASE_INPUT_NOTICE`, nor that the shell maps `origin`, `source` and the slash-command lookup to the predicate correctly. Disabling the call, treating every source as the operator, or treating commands as messages all leave the nearest suites green.",
+    "impact": "This notice is the user-visible half of the change and an acceptance criterion. The next edit to `runLine` can remove it, or show it for `/new` or a Telegram line, without a failing test.",
+    "suggested_fix": "Move the mapping and the print into a small helper in `tui-session-lease.ts`, for example `noticeForLostLease({ line, origin, source, skipSlashRouting, canPersist })` returning the text or undefined, and test it with a plain line, `/new`, a Telegram line and an agent message. Then pin the call in `runLine`, as the repository already does for `whilePersisting` in this file.",
+    "evidence": "Mutants ts-notice-never, ts-notice-any-source, ts-notice-on-commands: exit 0 with `bun test src/tui/tui-shell.test.ts src/tui/tui-session-lease.test.ts src/tui/turn-loop.test.ts`. A search of src/tui and src/commands/shell*.test.ts finds no reference to LOST_LEASE_INPUT_NOTICE. A wider run over 68 suites that mention tui-shell was stopped at its time limit and gave no result. No mutant in tui-shell.ts was killed (0 of 5), so severity-audit may raise this finding.",
+    "confidence": "medium",
+    "file": "src/tui/tui-shell.ts",
+    "line": 10235,
+    "quote": "      if (needsLostLeaseNotice({",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "unpinned-lost-lease-notice-wiring",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/tui/tui-shell.ts (runLine)"
+      ],
+      "enumeration_method": "grep for needsLostLeaseNotice and LOST_LEASE_INPUT_NOTICE over src: one production caller"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-testing-practices-w1:F-002",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The mapping from origin, source and command to the rule is untested, and a small helper would make it testable. The second half of the fix is weak: src/shell-source-audits.test.ts (in the base) counts tests that read tui-shell.ts as text and aims to reduce them, so prefer the helper test to a new source pin."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-testing-practices-w1:F-003",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "No test drives a refused save through a shell. `watchLeaseLoss` is tested by calling `noteSaveRefused()` directly, but removing the call from any of the three save paths, or emptying the holder method that forwards it, leaves the suites green. In the readline agent REPL, disabling the reshaped guard itself, so that `save` goes on to `persistHistory` after the lease is lost, also survives.",
+    "impact": "An acceptance criterion says both shells journal the first refused save. A later edit can lose that row in one shell, or the readline REPL guard that stops it overwriting another shell's transcript, with nothing red.",
+    "suggested_fix": "In `shell-lease.test.ts`, where the chat shell already has a take-over scenario, assert that `callDiagnostics` counts one `session.save_refused` after two saves, and add the same scenario for `runAgentRepl` that also asserts the transcript on disk is unchanged. In `tui-session-lease.test.ts`, assert that the holder's `noteSaveRefused()` raises the counter.",
+    "evidence": "Mutants sh-chat-refused-not-noted, sh-agent-repl-refused-not-noted, sh-agent-repl-save-guard-off, ts-refused-not-noted, tl-holder-refused-noop: exit 0. shell.ts was run against shell-lease, shell-lease.process, shell-chat-preservation, shell-chat-session-sync, shell-session-sync, shell-agent-repl, shell and shell-bus tests; the TUI files against tui-shell, tui-session-lease and turn-loop tests. The chat shell guard (sh-chat-save-guard-off) was killed, so the scenario to copy exists.",
+    "confidence": "high",
+    "file": "src/tui/tui-shell.ts",
+    "line": 8470,
+    "quote": "        sessionLease.noteSaveRefused();",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "unpinned-save-refused-wiring",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/commands/shell.ts (runShell save)",
+        "src/commands/shell.ts (runAgentRepl save)",
+        "src/tui/tui-shell.ts (saveSession)",
+        "src/tui/tui-session-lease.ts (createTuiLeaseHolder.noteSaveRefused)"
+      ],
+      "enumeration_method": "grep for noteSaveRefused over src: three save paths and the holder forwarder; each mutated"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-testing-practices-w1:F-003",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The save paths' journaling, and the readline REPL guard the diff reshapes, are unpinned. The fix is behavioural and copies an existing take-over scenario, so it does not meet the source-audit limit."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-testing-practices-w1:F-004",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "Nothing checks that `keryx acp` starts the diagnostics watcher. The new test calls `startAcpDiagnostics` itself. Replacing the call in `acpCommand` with a no-op leaves `acp.test.ts` and the real-process suite green, and so does removing the stop in `finally`.",
+    "impact": "An acceptance criterion says `keryx acp` runs the watcher. Without that one line Desktop turns reach no journal and `turn.stall` never fires, which is the state this change sets out to end, and no test would notice.",
+    "suggested_fix": "In `acp.process.test.ts`, after `initialize`, wait until `conn.stderrText()` contains `continuous diagnostics -> `, read that file under the sandbox home and expect a `session.start` row. After a clean shutdown expect `session.stop`.",
+    "evidence": "Mutants ac-watcher-never-started and ac-watcher-not-stopped: exit 0 with `bun test src/acp/session-lease.test.ts src/commands/acp.test.ts src/commands/acp.process.test.ts`. The mutant that prints the path on stdout was killed, so the protocol stream is pinned.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 708,
+    "quote": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "unpinned-acp-watcher-start",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/commands/acp.ts (acpCommand: start)",
+        "src/commands/acp.ts (acpCommand: finally)"
+      ],
+      "enumeration_method": "grep for startAcpDiagnostics over src: one production caller"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-testing-practices-w1:F-004",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The line that starts the watcher is what makes the Desktop part of the change work, and only the helper is tested. The existing process suite is a natural place for the check."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-testing-practices-w1:F-005",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "The stall rules are tested with hand-made phases, but the labels and ids that `runAgentTurn` really sends are only partly pinned. Dropping `callIds` from the spawn wait, dropping the `call.exec` phase, or dropping `model.request` before either final round leaves every agent suite green.",
+    "impact": "Each of these labels keeps a healthy long wait from being called a stall. Without `callIds`, a spawn batch running longer than 10 minutes is reported although its children are in flight; without `call.exec` or `model.request`, a long tool call or a long final answer is judged as bookkeeping. A later edit can bring back those false reports unseen.",
+    "suggested_fix": "In the five-spawn test, read `callDiagnostics.openTurns()` from inside the spawn tool and expect phase `batch.spawn.wait` with `waitingOn` equal to the five ids. Do the same inside a plain tool for `call.exec`, and inside the provider stream of the wrap-up and submit-result rounds for `model.request`.",
+    "evidence": "Mutants ag-spawn-wait-no-callids, ag-call-exec-dropped, ag-model-request-submit-final-dropped, ag-model-request-wrap-up-dropped: exit 0, first with agent, agent-lifecycle-hooks, agent.slate-trail, agent-tool-call-budget and agent-untrusted-batch tests, then with all src/commands/agent*.test.ts except the external and process ones.",
+    "confidence": "high",
+    "file": "src/commands/agent.ts",
+    "line": 5262,
+    "quote": "callIds: spawnConcurrencyCandidates.map((c) => c.id)",
+    "locator": {
+      "state": "derived",
+      "method": "substring",
+      "reported_line": null
+    },
+    "dedupe_key": "unpinned-turn-phase-wiring",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/commands/agent.ts (batch.spawn.wait callIds)",
+        "src/commands/agent.ts (call.exec)",
+        "src/commands/agent.ts (model.request before finishWithSubmitResult)",
+        "src/commands/agent.ts (model.request before finishWithBudgetSummary)"
+      ],
+      "enumeration_method": "one mutant per turnPhase call in agent.ts (grep \"turnPhase(\"); listed are the survivors whose label or ids decide the stall verdict"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-testing-practices-w1:F-005",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "These labels and ids decide whether a healthy long wait is reported as a stall, and they are not pinned where runAgentTurn sends them. The suggested tests observe behaviour."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-testing-practices-w1:F-006",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "Two parts of the journal contract are not pinned. Removing `batch.spawn.settled` from the journaled phases stays green, because the journal test never sends that phase and the five-spawn test reads the in-memory ring. The `turn.end` outcome sent by `runAgentTurn` is not checked either: making it always `error` or always `completed` survives.",
+    "impact": "The settled row separates \"children still running\" from \"results lost afterwards\", which is the question the incident left open. Its loss, or a wrong outcome on every turn, would show only when someone reads a journal after the next incident.",
+    "suggested_fix": "Send `batch.spawn.settled` in the continuous journal test and expect its row. Add an agent test that starts a continuous journal in a temporary directory, runs one normal turn and one whose core throws, and expects `outcome` to be `completed` and then `error`.",
+    "evidence": "Mutants cd-journal-settled-dropped (`bun test src/lib/call-diagnostics.test.ts src/lib/call-diagnostics-continuous.test.ts`), ag-outcome-always-error and ag-outcome-always-completed (all src/commands/agent*.test.ts except external and process): exit 0.",
+    "confidence": "high",
+    "file": "src/lib/call-diagnostics.ts",
+    "line": 152,
+    "quote": "new Set([\"batch.spawn.wait\", \"batch.spawn.settled\", \"batch.end\"])",
+    "locator": {
+      "state": "derived",
+      "method": "substring",
+      "reported_line": null
+    },
+    "dedupe_key": "unpinned-journal-contract",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/lib/call-diagnostics.ts (JOURNALED_TURN_PHASES)",
+        "src/commands/agent.ts (turnOutcome)"
+      ],
+      "enumeration_method": "one mutant per journal row the diff adds (turn.begin, turn.phase, turn.end, turn.stall) and per value it carries"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-testing-practices-w1:F-006",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "batch.spawn.settled and the turn outcome are documented journal content with no test at the point of use. No signal marks them as optional."
+    },
+    "source": "internal"
+  },
+  {
+    "id": "review-testing-practices-w1:F-007",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "The Desktop lease-loss event is tested only for a session made with `session/new`. The second registration, for a session opened from disk, can be deleted with the suites green.",
+    "impact": "A reopened session is an ordinary Desktop path. If its registration is lost, a take-over there leaves no `session.lease_lost` row.",
+    "suggested_fix": "Run the existing take-over test a second time with `session/load` and assert the same two counters, or register the listener in one shared helper used by both paths.",
+    "evidence": "Mutant se-load-loss-not-journaled: exit 0 with src/acp/session-lease.test.ts, src/commands/acp.test.ts and src/commands/acp.process.test.ts, and again with src/acp/session.test.ts, session-lease, server-archive and shell-session-switch tests. Its sibling se-new-loss-not-journaled was killed.",
+    "confidence": "high",
+    "file": "src/acp/session.ts",
+    "line": 237,
+    "quote": "      lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "unpinned-acp-load-lease-loss",
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/acp/session.ts (new session: pinned)",
+        "src/acp/session.ts (opened session: unpinned)"
+      ],
+      "enumeration_method": "grep for session.lease_lost in src/acp: two registrations"
+    },
+    "global_id": "2026-12-23-review-flow-mrciphersmith-keryx-pr-1223#review-testing-practices-w1:F-007",
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "session-model",
+      "reasoning": "The load path has its own listener registration with no test. Sharing one helper, as suggested, also removes the duplicated code."
+    },
+    "source": "internal"
+  }
+]

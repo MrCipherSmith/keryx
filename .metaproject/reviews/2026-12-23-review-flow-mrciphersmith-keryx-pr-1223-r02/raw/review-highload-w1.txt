@@ -1,0 +1,37 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "No concurrency defect found in the slice-01 code. Turn and call state is keyed per turn, every opened turn is closed in a finally, and the retry and hold waits are bounded or carry their own phase. Defects rooted in the shared diagnostics module are reported in wave 2.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## High-Load Review (wave 1)
+Scope: f36105b..841f07f4b, diff mode, slice-01 (read as `git diff` of the same files). Load profile: not provided. Triggers used: up to 10 parallel subagents per batch, up to 8 held sessions in one `keryx acp` process, another process taking a session lease.
+
+Findings: none in any group.
+
+Verified clean, by reading (no command or test was run by me):
+- Turn lifetime: `runAgentTurn` in src/commands/agent.ts opens the turn directly before the `try` and calls `turnEnd` first in the `finally`. A throw or abort cannot leave a registry entry. A child whose promise never settles does stay open; its stall reports are capped at 3 per phase.
+- Parallel turns: `lastTurnPhase` and `detachedOutputNoted` are locals of `runAgentTurnCore`, so subagents do not overwrite each other. `whileOperatorAnswers` restores the phase in a `finally`.
+- Call ownership in a parallel batch: `runConcurrentSpawnBatch` -> `executeCall` -> `runWithCallWatchdog` / `executeCallRegistered` calls `callDiagnostics.begin` inside the turn's async context, before any approval wait. An approval card inside a call therefore counts as a call in flight.
+- Retry wait in `model.done`: `recoveryDelayMs` is capped at 300 s (`RECOVERY_MAX_RETRY_AFTER_MS`), under the 10 minute stall limit, and each retry sets a new phase. Desktop stops after 12 retries.
+- `tasks.wait`: subscription, timer and abort listener are all removed after the wait.
+- src/commands/acp.ts: one `start` per process with a random file id, stopped in `finally`. Two Desktop processes do not share a journal file.
+- src/acp/server.ts: `session.save_refused` is one row per refused turn, not per checkpoint, and names the session.
+- src/commands/shell.ts: both `save` functions refuse before writing and journal through the once-per-lease guard.
+
+Not checked: no test was run by me. The saved run in research-evidence/verify-changed-tests-1.txt reports 494 pass, 2 skip, 0 fail. No load or multi-process run was made.
+

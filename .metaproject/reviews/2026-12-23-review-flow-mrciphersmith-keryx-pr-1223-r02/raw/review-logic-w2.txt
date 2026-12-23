@@ -1,0 +1,84 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Stall rules, report cap, lease journaling and the full-screen notice match the described behaviour. Two minor findings: call rows cannot be attributed to a turn or session, and a reviewer question still triggers the 10 minute call stall. One info.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [
+    {
+      "id": "F-101",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "persist(\"call.begin\", { id: key, name });",
+      "problem": "The PR gives each call its owning turn (`DiagCall.turnId`) but writes it nowhere. `call.begin`, `call.stage` and `call.end` rows, the `calls` of journal snapshots, and the `calls` of a dump carry only the provider's call id. `turn.phase` and `turn.end` rows can be joined to a session through `turn.begin`; call rows cannot be joined to anything.",
+      "impact": "The body says of the one-per-process Desktop journal that `its rows name the session`, and the CHANGELOG repeats it. With two Desktop sessions running tools at once, or a parent and its subagents, a call row or a stuck call in a dump cannot be attributed. The code itself notes that provider call ids repeat across turns.",
+      "suggested_fix": "Add `turnId` (an id only) to the three call rows and to both `calls` projections when it is defined, or narrow the claim in the body and CHANGELOG to turn and session rows, as the guide already does.",
+      "evidence": "The `persist(\"call.*\")` sites, `persistSnapshot` and `snapshot()` in call-diagnostics.ts all list their fields explicitly and none includes `turnId`; its only reader is `ownCallInFlight`.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "call-rows-no-turn-or-session",
+      "blocking_merge": false
+    },
+    {
+      "id": "F-102",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "const HUMAN_STAGES: ReadonlySet<string> = new Set([\"approval\"]);",
+      "problem": "A reviewer's question gets the 30 minute limit only on the child's turn. The parent's `spawn_subagent` call is at stage `reviewer-question` for the same wait, and that stage is not in `HUMAN_STAGES`, so the call check dumps a `stall` after 10 minutes.",
+      "impact": "The body and guide say a turn waiting on a reviewer's question gets 30 minutes. An operator who takes 10 to 30 minutes to answer still causes a stall dump, and repeats every 15 minutes, with nothing stuck. The stage gap predates this change (02b0f35f8, #1165); the new promise makes it visible.",
+      "suggested_fix": "Add `\"reviewer-question\"` to `HUMAN_STAGES` here, and add a test with a watched call in that stage at 29 and 30 minutes.",
+      "evidence": "Path: spawn-subagent-tool.ts subscribes `activity.onWait(toolCtx.onReviewerWait)`; agent.ts maps it to `mark(waiting ? \"reviewer-question\" : \"invoke\")`; call-watchdog.ts forwards it to `callDiagnostics.stage` and pauses its own timer for exactly this stage; `tick()` applies the human factor only to `HUMAN_STAGES`.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "reviewer-question-call-stage-limit",
+      "blocking_merge": false,
+      "location_class": "pre-existing"
+    },
+    {
+      "id": "F-103",
+      "severity": "info",
+      "file": "src/session/lease.ts",
+      "line": null,
+      "quote": " * answered when it was typed.\n */",
+      "problem": "The reason given for not notifying a queued line, that it was answered when it was typed, does not hold for a line queued before the lease was lost. Such a line had no notice when typed and gets none when it runs.",
+      "impact": "The line runs unsaved without its own notice. The operator has just been shown the one-time take-over message that this shell no longer saves, so this is a wording gap in a stated decision, not silent loss.",
+      "suggested_fix": "No change required. If wanted, let the queue remember whether a line was already answered instead of passing `fromQueue: true` for all.",
+      "evidence": "tui-shell.ts passes `true` for every line the turn loop drains; the readline held queue behaves the same because its check runs before `heldQueue.push`.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "queued-before-loss-no-notice",
+      "blocking_merge": false,
+      "publication": "question"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 2,
+    "info": 1
+  }
+}
+```
+
+## Logic Review, wave 2
+
+- Range: f36105b..841f07f4b, diff mode. Spec compliance gate: ran against the PR body. Spec gaps (blocker): none.
+
+### Verified clean (by reading)
+- Stall rules in `tick()`: `long` phases are never judged, `tools` phases only without an own call in flight (owner turn and id must both match, `~n` stripped), `operator` at three windows. Every `turnPhase` resets the clock and the report count.
+- Report cap: a capped turn leaves the suspect set, so it stops causing dumps.
+- Journal grain: only `batch.spawn.wait`, `batch.spawn.settled` and `batch.end` are `journaled`; `callIds` never reach the file.
+- `session.lease_lost`: written in `markLost` behind the `lost || released` guard, the only place that sets `lost`, so once per handle. The flag is set before listeners run.
+- `session.save_refused`: once per tracked lease in `watchLeaseLoss`; `track` resets it only for a different handle. All three interactive `save` functions call it.
+- Full-screen notice: the check is before the busy and held branches, so a message typed while main is busy is answered once; Telegram, Hub, agent-shaped and drained lines are excluded.
+- Regenerated coverage JSON: sampled; the sampled changes are digests only.
+
+### Not checked
+- No code was run. The full-screen Shell was read only (a stated limit in the PR body).
+- The coverage JSON was not read line by line, as the brief directs.

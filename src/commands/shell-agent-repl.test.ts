@@ -442,7 +442,7 @@ describe("flow 275 T8/F3 — held-turn wiring, the completion-wake held gate, an
     expect(adapted.heldBy?.("git-publish")).toEqual({ name: "alice", reason: "cutting the release" });
   });
 
-  test("a line held after the lease was lost is answered as not saved once, when it is typed", async () => {
+  test("a line held after the lease was lost is kept in a new session once it runs", async () => {
     const exitCode = process.exitCode;
     const leaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
     const session = runningRepl({
@@ -464,15 +464,23 @@ describe("flow 275 T8/F3 — held-turn wiring, the completion-wake held gate, an
     const notices = (): number => session.output().split("Not saved: another shell took this session over").length - 1;
     try {
       session.push("held question");
-      await waitUntil(() => notices() === 1, `the notice for the held line\n${session.output()}`);
+      await waitUntil(() => session.output().includes("Your line is queued"), `the line to be held\n${session.output()}`);
       expect(session.output()).not.toContain("ran it");
       await resumePauseLease(busRoot, { leaseId, by: { instanceId: randomUUID(), name: "peer", origin: "cli" } });
       await session.busBox.current?.leaseView().refresh();
       session.push("");
       await waitUntil(() => session.output().includes("ran it"), `the held line to run\n${session.output()}`);
-      expect(notices()).toBe(1);
       session.push("/exit");
       await session.done;
+      expect(notices()).toBe(0);
+      expect(session.output().split("kept in a new session")).toHaveLength(2);
+      const sessionsDir = path.dirname(path.dirname(lease.lockPath));
+      const holding = readdirSync(sessionsDir).filter((name) => {
+        const archive = path.join(sessionsDir, name, "archive.jsonl");
+        return existsSync(archive) && readFileSync(archive, "utf8").includes("held question");
+      });
+      expect(holding).toHaveLength(1);
+      expect(holding[0]).not.toBe(path.basename(path.dirname(lease.lockPath)));
     } finally {
       rival.handle.release();
       // A shell that lost its lease reports a failed shutdown; that is not this test run's result.
@@ -1605,7 +1613,7 @@ describe("flow 415 — agent /new preservation barriers", () => {
       expect(process.exitCode ?? 0).toBe(savedExitCode ?? 0);
     } finally { releaseRival?.(); }
   });
-  test("a message sent after lease loss is answered as not saved, and the refused save is journaled", async () => {
+  test("a message sent after lease loss is kept in a new session, and the refused save is journaled", async () => {
     const leaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
     const at = new Date().toISOString();
     const owner: SessionLeaseOwner = {
@@ -1633,7 +1641,14 @@ describe("flow 415 — agent /new preservation barriers", () => {
       })(), { printPrompt: () => {}, safeBoundary: undefined, write: (s) => output.push(s) },
       fakeDeps({ provider: textOnlyProvider("ok").provider, tools: [], idSeq: () => randomUUID() }), fakePort(),
       { cwd, enabled: true, leaseBox }, undefined, undefined, undefined, path.join(root, "config"));
-      expect(output.join("").split("Not saved: another shell took this session over")).toHaveLength(2);
+      expect(output.join("")).not.toContain("Not saved: another shell took this session over");
+      expect(output.join("").split("kept in a new session")).toHaveLength(2);
+      const copies = readdirSync(path.dirname(sessionDir)).filter((name) => {
+        const file = path.join(path.dirname(sessionDir), name, "summary.json");
+        return existsSync(file) && (JSON.parse(readFileSync(file, "utf8")) as { parentSessionId?: string }).parentSessionId === path.basename(sessionDir);
+      });
+      expect(copies).toHaveLength(1);
+      expect(readFileSync(path.join(path.dirname(sessionDir), copies[0]!, "archive.jsonl"), "utf8")).toContain("lost question");
       expect(refused() - refusedBefore).toBe(1);
       const stored = readFileSync(path.join(sessionDir, "context.jsonl"), "utf8");
       expect(stored).toContain("saved question");
