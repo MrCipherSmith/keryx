@@ -17,6 +17,9 @@ export type ChannelMutationResult = Loaded<ChannelRecord> | { ok: false; code: "
 /** Fixed words, no path, token or id: Desktop shows them as they are. */
 export const OLDER_FILES_NOT_ERASED = `Telegram was disconnected, but an old file in the remote folder of the Keryx config (${BOT_TOKEN_FILE} or ${REMOTE_CONFIG_FILE}) could not be erased; remove it by hand.`;
 
+/** Fixed words, shown as they are: the record still says connected, so the bot is off until Disconnect works again. */
+export const RECORD_NOT_WRITTEN = "The channel record could not be written, so nothing was disconnected and Telegram is off. Free disk space, then press Disconnect again or restart the service.";
+
 export function channelRecordPath(dir?: string): string { return path.join(remoteDirPath(dir), "channel.json"); }
 
 /** Readers use the committed revision when present, including its disconnected marker. */
@@ -128,7 +131,7 @@ export async function disconnectChannelRecord(expectedRevision: number | null, d
     if (revision !== expectedRevision) return conflict(revision);
     if (revision === Number.MAX_SAFE_INTEGER) return { ok: false, reason: "channel revision exhausted" };
     const record: ChannelRecord = { schemaVersion: 1, revision: (revision ?? 0) + 1, state: "disconnected" };
-    try { write(record, dir); } catch { return { ok: false, reason: "The channel record could not be written; nothing was disconnected." }; }
+    try { write(record, dir); } catch { return { ok: false, reason: RECORD_NOT_WRITTEN }; }
     eraseOlderChannelFiles(dir);
     releaseBotIdentity("hub", dir);
     return { ok: true, value: record };
@@ -140,8 +143,8 @@ export async function finishDisconnect(dir?: string): Promise<void> {
   await locked(dir, () => {
     const current = loadChannelRecord(dir);
     if (!current.ok || current.value?.state !== "disconnected") return;
-    if (!hasLegacyChannelFiles(dir)) return;
-    eraseOlderChannelFiles(dir);
+    if (hasLegacyChannelFiles(dir)) eraseOlderChannelFiles(dir);
+    // Only the hub's own claim: the assistant keeps whatever bot it took.
     releaseBotIdentity("hub", dir);
   });
 }

@@ -31,7 +31,7 @@ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { checkDistinctBot, recordBotIdentity } from "./bot-identity";
 import { loadBotToken, parseRemoteConfig } from "./config";
 import { createHttpBotApi } from "./bot-api-http";
-import { OLDER_FILES_NOT_ERASED, commitChannelRecord, disconnectChannelRecord, eraseOlderChannelFiles, finishDisconnect, hasLegacyChannelFiles, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
+import { OLDER_FILES_NOT_ERASED, RECORD_NOT_WRITTEN, commitChannelRecord, disconnectChannelRecord, eraseOlderChannelFiles, finishDisconnect, hasLegacyChannelFiles, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
 import { telegramFailure } from "./bot-probe";
 import { RemoteHub } from "./hub";
 import { openBotApi, openRemoteHub, type OpenRemoteHubOptions } from "./bootstrap";
@@ -419,7 +419,9 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
         }
         const removed = await disconnectChannelRecord(expectedRevision, options.dir);
         if (!removed.ok) {
-          if (active !== undefined) await stopHubNow("Telegram disconnect revision changed");
+          const unwritten = !("code" in removed);
+          if (unwritten) hubReason = RECORD_NOT_WRITTEN;
+          if (active !== undefined) await stopHubNow(unwritten ? RECORD_NOT_WRITTEN : "Telegram disconnect revision changed");
           return { ok: false, code: "code" in removed ? "conflict" as const : "unavailable" as const, reason: removed.reason };
         }
         surface.detach("Telegram was disconnected");

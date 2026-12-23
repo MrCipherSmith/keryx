@@ -1,4 +1,4 @@
-import { OLDER_FILES_NOT_ERASED } from "./channel-record";
+import { OLDER_FILES_NOT_ERASED, RECORD_NOT_WRITTEN } from "./channel-record";
 import { ChannelsClient } from "./channels-client";
 
 /** Private stdin contract for the bundled native bridge. Credentials never enter argv or HTTP. */
@@ -27,8 +27,8 @@ export async function desktopTelegramChannel(value: unknown, client = new Channe
     const result = await (request.action === "test" ? client.testRevisioned(revision)
       : request.action === "group-link" ? client.groupLinkRevisioned(revision) : client.disconnectRevisioned(revision));
     if (result.ok) return result;
-    // The bot is disconnected but an old file stayed: the one reason Desktop gets, as fixed words that name the file.
-    return request.action === "disconnect" && result.reason === OLDER_FILES_NOT_ERASED ? { ok: false, code: result.code, reason: OLDER_FILES_NOT_ERASED } : { ok: false, code: result.code };
+    // Two fixed texts reach Desktop: an old file that stayed (it names the file) and a record that could not be written.
+    return request.action === "disconnect" && (result.reason === OLDER_FILES_NOT_ERASED || result.reason === RECORD_NOT_WRITTEN) ? { ok: false, code: result.code, reason: result.reason } : { ok: false, code: result.code };
   }
   return { ok: false, code: "invalid" };
 }

@@ -6,8 +6,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import path from "node:path";
 import { operatorConfirmTool } from "../commands/operator-confirm-tools";
 import * as configDir from "../lib/config-dir";
-import { checkDistinctBot } from "./bot-identity";
-import { OLDER_FILES_NOT_ERASED, commitChannelRecord, disconnectChannelRecord, finishDisconnect, loadChannelRecord, migrateLegacyChannelRecord, remoteAllowedUserIds } from "./channel-record";
+import { botIdentityPath, checkDistinctBot, recordBotIdentity } from "./bot-identity";
+import { OLDER_FILES_NOT_ERASED, RECORD_NOT_WRITTEN, commitChannelRecord, disconnectChannelRecord, finishDisconnect, loadChannelRecord, migrateLegacyChannelRecord, remoteAllowedUserIds } from "./channel-record";
 import { desktopTelegramChannel } from "./desktop-telegram-channel";
 import { stageChannelToken } from "./channel-staging";
 import { ChannelsClient } from "./channels-client";
@@ -129,7 +129,10 @@ test("a channel.json that cannot be written leaves the bot connected, held and d
   });
   try {
     const client = new ChannelsClient({ dir: rig.dir });
-    expect(await client.disconnectRevisioned(revision as number)).toMatchObject({ ok: false });
+    expect(await client.disconnectRevisioned(revision as number)).toMatchObject({ ok: false, reason: RECORD_NOT_WRITTEN });
+    // The status says why the bot is off and what to do, and Desktop gets the same fixed words.
+    expect((await status()).telegram).toMatchObject({ state: "off", reason: RECORD_NOT_WRITTEN });
+    expect(await desktopTelegramChannel({ action: "disconnect", expectedRevision: revision }, client)).toEqual({ ok: false, code: "unavailable", reason: RECORD_NOT_WRITTEN });
     // Nothing was given up: the record, the old files and the bot's identity stay as they were.
     expect(loadChannelRecord(rig.dir)).toMatchObject({ ok: true, value: { state: "connected", revision } });
     expect(leftovers()).toEqual([true, true]);
@@ -154,6 +157,20 @@ test("a crash between the record and the erase is finished at the next start", a
   expect(leftovers()).toEqual([false, false]);
   expect((await status()).telegram.state).toBe("not-connected");
   expect(checkDistinctBot("assistant", TOKEN, rig.dir).ok).toBe(true);
+});
+
+test("a crash after the record with no old files still releases the hub's bot, and never the assistant's", async () => {
+  rig = makeRig({ configured: false });
+  expect((await commitChannelRecord(null, { token: TOKEN, bot: await rig.api.getMe(), config: testConfig() }, rig.dir)).ok).toBe(true);
+  recordBotIdentity("hub", TOKEN, rig.dir);
+  expect((await disconnectChannelRecord(1, rig.dir)).ok).toBe(true);
+  // Died after the write and the erase, before the identity was released.
+  recordBotIdentity("hub", TOKEN, rig.dir);
+  recordBotIdentity("assistant", "777777:abcdefghijklmnopqrstuv", rig.dir);
+  expect(checkDistinctBot("assistant", TOKEN, rig.dir).ok).toBe(false);
+  await serve();
+  expect(checkDistinctBot("assistant", TOKEN, rig.dir).ok).toBe(true);
+  expect(readFileSync(botIdentityPath("assistant", rig.dir), "utf8")).toContain("777777");
 });
 
 test("finishing a disconnect leaves a connected record and its files alone", async () => {
