@@ -22,10 +22,6 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
   // Flow 543 froze its criteria before its lanes wrote these tests; each lane PR that adds one removes it here.
   "543-2026-12-16-desktop-change-review-full-width-diff-wi": [
   ],
-  // Flow 574 froze its criteria before its lanes wrote these tests; each lane that adds one removes it here.
-  "574-2026-12-23-flow-lane-followups": [
-    "src/review/loop-task.test.ts",
-  ],
 };
 
 const CD_SEGMENT = /^cd\s+([\w./@-]+)$/;
