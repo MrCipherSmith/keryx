@@ -567,7 +567,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const source = issue && "source" in issue ? { source: issue.source } : {};
       if (!restoringQuestions) dispatch({ t: "userSent", sessionId, sendId, text, context, ...(replaces !== undefined ? { replaces } : {}), ...source });
       if (resumingPreparation) dispatch({ t: "issuePreparationPending", sessionId, pending: false });
-      const prompt = buildUserPrompt(text, extra, literal);
+      // What the assistant chat sends is always chat: a `/mode auto` from it is no command.
+      const prompt = buildUserPrompt(text, extra, literal || (!!issue && "source" in issue && issue.source === "assistant"));
       void runTurn(client, sessionId, { prompt, ...(issue ? { _meta: { keryx: issue } } : {}) }, (e) => {
         const busyRefusal = isBusyRefusal(e);
         if (!restoringQuestions) dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });

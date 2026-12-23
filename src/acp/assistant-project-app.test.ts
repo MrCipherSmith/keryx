@@ -323,7 +323,7 @@ test("with no Desktop every tool says Desktop must be open, before any card, and
   await until(() => app.requests(M.askUser).length === 1, "the question");
   answer(app, app.requests(M.askUser)[0]?.id, { outcome: "answered", answers: ["yes"] });
   await until(() => sends(app).length === 1, "the send");
-  expect(sends(app)[0]?.params).toMatchObject({ project: c.alpha, text: "run the tests", newSession: false, mode: "trust", workOrigin: "telegram" });
+  expect(sends(app)[0]?.params).toMatchObject({ project: c.alpha, text: "run the tests", newSession: false, mode: "trust", workOrigin: "assistant" });
   answer(app, sends(app)[0]?.id, { opened: true, sessionId: "a-1" });
   expect(await c.read(7)).toContain('\\"sent\\":true');
 }, T);

@@ -56,8 +56,9 @@ import { journalAssistantAnswer, journalOperatorAnswer } from "./journal";
 import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
 import { readRequest } from "./store";
-import { editTargets, sensitiveEditPath } from "./edit-paths";
+import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
 import { staysInProject } from "./project-path";
+import { callOwnerRisk, writesFiles, type JudgedCall, type OwnerRiskContext } from "./owner-risk";
 import { shellAnswerable, type ShellContext } from "./shell-answerable";
 import { capabilityApprovalEnabled, requestCapability } from "./capabilities";
 import { processIsAlive } from "./telegram-runtime";
@@ -105,32 +106,6 @@ function commandOfRequest(request: AssistantRequest): string | undefined {
  * request was cut before the assistant saw all of it).
  */
 export type MayAnswer = { ok: true; denyOnly?: string } | { ok: false; reason: string };
-
-/** Argument names that hold a path a read or search reaches. */
-const PATH_KEYS = ["path", "file_path", "filePath", "file", "files", "paths", "dir", "directory", "cwd", "root", "glob", "pattern_path"];
-
-/** The paths a read or search request names, as far as its arguments show them; undefined when they cannot be read. */
-function readPaths(request: AssistantRequest): string[] | undefined {
-  let args: unknown = request.args;
-  if (typeof args === "string") {
-    const text = args.trim();
-    if (!text.startsWith("{")) return text.length === 0 ? [] : [text];
-    try {
-      args = JSON.parse(text);
-    } catch {
-      return undefined;
-    }
-  }
-  if (typeof args !== "object" || args === null || Array.isArray(args)) return [];
-  const record = args as Record<string, unknown>;
-  const found: string[] = [];
-  for (const key of PATH_KEYS) {
-    const value = record[key];
-    if (typeof value === "string") found.push(value);
-    else if (Array.isArray(value)) for (const entry of value) if (typeof entry === "string") found.push(entry);
-  }
-  return found;
-}
 
 /** The package scripts of `project`'s package.json; none when it cannot be read. */
 function packageScripts(project: string): Record<string, string> {
@@ -209,6 +184,7 @@ export function assistantMayAnswer(
   byCapability: boolean = capabilityApprovalEnabled(),
 ): MayAnswer {
   if (isAssistantChatRequest(request)) return { ok: false, reason: "it is the assistant chat's own request; only the operator answers it" };
+  if (request.ownerRisk !== undefined) return { ok: false, reason: `it ${request.ownerRisk}; only the operator answers it` };
   if (request.operatorOnly === true) return { ok: false, reason: "only the operator answers it: the work began with a message from Telegram or a Team Hub, or the session refused the assistant's answer to it once" };
   const cls = effectiveClass(request);
   if (ASSISTANT_NEVER_ANSWERS.includes(cls)) {
@@ -218,6 +194,10 @@ export function assistantMayAnswer(
   if (placesPaths && !projectResolves(request.project)) {
     return { ok: false, reason: "keryx cannot resolve the project folder to place what this call reaches; the operator answers it" };
   }
+  // The one judgement of what risks something, whatever rule decides the rest (owner-risk.ts).
+  const scripts = shell?.scripts;
+  const risk = isAskRow(request) ? undefined : callOwnerRisk({ tool: request.tool, kind: request.kind, input: request.args }, { root: request.project, ...(scripts === undefined ? {} : { scripts: () => scripts }) });
+  if (risk !== undefined) return { ok: false, reason: `it ${risk}; only the operator answers it` };
   if (byCapability) {
     const capability = requestCapability(request);
     if (capability === "never") return { ok: false, reason: `it is a ${cls} request, which the assistant never answers; the operator answers it` };
@@ -231,7 +211,7 @@ export function assistantMayAnswer(
     if (!verdict.ok) return { ok: false, reason: `${verdict.reason}; the operator answers it` };
   }
   if (cls === "read-only-tool") {
-    const paths = readPaths(request);
+    const paths = readPaths(request.args);
     if (paths === undefined) return { ok: false, reason: "keryx cannot read what this call reaches; the operator answers it" };
     const outside = paths.find((candidate) => !staysInProject(request.project, candidate));
     if (outside !== undefined) return { ok: false, reason: "it reads outside the project; the operator answers it" };
@@ -255,6 +235,22 @@ export function assistantMayAnswer(
   }
   const cut = requestCut(request);
   return cut === undefined ? { ok: true } : { ok: true, denyOnly: cut };
+}
+
+/**
+ * Why a call of work the owner asked the assistant for from Telegram asks them in every mode, as a verb phrase, or
+ * undefined: what it risks ({@link callOwnerRisk}), or a setting that keeps every change for the owner, which is stricter
+ * than the session's mode and wins.
+ */
+export function ownerMustAnswer(call: JudgedCall, context: OwnerRiskContext, settings: { readonly project: string; readonly dir?: string; readonly env?: NodeJS.ProcessEnv }): string | undefined {
+  const risk = callOwnerRisk(call, context);
+  if (risk !== undefined) return risk;
+  const cls: RequestClass | undefined = call.tool === "shell_exec" ? "project-shell" : writesFiles(call) ? "project-write" : undefined;
+  if (cls === undefined) return undefined;
+  if (capabilityApprovalEnabled(settings.env)) return "can change the project, and your settings keep every change for you";
+  const loaded = loadRights(settings.dir);
+  if (!loaded.ok) return "can change the project, and your rights file cannot be read";
+  return effectiveRight(loaded.rights, cls, settings.project) === "never" ? "can change the project, and your rights file keeps such requests for you" : undefined;
 }
 
 /** Whether the assistant's `answer` fits what `may` lets it do: a deny always does; anything else only on a whole request. */

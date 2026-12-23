@@ -72,6 +72,8 @@ test("any part that must ask makes the whole ask, and an origin a file does not 
   expect(joinOrigins()).toBe("session");
   expect(joinOrigins("session", "hub", "unknown")).toBe("hub");
   expect(joinOrigins("telegram", "session", "hub")).toBe("telegram");
+  expect(joinOrigins("session", "assistant")).toBe("assistant");
+  expect(joinOrigins("assistant", "unknown")).toBe("unknown");
   expect(storedOrigin("session")).toBe("session");
   expect(storedOrigin(undefined)).toBe("unknown");
   expect(storedOrigin("desktop")).toBe("unknown");
@@ -100,6 +102,23 @@ test("a child started in the app asks only for the turn a Telegram message began
   await h.channel.settled();
   expect(modes()).toEqual(["trust", "ask", "trust"]);
   expect(spawn.calls.map(({ argv }) => argv[argv.indexOf("--permission-mode") + 1])).toEqual(["acceptEdits", "default", "acceptEdits"]);
+}, T);
+
+test("a child of work the owner asked the assistant for runs up to Trust, brings its edits to the gate, and never through an agent that cannot ask", async () => {
+  const repo = await tempRepo();
+  cleanups.push(repo.cleanup);
+  const spawn = turns(["DONE", "NEEDS_CONTEXT", "DONE"]);
+  const permissions = recordingGate();
+  const h = harness(repo.root, { spawn, permissions, config: CONFIG }, { permissionMode: () => "auto" });
+  await start(h, "session");
+  await h.channel.settled();
+  await say(h, "assistant");
+  await h.channel.settled();
+  await say(h, "session");
+  await h.channel.settled();
+  expect(permissions.seen.map(({ mode, origin }) => [mode, origin])).toEqual([["auto", "session"], ["trust", "assistant"], ["trust", "assistant"]]);
+  expect(spawn.calls.map(({ argv }) => argv[argv.indexOf("--permission-mode") + 1])).toEqual(["acceptEdits", "default", "default"]);
+  expect(h.channel.startRefusal({ agent: "grok-build" }, "assistant")?.refused).toBe("agent-cannot-ask");
 }, T);
 
 test("the turns keryx adds by itself go on asking", async () => {

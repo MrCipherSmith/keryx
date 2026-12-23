@@ -159,7 +159,7 @@ export function reviewAutoMayAnswer(request: {
 export function reviewAutoGrants(tool: string, meta: ApprovalMeta | undefined): boolean {
   if (meta === undefined) return false;
   if (meta.destructive || meta.credentials === true || meta.publishLease === true || meta.hookAsk === true) return false;
-  if (meta.alwaysAsk === true || meta.hcLaunch !== undefined) return false;
+  if (meta.alwaysAsk === true || meta.hcLaunch !== undefined || meta.ownerRisk !== undefined) return false;
   if (tool === "spawn_subagent") return true;
   return meta.untrustedOrigin !== true;
 }

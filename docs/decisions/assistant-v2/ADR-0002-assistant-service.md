@@ -253,7 +253,8 @@ reason. The text names the Assistant view because Desktop attaches only once tha
 ### What does not change
 
 - Every card asks as before. The service passes `send_to_project` on unchanged, with the permission mode and the
-  `workOrigin` the child set, so work that began in Telegram asks to its end.
+  `workOrigin` the child set. Work the owner asked for in Telegram follows the session's mode, never past Trust, and what
+  can do harm asks only the owner; work from a forwarded message, or whose origin is unknown, asks before every change.
 - Desktop needs no change: it already declares the flags at `initialize`, runs each request id once, and sends the answers
   and replies above.
 - A chat Desktop runs itself (`switches.service` off) reads its client's capabilities as before.
