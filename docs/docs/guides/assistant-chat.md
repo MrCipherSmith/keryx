@@ -238,7 +238,7 @@ The Assistant view's **Status** panel lists every pending request as a card: the
 
 While the background assistant runs with Telegram set up, the chat is mirrored into the machine topic of its group: what you type in the app, and the assistant's reply, split into several messages when long (a very long reply ends with "the rest is in the app"). Secrets are redacted first, as for other outgoing text. **The chat's text then leaves the machine for Telegram.** Stop the assistant process, or start the app with `KERYX_ASSISTANT=0`, to stop that.
 
-It works the other way too. A message an allowed user writes in that topic is sent into the same chat as if typed there, shows in the app, and is answered in the topic. It runs under the chat's current permission mode, and approvals come with buttons as usual.
+It works the other way too. A message an allowed user writes in that topic is sent into the same chat as if typed there, shows in the app, and is answered in the topic. The chat itself stays in its permission mode, and approvals come with buttons as usual; what it makes a project session do [asks you](#work-that-starts-from-telegram).
 
 - By default Keryx Desktop must be running with the Assistant view opened at least once since it started. Otherwise the bot says the chat is not open, and nothing is queued for later. To get answers with the app closed, [run the chat in the background](#run-the-chat-in-the-background).
 - While a turn runs, the message joins the chat's queue. When a turn keryx starts by itself (a project session's reply coming back) takes the chat first, the app sends the message again as soon as that turn ends, for up to 6 minutes (longer than the 5-minute approval wait of such a turn). A reply or request that comes back from a project also waits a moment after a turn ends, so a queued message goes first. If the message still cannot be sent, the app says so and the topic gets "Not delivered, send it again." quoting it. If another window takes the chat while the message waits, the message goes back to the queue of the window it was in, paused.
@@ -254,6 +254,44 @@ It works the other way too. A message an allowed user writes in that topic is se
 The assistant's replies, voice notes and recaps in Telegram are threaded as replies to your message, or to its "You · in the app" copy, instead of quoting the topic's first message. A spoken recap that only repeats the reply is not quoted again.
 
 Each turn mirrored to Telegram also gets a live status message, sent as a reply to your message and pinned while the turn runs. It reads `⏳ 12s · ↓ 2.5k 🧠`: elapsed time, output tokens and the phase (thinking, running a tool or writing). Below it, folded, are the last steps: shell commands, file reads and the first line of the reasoning. It is edited at most every 3 seconds and backs off when Telegram limits the rate. When the turn ends it shows ✅, ❌ or ⏹ with the time, tokens and number of tool calls, and the answer follows.
+
+### Work that starts from Telegram
+
+What you write to the assistant in Telegram yourself is your own instruction. The session's mode decides as it does in Desktop, and what can do harm asks you in every mode:
+
+| What the work does | In Ask | In Trust or Auto |
+| --- | --- | --- |
+| Reads, searches, side questions | No card | No card |
+| Ordinary source and test edits, tests, lint, build, and any other command keryx can read and finds no risk in | A card, which the assistant may answer where it [may](#reading-a-project) | No card |
+| Deletes or overwrites files; pushes to git, rewrites history, publishes, releases or deploys | A card, only you | A card, only you |
+| Deletes data from a database (`DROP`, `TRUNCATE`, a `DELETE` without `WHERE`, `prisma migrate reset`, `FLUSHALL`), or sends a file to another machine | A card, only you | A card, only you |
+| Adds, updates or removes a dependency, in any package manager. Installing what the lockfile or manifest already names is ordinary work | A card, only you | A card, only you |
+| Touches credentials (`.env`, `~/.ssh`, `~/.aws`, a password store, a token command) | A card, only you | A card, only you |
+| Edits a file that decides what runs (`.git`, hooks, `package.json`, CI workflows, agent and editor configuration), or changes keryx's own rights, preferences and limits | A card, only you | A card, only you |
+| Starts another agent, managed or from a command (`claude`, `codex`, `keryx shell`) | A card, only you, or a refusal where Ask mode does not start one | A card, only you |
+| Runs, resumes or makes a schedule | A card, only you; in trust or auto it says that the run will not ask | The same |
+| A command keryx cannot read: decoded or downloaded text that is run, a command name built from a variable | A card, only you | A card, only you |
+
+- **It is the same on every route:** the assistant's own calls and its subagents, a project session (new, open, or with the text waiting in its queue), a text that follows a stop, an errand, **Continue** and **Raise its limit**, what follows a project's reply, and the child agents the work starts.
+- **The card says why:** "It deletes files", "It pushes to git". It shows in Desktop and in Telegram. The assistant cannot answer it, whatever [rights](#rights) it has. It waits five minutes by default and is then denied.
+- **The stricter setting wins.** A rights file that sets project commands or edits to `never`, or one that cannot be read, or the capabilities switch, brings those to you as well. A preference in your own words ("always ask me before running commands") is something the assistant follows, not a rule keryx enforces.
+- **Auto is held to Trust** for this work.
+- **A message you forward** is somebody else's text. Work it starts asks before every change, and only you answer.
+- **Outside text you allowed.** When the chat has read a web page, a file or a session's reply, its next send waits for your card. Once you allow that card, the text it sends counts as yours: the project session works by the table above. Read the text on the card before you allow it.
+- **A text the assistant sends is never a command.** `/mode auto` or `/model` from the chat reaches the session as plain words, so the chat cannot loosen a session's mode that way.
+- **Agents that cannot ask** (managed Antigravity and Grok Build) are refused.
+- **A child agent's push** and other calls keryx never lets a child make are refused as before, not put on a card.
+
+**What this means for your phone.** Someone who holds your unlocked Telegram can have the assistant change code in your projects without a card, and can press the buttons on the cards. Lock Telegram with a passcode, or set the sessions to **ask** and the rights to `never` if that is too much.
+
+**What keryx recognises.** It reads the command line and knows the forms an agent would naturally write, also inside `npx`, `pnpm dlx`, `uv run`, `bash -c`, `find -exec`, a workspace script or a heredoc that is run. Code after `node -e` or `python3 -c` is judged by the calls in it. The limits:
+
+- It guards against an agent's mistake, not against disguise. An alias, a `trap`, `busybox rm`, `arch rm`, git's internal commands, `sed`'s `w` command, or a call put together from strings is not recognised.
+- It does not see what a script file, a test or a build does when it runs, unless the same command line wrote or downloaded the file. A `Makefile` or a script the assistant edits as part of the task is an ordinary edit, so running it afterwards shows no card.
+- A build, test or lint script from `package.json` may clean up after itself and write files. A push, a publish, credentials or another agent inside it still ask.
+- `docker compose down` passes; with `-v` or `--rmi`, which delete volumes or images, it asks.
+
+A message you type in the assistant chat in Desktop follows the session's mode, as before. A message in a session's own [topic](desktop-telegram.md), where there is no assistant, asks before every change. When Keryx cannot tell where a text began, as when Keryx Desktop or the background service is older than the other, the session asks for everything too. The daily digest only posts a message and starts no work.
 
 ### Session topics, voice and reactions
 

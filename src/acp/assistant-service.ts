@@ -27,6 +27,7 @@
 
 import { chmodSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
+import { storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { chatListening, queueMirror } from "../assistant/chat-mailbox";
 import type { LimitGate, LimitPass } from "../assistant/limit-guard";
@@ -157,6 +158,11 @@ export interface AssistantService {
 interface ChatState {
   sessionId?: string;
   queue: string[];
+  /**
+   * Where each text of `queue` began, by index (`work-origin.ts`). Absent (a file written before it, or by an older
+   * keryx, which drops it): not known, and work passed on from such a text asks.
+   */
+  origins?: WorkOrigin[] | undefined;
   /** The text of the turn running now, a Telegram one or one the daily limit had held; still here on start means the last run ended inside that turn. */
   running?: string;
 }
@@ -164,6 +170,8 @@ interface ChatState {
 /** A turn waiting in the queue: a Telegram message (kept on disk), or an app's own prompt (answered to that app). */
 interface Turn {
   readonly text: string;
+  /** Where a turn without `from` began: a Telegram message, or an app's prompt the limit kept after its app left. */
+  readonly origin?: WorkOrigin;
   readonly from?: { readonly app: number; readonly id: Id; readonly params: Record<string, unknown> };
   /** The daily limit made it wait, maybe for hours: until it runs, an app's text is kept on disk like a Telegram one. */
   held?: boolean;
@@ -181,9 +189,12 @@ function readChatState(dir: string | undefined): ChatState {
   if (!read.ok) return { queue: [] };
   try {
     const value = JSON.parse(read.text) as Partial<ChatState> | null;
+    const queue = Array.isArray(value?.queue) ? value.queue.filter((text): text is string => typeof text === "string") : [];
+    const aligned = Array.isArray(value?.origins) && value.origins.length === queue.length && queue.length === value.queue?.length;
     return {
       ...(typeof value?.sessionId === "string" && value.sessionId !== "" ? { sessionId: value.sessionId } : {}),
-      queue: Array.isArray(value?.queue) ? value.queue.filter((text): text is string => typeof text === "string") : [],
+      queue,
+      origins: queue.map((_, index) => storedOrigin(aligned ? (value?.origins as unknown[])[index] : undefined)),
       ...(typeof value?.running === "string" ? { running: value.running } : {}),
     };
   } catch {
@@ -209,6 +220,11 @@ export function interruptedNote(text: string): string {
 function promptText(prompt: unknown): string {
   if (!Array.isArray(prompt)) return "";
   return prompt.map((block) => (block as { text?: unknown }).text).filter((text): text is string => typeof text === "string").join("");
+}
+
+/** The inbox id an app names when its prompt is a Telegram message it was handed (`_meta.keryx.incomingId`). */
+function incomingIdOf(params: Record<string, unknown>): unknown {
+  return (params["_meta"] as { keryx?: { incomingId?: unknown } } | undefined)?.keryx?.incomingId;
 }
 
 const isRequest = (frame: ServiceFrame): boolean => typeof frame.method === "string" && frame.id !== undefined && frame.id !== null;
@@ -239,14 +255,19 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
 
   const chat = readChatState(dir);
   /** The queue: Telegram turns from the file first, apps' prompts join it as they come. */
-  const queue: Turn[] = chat.queue.map((text) => ({ text }));
+  const queue: Turn[] = chat.queue.map((text, index) => ({ text, origin: storedOrigin(chat.origins?.[index]) }));
   /** The daily limit holds the queue: no turn starts. */
   let limitHeld = false;
   /** The limit is reached, also while the one turn the owner allowed runs: a message that joins now waits behind it. */
   let overLimit = false;
   const keptOnDisk = (turn: Turn): boolean => turn.from === undefined || (turn.held === true && turn.text.trim() !== "");
+  // An app's own prompt was typed in it, unless the app says it is a Telegram message it was handed.
+  const originOf = (turn: Turn): WorkOrigin =>
+    turn.from === undefined ? (turn.origin ?? "unknown") : incomingIdOf(turn.from.params) === undefined ? "session" : "assistant";
   const persist = (): void => {
-    chat.queue = queue.filter(keptOnDisk).map((turn) => turn.text);
+    const kept = queue.filter(keptOnDisk);
+    chat.queue = kept.map((turn) => turn.text);
+    chat.origins = kept.length === 0 ? undefined : kept.map(originOf);
     try {
       writeOwnerOnlyFileAtomic(serviceChatPath(dir), `${JSON.stringify(chat)}\n`);
     } catch (error) {
@@ -415,7 +436,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     const params =
       turn.from === undefined
         ? // A turn nobody watches in an app: a card in it waits the permission/question wait, then is declined (ADR-0002, 2).
-          { sessionId, prompt: [{ type: "text", text: turn.text }], _meta: { keryx: { unwatched: true, ...limit } } }
+          { sessionId, prompt: [{ type: "text", text: turn.text }], _meta: { keryx: { unwatched: true, workOrigin: originOf(turn), ...limit } } }
         : { ...turn.from.params, sessionId, ...("limit" in limit ? { _meta: { ...appMeta, keryx: { ...appMeta?.keryx, ...limit } } } : {}) };
     void request(ACP_AGENT_METHODS.sessionPrompt, params).then((reply) => {
       turnRunning = false;
@@ -494,7 +515,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     if (isRequest(frame)) {
       if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming) {
         send({ id: frame.id, result: { accepted: true } });
-        enqueue({ text: typeof frame.params?.["text"] === "string" ? frame.params["text"] : "" });
+        enqueue({ text: typeof frame.params?.["text"] === "string" ? frame.params["text"] : "", origin: "assistant" });
         return;
       }
       const card = frame.method === ACP_CLIENT_METHODS.sessionRequestPermission || frame.method === KERYX_ACP_EXTENSION_METHODS.askUser;
@@ -704,10 +725,11 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         }
         case ACP_AGENT_METHODS.sessionPrompt: {
           const params = { ...(frame.params ?? {}) };
-          // Only the service marks a turn unwatched, or says the limit let it through; an app's prompt is watched by that app.
+          // Only the service marks a turn unwatched, says the limit let it through or states where it began; an app's prompt
+          // is watched by that app.
           const meta = params["_meta"] as { keryx?: Record<string, unknown> } | undefined;
-          if (meta?.keryx?.["unwatched"] !== undefined || meta?.keryx?.["limit"] !== undefined) {
-            const { unwatched: _dropped, limit: _limit, ...keryx } = meta.keryx;
+          if (meta?.keryx?.["unwatched"] !== undefined || meta?.keryx?.["limit"] !== undefined || meta?.keryx?.["workOrigin"] !== undefined) {
+            const { unwatched: _dropped, limit: _limit, workOrigin: _origin, ...keryx } = meta.keryx;
             params["_meta"] = { ...meta, keryx };
           }
           enqueue({ text: promptText(params["prompt"]), from: { app: no, id: frame.id as Id, params } });
@@ -774,7 +796,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         for (let i = queue.length - 1; i >= 0; i -= 1) {
           const turn = queue[i];
           if (turn?.from?.app !== app.no) continue;
-          if (keptOnDisk(turn)) queue[i] = { text: turn.text };
+          if (keptOnDisk(turn)) queue[i] = { text: turn.text, origin: originOf(turn) };
           else queue.splice(i, 1);
         }
         for (const [key, route] of forwarded) if (route.app === app.no && !route.load) forwarded.delete(key);

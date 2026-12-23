@@ -46,6 +46,7 @@ import {
 import { limitsOn, loadLimits, usd } from "../assistant/limits";
 import { taskMatches } from "./assistant-project-requests";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { fromOutside, isPlainId } from "./assistant-outside-text";
 import { type AcpAssistantToolsInput, confirmationTokens, resolveProject } from "./assistant-tools";
 
@@ -320,6 +321,8 @@ export interface ErrandSent {
   /** The send's client request id while its reply is awaited. */
   readonly requestId?: string | undefined;
   readonly task?: string | undefined;
+  /** Where the work of the send began. */
+  readonly origin?: WorkOrigin;
 }
 
 /** A project session an open errand drives, read back for the chat session that takes it over. */
@@ -389,7 +392,7 @@ export function createErrandLinks(store: ErrandDeps, logError: (message: string)
             project: send.project,
             chatSession: send.chatSession,
             at: send.at.toISOString(),
-            ...(send.requestId === undefined ? {} : { send: { requestId: send.requestId, task: send.task } }),
+            ...(send.requestId === undefined ? {} : { send: { requestId: send.requestId, task: send.task, ...(send.origin === undefined ? {} : { origin: send.origin }) } }),
           },
           store,
         );

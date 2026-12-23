@@ -22,7 +22,8 @@ import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards } from "./assistant-done-cards";
 import { createLimitCards, followUpStoppedNote, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
-import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
+import type { JudgedCall } from "../assistant/owner-risk";
+import { answerRequest, checkAnswer, ownerMustAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
 import { sanitizeForDisplay } from "../lib/project-registry";
@@ -231,7 +232,7 @@ import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, withWorkOrigin, type AcpShellRosterInput } from "./shell-roster";
-import { alwaysAsks, joinOrigins, type WorkOrigin, type WorkOriginRef } from "../harness/tool/builtin/work-origin";
+import { alwaysAsks, beganInTelegram, beganOutside, joinOrigins, modeForOrigin, storedOrigin, type WorkOrigin, type WorkOriginRef } from "../harness/tool/builtin/work-origin";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
@@ -253,6 +254,7 @@ import { hasReadySoloReview, resumeSessionReview, settleSessionReviews, stopMana
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, type ChildChannelDeps } from "./child-channel";
+import { childEditPatch } from "./child-edit-patch";
 import { createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
 import { continueTargetOf } from "../assistant/done-card";
 import { type LimitDeps, limitsOn } from "../assistant/limits";
@@ -955,6 +957,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     countedFor?: string;
     /** Assistant profile: the owner allowed this one turn over the daily spend limit. */
     readonly overLimit?: boolean;
+    /** Where the turn's work began, as its own asks are held to it (`work-origin.ts`). Absent: the turn asks by the session's mode. */
+    origin?: () => WorkOrigin;
     /**
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
@@ -1270,9 +1274,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const driveErrandSessions = (sessionId: string, sessions: readonly RestoredErrandSession[]): void => {
     const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
     for (const { projectSessionId, project, linkedAt, sends } of sessions) {
-      const wait = { sessionId, project };
-      drivenSessions.restore(projectSessionId, wait, linkedAt, sends);
-      if (repliesFollow) for (const send of sends) projectReplies.expect(send.requestId, wait);
+      const chat = { sessionId, project };
+      drivenSessions.restore(projectSessionId, chat, linkedAt, sends);
+      if (repliesFollow) for (const send of sends) projectReplies.expect(send.requestId, { ...chat, origin: storedOrigin(send.origin) });
     }
     if (sessions.length > 0) watchDriven();
   };
@@ -1501,9 +1505,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     params: AcpRequestPermissionRequest,
     request: ChildPermissionRequest,
     context: ChildGateContext,
-    risk: { readonly destructive: boolean; readonly credentials: boolean },
+    risk: { readonly destructive: boolean; readonly credentials: boolean; readonly ownerRisk?: string },
   ): Promise<AcpRequestPermissionResponse | "expired" | undefined> {
     let expired = false;
+    // Its edit is read off the same card as keryx's own, so it goes to the assistant's broker as one.
+    const patch = childEditPatch(request, context.worktree);
     const asking: AcpActiveTurn = {
       controller: new AbortController(),
       cancelled: false,
@@ -1528,16 +1534,27 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         toolCall: params.toolCall,
         options: params.options,
         approval: {
-          tool: request.kind === "execute" ? "shell_exec" : request.tool,
-          input: JSON.stringify(request.kind === "execute" && request.command !== undefined ? { command: request.command } : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
+          tool: request.kind === "execute" ? "shell_exec" : patch !== undefined ? "apply_patch" : request.tool,
+          ...(request.kind === "edit" ? { kind: "edit" as const } : {}),
+          input: JSON.stringify(patch !== undefined ? { patch } : request.kind === "execute" && request.command !== undefined ? { command: request.command } : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
           // A child's request is its own text: only the operator answers it, whatever the assistant may answer itself.
-          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), untrustedOrigin: true, subagent: true, subagentId: context.runId },
+          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), ...(risk.ownerRisk === undefined ? {} : { ownerRisk: risk.ownerRisk }), untrustedOrigin: true, subagent: true, subagentId: context.runId },
         },
       });
       return expired ? "expired" : answer;
     } finally {
       context.signal.removeEventListener("abort", stop);
     }
+  }
+
+  /** What asks the owner in every mode for work they asked the assistant for from Telegram, for this session and all it starts. */
+  function ownerRiskFor(sessionId: string): (call: JudgedCall, folder: string, cwd?: string) => string | undefined {
+    const settings = {
+      project: registry.get(sessionId)?.resolvedRoot ?? "",
+      ...(options.assistant?.dir === undefined ? {} : { dir: options.assistant.dir }),
+      ...(options.assistant?.env === undefined ? {} : { env: options.assistant.env }),
+    };
+    return (call, folder, cwd) => ownerMustAnswer(call, { root: folder, ...(cwd === undefined ? {} : { cwd }) }, settings);
   }
 
   /** Closes a child's permission request: through the registry when it tracks it, else as `fallback` did before. */
@@ -1791,7 +1808,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let requestId: string | undefined;
     const sentAt = new Date();
     // Only what the note needs: the listener lives as long as the withdrawn entry, and must not hold the sent text.
-    const { project, newSession } = request;
+    const { project, newSession, workOrigin } = request;
     // What a request raised in the turn this text starts carries as its task: only those are handed to this chat.
     const sentTask = sessionTaskField(request.text).sessionTask;
     // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
@@ -1810,10 +1827,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // a queued text is sent belongs to the turn it waits behind: its task tells them apart (`DrivenSessions.ownerOf`).
       const projectSessionId = answer?.["sessionId"];
       if (outcome.kind !== "result" || typeof projectSessionId !== "string") return;
-      const wait = { sessionId, project };
+      const wait = { sessionId, project, origin: workOrigin };
       const awaited = repliesFollow && projectReplies.awaits(requestId);
       // Before anything the session raises is handed over: its errand is read from this link.
-      const errand = errandLinks?.sent({ errandId, turnErrand: turn?.errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask } : {}) });
+      const errand = errandLinks?.sent({ errandId, turnErrand: turn?.errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask, origin: workOrigin } : {}) });
       spend.driven(sentAt, projectSessionId, project, errand);
       if (errand !== undefined && turn !== undefined) countTurnFor(turn, errand);
       // The session gets a Telegram topic of its own, which gets a copy of everything about it.
@@ -1841,7 +1858,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
-      if (repliesFollow) projectReplies.expect(id, { sessionId, project });
+      if (repliesFollow) projectReplies.expect(id, { sessionId, project, origin: workOrigin });
     });
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
@@ -1938,7 +1955,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const stopProjectFor = (sessionId: string): StopProjectFn => (request, signal) =>
     request.thenSend !== undefined
       ? sendToProjectFor(sessionId)(
-          { project: request.project, text: request.thenSend, newSession: false, stop: true, projectSessionId: request.projectSessionId },
+          { project: request.project, text: request.thenSend, newSession: false, workOrigin: request.workOrigin, stop: true, projectSessionId: request.projectSessionId },
           signal,
         )
       : sessionControlFor(sessionId, "stop", { project: request.project, projectSessionId: request.projectSessionId }, signal);
@@ -2680,10 +2697,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         sessionName: registry.get(sessionId)?.handle.summary.title,
         sessionTask: turn.task,
         tool: ask.approval.tool,
+        ...(ask.approval.kind === undefined ? {} : { kind: ask.approval.kind }),
         input: ask.approval.input,
         ...(ask.approval.meta === undefined ? {} : { meta: ask.approval.meta }),
         reason: ask.toolCall.title ?? ask.approval.tool,
         stateRef: stateRefOf(sessionId, turn),
+        // Work from outside asks its owner: the assistant that may have passed it on does not answer for them.
+        // So does what the owner is asked in every mode.
+        ...(alwaysAsks(turn.origin?.() ?? "session") || ask.approval.meta?.ownerRisk !== undefined ? { operatorOnly: true } : {}),
         ...registryLink(() => requestId, (actor) => { viaBroker = actor; }),
       });
       if (telegramPrompt !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
@@ -3807,7 +3828,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
               }
             },
-            permissionMode: (ctx) => (alwaysAsks(ctx?.workOrigin?.current() ?? "unknown") ? "ask" : modeOf(sessionId)),
+            permissionMode: (ctx) => (beganOutside(ctx?.workOrigin?.current() ?? "unknown") ? "ask" : modeOf(sessionId)),
           }
         : {}),
       // Read through the registry, not captured: `persistHistory` replaces the handle.
@@ -4168,7 +4189,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         sessionDir: () => registry.get(sessionId)?.handle.dir,
         permissionMode: () => modeOf(sessionId),
         // As long as a question of the Telegram turn itself waits.
-        approvalWaitMs: (origin) => (origin === "telegram" ? permissionWaitMsOf(options.assistant) : undefined),
+        approvalWaitMs: (origin) => (beganInTelegram(origin) ? permissionWaitMsOf(options.assistant) : undefined),
         clientShowsChildren: () => clientManagesChildren(state.clientCapabilities),
         emitFleet: (event) => {
           if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
@@ -4188,10 +4209,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // human is a `session/request_permission` naming the child, withdrawn when the child is stopped.
         permissions: createChildPermissionGate({
           sessionId,
-          keepsTime: (context) => alwaysAsks(context.origin ?? "session"),
+          ownerRisk: ownerRiskFor(sessionId),
+          keepsTime: (context) => beganOutside(context.origin ?? "session"),
           ask: async (request, onSent, asked) => {
             if (!clientAnswersPermissions || stopping) return undefined;
-            if (alwaysAsks(asked.context.origin ?? "session")) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification);
+            if (beganOutside(asked.context.origin ?? "session")) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification);
             const outcome = await requestChildPermission(sessionId, request, onSent);
             if (outcome.kind !== "result") return undefined;
             const result = outcome.result;
@@ -4589,8 +4611,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // turn slot while it runs, like a turn: `/model` builds a provider, and a
     // prompt slipping in beside it would race the switch. A terminal-results prompt's text is the
     // client's display text, never read: it is not a command either.
-    // A Hub message is literal input, as in the terminal: a remote line never runs a command.
-    const command = terminalResults === undefined && !resumePreparation && hubText === undefined && projectReply === undefined ? parseAcpSlashPrompt(promptField) : undefined;
+    // A Hub message is literal input, as in the terminal: a remote line never runs a command. Nor does a text the assistant
+    // chat sent: `/mode auto` from it would change what this session asks about, and an older Desktop sends it as typed.
+    const command = terminalResults === undefined && !resumePreparation && !fromAssistant && hubText === undefined && projectReply === undefined ? parseAcpSlashPrompt(promptField) : undefined;
     if (command !== undefined) {
       const slot: AcpActiveTurn = { controller: new AbortController(), cancelled: false, permissionRequestIds: new Set() };
       activeTurns.set(sessionId, slot);
@@ -4783,17 +4806,35 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         },
       };
     };
-    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : undefined;
+    // A text the assistant passed on: the assistant's keryx says where it began, and one that does not say asks.
+    const promptMeta = (obj["_meta"] as { keryx?: { workOrigin?: unknown; incomingId?: unknown } } | undefined)?.keryx;
+    const passedOn: WorkOrigin | undefined = fromAssistant ? storedOrigin(promptMeta?.workOrigin) : undefined;
+    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : passedOn !== undefined && beganInTelegram(passedOn) ? "Work the assistant passed on from Telegram" : undefined;
     if (unwatchedBy !== undefined) boundWait(unwatchedBy);
     // Where this turn's work began. It belongs to the turn: a turn typed in the app keeps the session's mode whatever runs
     // beside it, and a turn keryx starts for its children takes the origin of what they answer.
-    let began: WorkOrigin = telegram !== undefined ? "telegram" : hubText !== undefined ? "hub" : "session";
+    let began: WorkOrigin = telegram !== undefined ? "telegram" : hubText !== undefined ? "hub" : (passedOn ?? "session");
+    turn.origin = () => began;
+    /**
+     * The assistant chat only: where its turn began. A message an allowed user writes in its topic is the owner's own
+     * instruction (`assistant`); one that holds text they forwarded is held to asking, as text from outside.
+     */
+    const chatPromptOrigin = (): WorkOrigin => {
+      if (projectReply !== undefined) return projectReply.wait.origin;
+      if (wake !== undefined || terminalResults !== undefined || telegram !== undefined || hubText !== undefined) return "session";
+      const incomingId = typeof promptMeta?.incomingId === "string" ? promptMeta.incomingId : undefined;
+      const fromTopic = chatBridge?.startedByTopic(renderAcpPrompt(promptField).text, incomingId) ?? incomingId !== undefined;
+      const origin: WorkOrigin = serviceTurn ? storedOrigin(promptMeta?.workOrigin) : fromTopic ? "assistant" : "session";
+      return origin === "assistant" && splitForwarded(promptField).length > promptField.length ? "telegram" : origin;
+    };
+    if (profile === "assistant") began = joinOrigins(began, chatPromptOrigin());
     const workOrigin: WorkOriginRef = {
       current: () => began,
       join: (origin) => {
-        if (wake === undefined) return;
+        // Only a turn nobody typed: a wake turn, or the one that takes the result of a Run.
+        if (wake === undefined && terminalResults === undefined) return;
         began = joinOrigins(began, origin);
-        if (began === "telegram" && turn.permissionWait === undefined) boundWait("A turn that goes on with work started from Telegram");
+        if (beganInTelegram(began) && turn.permissionWait === undefined) boundWait("A turn that goes on with work started from Telegram");
       },
     };
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
@@ -4883,8 +4924,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // The shell's own gate semantics (`resolveApprovalDecision`, read fresh
         // per call by `executeCall`) — the mode is the only thing ACP supplies.
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
-        // Work a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
-        shellProfile ? { permissionMode: () => (alwaysAsks(workOrigin.current()) ? "ask" : modeOf(sessionId)), permissionReasons: true } : {},
+        // Work a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts. What
+        // the owner asked the assistant for keeps the mode, up to Trust, and asks them about what risks something.
+        shellProfile ? { permissionMode: () => modeForOrigin(began, modeOf(sessionId)), permissionReasons: true, workOrigin: () => began } : {},
       );
       shellTap?.attach(io);
       if (shellProfile) {
@@ -4903,6 +4945,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         subagentBudgetResets.get(sessionId)?.();
         // `/plan on`: read fresh by every gated call, as the readline shell's own flag is.
         io.readOnly = () => sessionReadOnly.get(sessionId) === true;
+        const risk = ownerRiskFor(sessionId);
+        io.ownerRisk = (tool, input, folder) => (began === "assistant" ? risk({ tool, kind: toolKindFor(tool), input }, folder ?? state.resolvedRoot) : undefined);
         // The client's MCP servers: trust grants for the session, and the first-party ones
         // (the desktop side panel, D-13) exempt from the untrusted-content floor per tool.
         const clientMcpSet = sessionMcp.get(sessionId)?.mcp;

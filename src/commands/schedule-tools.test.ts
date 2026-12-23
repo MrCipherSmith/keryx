@@ -248,6 +248,11 @@ describe("flow 302: schedule_create refuses a missing credential before drafting
     if ("error" in result) throw new Error(result.error);
     expect(result.card.join("\n")).toContain("permission mode auto");
     expect(result.card.join("\n")).toContain('no rates, so the cost reads "cost unknown"');
+    // Asked for in a message to the assistant: the same card, which says nobody is asked in the run. Outside text is refused.
+    const from = (origin: "assistant" | "telegram") => create!.confirmation!({ name: "check-github", cadence: "every 4 hours", prompt: "check github", permissionMode: "auto" }, { workOrigin: { current: () => origin, join: () => undefined } });
+    expect(result.card.join("\n")).not.toContain("acts without asking you");
+    expect(JSON.stringify(await from("assistant"))).toContain("in auto mode this run acts without asking you");
+    expect(await from("telegram")).toMatchObject({ error: expect.stringContaining("acts without asking") });
   });
 
   test("a provider with no usable credential is refused, and nothing is written or installed", async () => {

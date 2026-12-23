@@ -26,9 +26,10 @@
 // separate layers in codex.
 
 import type { ExternalRunHandle, ExternalSpawnPort, SpawnedProcess } from "../harness/external/supervise";
+import { TurnLimit } from "../harness/external/turn-limit";
 import type { ExternalEvent } from "../harness/external/types";
 import type { NormalizedUsage } from "../harness/provider/types";
-import type { ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
+import type { ChildEditChange, ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
 
 /**
  * The app-server's own JSON-RPC methods that keryx calls. They are codex's protocol, not ACP: the ACP method
@@ -55,6 +56,8 @@ export interface CodexTurnInput {
   /** The report schema in codex's strict form (§5.7), as JSON text. */
   readonly outputSchema: string;
   readonly timeoutMs: number;
+  /** The turn's limit when it stands still while a question waits; `timeoutMs` counts every minute otherwise. */
+  readonly limit?: TurnLimit;
   readonly env: Record<string, string>;
   readonly model?: string;
   /** `workspace-write` when the installed version is write-verified, `read-only` otherwise. */
@@ -118,15 +121,27 @@ export function codexCommandRequest(params: Json): ChildPermissionRequest {
 }
 
 /** A file-change approval request as the gate's request: its paths come from the `fileChange` item it belongs to. Pure. */
-export function codexFileChangeRequest(params: Json, itemPaths: readonly string[]): ChildPermissionRequest {
+export function codexFileChangeRequest(params: Json, changes: readonly ChildEditChange[]): ChildPermissionRequest {
   const grantRoot = str(params["grantRoot"]);
-  const paths = [...itemPaths, ...(grantRoot !== undefined ? [grantRoot] : [])];
+  const paths = [...changes.map((change) => change.path), ...(grantRoot !== undefined ? [grantRoot] : [])];
   return {
     tool: "fileChange",
     kind: "edit",
     paths,
+    changes,
     input: { paths, ...(grantRoot !== undefined ? { grantRoot } : {}), ...(str(params["reason"]) !== undefined ? { reason: params["reason"] } : {}) },
   };
+}
+
+/** One entry of a `fileChange` item's `changes`; its `kind` is an object with a `type`, or that word alone. */
+function editChangeOf(value: unknown): ChildEditChange | undefined {
+  const change = obj(value);
+  const path = str(change?.["path"]);
+  if (change === undefined || path === undefined) return undefined;
+  const kind = obj(change["kind"]);
+  const diff = str(change["diff"]);
+  const movedTo = str(kind?.["move_path"]);
+  return { path, kind: str(kind?.["type"]) ?? str(change["kind"]) ?? "", ...(diff === undefined ? {} : { diff }), ...(movedTo === undefined ? {} : { movedTo }) };
 }
 
 const DEFAULT_SETTLE_MS = 1_000;
@@ -179,7 +194,7 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
   let permissionDenials = 0;
   const texts: string[] = [];
   const stderrTail: string[] = [];
-  const itemPaths = new Map<string, string[]>();
+  const itemChanges = new Map<string, ChildEditChange[]>();
   /** By turn: a resumed thread repeats what its last turn used. */
   const tokenReports = new Map<string, { readonly first: Json; latest: Json }>();
   let turnId: string | undefined;
@@ -216,7 +231,7 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
         respond({ decision: (await gate(codexCommandRequest(params))) ? "accept" : "decline" });
         return;
       case "item/fileChange/requestApproval":
-        respond({ decision: (await gate(codexFileChangeRequest(params, itemPaths.get(str(params["itemId"]) ?? "") ?? []))) ? "accept" : "decline" });
+        respond({ decision: (await gate(codexFileChangeRequest(params, itemChanges.get(str(params["itemId"]) ?? "") ?? []))) ? "accept" : "decline" });
         return;
       case "item/permissions/requestApproval":
         // A request to widen the sandbox: never granted to a child.
@@ -244,10 +259,9 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
         emit({ kind: "tool_call", name: "command", detail: str(item["command"]) ?? "" });
       } else if (type === "fileChange") {
         toolCalls += 1;
-        const changes = Array.isArray(item["changes"]) ? item["changes"] : [];
-        const paths = changes.map((c) => str(obj(c)?.["path"])).filter((p): p is string => p !== undefined);
-        itemPaths.set(id, paths);
-        emit({ kind: "tool_call", name: "edit", detail: paths.join(", ") });
+        const changes = (Array.isArray(item["changes"]) ? item["changes"] : []).map(editChangeOf).filter((change): change is ChildEditChange => change !== undefined);
+        itemChanges.set(id, changes);
+        emit({ kind: "tool_call", name: "edit", detail: changes.map((change) => change.path).join(", ") });
       } else if (type === "mcpToolCall" || type === "webSearch") {
         toolCalls += 1;
         emit({ kind: "tool_call", name: String(type) });
@@ -311,10 +325,8 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
     }
   })();
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), Math.max(1, input.timeoutMs));
-  });
+  const clock = (input.limit ?? new TurnLimit(input.timeoutMs, 0)).start();
+  const timedOut = clock.expired.then((): "timeout" => "timeout");
   const partial = (): { partialText?: string } => (texts.length > 0 ? { partialText: texts.join("\n") } : {});
   const result = (end: CodexTurnEnd): CodexTurnResult => {
     const reports = turnId === undefined ? undefined : tokenReports.get(turnId);
@@ -375,7 +387,7 @@ export async function runCodexAppServerTurn(input: CodexTurnInput, deps: CodexTu
     emit({ kind: "child_failed", message: failureClass });
     return result({ kind: "failed", failureClass, ...partial() });
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    clock.cancel();
     for (const { resolve } of pending.values()) resolve({ error: { message: "the turn ended" } });
     pending.clear();
     // The turn is over and the thread is on disk: lane 1B's probe killed the server right after `turn/completed`

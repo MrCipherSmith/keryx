@@ -179,6 +179,7 @@ export const assistantSendToProject = (
     ...(switchModel !== undefined ? { setModel: true, targetSession: switchModel.projectSessionId } : {}),
     ...(control?.ask !== undefined ? { ask: true, question: control.ask } : {}),
     ...(control?.stop === true ? { stop: true } : {}),
+    ...(control?.workOrigin !== undefined ? { workOrigin: control.workOrigin } : {}),
     ...(control?.projectSessionId !== undefined ? { targetSession: control.projectSessionId } : {}),
   });
 
@@ -191,6 +192,8 @@ export interface SessionControl {
   ask?: string;
   stop?: true;
   projectSessionId?: string;
+  /** Where the work of the send's text began (`SendToProjectParams.workOrigin`). */
+  workOrigin?: string;
 }
 
 /** A send that carries no text: it switches held project session `projectSessionId` to the send's model (`project_session_set_model`). */
@@ -238,6 +241,8 @@ export interface AssistantDelivery {
    * does: the text goes first (`project_session_stop`). Only a stop with a text that was taken is watched for a reply.
    */
   stop?: true;
+  /** Where the work of `text` began: sent to the project's keryx with the prompt. */
+  workOrigin?: string;
 }
 
 /** The session's state as the assistant hears it with an ask or a stop. */

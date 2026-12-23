@@ -10,6 +10,7 @@
 // is answered (`ProjectReplyWaits`), once; a reply for an assistant session that is busy waits for its turn to end.
 
 import path from "node:path";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import { isPlainId } from "./assistant-outside-text";
 import { projectRequestHeadline, projectRequestPrompt, projectRequestReplayHeadline, type ProjectRequestNotice } from "./assistant-project-requests";
@@ -48,6 +49,8 @@ export interface ProjectReply {
 export interface ProjectReplyWait {
   readonly sessionId: string;
   readonly project: string;
+  /** Where the work of the send began: what the assistant passes on from the follow-up asks as the send did. */
+  readonly origin: WorkOrigin;
 }
 
 /**

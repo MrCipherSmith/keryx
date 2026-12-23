@@ -154,7 +154,7 @@ describe("AC2 — project_session_stop", () => {
     if (confirmed === undefined || !("token" in confirmed) || confirmed.token === undefined) throw new Error("expected a card with a token");
     const out = await tool.invoke(input, { confirmationToken: confirmed.token, confirmationVia: "remote" });
     expect(out.isError).toBe(false);
-    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1" }]);
+    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1", workOrigin: "unknown" }]);
     expect(JSON.parse(out.output)).toMatchObject({ stopped: true, sessionId: "alpha-s1", queueLength: 1, queuePaused: true });
     expect(JSON.parse(out.output).note).toContain("paused");
     expect((await tool.invoke(input, { confirmationToken: confirmed.token, confirmationVia: "local" })).isError).toBe(true);
@@ -169,7 +169,7 @@ describe("AC2 — project_session_stop", () => {
     expect(card.title).toBe("Stop the running turn in alpha and send this now?");
     expect(card.card.join("\n")).toContain("Then send: Stop that and run only the lint.");
     const out = await tool.invoke(input, { confirmationToken: card.token, confirmationVia: "local" });
-    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1", thenSend: "Stop that and run only the lint." }]);
+    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1", workOrigin: "unknown", thenSend: "Stop that and run only the lint." }]);
     expect(JSON.parse(out.output)).toMatchObject({ stopped: true, thenSend: "first-in-queue", queueLength: 1 });
     expect(JSON.parse(out.output).queuePaused).toBeUndefined();
   });
@@ -196,7 +196,7 @@ describe("AC2 — project_session_stop", () => {
     const again = await tool.confirmation?.({ project: "alpha" });
     if (again === undefined || !("token" in again) || again.token === undefined) throw new Error("expected a card with a token");
     await tool.invoke({ project: "alpha" }, { confirmationToken: again.token, confirmationVia: "local" });
-    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1" }]);
+    expect(stops).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1", workOrigin: "unknown" }]);
   });
 
   test("without sessionId, none or several driven sessions are refused before the card", async () => {

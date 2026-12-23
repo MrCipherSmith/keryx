@@ -97,8 +97,8 @@ export function markOutsideText(tool: InteractiveTool): InteractiveTool {
     ...(confirmation === undefined
       ? {}
       : {
-          confirmation: async (input) => {
-            const card = await confirmation(input);
+          confirmation: async (input, ctx) => {
+            const card = await confirmation(input, ctx);
             return "error" in card ? { ...card, untrusted: true as const } : card;
           },
         }),

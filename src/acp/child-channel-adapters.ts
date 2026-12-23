@@ -42,6 +42,7 @@ import {
   type SupervisedOutcome,
 } from "../harness/external/supervise";
 import { externalReceipt } from "../harness/external/runtime";
+import type { TurnLimit } from "../harness/external/turn-limit";
 import type { NormalizedUsage } from "../harness/provider/types";
 import type { ExternalAgentCodec, ExternalEvent, ExternalRunInput } from "../harness/external/types";
 import { redactSensitiveText } from "../security/service";
@@ -65,6 +66,8 @@ export interface AdapterTurnInput {
   readonly reportSchema: string;
   /** `defaultTimeoutMs` of `externalAgents`: the limit of one turn. */
   readonly timeoutMs: number;
+  /** The same limit, standing still while a question of the turn waits for a person; only a gated adapter asks any. */
+  readonly limit?: TurnLimit;
   readonly model?: string;
   readonly env: Record<string, string>;
   /** The turn must ask before every action: a CLI that decides its own edits otherwise sends them to the gate too. */
@@ -422,6 +425,7 @@ function gatedClaudeAdapter(): ChildAdapter {
           env: input.env,
           prompt: input.prompt,
           timeoutMs: input.timeoutMs,
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
           stdin: "pipe",
           initialStdin: [encodeClaudeStdinMessage(input.prompt)],
         },
@@ -512,6 +516,7 @@ function codexAdapter(options: ChildAdapterOptions): ChildAdapter {
           threadId: input.sessionRef,
           outputSchema: input.reportSchema,
           timeoutMs: input.timeoutMs,
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
           env: input.env,
           sandbox,
           ...(input.model !== undefined ? { model: input.model } : {}),

@@ -100,12 +100,12 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
     },
   };
   if (sample.confirmation !== undefined) {
-    scoped.confirmation = async (input) => {
+    scoped.confirmation = async (input, ctx) => {
       const where = await resolveFresh(input);
       if (!where.ok) return { error: where.error };
       const inner = toolFor(where.value.root).confirmation;
       if (inner === undefined) return { error: `${name}: nothing to confirm` };
-      const card = await inner(withoutProject(input));
+      const card = await inner(withoutProject(input), ctx);
       if ("error" in card) return card;
       const project = `Project: ${sanitizeForDisplay(where.value.root)}`;
       const [title, ...lines] = card.card;

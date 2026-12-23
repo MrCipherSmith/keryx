@@ -53,6 +53,11 @@ export interface ChatBridge {
    * `silent`: a done card (done-card.ts) already tells Telegram, so nothing of the turn is mirrored but its `note`s.
    */
   followUpStarted(session: string | undefined, silent?: boolean): MirroredTurn;
+  /**
+   * Whether the prompt `userText` is a message from the topic: `incomingId` is the inbox id a client that keeps it sends
+   * back; without one the text is compared with those handed over and not used yet. Asked once per turn, when it starts.
+   */
+  startedByTopic(userText: string, incomingId?: string): boolean;
   /** The chat drives `session` now (it sent it a text): the assistant process gives it a topic. */
   drivenSession(session: DrivenSession): void;
   /**
@@ -87,6 +92,8 @@ interface Delivered {
 
 /** Messages the app took, kept to tell their topic when the app could not send them after all. */
 const ACCEPTED_KEEP = 32;
+/** Messages handed to the app whose turn has not started: a queue in the app can be long, and a forgotten one would read as typed there. */
+const AWAITING_TURN_KEEP = 256;
 export const UNDELIVERED_NOTE = "Not delivered, send it again.";
 export const EMPTY_TURN_NOTE = "The assistant ended the turn without a reply. See the chat in the app.";
 /** What the topic is told when a model call failed; the error follows. */
@@ -126,6 +133,11 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
   };
   /** Texts handed to the app: the turn each one starts is not echoed back into the topic. */
   const delivered: Delivered[] = [];
+  /**
+   * Texts handed to the app whose turn has not started, by inbox id, newest last. Unlike `delivered` a text stays here when
+   * its hand-off timed out: the app may still have taken it, and its turn is then the topic's all the same.
+   */
+  const awaitingTurn = new Map<string, string>();
   /** Texts the app took, by inbox id, newest last. */
   const accepted = new Map<string, Delivered>();
   /**
@@ -259,6 +271,13 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       return mirroredTurn(origin?.session, origin?.session !== undefined, fromTopic, origin?.voice === true, sessionId, target);
     },
 
+    startedByTopic(userText, incomingId) {
+      const text = userText.trim();
+      const id = incomingId !== undefined && awaitingTurn.has(incomingId) ? incomingId : [...awaitingTurn].find(([, waiting]) => waiting === text)?.[0];
+      if (id !== undefined) awaitingTurn.delete(id);
+      return id !== undefined || incomingId !== undefined;
+    },
+
     followUpStarted(session, silent = false) {
       // Nobody wrote the turn's message: only the assistant's relay of the project's reply is mirrored.
       return mirroredTurn(session, false, true, false, undefined, undefined, silent);
@@ -269,6 +288,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
     },
 
     undelivered(id) {
+      awaitingTurn.delete(id);
       const mark = accepted.get(id);
       if (mark === undefined) return;
       accepted.delete(id);
@@ -298,12 +318,19 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
           const reply = next.chatId !== undefined && next.messageId !== undefined ? { chatId: next.chatId, messageId: next.messageId } : undefined;
           const mark: Delivered = { text: next.text.trim(), voice: next.voice === true, session: next.session, reply };
           delivered.push(mark);
+          awaitingTurn.delete(next.id);
+          awaitingTurn.set(next.id, mark.text);
+          for (const oldest of awaitingTurn.keys()) {
+            if (awaitingTurn.size <= AWAITING_TURN_KEEP) break;
+            awaitingTurn.delete(oldest);
+          }
           const forget = (): void => {
             const at = delivered.lastIndexOf(mark);
             if (at >= 0) delivered.splice(at, 1);
           };
           const refused = (): void => {
             forget();
+            awaitingTurn.delete(next.id);
             removeIncoming(dir, next.id);
             quietly(() => queueMirror(dir, "note", "The app did not take that message. Send it again.", undefined, mark.session));
           };
@@ -347,7 +374,10 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
               else if (outcome.kind === "error") refused();
               else if (tookIt(outcome)) acceptedNow();
               // The app is not ready (still loading the chat), or the connection closed: it stays in the inbox.
-              else forget();
+              else {
+                forget();
+                awaitingTurn.delete(next.id);
+              }
             })
             .catch(() => {
               if (!expired) refused();

@@ -150,10 +150,13 @@ export interface AssistantRequest {
   /** Absent for an ordinary session. `assistant-chat` puts the row in the floor whatever its stored class. */
   asker?: AssistantAsker;
   /**
-   * Set on a request raised again after the session refused the assistant chat's answer to it (assistant-leg.ts
-   * `relay`): only the operator answers it, so its card and buttons stay live for them. Absent otherwise.
+   * Set on a permission request of work that began with a message from outside (work-origin.ts), and on a request raised
+   * again after the session refused the assistant chat's answer to it (assistant-leg.ts `relay`): only the
+   * operator answers it, so its card and buttons stay live for them. Absent otherwise.
    */
   operatorOnly?: true;
+  /** What the call risks, as a verb phrase ("deletes files"): the reason only the operator answers it (owner-risk.ts). */
+  ownerRisk?: string;
   /**
    * How long the asking session waits, in ms, stamped when it asks (review r2 F-020). The assistant posts and
    * answers the row under the shorter of this and the deadline config.json holds now, so a deadline raised between

@@ -111,7 +111,7 @@ export interface InteractiveToolContext {
   toolCallId?: string;
   /**
    * Where the turn this call runs in began (`keryx acp`, `work-origin.ts`): a tool that starts work outliving the call
-   * (a managed child, a message to one, a nested shell) hands it on, so that work asks as its turn does.
+   * (a managed child, a message to one, a nested shell, a text for a project's session) hands it on, so that work asks as its turn does.
    */
   workOrigin?: WorkOriginRef;
   /**
@@ -119,7 +119,7 @@ export interface InteractiveToolContext {
    * auto-approval notice, read live. A `general` child answers its mutating calls through exactly these,
    * so it has the parent's permissions and no more. Every other tool ignores it.
    */
-  parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation"> & {
+  parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation" | "ownerRisk"> & {
     /** The parent's publish-lease view, so a child's `git push` meets the same floor as the parent's. */
     busLeases?: AgentDeps["busLeases"];
     /**
@@ -169,6 +169,7 @@ export interface InteractiveTool {
    */
   confirmation?: (
     input: Record<string, unknown>,
+    ctx?: Pick<InteractiveToolContext, "workOrigin">,
   ) => Promise<
     | {
         readonly card: readonly string[];
