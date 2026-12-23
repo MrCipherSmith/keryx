@@ -105,7 +105,7 @@ const CEILINGS_BY_KEY = {
   "orchestration/code-verifier": 339,
   "orchestration/context-collector": 464,
   "orchestration/feature-analyzer": 441,
-  "orchestration/flow-orchestrator": 393,
+  "orchestration/flow-orchestrator": 392,
   "orchestration/issue-analyzer": 373,
   "orchestration/job-orchestrator": 783,
   "orchestration/task-implementer": 660,

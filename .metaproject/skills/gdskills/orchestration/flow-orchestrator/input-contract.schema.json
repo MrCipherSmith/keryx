@@ -34,13 +34,43 @@
       ],
       "default": "auto"
     },
+    "delivery": {
+      "type": "string",
+      "enum": [
+        "single-pr",
+        "task-prs"
+      ],
+      "description": "How the flow's code tasks land. `single-pr`: one branch, one pull request. `task-prs`: every task in its own lane, through its own pull request into the flow branch (task-lanes.md in this skill's folder). Absent, the flow's recorded mode stands. Choosing `task-prs` authorizes pushing the flow branch (the one the flow created and recorded) and the lane branches, and merging the lanes' pull requests into the flow branch, so it is the operator's choice and needs `delivery_confirmed` (the allOf below). It never authorizes a merge into the base branch."
+    },
+    "delivery_confirmed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "confirmed_by",
+        "confirmed_at"
+      ],
+      "description": "The human who chose `delivery: task-prs`. Separate from `operator_confirmed` so that neither decision can stand in for the other: this one is never an ask to merge into the base branch.",
+      "properties": {
+        "confirmed_by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confirmed_at": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "constraints": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "not": {
+          "pattern": "^[\\s\\-*\"'`]*(?:[Ff]low[ _-])?[Dd][Ee][Ll][Ii][Vv][Ee][Rr][Yy](?:[ _-][Mm][Oo][Dd][Ee])?[\"'`]?\\s*[:=]|\\b(?:[Tt][Aa][Ss][Kk]-[Pp][Rr][Ss]|[Ss][Ii][Nn][Gg][Ll][Ee]-[Pp][Rr])\\b"
+        }
       },
       "default": [],
-      "description": "Advisory scope and policy for this run, one per string. Anything that decides where the work LANDS belongs in a typed property above, not here: nothing parses this array, so a misspelled constraint is silently dropped."
+      "description": "Advisory scope and policy for this run, one per string. A string that names a delivery mode is refused, however spelled: the mode is the typed property above. Anything that decides where the work LANDS belongs in a typed property above, not here: nothing parses this array, so a misspelled constraint is silently dropped."
     },
     "base_branch": {
       "type": "string",
@@ -54,7 +84,7 @@
         "verified-handoff",
         "keep-open"
       ],
-      "description": "Answers the Phase 4 Completion Choice for a dispatched run, which has no user to ask. REQUIRED: an absent outcome used to mean 'ask', prescribed by the same section that says asking is how a dispatched run stalls on a prompt nobody reads \u2014 and it left the create-pr-and-merge conditional below unreachable by simply omitting the field. A dispatch that cannot name its outcome is BLOCKED, not questioned. `create-pr-and-merge` merges only on the explicit merge ask (agent-conduct rule 2), which for a dispatched run is `operator_confirmed` — required with this outcome by the if/then below."
+      "description": "Answers the Phase 4 Completion Choice for a dispatched run, which has no user to ask. REQUIRED: an absent outcome used to mean 'ask', prescribed by the same section that says asking is how a dispatched run stalls on a prompt nobody reads \u2014 and it left the create-pr-and-merge conditional below unreachable by simply omitting the field. A dispatch that cannot name its outcome is BLOCKED, not questioned. `create-pr-and-merge` merges only on the explicit merge ask (agent-conduct rule 2), which for a dispatched run is `operator_confirmed` — required with this outcome by the allOf below."
     },
     "operator_confirmed": {
       "type": "object",
@@ -82,19 +112,40 @@
       }
     }
   },
-  "if": {
-    "required": [
-      "completion_outcome"
-    ],
-    "properties": {
-      "completion_outcome": {
-        "const": "create-pr-and-merge"
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "completion_outcome"
+        ],
+        "properties": {
+          "completion_outcome": {
+            "const": "create-pr-and-merge"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "operator_confirmed"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "delivery"
+        ],
+        "properties": {
+          "delivery": {
+            "const": "task-prs"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "delivery_confirmed"
+        ]
       }
     }
-  },
-  "then": {
-    "required": [
-      "operator_confirmed"
-    ]
-  }
+  ]
 }

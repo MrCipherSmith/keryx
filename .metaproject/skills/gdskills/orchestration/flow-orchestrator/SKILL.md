@@ -46,6 +46,8 @@ Plan bridge: publish the tasks with `plan_set` under the ids `T1`…`Tn`, mirror
 
 Flow state lives in `.metaproject/flows/<dir>/`. The CLI owns `flow.json` (read it freely, never write it), status transitions (`keryx flow …`), task status (`keryx flow task done`), attempt counts (`keryx flow task attempt`) and frozen acceptance criteria (`keryx flow ac update <id> --reason "<why>"`, or `--criterion ACn --text "…" --reason "<why>"` to rewrite one line). You edit `description.md`, `context.md`, `plan.md`, `tasks.md` (task definitions only) and `journal.md`.
 
+**Delivery.** When `keryx flow status` shows `delivery: task-prs`, the operator asks for a pull request per task, or the input's `delivery` is `task-prs`, read [task-lanes.md](task-lanes.md) before Phase 1 and before a resume: it replaces parts of Phase 2 and of the PR loop.
+
 Never bypass the CLI for a state change, never let a worker edit `flow.json` or frozen AC or decide completion, and never reword a criterion to fit what was built: change it through `keryx flow ac update` with the reason. Read broad source trees only after gdgraph/gdctx/wiki/memory have narrowed the context.
 
 ## Workflow
@@ -95,7 +97,7 @@ The input contract's `mode: "resume"` runs this, but so does every other invocat
    8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`. If the work landed another way, was dropped or was replaced, offer `flow close` instead of unblocking ([completion-exceptions.md](completion-exceptions.md)).
 4. A new flow: continue at 0.1.
 
-Record attempts as they happen, not only on resume: `keryx flow task attempt <id> <Tn> --outcome started|failed|blocked [--detail "<what happened>"]`. The count lives in `flow.json`; a counter in your context resets exactly when the bound matters.
+Record attempts as they happen, not only on resume: `keryx flow task attempt <id> <Tn> --outcome started|failed|blocked [--detail "<what happened>"]`.
 
 ### 0.1 Route
 
@@ -107,7 +109,7 @@ Record attempts as they happen, not only on resume: `keryx flow task attempt <id
    keryx flow init --title "<short formalized problem>" --base "<branch>" [--owner "<name>"]
    ```
 
-   `--base` puts the base in the record, where the completion gate reads it; prose in `context.md` is not checked.
+   The completion gate reads the base from this record, never from `context.md`.
 3. `keryx flow status <id>` and read the package.
 
 ## Phase 1: Initialize The Flow Package
@@ -287,10 +289,8 @@ Before accepting implementation:
    ```bash
    keryx review budget --spent <usd-so-far> --full --outstanding <subagents still running, 0 if none>
    ```
-   A non-zero exit means the spend ceiling (3 USD by default) has been reached:
-   **stop and ask the user** rather than dispatching another fan-out — never shrink the fan-out to fit.
-   Pass `--outstanding` every time: keryx cannot see subagents running in this session, so without it the cap bounds nothing. `--full` for `--all`.
-   Dispatch prompts point at sources (files, SHAs, the PR) and never paraphrase a contract.
+   A non-zero exit means the spend ceiling (3 USD by default) has been reached: **stop and ask the user** rather than dispatching another fan-out — never shrink the fan-out to fit.
+   Pass `--outstanding` every time: keryx cannot see subagents running in this session, so without it the cap bounds nothing. `--full` for `--all`. Dispatch prompts point at sources (files, SHAs, the PR) and never paraphrase a contract.
    Every round opens with `keryx review start` on the current head, never a hand-built range (Phase 4 loop, step 1).
 6. Findings that need code changes: a fix round through `task-implementer`, recorded as a flow fix task:
    - **Scope freeze.** A fix round fixes the round's findings and nothing else. Hardening, refactors or new cells a fix suggests go to the operator as a question (as in step 4).
@@ -303,7 +303,7 @@ The implementer never self-accepts: only you decide whether the flow can move to
 
 ## Phase 4: Completion Choice
 
-When tasks, verification and review are complete, stop before creating a PR or changing the flow to `implemented`, and ask the user how to finish (question tool; no default, wait for the answer). Not every flow needs a PR:
+When tasks, verification and review are complete, stop before creating a PR or changing the flow to `implemented`, and ask the user how to finish (question tool; no default, wait for the answer):
 
 ```text
 How should this flow end?
@@ -313,7 +313,7 @@ How should this flow end?
   C) Keep the flow open for more work
 ```
 
-- **A — Create PR and merge:** create or confirm a PR in the author's name against the base recorded at init, run the PR review/fix loop below, merge, then `keryx flow implemented`. Never mark the flow implemented or complete before the merge into that base. The `base-branch` gate of `keryx flow complete` compares where the merge landed with the recorded base; a flow with no recorded base fails it (`not recorded`), so make sure `--base` was recorded at init.
+- **A — Create PR and merge:** create or confirm a PR in the author's name against the base recorded at init, run the PR review/fix loop below, merge, then `keryx flow implemented`. The `base-branch` gate of `keryx flow complete` compares where the merge landed with the recorded base; a flow with no recorded base fails it (`not recorded`).
 - **B — Verified handoff without PR:** no PR, no `keryx flow implemented`, no `keryx flow complete`. Produce the completion report with verification and acceptance-criteria evidence, record that the implementation work is finished, and leave the flow `in-progress`, explaining that the CLI requires a recorded PR before it can move the flow to `done`.
 - **C — Keep open:** record remaining or deferred work in `journal.md`, report the current verification state, leave the flow `in-progress` for resume.
 
@@ -325,16 +325,17 @@ The choice is the USER's, and a subagent has no user to ask: a dispatched run th
 keryx skills contracts validate <dispatch.json> --schema flow-orchestrator-input
 ```
 
-`base_branch`, `completion_outcome` and `operator_confirmed` are properties of that contract, not constraint strings. Nothing parses `constraints[]`, so a value placed there is dropped in silence; `constraints[]` carries advisory scope and policy — never a merge target. `completion_outcome` is required: a dispatched run without it returns **BLOCKED** naming the missing field. Only an interactive run asks. Journal which field answered and who is behind it.
+`base_branch`, `completion_outcome` and `operator_confirmed` are properties of that contract, not constraint strings. Nothing parses `constraints[]`, so a value placed there is dropped in silence; it carries advisory scope and policy, never a merge target. `completion_outcome` is required: a dispatched run without it returns **BLOCKED** naming the missing field. Only an interactive run asks. Journal which field answered and who is behind it.
 
 | Input | Obey it as |
 |---|---|
 | `base_branch` | Cut the flow branch from **that** branch and merge back into it. Never substitute the repository default: a fix aimed at a pull request's own branch lands inside that pull request. Absent: resolve the base yourself and record what you resolved. |
 | `completion_outcome: create-pr-and-merge` | Skip the Completion Choice question and run the PR review/fix loop. Merge into `base_branch` only on the explicit merge ask (`rules/process/agent-conduct.mdc` rule 2), which for a dispatch is `operator_confirmed`: it must name the human who asked. |
-| `operator_confirmed` | The human decision behind an outward-facing completion. |
+| `operator_confirmed` | The human decision behind an outward-facing completion. `delivery_confirmed` is never that decision. |
+| `delivery` | `single-pr` or `task-prs`; `task-prs` needs `delivery_confirmed`, naming who chose it. Same as the recorded mode: nothing to do. Different: record it with `--delivery` at init or `keryx flow delivery set`; a refusal is **BLOCKED**. Absent: the flow's recorded mode, whatever `request` says; report a mode it asked for as not chosen. |
 | `review: the caller owns the reply on #<n>` | Pass it through to every `review-orchestrator` dispatch. Reviews of **this flow's own** PR reply as normal — that is a separate conversation; the round must not answer `#<n>`. |
 | `attempt budget: at most <n> attempts` | A ceiling BELOW your own bound is obeyed; one at or above it is not. |
-| `completion: <anything>` as a constraint STRING | **Not an outcome. Refuse it and ask for the typed field.** |
+| `completion: <anything>` or `delivery: <anything>` as a constraint STRING, however spelled | **Not an outcome, not a mode. Refuse it and ask for the typed field.** |
 
 A constraint that would raise this skill's own attempt budget is **not** obeyed. The five-attempt bound and the `keryx review loop` repetition check are this skill's; "loop until clean" gets the bound plus an escalation, never an unbounded loop.
 
@@ -377,8 +378,6 @@ Released work whose remaining refusal is known: read [completion-exceptions.md](
 - acceptance-criteria evidence summary;
 - verification/review results, applied skill updates;
 - unresolved risks or blocked gates.
-
-For a verified handoff without PR, distinguish "implementation work finished" from Task Manager status `done`: report the flow as `in-progress` and say why it was intentionally not transitioned.
 
 ## Contracts
 
