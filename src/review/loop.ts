@@ -540,33 +540,36 @@ function recordedTarget(manifest: ManagedReviewManifest | null): ReviewRound["ta
     : undefined;
 }
 
+/** The pull request a ref names, however it is written; a bare number has the repo `""`. */
+type PullRequestParser = (ref: string) => { repo: string; number: number } | undefined;
+
 /**
  * The rounds to compare for one task: its lane's rounds when it has a lane, every
  * round of the flow when it has none. Throws on a task id the flow does not have.
  *
- * `samePr` is the pull request comparison of `managed.ts`. It is passed in because
- * the flow gates import this module, and importing `managed.ts` here would pull the
- * whole package writer into them.
+ * `pullRequestOf` is the ref parser of `prior-round.ts`. It is passed in because
+ * that module imports the flow review gate, which imports this one.
  */
 export async function readTaskReviewRounds(input: {
   cwd: string;
   flowRef: string;
   taskId: string;
-  samePr: (left: string, right: string) => boolean;
+  pullRequestOf: PullRequestParser;
 }): Promise<{ rounds: ReviewRound[]; attempts: number | undefined; lane: LoopLaneFilter | undefined }> {
-  const { cwd, flowRef, taskId, samePr } = input;
+  const { cwd, flowRef, taskId, pullRequestOf } = input;
   const flow = await readFlow(cwd, await resolveFlowDir(cwd, flowRef));
-  const task = findTask(flow.tasks, taskId);
+  const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
   if (task === undefined) {
     throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((item) => item.id).join(", ")}`);
   }
   const all = await readFlowReviewRounds(cwd, flowRef);
-  const attempts = recordedAttempts(task);
+  // `undefined` is not zero: see {@link LoopDetection.attempts}.
+  const attempts = task.attempts === undefined ? undefined : taskAttemptCount(task);
   const lane = task.lane;
   if (lane === undefined) {
     return { rounds: all, attempts, lane: undefined };
   }
-  const rounds = all.filter((round) => isLaneRound(round.target, lane, samePr));
+  const rounds = all.filter((round) => isLaneRound(round.target, lane, pullRequestOf));
   return {
     rounds,
     attempts,
@@ -577,14 +580,14 @@ export async function readTaskReviewRounds(input: {
 /**
  * Whether a round's target is the lane's pull request or its branch.
  *
- * A `report` round names what its report is about in `ref`, so it is matched too.
- * `--target pr --ref 795` records the bare number, which means a pull request of
- * this repository, as the lane's is.
+ * `report` is the default kind of `review ingest`, and its `ref` names what the
+ * report is about, so it is read both ways. Any other kind is read as what it says:
+ * a branch called "11" is a branch, and issue 11 is not pull request 11.
  */
 function isLaneRound(
   target: ReviewRound["target"],
   lane: NonNullable<FlowTask["lane"]>,
-  samePr: (left: string, right: string) => boolean,
+  pullRequestOf: PullRequestParser,
 ): boolean {
   if (target === undefined) {
     return false;
@@ -592,30 +595,17 @@ function isLaneRound(
   const ref = target.ref.trim();
   const isReport = target.kind === "report";
   if (lane.pr !== undefined && (target.kind === "pr" || isReport)) {
-    const number = isReport ? undefined : /^#?(\d+)$/.exec(ref)?.[1];
-    if (samePr(lane.pr, number === undefined ? ref : lane.pr.replace(/\d+$/, number))) {
+    // The parser reads github.com addresses only; a lane on another host matches by its exact address.
+    if (ref === lane.pr) {
+      return true;
+    }
+    const own = pullRequestOf(lane.pr);
+    const named = pullRequestOf(ref);
+    if (own !== undefined && named?.number === own.number && (named.repo === own.repo || named.repo === "")) {
       return true;
     }
   }
   return (target.kind === "branch" || isReport) && ref.replace(/^refs\/heads\//, "") === lane.branch;
-}
-
-function findTask(tasks: readonly FlowTask[], taskId: string): FlowTask | undefined {
-  return tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
-}
-
-function recordedAttempts(task: FlowTask | undefined): number | undefined {
-  return task?.attempts === undefined ? undefined : taskAttemptCount(task);
-}
-
-/**
- * How many attempts one task has had, or `undefined` when the task or its
- * attempt record is not there. `undefined` is not zero — see {@link LoopDetection.attempts}.
- */
-export async function readTaskAttemptCount(cwd: string, flowRef: string, taskId: string): Promise<number | undefined> {
-  const dir = await resolveFlowDir(cwd, flowRef);
-  const flow = await readFlow(cwd, dir);
-  return recordedAttempts(findTask(flow.tasks, taskId));
 }
 
 async function readJson<T>(file: string): Promise<T | null> {

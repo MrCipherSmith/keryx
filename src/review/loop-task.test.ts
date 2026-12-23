@@ -18,9 +18,15 @@ const realLog = console.log;
 const realError = console.error;
 
 const prUrl = (number: number): string => `https://github.com/acme/app/pull/${number}`;
+const at = "2026-12-23T00:00:00.000Z";
 const TASKS = [
   { id: "T1", lane: { branch: "feat/flow-t1", pr: prUrl(11) } },
-  { id: "T2", lane: { branch: "feat/flow-t2", pr: prUrl(12) } },
+  // Two tries, four log entries.
+  {
+    id: "T2",
+    lane: { branch: "feat/flow-t2", pr: prUrl(12) },
+    attempts: { count: 4, log: ["started", "failed", "started", "failed"].map((outcome) => ({ at, outcome })) },
+  },
   { id: "T3", lane: { branch: "feat/flow-t3", pr: prUrl(13) } },
   // A lane before its pull request is opened.
   { id: "T4", lane: { branch: "feat/flow-t4" } },
@@ -52,11 +58,11 @@ beforeEach(async () => {
       acConfirmed: {},
       pr: { url: null },
       tasks: TASKS.map((task) => ({
-        ...task,
         title: task.id,
         kind: "implement",
         status: "todo",
         attempts: { count: 3, log: [] },
+        ...task,
       })),
       history: [],
     }),
@@ -168,6 +174,7 @@ describe("574 AC3: review loop --task on a task with a lane", () => {
     const clean = await loop("--task", "T2");
     expect(clean.out).toContain("rounds_seen: 2");
     expect(clean.out).toContain("rounds_left_out: 4 ");
+    expect(clean.out).toContain("attempts_recorded: 2\n");
     expect(clean.out).toContain("across the 2 rounds of the lane of T2");
     expect(clean.exitCode).toBe(0);
 
@@ -178,18 +185,25 @@ describe("574 AC3: review loop --task on a task with a lane", () => {
 
   test("a round belongs to the lane by its pull request, in any recorded form, or by its branch", async () => {
     await record("pr", "https://github.com/ACME/App/pull/11/");
+    await record("pr", `${prUrl(11)}/files`);
+    await record("pr", "acme/app#11");
     await record("pr", "11");
     await record("report", prUrl(11));
+    await record("report", "11");
+    await record("report", "feat/flow-t1");
     await record("branch", "refs/heads/feat/flow-t1");
-    // Not this lane: a longer number, another repository, an issue of the same number, a longer branch name.
+    // Not this lane: another number, another repository, an issue or a branch called "11", a longer branch name.
     await record("pr", prUrl(111));
+    await record("report", "12");
     await record("pr", "https://github.com/acme/other/pull/11");
+    await record("report", "acme/other#11");
     await record("issue", "11");
+    await record("branch", "11");
     await record("branch", "feat/flow-t11");
 
     const { out } = await loop("--task", "T1");
-    expect(out).toContain("rounds_seen: 4");
-    expect(out).toContain("rounds_left_out: 4 ");
+    expect(out).toContain("rounds_seen: 8");
+    expect(out).toContain("rounds_left_out: 7 ");
   });
 
   test("a lane without a pull request is matched by its branch, and the output says it has none", async () => {

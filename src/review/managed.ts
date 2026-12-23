@@ -230,7 +230,7 @@ async function managedTarget(input: ManagedReviewIngestInput, packageDir: string
     : requested.base === prBase ? requested : { ...requested, prBase };
 }
 
-export function samePrRef(left: string, right: string): boolean {
+function samePrRef(left: string, right: string): boolean {
   if (left === right) return true;
   const a = parseProjectPr(left);
   const b = parseProjectPr(right);

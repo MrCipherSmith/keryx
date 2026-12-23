@@ -7,11 +7,12 @@ import {
   findingIdentities,
   normalizeReviewOutput,
   readFlowReviewRounds,
-  readTaskAttemptCount,
+  readTaskReviewRounds,
   renderLoopDetectionMarkdown,
   type ReviewRound,
 } from "./loop";
 import { createManagedReviewPackage } from "./managed";
+import { pullRequestOf } from "./prior-round";
 import type { StructuredReviewFinding } from "./types";
 
 function finding(overrides: Partial<StructuredReviewFinding> = {}): Partial<StructuredReviewFinding> {
@@ -384,6 +385,11 @@ test("AC9: rounds are read from the packages on disk, oldest first", async () =>
   expect(detectReviewLoop({ rounds }).escalate).toBe(true);
 });
 
+/** The attempts of T1 as `review loop --task T1` reads them. */
+async function attemptsOfT1(cwd: string): Promise<number | undefined> {
+  return (await readTaskReviewRounds({ cwd, flowRef: "203", taskId: "T1", pullRequestOf })).attempts;
+}
+
 /**
  * The state that survives a session restart. A resumed orchestrator's own
  * context starts at zero while `attempts.count` does not, which is why flow 201
@@ -392,8 +398,7 @@ test("AC9: rounds are read from the packages on disk, oldest first", async () =>
 test("AC9: the attempt count is read from flow.json, not from a session", async () => {
   const { cwd } = await fixtureFlow();
 
-  expect(await readTaskAttemptCount(cwd, "203", "T1")).toBe(5);
-  expect(await readTaskAttemptCount(cwd, "203", "T9")).toBeUndefined();
+  expect(await attemptsOfT1(cwd)).toBe(5);
 });
 
 test("574 AC4: attempts are tries, not log entries", async () => {
@@ -401,13 +406,13 @@ test("574 AC4: attempts are tries, not log entries", async () => {
   const log = ["started", "failed", "started", "failed"].map((outcome) => ({ at, outcome }));
   const { cwd } = await fixtureFlow({ count: log.length, log });
 
-  expect(await readTaskAttemptCount(cwd, "203", "T1")).toBe(2);
+  expect(await attemptsOfT1(cwd)).toBe(2);
 });
 
 test("574 AC4: a log shorter than the stored count does not lower the number", async () => {
   const { cwd } = await fixtureFlow({ count: 5, log: [{ at: "2026-08-30T00:00:00.000Z", outcome: "failed" }] });
 
-  expect(await readTaskAttemptCount(cwd, "203", "T1")).toBe(5);
+  expect(await attemptsOfT1(cwd)).toBe(5);
 });
 
 test("a flow with no reviews directory yields no rounds rather than throwing", async () => {
