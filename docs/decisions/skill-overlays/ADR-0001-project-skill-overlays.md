@@ -82,11 +82,11 @@ A rejected skill stays as it is on that machine and keeps being reported until t
 
 The overlay has a revision number. An update request is a set of file changes against one revision, across as many packages and rules as the change needs, and it is accepted whole or not at all. The existing single-document proposal stays for wiki, spec, memory and decision documents.
 
-Every accepted revision is kept, with who accepted it and from which request. The diff shown is against the revision the author started from. The Hub shows the history of the overlay and of each skill in it.
+A request is accepted by a principal with the `reviewer` or `operator` role, and never by its own author. Every accepted revision is kept, with who accepted it and from which request. The diff shown is against the revision the author started from. The Hub shows the history of the overlay and of each skill in it.
 
 ### D6. Sync installs the accepted revision
 
-Sync installs the accepted revision into `project-skills` and `rules/project` through the import path of D2. It never installs anything that was not accepted. A package travels as a unit, including files that are not Markdown (report templates, schemas).
+Sync installs the accepted revision into `project-skills` and `rules/project` through the import path of D2. It never installs anything that was not accepted. Before the first install from a Hub a machine asks its user once; after that sync installs without asking and reports which skills changed. A package travels as a unit, including files that are not Markdown (report templates, schemas).
 
 - **What came from the Hub.** Each checkout keeps a list of the packages sync installed: name, revision, hash. This is what tells a Hub package from a local one and an unchanged one from a modified one.
 - **Removal.** A package absent from the accepted revision is removed when it is unchanged locally, and becomes orphaned when it is not. A rename is a removal and an addition.
@@ -100,13 +100,16 @@ Two ways, both ending in an update request (D4, D5):
 - **By hand**, in the Hub, from a template for the role. The author fills in scope (paths, flags) and the project's decisions; the output contract comes from Keryx and is not editable.
 - **By an agent**: a person picks the project sources (rules, agent instruction files, docs) and the Hub creates managed work that a machine executes.
 
-Rules for a built skill, checked before it can be accepted:
+Checks that block acceptance are the ones a machine can decide:
 
-- It points at anchors in project docs and adds a short check; it does not copy them.
-- It records the hash of each source it was built from. A changed source marks the skill stale.
 - A reviewer declares a path gate. A reviewer without one is dispatched on every slice of every round.
-- It does not restate general engineering knowledge.
-- A reviewer built by an agent is run first on the 10 most recent merged changes that match its path gate, and the request shows what it found and how much of it was noise. Without that run the request cannot be accepted. For a reviewer written by hand the same run is available on demand and does not block acceptance. Project context for workers has no such run.
+- The skill records the hash of each source it was built from. A changed source marks the skill stale.
+- The skill is within the size limit for its role.
+- A reviewer built by an agent has been run on the 10 most recent merged changes that match its path gate, or on all of them when there are fewer. The request lists what it found; the person accepting judges how much of that is noise. For a reviewer written by hand the same run is available on demand and does not block. Project context for workers has no such run.
+
+Guidance that the templates carry and that nothing enforces: point at anchors in project docs and add a short check instead of copying them; do not restate general engineering knowledge.
+
+The agent-built path is not scheduled by this ADR. It is decided separately, after P4, on what the migration shows.
 
 ### D8. One set in the metaproject
 
@@ -140,12 +143,25 @@ Keryx Desktop shows each overlay skill's state (D4) and its diff against the acc
 | P1 | Runtime gaps: D9 and D10; `keryx review reviewers` reports each project reviewer's origin and whether it is accepted | The shell lists and loads a project skill; an edited bundled skill survives `update` as a backup with a warning |
 | P2 | Overlay in the Hub (D2, D5): packages as a unit with non-Markdown files, overlay revisions, the multi-file update request, history and diff views, import of an existing local overlay | A hand-made overlay with a template and a schema reaches the Hub complete in one import; any accepted revision can be opened and compared with the one before it |
 | P3 | Delivery (D3, D4, D6): ownership mode on the binding; sync installs the accepted revision and keeps the installed list; states, explicit request and reset; removal; the Keryx version requirement and the post-update check; per-package references | A second machine gets an accepted reviewer with no manual step and `review-orchestrator` dispatches it; a local edit is kept, reported, and reaches the Hub only when sent; a git-owned project is shown in the Hub and nothing is installed into it |
-| P4 | Desktop (D11) | A modified skill is visible in Desktop with its diff and can be sent or reset from there |
-| P5 | Builder (D7): role templates and editor in the Hub; agent-built overlays as managed work; the acceptance checks; staleness by source hash; the trial run on past changes | An overlay built from a project's rules arrives as a request with its trial results, and cannot be accepted while a check fails |
+| P4 | Migrate the existing external overlay onto P1–P3 and retire its setup and drift scripts | See "Success and stop" |
+| P5 | Desktop (D11) | A modified skill is visible in Desktop with its diff and can be sent or reset from there |
 | P6 | One set (D8): remove the global sync, the `claude` target and runtime exports; `doctor` reports and removes earlier installs | No Keryx command writes skill content outside `.metaproject`, and stubs appear only when asked for; a project upgraded from an older release has no leftover copies |
-| P7 | Migrate the existing external overlay onto P1–P5 and retire its setup and drift scripts | That project's reviewers come from its Hub, with no per-clone setup |
 
-P1 is independent and can ship first. P2 is Hub-only. P3 depends on P2. P4 and P5 depend on P3. P6 is independent of P2–P5 but should follow P3, so that a team has a working delivery path before the per-agent copies go.
+Not scheduled: the by-hand templates and editor and the agent-built path of D7. They get their own decision after P4.
+
+P1 is independent and can ship first. P2 is Hub-only. P3 depends on P2. P4 depends on P3. P5 follows P4 and is built only if P4 succeeds. P6 is independent of P2–P5 but should follow P3, so that a team has a working delivery path before the per-agent copies go.
+
+## Success and stop
+
+The direction is judged on the one project that runs a real overlay today, at the end of P4.
+
+It works when all three hold:
+
+- A new clone of that project gets its reviewers with no manual step.
+- The project's own setup and drift scripts are deleted.
+- Review recall on that project is not lower than before the migration.
+
+It stops when, after the migration, a clone needs as many manual steps as before or recall dropped. Then P5 and the D7 builder are not built, and what P1–P3 delivered is kept or reverted on its own merits.
 
 ## Consequences
 
@@ -153,7 +169,7 @@ P1 is independent and can ship first. P2 is Hub-only. P3 depends on P2. P4 and P
 - The Hub gains a second kind of request beside the single-document proposal, and a revision store for overlays.
 - A skill delivered by a Hub is still untrusted input: it passes the import security gate, and nothing unaccepted is installed. Acceptance is a role inside the team's own Hub.
 - With D8, an agent that discovers skills only from its own folders no longer lists Keryx's skills by itself or offers them as commands, unless the stubs of D8 were installed; everything else goes through the route from `index.md`. `keryx init` and `keryx update` already install into `.metaproject` only (`installGdskills`); the agent's own folder is written only by `keryx skills install --target`, so a project that never ran the per-agent install sees no change. The shadowing of a project skill by a global copy of the same name goes away.
-- The bundled set is untouched, so no review or implementation content changes and no bench gate applies to P1–P6. P7 changes which reviewers a real project runs and is measured on that project.
+- The bundled set is untouched, so no review or implementation content changes and no bench gate applies to P1–P6. P4 changes how a real project gets its reviewers and is measured on that project.
 
 ## Rejected alternatives
 
