@@ -227,7 +227,10 @@ import {
   projectFollowUpPrompt,
   ProjectReplyWaits,
   type ProjectFollowUp,
+  type ProjectReply,
 } from "./assistant-project-replies";
+import { ReplyRecovery, REPLY_RECOVERY_POLL_MS, sessionHolder } from "./assistant-reply-recovery";
+import { AWAITED_REPLY_TRIES_MAX, type AwaitedReply, dropAwaitedReply, keepAwaitedReply, takeAwaitedReplies, updateAwaitedReply } from "../assistant/awaited-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownAssistantProjects, listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { ADDRESS_BOOK_CHAT_WAIT_MS, type AddressBook, addressBookDue, addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects } from "../assistant/address-book";
@@ -1215,10 +1218,47 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const drivenSessions = new DrivenSessions();
   const brokerDir = options.assistant?.dir;
   let drivenPoll: ReturnType<typeof setInterval> | undefined;
+  /** Assistant profile: the awaited replies as the disk has them (`assistant/awaited-replies.ts`), those of chats open here. */
+  const awaitedReplies = new Map<string, AwaitedReply>();
+  /** The disk may refuse a write: the chat goes on, and only a restart would lose what was not kept. */
+  const onAwaited = (what: string, run: () => void): void => {
+    try {
+      run();
+    } catch (error) {
+      options.logError(`acp: an awaited reply was not ${what}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  /** The replies Desktop will not bring any more, looked for in the project sessions' own files. */
+  const replyRecovery = new ReplyRecovery({ dataDir: options.dataDir, found: (reply) => settleProjectReply(reply), logError: (message) => options.logError(`acp: ${message}`) });
+  let recoveryPoll: ReturnType<typeof setInterval> | undefined;
+  const recoverReply = (wait: AwaitedReply, closed?: ProjectReply): void => {
+    replyRecovery.watch(wait, closed);
+    recoveryPoll ??= setInterval(() => {
+      if (!stopping && !inputEnded) replyRecovery.look();
+      if (!stopping && replyRecovery.watching()) return;
+      clearInterval(recoveryPoll);
+      recoveryPoll = undefined;
+    }, REPLY_RECOVERY_POLL_MS);
+    recoveryPoll.unref?.();
+  };
+  /** The chat's turn about this reply is over, or it will have none: nothing brings it again. */
+  const replyDone = (requestId: string | undefined): void => {
+    if (requestId === undefined || !awaitedReplies.delete(requestId)) return;
+    onAwaited("removed", () => dropAwaitedReply(brokerDir, requestId));
+  };
+  /** Chat `sessionId` is not open here any more. What it waits on stays on disk for the process that opens it next. */
+  const leaveReplies = (sessionId: string): void => {
+    for (const [requestId, { chatSession }] of awaitedReplies) {
+      if (chatSession !== sessionId) continue;
+      awaitedReplies.delete(requestId);
+      replyRecovery.forget(requestId);
+    }
+  };
   /** A follow-up that will have no turn: the done card that waited for it goes out. */
   const followUpDropped = (followUp: ProjectFollowUp): void => {
     options.logError(`acp: session ${followUp.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
     doneCards?.followUpEnded(followUp, false);
+    replyDone(followUp.reply?.requestId);
     requestToOwner(followUp);
   };
   /** The chat will not answer (any more) what `followUp` handed it: a request still open goes to the owner now, not after its hold. */
@@ -1272,6 +1312,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const state = registry.get(sessionId);
     if (state === undefined || !registry.canPersist(sessionId)) {
       drivenSessions.dropAssistantSession(sessionId);
+      leaveReplies(sessionId);
       const dropped = projectReplies.dropSession(sessionId);
       for (const followUp of dropped) {
         doneCards?.followUpEnded(followUp, false);
@@ -1298,6 +1339,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       followUp = projectReplies.next(sessionId);
     }
     if (followUp === undefined) return;
+    const awaited = awaitedReplies.get(followUp.reply?.requestId ?? "");
+    if (awaited !== undefined) onAwaited("updated", () => updateAwaitedReply(brokerDir, awaited.requestId, { tries: (awaited.tries ?? 0) + 1 }));
     // The prologue up to the turn's slot runs synchronously: the client hears the turn start before any later line.
     void handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp }).catch((error: unknown) => {
       // Refused before it was a turn; one that ran has told the card already.
@@ -1323,15 +1366,43 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (state === "stale" || (state === "live" && holder !== undefined && Date.parse(holder.heartbeatAt) - Date.now() > leaseStaleMs)) return "aged";
     return "held";
   };
-  const driveErrandSessions = (sessionId: string, sessions: readonly RestoredErrandSession[]): void => {
-    // The assistant service says how each of its sends ended, also when the app that took it left during a restart.
-    const repliesFollow = servesAssistantService() || clientReturnsProjectReplies(projectCapabilities(sessionId));
-    for (const { projectSessionId, project, linkedAt, sends } of sessions) {
-      const chat = { sessionId, project };
-      drivenSessions.restore(projectSessionId, chat, linkedAt, sends);
-      if (repliesFollow) for (const send of sends) projectReplies.expect(send.requestId, { ...chat, origin: storedOrigin(send.origin) });
+  /**
+   * Chat `sessionId` drives again what it drove before a restart: the sessions of its open errands, and those whose reply
+   * it awaits. The process that heard from Desktop is gone, so each reply is looked for on disk; one that Desktop, or the
+   * assistant service for it, still brings counts as well, whichever is first.
+   */
+  const driveAgain = (sessionId: string, errandSessions: readonly RestoredErrandSession[], kept: readonly AwaitedReply[]): void => {
+    const sessions = new Map(errandSessions.map((session) => [session.projectSessionId, session]));
+    const waits = new Map(kept.map((wait) => [wait.requestId, wait]));
+    for (const { projectSessionId, project, sends } of errandSessions) {
+      // An errand's send that has no record of its own: an earlier version made it.
+      for (const send of sends) if (!waits.has(send.requestId)) waits.set(send.requestId, { ...send, chatSession: sessionId, projectSessionId, project });
     }
-    if (sessions.length > 0) watchDriven();
+    for (const wait of kept) {
+      const { projectSessionId, project, requestId, at, task, origin } = wait;
+      const known = sessions.get(projectSessionId) ?? { projectSessionId, project, linkedAt: Date.parse(at), sends: [] };
+      const send = { requestId, at, ...(task === undefined ? {} : { task }), ...(origin === undefined ? {} : { origin }) };
+      sessions.set(projectSessionId, { ...known, linkedAt: Math.min(known.linkedAt, Date.parse(at)), sends: [...known.sends.filter((other) => other.requestId !== requestId), send] });
+    }
+    for (const { projectSessionId, project, linkedAt, sends } of sessions.values()) drivenSessions.restore(projectSessionId, { sessionId, project }, linkedAt, sends);
+    for (const wait of waits.values()) {
+      if (awaitedReplies.has(wait.requestId)) continue;
+      awaitedReplies.set(wait.requestId, wait);
+      if ((wait.tries ?? 0) >= AWAITED_REPLY_TRIES_MAX) {
+        options.logError(`acp: session ${sessionId}: the reply of session ${wait.projectSessionId} ended the chat's process ${wait.tries} times; it is not told again`);
+        drivenSessions.release(wait.requestId);
+        replyDone(wait.requestId);
+        continue;
+      }
+      projectReplies.expect(wait.requestId, { sessionId, project: wait.project, origin: storedOrigin(wait.origin) });
+      recoverReply(wait);
+    }
+    if (sessions.size > 0) watchDriven();
+  };
+  const awaitedBy = (sessionId: string, held: (chat: string) => boolean): readonly AwaitedReply[] => {
+    let kept: readonly AwaitedReply[] = [];
+    onAwaited("read", () => (kept = takeAwaitedReplies(brokerDir, sessionId, held)));
+    return kept;
   };
   /**
    * A chat that was killed keeps its lease until it ages out, and one may go while this one is open: looked for again
@@ -1339,7 +1410,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    */
   const takeOverErrands = (): void => {
     for (const chat of errandChats) if (!registry.canPersist(chat)) errandChats.delete(chat);
-    if (errandLinks === undefined || stopping || errandChats.size === 0) {
+    if (stopping || errandChats.size === 0) {
       clearInterval(errandTakeOver);
       errandTakeOver = undefined;
       return;
@@ -1354,19 +1425,19 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (hold === "aged") aged.add(chat);
         return hold === "held" || (hold === "aged" && !before.has(chat));
       };
-      driveErrandSessions(sessionId, errandLinks.takeOver(sessionId, held));
+      driveAgain(sessionId, errandLinks?.takeOver(sessionId, held) ?? [], awaitedBy(sessionId, held));
     }
     agedChats = aged;
   };
   /**
-   * The chat's session opened: the sessions its open errands drove before a restart are driven again, so what they ask
-   * still reaches it, and a reply to a text sent before the restart is taken when the client still brings it.
+   * The chat's session opened: the sessions it drove before a restart are driven again, so what they ask still reaches
+   * it, and so does the reply to each text sent before the restart.
    */
-  const restoreErrands = (sessionId: string): void => {
+  const restoreDriven = (sessionId: string): void => {
     const state = registry.get(sessionId);
-    if (errandLinks === undefined || state === undefined) return;
-    driveErrandSessions(sessionId, errandLinks.restore(sessionId));
-    driveErrandSessions(sessionId, errandLinks.takeOver(sessionId, (chat) => chatHold(state.resolvedRoot, chat) === "held"));
+    if (profile !== "assistant" || state === undefined) return;
+    const held = (chat: string): boolean => chatHold(state.resolvedRoot, chat) === "held";
+    driveAgain(sessionId, [...(errandLinks?.restore(sessionId) ?? []), ...(errandLinks?.takeOver(sessionId, held) ?? [])], awaitedBy(sessionId, held));
     errandChats.delete(sessionId);
     errandChats.add(sessionId);
     errandTakeOver ??= setInterval(takeOverErrands, leaseStaleMs);
@@ -1376,7 +1447,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /** The session finished opening: its held follow-up, if any, starts right after the open's answer is written. */
   const followUpAfterOpen = (sessionId: string): void => {
     doneCards?.reopened(sessionId);
-    restoreErrands(sessionId);
+    restoreDriven(sessionId);
     limitCards?.reopened(sessionId);
     if (!projectReplies.holds(sessionId)) return;
     const pending = followUpRetries.get(sessionId);
@@ -1431,6 +1502,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: ${reply.invalid}`);
       return;
     }
+    const awaited = awaitedReplies.get(reply.requestId);
+    if (reply.status === "closed" && awaited !== undefined && projectReplies.awaits(reply.requestId)) {
+      // Desktop only stopped watching: the session may work on, or have answered. Its files say which.
+      recoverReply(awaited, { ...reply, projectSessionId: awaited.projectSessionId });
+      return;
+    }
+    settleProjectReply(reply);
+  }
+
+  /** How the turn of a send ended, from Desktop or from the session's files: taken once, whichever comes first. */
+  function settleProjectReply(reply: ProjectReply): void {
+    replyRecovery.forget(reply.requestId);
     // A request the session raised just before its turn ended is handed over before the reply, then the watch ends.
     if (drivenPoll !== undefined) pollDriven();
     // A view that closed or reloaded no longer knows which session it was; the send's own answer named it.
@@ -1439,13 +1522,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     drivenSessions.release(reply.requestId);
     const settled = projectReplies.settle(reply.projectSessionId === undefined && drivenId !== undefined ? { ...reply, projectSessionId: drivenId } : reply);
     // The send names the errand: a session may work for two.
-    const errand = settled === undefined ? undefined : errandLinks?.replied(reply.requestId, reply.status);
+    const awaited = awaitedReplies.get(reply.requestId);
+    const errand = settled === undefined ? undefined : (errandLinks?.replied(reply.requestId, reply.status) ?? errandLinks?.ref(awaited?.errand));
     const followUp = settled === undefined ? undefined : { ...settled, ...(errand === undefined ? {} : { errand }), ...(task === undefined ? {} : { task }) };
     if (followUp === undefined) {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
       return;
     }
-    doneCards?.ended(followUp);
+    const card = doneCards?.ended(followUp, awaited?.card);
+    if (card !== undefined && awaited !== undefined) onAwaited("updated", () => updateAwaitedReply(brokerDir, awaited.requestId, { card }));
     const dropped = projectReplies.hold(followUp);
     if (dropped !== undefined) followUpDropped(dropped);
     followUpArrived(followUp.wait.sessionId);
@@ -1898,6 +1983,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
       if (awaited) {
+        const holder = sessionHolder(project, projectSessionId, options.dataDir);
+        const kept: AwaitedReply = {
+          requestId, chatSession: sessionId, projectSessionId, project, at: sentAt.toISOString(),
+          ...(sentTask === undefined ? {} : { task: sentTask }),
+          ...(workOrigin === undefined ? {} : { origin: workOrigin }),
+          ...(errand === undefined ? {} : { errand }),
+          ...(holder === undefined ? {} : { holder }),
+        };
+        awaitedReplies.set(requestId, kept);
+        onAwaited("kept", () => keepAwaitedReply(brokerDir, kept));
         drivenSessions.drive(projectSessionId, requestId, wait, sentTask);
         watchDriven();
       } else {
@@ -2543,6 +2638,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // The chat no longer runs here: the project sessions it drove are not watched for it, and the requests handed to it
     // can no longer be answered by it (review m3).
     drivenSessions.dropAssistantSession(sessionId);
+    leaveReplies(sessionId);
     lastUsed.delete(sessionId);
     for (const [dir, owner] of planDirSessions) {
       if (owner === sessionId) planDirSessions.delete(dir);
@@ -5255,6 +5351,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Telegram has the session's done card only, which reads as if the chat went on from there.
         else if (limitStopText !== undefined && cardTells && !askedByOwner) chatTurn?.note(followUpStoppedNote(limitStopText));
         doneCards?.followUpEnded(projectReply, errandFinished);
+        // A turn cut short because this process ends told nobody: the next process starts it again.
+        if ((turnReturned && !turn.cancelled) || (!stopping && !inputEnded)) replyDone(projectReply.reply?.requestId);
         // The chat left the request open: the owner's card comes now, and says what the turn's words would.
         if (requestToOwner(projectReply)) chatTurn?.reported();
       }

@@ -375,7 +375,7 @@ It is on by default. If you turned it off, to turn it on again:
 - With no Desktop attached the assistant says so and sends nothing. The next request after you open Desktop works; nothing needs a restart.
 - With two Desktops open, the one that attached first does the project work until you close it. Then the other takes over. An older Desktop does only what it knows how to do.
 - If you close Desktop while it is taking a text, the assistant says it does not know whether the text was sent. It never sends it again by itself, so check the session first.
-- If you close Desktop while a session works on a text, the assistant tells you no reply will come from it.
+- If you close Desktop while a session works on a text, the session stops with it, and the assistant tells you no reply will come. If the session had finished, you get its reply.
 
 What does not work in this mode yet:
 
@@ -472,7 +472,7 @@ Off by default; set `KERYX_ASSISTANT_ERRANDS=1` where the assistant starts (run 
 An errand is a small goal the chat sees through for you: "get the release notes of alpha written and checked". Ask for it, and the chat proposes it on a card, in Keryx Desktop and in Telegram, with its name and the exact goal. Nothing starts until you say yes, in any permission mode. You can also start one with `keryx assistant errands start "<name>" "<goal>"`.
 
 - **An errand is not a permission.** What the chat sends, answers or stops for it asks you exactly as it does without one.
-- **It survives a restart.** The errand and the project sessions that work for it are kept on disk. After a restart, what those sessions ask still reaches the chat. A turn that was running when the assistant stopped is not resumed.
+- **It survives a restart.** The errand and the project sessions that work for it are kept on disk. After a restart, what those sessions ask still reaches the chat, and so does the reply to every text it sent, whether the session finished while the assistant was off or finishes later. This holds for a send without an errand too. The assistant reads the reply from the session's own files on this computer. If the session was closed before it finished, the chat says so when it is back, and the errand's session counts as closed. An answer the chat was giving you when the assistant stopped is not resumed; telling you about a session's reply is started again.
 - **One report.** When the errand ends you get one message in the assistant's general Telegram topic: done, failed or cancelled, the summary, the sessions and the spend. A session's end that finishes the errand brings no second message. While Telegram cannot be reached the report waits. When keryx cannot tell whether Telegram took the report (its answer was lost, or keryx stopped at that moment), it sends the report again rather than lose it, and that message says it may be a repeat. While every answer stays lost, that is about five copies in the first day and two a day after it.
 - **A limit of its own**, if you want one: see [the limit of an errand](#the-limit-of-an-errand).
 - **At the daily limit.** The [daily limit](#a-daily-limit) holds an errand's work like any other. At that limit the chat sends nothing for the errand, **Continue** waits in the queue, and a session's reply is kept in the chat but not worked on until the next turn that may run. The report's spend reads "not tracked" without `KERYX_SPEND_LEDGER=1`, and does not include what the chat's last turn still spends after it ended the errand.
