@@ -433,7 +433,7 @@ export const CREATE_FLAGS = [
 ] as const;
 
 /** What `start` accepts: the package flags without `--flow`, which only `attach` and `ingest` can bind (flow 574). */
-const START_FLAGS: readonly string[] = CREATE_FLAGS.filter((flag) => flag !== "--flow");
+export const START_FLAGS: readonly string[] = CREATE_FLAGS.filter((flag) => flag !== "--flow");
 
 const BUDGET_FLAGS = ["--spent", "--ceiling", "--parallel", "--outstanding", "--reviewers", "--full"] as const;
 
