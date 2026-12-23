@@ -58,6 +58,7 @@ the one that describes shipped behaviour.
 - [Understand how the Team Hub fits together](team-hub.md)
 - [Run Keryx sessions on your machines from Team Hub (beta)](guides/team-hub-remote-sessions.md)
 - [Session sync to the Team Hub](guides/team-hub-session-sync.md)
+- [Run a flow's tasks in lanes, one pull request per task](guides/flow-task-lanes.md)
 - [Review a branch and keep a durable record](guides/review-with-a-record.md)
 - [Review every pull request with a bot, and measure it](guides/review-as-a-pr-bot.md)
 - [Run a review unattended, on a schedule or a trigger](guides/autonomous-review.md)
