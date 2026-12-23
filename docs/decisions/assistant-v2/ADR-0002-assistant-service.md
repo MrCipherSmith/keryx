@@ -60,7 +60,8 @@ polling down with it.
    the CLI's own re-exec. In the other direction, the service does not start its child while a live Desktop chat
    listener holds `chat-listener.json`; it waits in the `waiting-for-desktop-chat` state.
 4. **Project work while Desktop is closed is out of scope for slice 1.** The chat answers what its own tools answer.
-   A project session still needs Desktop (or the Hub machine).
+   A project session still needs Desktop (or the Hub machine). Slice 5 below keeps that need and lets an attached
+   Desktop do the work.
 
 ### Slice 2: Desktop attach
 
@@ -97,7 +98,7 @@ polling down with it.
    not start another session while the service is on: it leaves the chat on screen and says why.
 6. **The service offers the chat its own capability set,** as in slice 1. Desktop's own capabilities (file reads,
    operator cards, send to project) are not passed to the child, so a project send from the attached Desktop is not
-   available yet. It comes with project work (decision 4).
+   available yet. It comes with project work (decision 4). Slice 5 changes this for project sends only.
 7. **Desktop decides from its login environment and the socket,** not from `service.json`. Windows is not supported:
    Desktop on Windows always starts the chat itself.
 8. **The socket is protected by its file mode only** (0600 in an owner-only folder). There is no peer credential
@@ -170,3 +171,94 @@ polling down with it.
   and systemd.
 - Desktop's "Start the assistant when Keryx Desktop opens" stays as it is: it runs `assistant start`, which finds the running
   assistant.
+
+## Slice 5: project work through an attached Desktop
+
+- **Status:** Proposed (2026-12-23), not implemented. The owner decided that the background chat hands project work to an
+  open Desktop, and that with none attached it says so and sends nothing. Opening sessions with Desktop closed stays out
+  of scope. Decisions 13–21 say how, and are provisional.
+
+### Problem
+
+The service initializes the child without the project-send capabilities (decision 6), and the child reads them once, at
+`initialize`. So `project_session_send`, `_ask`, `_stop` and `_set_model` refuse even with Desktop attached. The service
+also treats a request that is not a card in three ways that would be wrong for a send: it shows it to every app, shows it
+again to an app that attaches later, and forgets it once it is withdrawn, so a late answer is lost.
+
+### Shape
+
+```
+app: initialize { assistantSendToProject, … } ─► service: picks one project app
+service ─► child: _keryx/assistant/project_client { capabilities | null }      (each time it changes)
+child: project_session_send, after its card ─► _keryx/assistant/send_to_project ─► service ─► the project app only
+project app: answer, later _keryx/assistant/project_reply ─► service (only from the app that took it) ─► child
+```
+
+### Provisional decisions for slice 5
+
+13. **One app at a time does project work: the project app.** It is the first attached app that declared
+    `assistantSendToProject` and has opened the chat. It stays the project app until it leaves; then the next such app
+    takes over, in the order they attached. The sessions it opened are its own, so an ask, a stop or a model switch
+    reaches the app that has them, and no table of sessions is needed. The child is told this app's capabilities, never a
+    union, so an older Desktop works within what it declares. An app that opens the chat again (a view switch) keeps its
+    place.
+    - Rejected: the app that attached last, or the one the message was typed in. Either moves the role while the first
+      app still has the running sessions, and a stop would then answer "not open in this window".
+    - Cost: with two Desktops open, work asked for in the second opens in the first. A newer Desktop opened beside an
+      older one does not lift the older one's limits until that one closes.
+14. **The child is told by a notification,** `_keryx/assistant/project_client`. It carries the five project-send flags and
+    the answer bound, or null. The same value goes into the child's `initialize`, so a restarted child knows an app that
+    stayed attached before it loads the session. The child takes the notification only from a client with the
+    `assistantService` capability, and the service never forwards one from an app. File reads and operator cards stay out
+    (decision 6).
+15. **The tools ask at each call.** They are already offered in every assistant session and refuse when they cannot work,
+    so the tool list does not change. The part of `AcpAssistantToolsInput` that depends on the client becomes one
+    function, read before the card and again in `invoke`. A Desktop that attaches in the middle of a turn serves the next
+    call of that turn. One that leaves while the card is open makes the confirmed call refuse, with nothing sent. The wait
+    is worked out per call too, since it comes from the app's stated bound.
+16. **A request goes to the project app only, once.** The service keeps `send_to_project` requests apart from the cards
+    and does not show them to an app that attaches later. An answer counts only from the app that got the request. With no
+    project app when the request arrives, the service answers
+    `{ opened: false, reason: "closed: Keryx Desktop was closed first; nothing was sent" }`.
+17. **An app that leaves before it answers leaves the outcome unknown.** The service answers with an error marked
+    `data.keryx.outcome: "unknown"`, and the child treats it as a request that ended without an answer. The tool says it
+    is unknown whether the text was sent, no reply is awaited, and a done card is not marked "not continued". Nothing is
+    sent again, even when the same Desktop is back a second later.
+18. **A withdrawn request stays with its app until it is answered.** The withdrawal goes to that app only, and a late
+    answer still reaches the child, which reports it in the chat. When the child ends with a send open, the app is told
+    to withdraw it. If the app then answers that the text did go out, the owner gets a note in Telegram.
+19. **A reply is taken only from the app that took the text.** When that app leaves first, the service sends the child a
+    `project_reply` with `status: "closed"` and the reason that Desktop left, so the chat tells the owner. The service
+    keeps this record across a child restart, so an errand's reply still arrives.
+20. **Requests of project sessions do not need the app.** They go through the broker's files, so `project_requests_list`
+    and `project_request_answer` keep working while Desktop is briefly away.
+21. **The project list follows the project app.** The service keeps each app's last `_keryx/assistant/desktop_projects`
+    and passes on the project app's, or any app's when there is none. It sends the list again after a child restart, which
+    loses it today. When the app leaves, the last list stays, so `projects_list` still answers.
+
+### What the assistant says without Desktop
+
+> project_session_send refused: no Keryx Desktop with the assistant chat open is attached, and this chat gives work to
+> projects through it; nothing was sent. Tell the operator to open Keryx Desktop, open Assistant there once, and ask again.
+
+The other tools say the same in their own words, before any card is shown, and a done card's **Continue** gives the same
+reason. The text names the Assistant view because Desktop attaches only once that view was opened after it started.
+
+### What does not change
+
+- Every card asks as before. The service passes `send_to_project` on unchanged, with the permission mode and the
+  `workOrigin` the child set, so work that began in Telegram asks to its end.
+- Desktop needs no change: it already declares the flags at `initialize`, runs each request id once, and sends the answers
+  and replies above.
+- A chat Desktop runs itself (`switches.service` off) reads its client's capabilities as before.
+
+### Planned tests
+
+- Service with a scripted child: attach, detach, a second app, an app without the flag, a view switch. A request reaches
+  one app and is not repeated to a later one, and an answer from another app is ignored. The app leaves before the
+  answer, before the reply and after a withdrawal. The child restarts with an app attached. An app cannot send
+  `project_client`.
+- Service with the real server in the same process: a Telegram turn sends, gets the reply and its done card. The app
+  attaches or leaves in the middle of a turn, and while the card is open. Ask, stop, model choice and an errand's send.
+  The origin is kept from the Telegram message to the request.
+- Not covered by them: a real Desktop with real Telegram. That is checked by hand.
