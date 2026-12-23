@@ -352,8 +352,8 @@ const NO_CAPABILITY =
 /** The refusal of `tool` while no Keryx Desktop is attached to the background chat. */
 export function noDesktopRefusal(tool: string, nothing: string): string {
   return (
-    `${tool} refused: no Keryx Desktop with the assistant chat open is attached, and this chat reaches project sessions only through it; ` +
-    `${nothing}. Tell the operator to open Keryx Desktop, open Assistant there once, and ask again`
+    `${tool} refused: no Keryx Desktop is attached, and this chat reaches project sessions only through it; ` +
+    `${nothing}. Tell the operator to open Keryx Desktop and ask again`
   );
 }
 

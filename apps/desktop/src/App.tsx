@@ -24,6 +24,7 @@ import { globalViewExit, navigationPaletteItems, type BoardKind, type Navigation
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { AssistantSettings } from "./assistant/settings/AssistantSettings";
 import { AssistantView } from "./assistant/AssistantView";
+import { useBackgroundAttach } from "./assistant/useBackgroundAttach";
 import { useAssistantDeliveries } from "./assistant/useAssistantDeliveries";
 import { useAssistantAttention } from "./assistant/useAssistantAttention";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
@@ -161,21 +162,21 @@ export function App() {
             <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.ready ? catalog.removed : undefined} recentProjects={catalog.recent} desktopProjects={desktopProjects} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
           </DesktopImagePreviews.Provider>
         </ProjectLocationProvider>
-      ) : welcomeSettings ? (
-        <div className="standalone">
-          <div className="welcome-drag" data-tauri-drag-region />
-        <SettingsView onBack={() => setWelcomeSettings(false)} assistant={<AssistantSettings desktopProjects={desktopProjects} />} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
-        </div>
-      ) : welcomeAssistant ? (
-        // The assistant chat without a project (flow 541): the same chat any project window shows.
-        // No side panel and no terminal here, so a code block's Run would do nothing visible: it is hidden (assistant.css).
-        <div className="standalone assistant-no-run">
-          <div className="welcome-drag" data-tauri-drag-region />
-          <AssistantView actions={<Button size="sm" onClick={() => setWelcomeAssistant(false)}>Back</Button>} />
-        </div>
       ) : (
-        <Welcome onOpen={openLocal} onSettings={() => setWelcomeSettings(true)} onAssistant={() => setWelcomeAssistant(true)} onAddProject={showAddProject}
-          removed={catalog.removed} saved={visibleSaved.filter(project => !project.host || isTauri())} onOpenConfigured={openConfigured} modalOpen={addProject} />
+        <>
+          {/* The assistant chat without a project (flow 541): the same chat any project window shows. */}
+          {/* No side panel and no terminal here, so a code block's Run would do nothing visible: it is hidden (assistant.css). */}
+          <WelcomeAssistant shown={welcomeAssistant && !welcomeSettings} onBack={() => setWelcomeAssistant(false)} />
+          {welcomeSettings ? (
+            <div className="standalone">
+              <div className="welcome-drag" data-tauri-drag-region />
+              <SettingsView onBack={() => setWelcomeSettings(false)} assistant={<AssistantSettings desktopProjects={desktopProjects} />} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+            </div>
+          ) : welcomeAssistant ? null : (
+            <Welcome onOpen={openLocal} onSettings={() => setWelcomeSettings(true)} onAssistant={() => setWelcomeAssistant(true)} onAddProject={showAddProject}
+              removed={catalog.removed} saved={visibleSaved.filter(project => !project.host || isTauri())} onOpenConfigured={openConfigured} modalOpen={addProject} />
+          )}
+        </>
       )}
       {addProject && <AddProject onClose={() => setAddProject(false)} onOpen={openConfigured} allowSsh={isTauri()} />}
       <UpdateBanner />
@@ -224,6 +225,18 @@ function PathPrompt({ title, onDone }: { title: string; onDone: (v: string | nul
         <span className="field-hint">Browser dev mode has no folder picker. The bridge opens this path on your machine.</span>
       </label>
     </Dialog>
+  );
+}
+
+/** The welcome screen's assistant chat: there while it is shown, and hidden while this window is attached to the background chat. */
+function WelcomeAssistant({ shown, onBack }: { shown: boolean; onBack: () => void }) {
+  const attached = useBackgroundAttach();
+  if (!shown && !attached) return null;
+  return (
+    <div className="standalone assistant-no-run" hidden={!shown}>
+      <div className="welcome-drag" data-tauri-drag-region />
+      <AssistantView visible={shown} actions={<Button size="sm" onClick={onBack}>Back</Button>} />
+    </div>
   );
 }
 
@@ -292,6 +305,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const providers = useProvidersDialog();
   const providersApi = useMemo<ProvidersApi>(() => ({ request: s.rpc, extensions: s.extensions, onChallenge: s.onLoginChallenge }), [s.rpc, s.extensions, s.onLoginChallenge]);
   const [view, setView] = useState<View>("session");
+  const backgroundAttach = useBackgroundAttach();
   // The board modal (spec §7.8): the full Pull requests or Issues board over the window, opened by Expand or the palette.
   const [board, setBoard] = useState<BoardKind | null>(null);
   const openBoard = useCallback((kind: BoardKind) => setBoard(kind), []);
@@ -1195,8 +1209,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ) : null}
       {/* After the board modal, so the issue work chooser opened from the Issues board is drawn over it. */}
       {issueWork.chooser}
-      {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. */}
-      <RetainedView active={view === "assistant"} visible={view === "assistant"}>
+      {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. Mounted
+          hidden, before any visit, when this window attaches to the background chat. */}
+      <RetainedView active={view === "assistant" || backgroundAttach} visible={view === "assistant"}>
         <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} />
       </RetainedView>
       {view === "settings" ? (

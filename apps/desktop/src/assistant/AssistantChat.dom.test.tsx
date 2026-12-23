@@ -55,6 +55,14 @@ class FakeAssistant {
   storedId: string | null = null;
   /** The assistant service runs the chat: `session/new` opens this one session (ADR-0002, slice 2). */
   hostedId: string | null = null;
+  /** The assistant service takes apps: a view may attach on its own while no other has the chat (assistant_chat.rs). */
+  serviceListens = false;
+  /** Background starts the host was asked for, refused ones included. */
+  backgroundStarts = 0;
+  /** The next background starts fail after the check (the service went away meanwhile). */
+  failBackground = false;
+  /** The hosted session's mode, when the service reports one. */
+  mode: string | null = null;
   loads: string[] = [];
   news = 0;
   /** Unanswered agent → client requests, handed to a new owner. */
@@ -132,7 +140,9 @@ class FakeAssistant {
 
   host(label: string): AssistantChatHost {
     return {
-      start: () => this.start(label),
+      start: (background) => this.start(label, background === true),
+      backgroundAvailable: async () => this.free(label),
+      release: async () => { if (this.serviceListens && this.owner === label) this.owner = null; },
       stop: async () => {
         this.stops += 1;
         if (this.holdStop) await new Promise<void>((resolve) => this.heldStops.push(resolve));
@@ -184,7 +194,15 @@ class FakeAssistant {
     this.emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
   }
 
-  private async start(label: string): Promise<AssistantStartInfo> {
+  private free(label: string) {
+    return this.serviceListens && (this.owner === null || this.owner === label);
+  }
+
+  private async start(label: string, background: boolean): Promise<AssistantStartInfo> {
+    if (background) {
+      this.backgroundStarts += 1;
+      if (this.failBackground || !this.free(label)) throw new Error("The assistant does not run in the background now.");
+    }
     this.starts += 1;
     this.beforeAttach?.();
     const previous = this.owner;
@@ -316,10 +334,13 @@ class FakeAssistant {
         if (this.loadFailure) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: this.loadFailure } });
         if (!history) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: `Unknown ACP session: ${sessionId}` } });
         for (const u of history) this.update(sessionId, u);
-        this.reply(msg.id, {});
+        this.reply(msg.id, this.mode === null ? {} : { modes: { currentModeId: this.mode, availableModes: [{ id: "ask", name: "Ask" }, { id: "trust", name: "Trust" }] } });
         this.afterLoad?.();
         return;
       }
+      case "session/set_mode":
+        this.mode = String(p.modeId);
+        return this.reply(msg.id, {});
       case "session/prompt": {
         if (this.refusePrompts > 0 || this.projectTurn) {
           if (!this.projectTurn) this.refusePrompts -= 1;
@@ -397,6 +418,8 @@ async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Pr
   const load = opts.load ?? (async () => STATUS);
   const chatOptions = opts.chatOptions ?? CHAT_OPTIONS;
   const render = async (visible = true) => {
+    // As the window does with a view that is not the shown one (`RetainedView`).
+    el.hidden = !visible;
     await React.act(async () => {
       root.render(<AssistantView chatHost={host} chatOptions={chatOptions} load={load} pollMs={3_600_000} visible={visible}
         {...(opts.loadPending ? { loadPending: opts.loadPending } : {})} />);
@@ -1606,4 +1629,109 @@ test("P3: attached to the assistant service with an older stored chat, the hoste
   await waitFor(() => text(a.el).includes("this is still the same chat"));
   expect(text(a.el).split("answered in Telegram")).toHaveLength(2);
   expect(fake.loads.filter((id) => id === "hosted")).toHaveLength(1);
+});
+
+// ---- attaching to the assistant service before anybody opens the view (ADR-0002, slice 5) ----------------------------
+
+/** The service hosts one chat, in Ask, and takes apps. */
+function hostedByService(): FakeAssistant {
+  const fake = new FakeAssistant();
+  fake.serviceListens = true;
+  fake.running = true;
+  fake.hostedId = "hosted";
+  fake.sessions.set("hosted", []);
+  fake.mode = "ask";
+  return fake;
+}
+const FAST_BACKGROUND: AssistantChatOptions = { ...CHAT_OPTIONS, backgroundPollMs: 5 };
+const hidden = { visible: false, chatOptions: FAST_BACKGROUND };
+const pause = (ms: number) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+test("a hidden view attaches to the service: it opens the hosted chat, starts no session, turn or chat, and leaves its mode alone until it is opened", async () => {
+  const fake = hostedByService();
+  const a = await mount(fake, "project-1", hidden);
+  await waitFor(() => fake.loadOutcomes.some((l) => l.ok));
+  await pause(30);
+  expect({ owner: fake.owner, processes: fake.processes, news: fake.news, prompts: fake.prompts, mode: fake.mode }).toEqual({ owner: "project-1", processes: 0, news: 0, prompts: [], mode: "ask" });
+  // The chat's request reaches the project through it, with nothing opened.
+  const id = fake.request("_keryx/assistant/send_to_project", { sessionId: "hosted", project: "/dev/alpha", text: "run the tests", newSession: false });
+  await waitFor(() => fake.answers.some((answer) => String(answer.id) === id));
+  expect(fake.forwarded.map((f) => f.text)).toEqual(["run the tests"]);
+  expect(a.el.contains(document.activeElement)).toBe(false);
+  // Opening it is the operator's: now the chat takes their mode, over the same connection.
+  const starts = fake.starts;
+  await a.render(true);
+  await waitFor(() => fake.mode === "trust");
+  expect(fake.starts).toBe(starts);
+});
+
+test("a second window's hidden view takes the chat from nobody, and takes over when the first one closes", async () => {
+  const fake = hostedByService();
+  const a = await mount(fake, "project-1", hidden);
+  await waitFor(() => fake.owner === "project-1");
+  await mount(fake, "project-2", hidden);
+  await pause(40);
+  expect(fake.owner).toBe("project-1");
+  mounted.splice(mounted.indexOf(a), 1);
+  await a.unmount();
+  await waitFor(() => fake.owner === "project-2");
+});
+
+test("the service restarts under a view: it attaches again by itself when the service is back, and never starts the app's own chat", async () => {
+  const fake = hostedByService();
+  await mount(fake, "project-1", hidden);
+  await waitFor(() => fake.loadOutcomes.length === 1);
+  fake.serviceListens = false;
+  await React.act(async () => fake.exit(0));
+  await pause(40);
+  const { starts } = fake;
+  expect(fake.processes).toBe(0);
+  fake.serviceListens = true;
+  fake.running = true;
+  await waitFor(() => fake.loadOutcomes.length === 2);
+  expect(fake.starts).toBe(starts + 1);
+});
+
+test("background attempts that keep failing get rarer, and opening the view starts the chat as a first visit does", async () => {
+  const fake = hostedByService();
+  fake.failBackground = true;
+  const a = await mount(fake, "project-1", hidden);
+  await pause(120);
+  expect(fake.backgroundStarts).toBeGreaterThan(1);
+  expect(fake.backgroundStarts < 8).toBe(true);
+  await a.render(true);
+  await waitFor(ready(a));
+  expect(fake.owner).toBe("project-1");
+});
+
+test("with the background chat off a chat that ended waits for Restart, as before", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1", { chatOptions: FAST_BACKGROUND });
+  await waitFor(ready(a));
+  await React.act(async () => fake.exit(1, "gone"));
+  await pause(40);
+  expect(fake.starts).toBe(1);
+  expect(button(a.el, "Restart") !== undefined).toBe(true);
+});
+
+test("a window mounts the hidden view once the service can be attached to, also when it starts later, and not before", async () => {
+  const { useBackgroundAttach } = await import("./useBackgroundAttach");
+  let listens = false;
+  let looks = 0;
+  const available = async () => { looks += 1; return listens; };
+  const seen: boolean[] = [];
+  function Probe() {
+    seen.push(useBackgroundAttach(available, 5));
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await React.act(async () => root.render(<Probe />));
+  await waitFor(() => looks > 2);
+  expect(seen).not.toContain(true);
+  listens = true;
+  await waitFor(() => seen.at(-1) === true);
+  const settled = looks;
+  await pause(30);
+  expect(looks).toBe(settled);
+  await React.act(async () => root.unmount());
 });
