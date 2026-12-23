@@ -353,7 +353,7 @@ export interface ModelRanking {
 }
 
 /** Case/whitespace-normalised id, for comparing a session model to a catalogue entry. */
-function normaliseModelId(modelId: string): string {
+export function normaliseModelId(modelId: string): string {
   return modelId.trim().toLowerCase();
 }
 

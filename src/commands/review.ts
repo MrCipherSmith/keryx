@@ -86,7 +86,6 @@ import { runJevRisk } from "./review-jev-risk";
 import { printLedgerHelp, runLedger } from "./review-ledger";
 import { printConsolidateHelp, runConsolidate } from "./review-consolidate";
 import { resolveProjectRoot } from "../lib/contained-path";
-import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { ENV_REVIEW_CALLER_TOKEN, startOrchestratorLog } from "../review/orchestrator-log";
 import { reviewIdProblem, strayMetaprojectDirs, strayMetaprojectWarning } from "../review/package-location";
@@ -212,11 +211,9 @@ import {
   renderDegradationPayloadBrief,
 } from "../review/degradation-payload";
 import type { GraphData } from "../gdgraph/types";
-import { withLiveCodexModels } from "./live-codex-models";
-import { detectProviders } from "./select";
+import { discoverSessionCatalogue, readCatalogueFile, readsHostCatalogue } from "./session-catalogue";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
-import { readCallerCatalogue } from "../lib/caller-catalogue";
 import { providerClassIn, resolveChildModel } from "../harness/child/model";
 import { shellChildReadOnlyProfile } from "../harness/policy/profiles";
 import {
@@ -363,7 +360,6 @@ import {
   type ConformTarget,
 } from "../review/conform-report";
 import { hasCredential, runModelTurn } from "../harness/provider/single-turn";
-import { providerTypeOf } from "../lib/provider-accounts";
 
 // ---------------------------------------------------------------------------
 // Flags
@@ -2176,7 +2172,7 @@ async function runTier(args: string[], discover = tierCatalog, configDir?: strin
     launch?.adaptive === true,
     category,
     plannedClass,
-    discover === tierCatalog && readsHostCatalogue(args),
+    discover === tierCatalog && readsHostCatalogueFor(args),
     configDir,
   );
   // The class this decision asked for, when a class decided it. The reviewer's `spawn_subagent` call must carry the
@@ -2370,83 +2366,14 @@ export function childModelAuthorized(session: ModelRef, listedProviders: Readonl
   ).ok;
 }
 
-/**
- * True when this command plans dispatches for a `keryx acp` session and so reads that session's catalogue: the server
- * routes the session's reviewers from the shared provider catalogue, and a plan built from another one can name a
- * model the dispatcher will not select. A caller-supplied `--catalog` and a detached Desktop worker keep their own.
- */
-function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
-  return optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot(env) === undefined
-    && ((env.KERYX_REVIEW_SESSION_ID ?? "") !== "" || readCallerCatalogue(env) !== undefined);
+/** {@link readsHostCatalogue} for a command line: a caller-supplied `--catalog` is never the host's. */
+function readsHostCatalogueFor(args: string[]): boolean {
+  return optionValue(args, "--catalog") === undefined && readsHostCatalogue();
 }
 
 export async function tierCatalog(args: string[], session: SessionModelContext, configDir?: string): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
-  if (file !== undefined) {
-    // The two guards below name the flag, the file and the shape. These two
-    // reads are the likelier operator mistakes — a typo'd path and a file that
-    // is not JSON — and unguarded they surfaced as `ENOENT: no such file or
-    // directory` and `JSON Parse error: Unexpected identifier`, neither of which
-    // mentions `--catalog`. Exiting non-zero on bad caller input is right; doing
-    // it without naming what the caller passed is not.
-    let raw: string;
-    try {
-      raw = file === "-" ? await Bun.stdin.text() : await Bun.file(file).text();
-    } catch (error) {
-      // eslint-disable-next-line preserve-caught-error -- Preserve the sanitized public diagnostic without exposing the raw caught value or stack.
-      throw new Error(
-        `--catalog ${file} could not be read: ${error instanceof Error ? error.message : String(error)}. ` +
-          `Pass a readable file containing \`[{"name": "<provider>", "models": ["<id>", …]}]\` — the shape \`detectProviders()\` returns — or \`--catalog -\` to read it from stdin.`,
-      );
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw) as unknown;
-    } catch (error) {
-      // eslint-disable-next-line preserve-caught-error -- Preserve the sanitized public diagnostic without exposing the raw caught value or stack.
-      throw new Error(
-        `--catalog ${file} is not valid JSON: ${error instanceof Error ? error.message : String(error)}. ` +
-          `Expected \`[{"name": "<provider>", "models": ["<id>", …]}]\` — the shape \`detectProviders()\` returns.`,
-      );
-    }
-    if (!Array.isArray(parsed)) {
-      throw new Error(
-        `--catalog ${file} is not an array of detected providers. Pass \`[{"name": "<provider>", "models": ["<id>", …]}]\` — the shape \`detectProviders()\` returns.`,
-      );
-    }
-    for (const entry of parsed) {
-      const provider = entry as Partial<DiscoveredProvider>;
-      if (typeof provider?.name !== "string" || !Array.isArray(provider.models)) {
-        throw new Error(
-          `--catalog ${file} carries an entry with no \`name\` string and \`models\` array. A half-read catalogue would starve discovery and report the fallback as if the environment had been consulted.`,
-        );
-      }
-    }
-    return parsed as DiscoveredProvider[];
-  }
-  if (session.providerId === "" || session.modelId === "") {
-    return [];
-  }
-  // `keryx shell` routes from a list it holds in memory and hands it over as a file (`caller-catalogue.ts`).
-  const handed = optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot() === undefined ? readCallerCatalogue() : undefined;
-  if (handed !== undefined) return handed.map(row => ({ ...row, models: [...(row.models ?? [])] }));
-  if (readsHostCatalogue(args)) {
-    // Loaded on demand: only a command inside a keryx acp session reads the shared catalogue.
-    const { loadRoutingProviders, sessionRoutingCatalogue } = await import("./routing-providers");
-    return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
-      .map(row => ({ ...row, models: [...(row.models ?? [])] }));
-  }
-  const env = envWithSavedApiKeys(process.env, configDir);
-  const detected = await detectProviders({ fetch, env, ...(configDir === undefined ? {} : { configDir }) });
-  // Anthropic rows (the first account and every further one) only with their own key.
-  const catalog = detected.filter(d => providerTypeOf(d.name, configDir) !== "anthropic" || hasCredential(d.name, env, configDir));
-  // A Desktop coordinator already authenticated on its own model. Its router
-  // still checks credentials, capabilities and project policy for every request.
-  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId, configDir) === OPENAI_CODEX_TYPE &&
-      !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env, configDir)) {
-    return await withLiveCodexModels([...catalog, { name: session.providerId }], undefined, configDir);
-  }
-  return await withLiveCodexModels(catalog, undefined, configDir);
+  return file !== undefined ? readCatalogueFile(file) : discoverSessionCatalogue(session, { configDir });
 }
 
 /**
