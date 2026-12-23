@@ -61,7 +61,7 @@ describe("round rule R5 (AC2)", () => {
     const result = await open();
     expect(result.action).toBe("created");
     expect(result.round).toMatchObject({ number: 1, previousRound: null, state: "planning", settingsKey: "k1", sessionId: "s1", package: null });
-    expect(result.round.sessions).toEqual([{ id: "s1", openedAt: "2026-11-25T00:00:00.000Z", reason: "start" }]);
+    expect(result.round.sessions).toEqual([{ id: "s1", openedAt: "2026-11-25T00:00:00.000Z", reason: "start", pass: 1 }]);
     expect(result.review).toMatchObject({ schema: "keryx.review", version: 1, id: ID, state: "reviewing", onHeadMove: "ask", source: "session", viewer: "alice" });
     const stored = JSON.parse(readFileSync(reviewStatePath(root, ID), "utf8"));
     expect(stored.rounds).toHaveLength(1);
