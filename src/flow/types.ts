@@ -8,6 +8,7 @@ import type { AcKindError, AcKindReport, AcKindRecord } from "./ac-kinds";
 import type { FlowOrigin, OriginReading } from "./origin";
 import type { OutcomeAuthor, OutcomeAuthorReading } from "./outcome-author";
 import type { FlowDelivery } from "./delivery";
+import type { TaskModelRecord, TaskPlanRequest, TaskTierRecord } from "./task-plan";
 
 export type { Identity, IdentityBasis } from "./identity";
 
@@ -108,9 +109,10 @@ export type FlowTask = {
    * accused of carrying one.
    */
   origin?: "scaffold" | undefined;
-  /** Flow 571: the paths the plan gives this task. */
+  // Flow 571: the task's plan (`flow task plan`) and its lane.
   files?: string[] | undefined;
-  /** Flow 571: the branch, and pull request, this task is delivered through. */
+  tier?: TaskTierRecord | undefined;
+  model?: TaskModelRecord | undefined;
   lane?: { branch: string; pr?: string | undefined } | undefined;
 };
 
@@ -884,6 +886,8 @@ export interface FlowService {
   deliverySet(input: { cwd: string; id: string; delivery: string; reason: string }): Promise<FlowState>;
   /** Flow 571: record or repair the flow branch of a `task-prs` flow. */
   branchSet(input: { cwd: string; id: string; branch: string; reason: string }): Promise<FlowState>;
+  /** Flow 571: record a task's files and give it a tier. */
+  taskPlan(input: { cwd: string; id: string; taskId: string } & TaskPlanRequest): Promise<FlowState>;
   /**
    * Set or change a flow's owner (AC1, AC2). Always requires a non-empty
    * `reason`, even for the FIRST assignment: every change — including from
