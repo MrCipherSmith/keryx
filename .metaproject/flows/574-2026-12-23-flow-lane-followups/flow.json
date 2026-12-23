@@ -11,7 +11,7 @@
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
   "status": "in-progress",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T17:37:13.280Z",
+  "updatedAt": "2026-12-23T17:52:55.489Z",
   "source": {
     "type": "description",
     "ref": null
@@ -584,7 +584,7 @@
       "id": "T11",
       "title": "Review of the whole flow branch before the final pull request",
       "kind": "review",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5",
         "T6",
@@ -594,7 +594,7 @@
         "T10"
       ],
       "attempts": {
-        "count": 2,
+        "count": 3,
         "log": [
           {
             "at": "2026-12-23T17:32:24.090Z",
@@ -605,12 +605,18 @@
             "at": "2026-12-23T17:37:09.371Z",
             "outcome": "failed",
             "detail": "Branch round 1 on 26498425c: one minor, five places still say the flow branch is only never the base branch"
+          },
+          {
+            "at": "2026-12-23T17:52:54.751Z",
+            "outcome": "started",
+            "detail": "Recheck of the branch finding on 4a346969e, by the round of PR 1792"
           }
         ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T12",
@@ -633,13 +639,19 @@
       "id": "T13",
       "title": "Say in help, schema and types that the default branch is refused too",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-23T17:37:42.619Z",
+            "outcome": "started",
+            "detail": "Lane fix/flow-lane-followups-t13"
+          }
+        ]
       },
       "acRefs": [
         "AC1"
@@ -676,7 +688,12 @@
         "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
         "excluded": [],
         "placement": null
-      }
+      },
+      "lane": {
+        "branch": "fix/flow-lane-followups-t13",
+        "pr": "https://github.com/MrCipherSmith/keryx/pull/1792"
+      },
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -1188,6 +1205,41 @@
       "at": "2026-12-23T17:37:13.280Z",
       "event": "task-depends-set",
       "detail": "T12: dependsOn T11, T13 (was T5, T6, T7, T8, T9, T10) — The branch review added T13; verification runs after it"
+    },
+    {
+      "at": "2026-12-23T17:37:42.619Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — Lane fix/flow-lane-followups-t13"
+    },
+    {
+      "at": "2026-12-23T17:37:43.250Z",
+      "event": "task-lane-set",
+      "detail": "T13: fix/flow-lane-followups-t13"
+    },
+    {
+      "at": "2026-12-23T17:39:43.719Z",
+      "event": "task-lane-set",
+      "detail": "T13: fix/flow-lane-followups-t13 -> https://github.com/MrCipherSmith/keryx/pull/1792"
+    },
+    {
+      "at": "2026-12-23T17:52:24.211Z",
+      "event": "task-lane-set",
+      "detail": "T13: fix/flow-lane-followups-t13 -> https://github.com/MrCipherSmith/keryx/pull/1792"
+    },
+    {
+      "at": "2026-12-23T17:52:31.033Z",
+      "event": "task-done",
+      "detail": "T13: Say in help, schema and types that the default branch is refused too"
+    },
+    {
+      "at": "2026-12-23T17:52:54.751Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 2) — Recheck of the branch finding on 4a346969e, by the round of PR 1792"
+    },
+    {
+      "at": "2026-12-23T17:52:55.489Z",
+      "event": "task-done",
+      "detail": "T11: Review of the whole flow branch before the final pull request"
     }
   ],
   "acKinds": {

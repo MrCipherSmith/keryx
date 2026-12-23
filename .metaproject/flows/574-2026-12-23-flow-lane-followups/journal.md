@@ -203,3 +203,21 @@
 - Eight reviewers. One defect, minor, found by five of them: since T5 the flow branch may not be the default branch either, but the help line of `flow branch set`, the test that pins it, the flow schema, its published copy and a type comment still name the base branch only. No defect in how the five changes work together.
 - Fixed as T13 in its own lane; T12 now waits for it. The regression reviewer read two other results, so its agreement is not independent.
 - Not run: mutation pass, local tests.
+- 2026-12-23T17:37:42.619Z - task-attempt: T13: started (attempt 1) — Lane fix/flow-lane-followups-t13
+- 2026-12-23T17:37:43.250Z - task-lane-set: T13: fix/flow-lane-followups-t13
+- 2026-12-23T17:39:43.719Z - task-lane-set: T13: fix/flow-lane-followups-t13 -> https://github.com/MrCipherSmith/keryx/pull/1792
+- 2026-12-23T17:52:24.211Z - task-lane-set: T13: fix/flow-lane-followups-t13 -> https://github.com/MrCipherSmith/keryx/pull/1792
+- 2026-12-23T17:52:31.033Z - task-done: T13: Say in help, schema and types that the default branch is refused too
+- 2026-12-23T17:52:54.751Z - task-attempt: T11: started (attempt 2) — Recheck of the branch finding on 4a346969e, by the round of PR 1792
+- 2026-12-23T17:52:55.489Z - task-done: T11: Review of the whole flow branch before the final pull request
+
+## 2026-12-23 Lane landed: T13 (AC1)
+- Pull request https://github.com/MrCipherSmith/keryx/pull/1792, merge commit 3c56e629a, 17:52:28Z.
+- Tier and model: deep/opus (117 dependants of types.ts; the change there is a comment).
+- Rounds: 1, clean on 4a346969e. The same three reviewers confirmed that the branch finding (T11-R1-01 to 05) is closed.
+- Commits without a round: none. Not run: mutation pass, local tests.
+
+## 2026-12-23 Branch review closed (T11)
+- Outside the flow package, the branch differs from the reviewed head 26498425c only by the five lines of T13, which had their own round. No second round over the whole branch was run.
+- Open by the owner's decision: Keryx Desktop shows the stored attempt count (T8-R1-01), a separate task.
+- T12 stays open until the final pull request is green. The criteria are not confirmed and the flow is not completed here: the final pull request is a draft and is not merged.
