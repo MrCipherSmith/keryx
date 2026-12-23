@@ -40,21 +40,6 @@ export function startedTask(tasks: readonly FlowTask[]): FlowTask | undefined {
   );
 }
 
-/**
- * `main`, `heads/main`, `refs/heads/main` and `<remote>/main` all name `main`.
- * A local branch that exists under the written name keeps it: with a remote
- * `alice`, the local branch `alice/topic` is not the remote's `topic`.
- */
-async function shortName(cwd: string, branch: string, remotes: readonly string[]): Promise<string> {
-  const written = branch.trim().replace(/^refs\/heads\//, "");
-  if ((await git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${written}`])).code === 0) return written;
-  const bare = written.replace(/^refs\//, "");
-  if (bare.startsWith("heads/")) return bare.slice("heads/".length);
-  const tracking = bare.replace(/^remotes\//, "");
-  const remote = remotes.find((name) => tracking.startsWith(`${name}/`));
-  return remote === undefined ? tracking : tracking.slice(remote.length + 1);
-}
-
 async function git(cwd: string, args: string[]): Promise<{ code: number; out: string }> {
   try {
     const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
@@ -71,9 +56,38 @@ async function remoteNames(cwd: string): Promise<string[]> {
   return [...new Set(["origin", ...listed.out.split("\n").filter(Boolean)])];
 }
 
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+  return (await git(cwd, ["show-ref", "--verify", "--quiet", ref])).code === 0;
+}
+
+/** `heads/main`, `refs/heads/main` and `<remote>/main` read as `main`, by spelling alone. */
+function stripped(branch: string, remotes: readonly string[]): string {
+  const bare = branch.replace(/^refs\//, "");
+  if (bare.startsWith("heads/")) return bare.slice("heads/".length);
+  const tracking = bare.replace(/^remotes\//, "");
+  const remote = remotes.find((name) => tracking.startsWith(`${name}/`));
+  return remote === undefined ? tracking : tracking.slice(remote.length + 1);
+}
+
+/**
+ * The names a written branch can mean. A local branch that exists under the
+ * written name keeps it: with a remote `alice`, the local `alice/topic` is not
+ * the remote's `topic`. It also means the short name when that is a local branch
+ * too, or the written name is also a remote-tracking ref: a stray local branch
+ * called `origin/main` must not free `main`.
+ */
+async function meanings(cwd: string, branch: string, remotes: readonly string[]): Promise<string[]> {
+  const written = branch.trim().replace(/^refs\/heads\//, "");
+  const short = stripped(written, remotes);
+  if (!(await refExists(cwd, `refs/heads/${written}`))) return [short];
+  if (short === written) return [written];
+  const both = (await refExists(cwd, `refs/heads/${short}`)) || (await refExists(cwd, `refs/remotes/${written}`));
+  return both ? [written, short] : [written];
+}
+
 /** Whether a base written any way (`main`, `origin/main`) is the flow branch. */
 export async function isFlowBranch(cwd: string, flow: Pick<FlowState, "branch">, base: string): Promise<boolean> {
-  return flow.branch !== undefined && (await shortName(cwd, base, await remoteNames(cwd))) === flow.branch;
+  return flow.branch !== undefined && (await meanings(cwd, base, await remoteNames(cwd))).includes(flow.branch);
 }
 
 /**
@@ -87,7 +101,7 @@ async function baseBranches(
   recorded: string | undefined,
   remotes: readonly string[],
 ): Promise<{ names: string[]; recorded: boolean }> {
-  if (recorded !== undefined) return { names: [await shortName(cwd, recorded, remotes)], recorded: true };
+  if (recorded !== undefined) return { names: await meanings(cwd, recorded, remotes), recorded: true };
   const head = await git(cwd, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
   const names =
     head.code === 0 && head.out !== "" ? [head.out.replace(/^refs\/remotes\/origin\//, "")] : ["main", "master"];
@@ -110,7 +124,8 @@ export async function checkFlowBranch(
   if (
     name === "HEAD" ||
     name === "@" ||
-    (await shortName(cwd, name, remotes)) !== name ||
+    // A local branch keeps its name; anything else must not be another branch's alias.
+    (!(await refExists(cwd, `refs/heads/${name}`)) && stripped(name, remotes) !== name) ||
     (await git(cwd, ["check-ref-format", `refs/heads/${name}`])).code !== 0
   ) {
     throw new Error(`${command}: "${branch}" is not a local branch name.`);

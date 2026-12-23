@@ -463,6 +463,22 @@ describe("the flow branch", () => {
   );
 
   test(
+    "a stray local branch named `origin/main` does not free `main`",
+    async () => {
+      for (const stray of ["local", "tracking"] as const) {
+        const root = await repo();
+        await git(root, "branch", "origin/main");
+        if (stray === "local") await git(root, "branch", "main");
+        else await git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+        const id = await ready(root, "--delivery", "task-prs", "--base", "origin/main");
+        const refused = await keryx(root, "flow", "branch", "set", id, "--branch", "main", "--reason", "r");
+        expect({ stray, code: refused.code }).toEqual({ stray, code: 1 });
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
     "`flow base set` refuses the flow branch written with a remote prefix",
     async () => {
       const root = await repo();
