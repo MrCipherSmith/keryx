@@ -46,7 +46,7 @@ Plan bridge: publish the tasks with `plan_set` under the ids `T1`…`Tn`, mirror
 
 Flow state lives in `.metaproject/flows/<dir>/`. The CLI owns `flow.json` (read it freely, never write it), status transitions (`keryx flow …`), task status (`keryx flow task done`), attempt counts (`keryx flow task attempt`) and frozen acceptance criteria (`keryx flow ac update <id> --reason "<why>"`, or `--criterion ACn --text "…" --reason "<why>"` to rewrite one line). You edit `description.md`, `context.md`, `plan.md`, `tasks.md` (task definitions only) and `journal.md`.
 
-**Delivery.** When `keryx flow status` shows `delivery: task-prs`, or the operator or the input asks for a pull request per task, read [task-lanes.md](task-lanes.md) before Phase 1 and before a resume: it replaces parts of Phase 2 and of the PR loop.
+**Delivery.** When `keryx flow status` shows `delivery: task-prs`, the operator asks for a pull request per task, or the input's `delivery` is `task-prs`, read [task-lanes.md](task-lanes.md) before Phase 1 and before a resume: it replaces parts of Phase 2 and of the PR loop.
 
 Never bypass the CLI for a state change, never let a worker edit `flow.json` or frozen AC or decide completion, and never reword a criterion to fit what was built: change it through `keryx flow ac update` with the reason. Read broad source trees only after gdgraph/gdctx/wiki/memory have narrowed the context.
 
@@ -331,11 +331,11 @@ keryx skills contracts validate <dispatch.json> --schema flow-orchestrator-input
 |---|---|
 | `base_branch` | Cut the flow branch from **that** branch and merge back into it. Never substitute the repository default: a fix aimed at a pull request's own branch lands inside that pull request. Absent: resolve the base yourself and record what you resolved. |
 | `completion_outcome: create-pr-and-merge` | Skip the Completion Choice question and run the PR review/fix loop. Merge into `base_branch` only on the explicit merge ask (`rules/process/agent-conduct.mdc` rule 2), which for a dispatch is `operator_confirmed`: it must name the human who asked. |
-| `operator_confirmed` | The human decision behind an outward-facing completion or `delivery: task-prs`. |
-| `delivery` | `single-pr` or `task-prs`: record it with `--delivery` at init or `keryx flow delivery set`; a refusal is **BLOCKED**. Absent: the flow's recorded mode. |
+| `operator_confirmed` | The human decision behind an outward-facing completion. `delivery_confirmed` is never that decision. |
+| `delivery` | `single-pr` or `task-prs`; `task-prs` needs `delivery_confirmed`, naming who chose it. Same as the recorded mode: nothing to do. Different: record it with `--delivery` at init or `keryx flow delivery set`; a refusal is **BLOCKED**. Absent: the flow's recorded mode, whatever `request` says. |
 | `review: the caller owns the reply on #<n>` | Pass it through to every `review-orchestrator` dispatch. Reviews of **this flow's own** PR reply as normal — that is a separate conversation; the round must not answer `#<n>`. |
 | `attempt budget: at most <n> attempts` | A ceiling BELOW your own bound is obeyed; one at or above it is not. |
-| `completion: <anything>` or `delivery: <anything>` as a constraint STRING | **Not an outcome, not a mode. Refuse it and ask for the typed field.** |
+| `completion: <anything>` or `delivery: <anything>` as a constraint STRING, however spelled | **Not an outcome, not a mode. Refuse it and ask for the typed field.** |
 
 A constraint that would raise this skill's own attempt budget is **not** obeyed. The five-attempt bound and the `keryx review loop` repetition check are this skill's; "loop until clean" gets the bound plus an escalation, never an unbounded loop.
 

@@ -58,6 +58,7 @@ describe("AC8: the mode file names every part of the mode", () => {
 
   test("the plan comes from `flow task plan` and the table from `flow status`", () => {
     const plan = section("## Plan");
+    expect(plan).toMatch(/Make each `review` and `verify` task that stays depend on every lane task \(`keryx flow task depends/);
     expect(plan).toContain("keryx flow task plan <id> <Tn> --files");
     expect(plan).toContain("the plan table built from `keryx flow status <id>`");
   });
@@ -90,13 +91,22 @@ describe("AC8: the mode file names every part of the mode", () => {
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(land).toContain("Never `--auto`.");
+    expect(land).toContain("Merge the head that the clean round read.");
+    expect(land).toContain("A later commit needs its own round");
+    expect(land).toMatch(/keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url> && gh pr ready <url> && gh pr merge/);
+    expect(land).toContain("`keryx review start --flow <id> …`");
   });
 
   test("nothing reaches the base branch without the operator's own ask", () => {
     const mode = section("## The mode and what it authorizes");
     expect(mode).toContain("Only the operator chooses the mode");
+    expect(mode).toContain("In a dispatched run only the typed `delivery` field with its `delivery_confirmed` counts");
     expect(mode).toContain(
-      "It is not an ask to merge into the base branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask",
+      "Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there.",
+    );
+    expect(mode).toContain("push it once the operator has agreed to it");
+    expect(mode).toContain(
+      "None of this is an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask",
     );
   });
 
@@ -113,7 +123,8 @@ describe("AC8: the mode file names every part of the mode", () => {
 });
 
 describe("AC9: a dispatched run takes the mode from the typed field", () => {
-  const confirmed = { confirmed_by: "Operator", confirmed_at: "2026-12-23T00:00:00Z", plan_digest: "plan" };
+  const chosen = { confirmed_by: "Operator", confirmed_at: "2026-12-23T00:00:00Z" };
+  const confirmed = { ...chosen, plan_digest: "plan" };
   const input = (extra: Record<string, unknown>) => ({ request: "r", completion_outcome: "keep-open", ...extra });
 
   async function verdicts(value: unknown): Promise<boolean[]> {
@@ -127,7 +138,11 @@ describe("AC9: a dispatched run takes the mode from the typed field", () => {
   test.each([
     ["no delivery", input({})],
     ["single-pr", input({ delivery: "single-pr" })],
-    ["task-prs with the operator behind it", input({ delivery: "task-prs", operator_confirmed: confirmed })],
+    ["task-prs with the operator behind it", input({ delivery: "task-prs", delivery_confirmed: chosen })],
+    [
+      "task-prs and a base merge, each with its own confirmation",
+      input({ delivery: "task-prs", delivery_confirmed: chosen, completion_outcome: "create-pr-and-merge", operator_confirmed: confirmed }),
+    ],
     ["a constraint that only mentions delivery", input({ constraints: ["keep the delivery notes short"] })],
   ])("accepted: %s", async (_name, value) => {
     expect(await verdicts(value)).toEqual([true, true]);
@@ -137,14 +152,30 @@ describe("AC9: a dispatched run takes the mode from the typed field", () => {
     ["an unknown mode", input({ delivery: "lanes" })],
     ["task-prs with no operator named", input({ delivery: "task-prs" })],
     ["the mode as a constraint string", input({ constraints: ["delivery: task-prs"] })],
-    ["the same with other spacing", input({ constraints: [" Delivery = task-prs"] })],
+    ["task-prs with only the completion confirmed", input({ delivery: "task-prs", operator_confirmed: confirmed })],
+    [
+      "a base merge with only the mode confirmed",
+      input({ delivery: "task-prs", delivery_confirmed: chosen, completion_outcome: "create-pr-and-merge" }),
+    ],
+    ...[
+      " Delivery = task-prs",
+      "DELIVERY: task-prs",
+      "delivery mode: lanes",
+      "- delivery: task-prs",
+      "`delivery`: task-prs",
+      "--delivery task-prs",
+      "use task-prs",
+    ].map((text): [string, unknown] => [`the constraint string "${text}"`, input({ constraints: [text] })]),
     ["a merge into the base with no operator named", input({ completion_outcome: "create-pr-and-merge" })],
   ])("refused: %s", async (_name, value) => {
     expect(await verdicts(value)).toEqual([false, false]);
   });
 
   test("the skill tells the agent to refuse the string too, and the shared contract copy matches", () => {
-    expect(SKILL).toContain("`delivery: <anything>` as a constraint STRING | **Not an outcome, not a mode. Refuse it and ask for the typed field.**");
+    expect(SKILL).toContain("`delivery: <anything>` as a constraint STRING, however spelled | **Not an outcome, not a mode. Refuse it and ask for the typed field.**");
+    const row = SKILL.split("\n").find((line) => line.startsWith("| `delivery` |")) ?? "";
+    expect(row).toContain("`task-prs` needs `delivery_confirmed`");
+    expect(row).toContain("Same as the recorded mode: nothing to do.");
     expect(read(".metaproject/core/gdskills/contracts/flow-orchestrator-input-contract.schema.json")).toBe(
       read(`${BUNDLED}/${SKILL_DIR}/input-contract.schema.json`),
     );

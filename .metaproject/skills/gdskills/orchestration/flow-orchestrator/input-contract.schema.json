@@ -40,18 +40,37 @@
         "single-pr",
         "task-prs"
       ],
-      "description": "How the flow's code tasks land. `single-pr`: one branch, one pull request. `task-prs`: every task in its own lane, through its own pull request into the flow branch (task-lanes.md in this skill's folder). Absent, the flow's recorded mode stands. Choosing `task-prs` authorizes pushing lane branches and merging their pull requests into the flow branch, so it is the operator's choice and needs `operator_confirmed` (the allOf below). It never authorizes a merge into the base branch."
+      "description": "How the flow's code tasks land. `single-pr`: one branch, one pull request. `task-prs`: every task in its own lane, through its own pull request into the flow branch (task-lanes.md in this skill's folder). Absent, the flow's recorded mode stands. Choosing `task-prs` authorizes pushing lane branches and merging their pull requests into the flow branch, so it is the operator's choice and needs `delivery_confirmed` (the allOf below). It never authorizes a merge into the base branch."
+    },
+    "delivery_confirmed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "confirmed_by",
+        "confirmed_at"
+      ],
+      "description": "The human who chose `delivery: task-prs`, and with it the pushes of the flow branch and the lane branches and the merges into the flow branch. Separate from `operator_confirmed` so that neither decision can stand in for the other: this one is never an ask to merge into the base branch.",
+      "properties": {
+        "confirmed_by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confirmed_at": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "constraints": {
       "type": "array",
       "items": {
         "type": "string",
         "not": {
-          "pattern": "^\\s*[Dd]elivery\\s*[:=]"
+          "pattern": "^[\\s\\-*\"'`]*(?:[Ff]low[ _-])?[Dd][Ee][Ll][Ii][Vv][Ee][Rr][Yy](?:[ _-][Mm][Oo][Dd][Ee])?[\"'`]?\\s*[:=]|\\b(?:[Tt][Aa][Ss][Kk]-[Pp][Rr][Ss]|[Ss][Ii][Nn][Gg][Ll][Ee]-[Pp][Rr])\\b"
         }
       },
       "default": [],
-      "description": "Advisory scope and policy for this run, one per string. A `delivery:` string is refused: the mode is the typed property above. Anything that decides where the work LANDS belongs in a typed property above, not here: nothing parses this array, so a misspelled constraint is silently dropped."
+      "description": "Advisory scope and policy for this run, one per string. A string that names a delivery mode is refused, however spelled: the mode is the typed property above. Anything that decides where the work LANDS belongs in a typed property above, not here: nothing parses this array, so a misspelled constraint is silently dropped."
     },
     "base_branch": {
       "type": "string",
@@ -75,7 +94,7 @@
         "confirmed_at",
         "plan_digest"
       ],
-      "description": "The human decision behind an outward-facing completion, or behind `delivery: task-prs`. Required by callers whose work merges third-party content \u2014 see review-pr-feedback --fix. What `plan_digest` is worth is stated on the field itself; do not infer a replay defence from its presence here.",
+      "description": "The human decision behind an outward-facing completion. Required by callers whose work merges third-party content \u2014 see review-pr-feedback --fix. What `plan_digest` is worth is stated on the field itself; do not infer a replay defence from its presence here.",
       "properties": {
         "confirmed_by": {
           "type": "string",
@@ -124,7 +143,7 @@
       },
       "then": {
         "required": [
-          "operator_confirmed"
+          "delivery_confirmed"
         ]
       }
     }

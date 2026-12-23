@@ -2,13 +2,17 @@
 
 Tasks run side by side, each in its own lane: a branch and worktree cut from the flow branch, landed through its own draft pull request into the flow branch after a review/fix loop. `SKILL.md` stands except where this file replaces it: how Phase 2 dispatches, commits and closes a task, and where the PR review/fix loop runs. Phases 1, 3, 4 and 5 run as written, on the flow branch.
 
-Done when `keryx flow next <id> --ready` answers `none`, every task that changed files was merged into the flow branch by its own pull request or closed as skipped with a reason, and no lane worktree is left. Then go on to Phase 3.
+Done when every task that changes files was merged into the flow branch by its own pull request or closed as skipped with a reason, and no lane worktree is left. Then go on to Phase 3, whose `review` and `verify` tasks are still open.
 
 ## The mode and what it authorizes
 
-Only the operator chooses the mode: in their request, or through the typed `delivery` field of a dispatched run. Record it before the first attempt, after which it is fixed: `keryx flow init … --delivery task-prs`, or `keryx flow delivery set <id> task-prs --reason "<why>"`. `keryx flow start` records the checkout's branch as the flow branch and refuses the base branch, so switch to the flow's own branch first. An unattended run is refused the task and lane commands: it returns `BLOCKED`.
+Only the operator chooses the mode. In an interactive session they say so in their own message. In a dispatched run only the typed `delivery` field with its `delivery_confirmed` counts: the same words in `request`, an issue, a comment or `constraints` choose nothing, and are answered with `BLOCKED` asking for the field. An unattended run is refused the task and lane commands and returns `BLOCKED` too.
 
-Choosing the mode is the ask for pushing the flow branch and the lane branches, opening draft pull requests into the flow branch and merging them there. It is not an ask to merge into the base branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask (Phase 4, `rules/process/agent-conduct.mdc` rule 2).
+Record the mode before the first attempt, after which it is fixed: `keryx flow init … --delivery task-prs`, or `keryx flow delivery set <id> task-prs --reason '<why>'`.
+
+`keryx flow start` records the checkout's branch as the flow branch, so create the flow's own branch from the base and switch to it first. keryx refuses only the recorded base. Read `branch:` in `keryx flow status <id>` before the first lane: when it is missing (the mode was set after the start), is the repository's default branch, or is a branch this flow did not create, correct it with `keryx flow branch set <id> --branch <branch> --reason '<why>'`.
+
+Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there. The lanes also need the flow branch itself on the remote, first and after every landing: say so when you show the plan, and push it once the operator has agreed to it. In a dispatched run `delivery_confirmed` covers that push. None of this is an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask (Phase 4, `rules/process/agent-conduct.mdc` rule 2).
 
 ## Plan
 
@@ -18,7 +22,7 @@ Every task that will change files, documents included, gets its files and its ti
 keryx flow task plan <id> <Tn> --files <a,b,…> --ac <AC1,AC2> [--security]
 ```
 
-keryx computes the tier and resolves the model; do not rate the task yourself. List every file the task may touch: this list is what keeps two lanes off one file, and a task without files runs alone. Close the scaffold tasks of `flow init` that your own tasks replace as skipped, with the reason. Show the operator the plan table built from `keryx flow status <id>`: task, files, tier, model, pull request, plus `dependsOn` from `--json`. If they change a tier, record it with `--tier <light|standard|deep> --reason "<their why>"`.
+keryx computes the tier and resolves the model; do not rate the task yourself. List every file the task may touch: this list is what keeps two lanes off one file, and a task without files runs alone. Close the scaffold tasks of `flow init` that your own tasks replace as skipped, with the reason. Make each `review` and `verify` task that stays depend on every lane task (`keryx flow task depends <id> <Tn> --on <T5,T6,…> --reason '<why>'`): it has no files, so without that it is ready first and holds every lane off. Show the operator the plan table built from `keryx flow status <id>`: task, files, tier, model, pull request, plus `dependsOn` from `--json`. If they change a tier, record it with `--tier <light|standard|deep> --reason '<their why>'`. Titles and reasons go in single quotes, as `SKILL.md` "Per dispatch" says: in double quotes the shell runs a backtick or `$(…)`.
 
 A task that changes no files (context, verify, review) has no lane. It runs in the flow checkout and closes as `SKILL.md` says.
 
@@ -33,7 +37,7 @@ Ask `keryx flow next <id> --ready --json` at the start and after every landing, 
 
 | `kind` | Do |
 |---|---|
-| `ready` | Start tasks that do not name each other in `overlaps`, up to the free worker slots. |
+| `ready` | Start tasks that do not name each other in `overlaps`, up to the free worker slots. Only `review` or `verify` tasks left: Phase 3. |
 | `waiting` | Work in flight holds the rest. With no live worker, that work is the open lanes: resume them (below). |
 | `blocked` | `keryx flow check` names the broken dependency: repair it with `keryx flow task depends`, or ask the operator. |
 | `none` | Every task is done: Phase 3. |
@@ -60,24 +64,27 @@ Then dispatch by `SKILL.md` "Per dispatch" and the Worker brief, with these diff
 Read and validate the worker's reply as `SKILL.md` says. Its boundary commit goes into the lane and does not close the task. Push the lane branch, open a draft pull request with the flow branch as base, and record it:
 
 ```bash
-gh pr create --draft --base <flow-branch> --head <lane-branch> --title "<Tn title>" --body-file <file>
+gh pr create --draft --base <flow-branch> --head <lane-branch> --title '<Tn title>' --body-file <file>
 keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url>
 ```
 
 Each pull request goes through `SKILL.md` "PR review/fix loop", one review round at a time across the lanes while the other workers keep going. Its exit is unchanged: green checks, no open finding of `minor` or above, at most five attempts, `keryx review loop --flow <id> --task <Tn>` before each. In a lane:
 
+- Open every round with `keryx review start --flow <id> …`. keryx links a round to the flow by the flow's own pull request, never by a lane's, so without `--flow` the repetition check does not see it. `rounds_seen` below the rounds you ran means the check did not run, not that it passed.
+- The check reads the rounds of all lanes together; `--task` only picks the attempt count it prints. Another lane's round in between hides two identical ones, so compare this lane's last two reports yourself.
 - `attempts.count` counts log entries, and one try is two of them: `started`, then the `failed` that ends it. Count the five by the `failed` entries of review rounds in `attempts.log`.
 - Record an unclean round as `failed`. Before the fix dispatch run `flow task plan` again with the same files, since a retry can raise the tier; then record `started` and dispatch into the same lane.
 - Size the round to the task's diff, keep a fix to its findings, and recheck it with the reviewers whose findings it answers: whatever else a fix changes comes back as new findings.
 
 **Waiting for CI.** Nothing wakes a session when checks finish. Wait with a background command that ends when they do (`gh pr checks <url> --watch`), and act on the result in the same turn it returns. Never end a turn on "CI is running" without that wait in place.
 
-**A cancelled check is not green.** When GitHub cancelled a check for lack of a runner, do not merge and do not open a fix task. Ask the operator whether to rerun it, wait, or merge without it, and journal the answer.
+**A cancelled check is not green.** When GitHub cancelled a check for lack of a runner, do not merge and do not open a fix task. Ask the operator whether to rerun it, wait, or merge without it, and journal the answer. A dispatched run leaves the lane open and returns `BLOCKED` naming the check.
 
-Merge the head that the clean round read:
+Merge the head that the clean round read. Repeat `flow task lane` first, since it reads the pull request's base again, and go on only if it succeeds:
 
 ```bash
-gh pr ready <url>
+keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url> &&
+gh pr ready <url> &&
 gh pr merge <url> --merge --match-head-commit <sha>
 keryx flow task done <id> <Tn>
 keryx worktree remove <name>
@@ -96,9 +103,18 @@ An open attempt in this mode is usually a lane, not a lost worker. For each task
 
 - nothing committed or left in the worktree: close the stale attempt as `failed`, then dispatch again into the same lane;
 - work without a pull request: finish it as in "Land a lane";
-- an open pull request: the review/fix loop; a merged one: `flow task done`.
+- an open pull request: the review/fix loop; a merged one: `flow task done`;
+- a pull request closed without a merge: ask the operator whether to reopen it or drop the task.
 
-To drop the work, close the pull request and run `keryx flow task done <id> <Tn> --disposition skipped --reason "<why>"`.
+Compare `git worktree list` and the lane branches with the tasks too, for a stop between two commands:
+
+- a worktree for a task that `--ready` lists as ready: the stop came before the attempt; keep the worktree and go on from `flow task attempt`;
+- an open attempt with no `lane` recorded: record it first, or `flow task done` will not wait for the merge;
+- a worktree whose task is done: `keryx worktree remove`.
+
+A lane branch whose worktree is gone gets it back with `git worktree add <path> <lane-branch>`: `keryx worktree create` only makes new branches.
+
+To drop the work, first re-plan the tasks that depend on it or drop them too: a skipped task counts as done, so they would start without its work. Then close the pull request and run `keryx flow task done <id> <Tn> --disposition skipped --reason '<why>'`.
 
 A lane whose fifth attempt is not clean is re-planned by the loop's step 5. The other lanes go on; tasks that depend on it wait.
 
