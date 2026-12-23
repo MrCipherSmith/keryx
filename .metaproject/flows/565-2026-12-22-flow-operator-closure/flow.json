@@ -9,9 +9,9 @@
   "id": "565",
   "slug": "flow-operator-closure",
   "title": "Flow operator closure and local flow packages",
-  "status": "in-progress",
+  "status": "done",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T14:40:11.563Z",
+  "updatedAt": "2026-12-23T07:02:25.316Z",
   "source": {
     "type": "description",
     "ref": null
@@ -25,10 +25,38 @@
     "AC9": {
       "at": "2026-12-22T14:40:11.563Z",
       "note": "Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning."
+    },
+    "AC1": {
+      "at": "2026-12-22T21:46:51.365Z",
+      "note": "Checked by the agent, not by a person: `bun test src/flow/package-storage.test.ts` exits 0 on 82f636360 (28 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green."
+    },
+    "AC2": {
+      "at": "2026-12-22T21:46:51.634Z",
+      "note": "Checked by the agent, not by a person: `bun test src/flow/package-storage.test.ts` exits 0 on 82f636360 (28 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green."
+    },
+    "AC3": {
+      "at": "2026-12-22T21:46:51.901Z",
+      "note": "Checked by the agent, not by a person: `bun test src/flow/close.test.ts src/flow/machine.test.ts` exits 0 on 82f636360 (58 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green."
+    },
+    "AC4": {
+      "at": "2026-12-22T21:46:52.170Z",
+      "note": "Checked by the agent, not by a person: `the frozen AC4 command` exits 0 on 82f636360 (77 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green."
+    },
+    "AC5": {
+      "at": "2026-12-22T21:46:52.448Z",
+      "note": "Checked by the agent, not by a person: `the frozen AC5 command, both type checks included` exits 0 on 82f636360 (66 and 83 pass, 0 fail; the Desktop Rust side is AC6); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green."
+    },
+    "AC7": {
+      "at": "2026-12-22T21:46:52.730Z",
+      "note": "Checked by the agent, not by a person: `bun test src/flow/closure-docs.test.ts` exits 0 on 82f636360 (7 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green."
+    },
+    "AC6": {
+      "at": "2026-12-23T00:01:54.727Z",
+      "note": "Confirmed by the operator in chat on 2026-12-23 from desktop check, CI run 51174325145 attempt 4 on 82f636360: cargo test 567 passed, 0 failed; clippy clean; tests show a closed card carries its closure and refuses every action, over SSH too."
     }
   },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1721"
   },
   "baseBranch": "main",
   "outcomeAuthor": "agent",
@@ -263,7 +291,7 @@
       "id": "T12",
       "title": "Verify: CI green, two reported scenarios on fixtures, review PR (AC6, AC8)",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T9",
@@ -276,7 +304,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "CI green on 82f636360 (all checks, desktop check included); both reported scenarios run on fixtures and confirmed by the operator (AC8); PR reviewed in two rounds and fixed."
     },
     {
       "id": "T13",
@@ -793,6 +823,65 @@
       "at": "2026-12-22T14:40:11.563Z",
       "event": "ac-confirmed",
       "detail": "AC9: Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning. (signed: MrCipherSmith [stated])"
+    },
+    {
+      "at": "2026-12-22T21:46:51.365Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: Checked by the agent, not by a person: `bun test src/flow/package-storage.test.ts` exits 0 on 82f636360 (28 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green. (signed: agent [stated])"
+    },
+    {
+      "at": "2026-12-22T21:46:51.634Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: Checked by the agent, not by a person: `bun test src/flow/package-storage.test.ts` exits 0 on 82f636360 (28 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green. (signed: agent [stated])"
+    },
+    {
+      "at": "2026-12-22T21:46:51.901Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: Checked by the agent, not by a person: `bun test src/flow/close.test.ts src/flow/machine.test.ts` exits 0 on 82f636360 (58 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green. (signed: agent [stated])"
+    },
+    {
+      "at": "2026-12-22T21:46:52.170Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: Checked by the agent, not by a person: `the frozen AC4 command` exits 0 on 82f636360 (77 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green. (signed: agent [stated])"
+    },
+    {
+      "at": "2026-12-22T21:46:52.448Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: Checked by the agent, not by a person: `the frozen AC5 command, both type checks included` exits 0 on 82f636360 (66 and 83 pass, 0 fail; the Desktop Rust side is AC6); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green. (signed: agent [stated])"
+    },
+    {
+      "at": "2026-12-22T21:46:52.730Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: Checked by the agent, not by a person: `bun test src/flow/closure-docs.test.ts` exits 0 on 82f636360 (7 pass, 0 fail); CI run 51174325146 on 82f636360: Tests 1-5/5, lint and typecheck green. (signed: agent [stated])"
+    },
+    {
+      "at": "2026-12-23T00:01:54.727Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: Confirmed by the operator in chat on 2026-12-23 from desktop check, CI run 51174325145 attempt 4 on 82f636360: cargo test 567 passed, 0 failed; clippy clean; tests show a closed card carries its closure and refuses every action, over SSH too. (signed: MrCipherSmith [stated])"
+    },
+    {
+      "at": "2026-12-23T00:01:54.988Z",
+      "event": "task-done",
+      "detail": "T12: Verify: CI green, two reported scenarios on fixtures, review PR (AC6, AC8)"
+    },
+    {
+      "at": "2026-12-23T00:12:09.543Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1721 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-23T06:56:44.934Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-23T07:02:25.315Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-23T07:02:25.316Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: 2 review package(s) exist and none is ingested: 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02 (research scope census is incomplete; raw observations are not reconciled; review-degradation-w1:fu1: unresolved research (unresolved); review-degradation-w1:fu1: closure needs evidence and reason; review-degradation-w4:fu1: unresolved research (unresolved); review-degradation-w4:fu1: closure needs evidence and reason; review-frontend-w1:fu1: unresolved research (unresolved); review-frontend-w1:fu1: closure needs evidence and reason; review-ui-ux-w1:fu1: unresolved research (unresolved); review-ui-ux-w1:fu1: closure needs evidence and reason; review-pr-contract: reviewer scope is incomplete (status \"complete\", scopeComplete false); a partial reviewer is retried per `keryx review retry-plan`, not declared complete by hand), 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03 (58 in-scope file(s) are uncovered: apps/desktop/src/flows/NeedsYou.tsx, apps/desktop/src/github/GitHubItemModal.tsx, apps/desktop/src/github/workspace.tsx, apps/desktop/src/issues/IssueWorkRow.tsx, apps/desktop/src/issues/IssuesBoard.tsx, … (+53). Run the missing work with `keryx review chunks next --package .metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03`, or pass `keryx review complete --waive-coverage \"<operator quote>\"` with the operator's own words.). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review; operator: yes | review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review; operator: yes | review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review; operator: yes | review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review; operator: yes"
     }
   ],
   "acKinds": {
@@ -859,6 +948,258 @@
       },
       "criterion": "AC9",
       "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T21:46:51.365Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T21:46:51.634Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T21:46:51.901Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T21:46:52.170Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T21:46:52.448Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T21:46:52.730Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-23T00:01:54.727Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "MrCipherSmith",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-23T07:02:25.316Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "2 review package(s) exist and none is ingested: 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02 (research scope census is incomplete; raw observations are not reconciled; review-degradation-w1:fu1: unresolved research (unresolved); review-degradation-w1:fu1: closure needs evidence and reason; review-degradation-w4:fu1: unresolved research (unresolved); review-degradation-w4:fu1: closure needs evidence and reason; review-frontend-w1:fu1: unresolved research (unresolved); review-frontend-w1:fu1: closure needs evidence and reason; review-ui-ux-w1:fu1: unresolved research (unresolved); review-ui-ux-w1:fu1: closure needs evidence and reason; review-pr-contract: reviewer scope is incomplete (status \"complete\", scopeComplete false); a partial reviewer is retried per `keryx review retry-plan`, not declared complete by hand), 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03 (58 in-scope file(s) are uncovered: apps/desktop/src/flows/NeedsYou.tsx, apps/desktop/src/github/GitHubItemModal.tsx, apps/desktop/src/github/workspace.tsx, apps/desktop/src/issues/IssueWorkRow.tsx, apps/desktop/src/issues/IssuesBoard.tsx, … (+53). Run the missing work with `keryx review chunks next --package .metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03`, or pass `keryx review complete --waive-coverage \"<operator quote>\"` with the operator's own words.). A round that was never ingested cannot be cited — nothing durable records what it found.",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462",
+      "headCommit": "82f636360d5a3f16ff5fb993ef2877337af207ed"
+    }
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-12-23T07:02:25.315Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "9 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "22 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "565-2026-12-22-flow-operator-closure is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): 2 review package(s) exist and none is ingested: 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02 (research scope census is incomplete; raw observations are not reconciled; review-degradation-w1:fu1: unresolved research (unresolved); review-degradation-w1:fu1: closure needs evidence and reason; review-degradation-w4:fu1: unresolved research (unresolved); review-degradation-w4:fu1: closure needs evidence and reason; review-frontend-w1:fu1: unresolved research (unresolved); review-frontend-w1:fu1: closure needs evidence and reason; review-ui-ux-w1:fu1: unresolved research (unresolved); review-ui-ux-w1:fu1: closure needs evidence and reason; review-pr-contract: reviewer scope is incomplete (status \"complete\", scopeComplete false); a partial reviewer is retried per `keryx review retry-plan`, not declared complete by hand), 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03 (58 in-scope file(s) are uncovered: apps/desktop/src/flows/NeedsYou.tsx, apps/desktop/src/github/GitHubItemModal.tsx, apps/desktop/src/github/workspace.tsx, apps/desktop/src/issues/IssueWorkRow.tsx, apps/desktop/src/issues/IssuesBoard.tsx, … (+53). Run the missing work with `keryx review chunks next --package .metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03`, or pass `keryx review complete --waive-coverage \"<operator quote>\"` with the operator's own words.). A round that was never ingested cannot be cited — nothing durable records what it found. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "2 review package(s) exist and none is ingested: 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02 (research scope census is incomplete; raw observations are not reconciled; review-degradation-w1:fu1: unresolved research (unresolved); review-degradation-w1:fu1: closure needs evidence and reason; review-degradation-w4:fu1: unresolved research (unresolved); review-degradation-w4:fu1: closure needs evidence and reason; review-frontend-w1:fu1: unresolved research (unresolved); review-frontend-w1:fu1: closure needs evidence and reason; review-ui-ux-w1:fu1: unresolved research (unresolved); review-ui-ux-w1:fu1: closure needs evidence and reason; review-pr-contract: reviewer scope is incomplete (status \"complete\", scopeComplete false); a partial reviewer is retried per `keryx review retry-plan`, not declared complete by hand), 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03 (58 in-scope file(s) are uncovered: apps/desktop/src/flows/NeedsYou.tsx, apps/desktop/src/github/GitHubItemModal.tsx, apps/desktop/src/github/workspace.tsx, apps/desktop/src/issues/IssueWorkRow.tsx, apps/desktop/src/issues/IssuesBoard.tsx, … (+53). Run the missing work with `keryx review chunks next --package .metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03`, or pass `keryx review complete --waive-coverage \"<operator quote>\"` with the operator's own words.). A round that was never ingested cannot be cited — nothing durable records what it found."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1721: 0 comment(s) collected over 1 round(s) up to the PR head 82f636360d5a3f16ff5fb993ef2877337af207ed (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "2 review package(s) exist and none is ingested: 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02 (research scope census is incomplete; raw observations are not reconciled; review-degradation-w1:fu1: unresolved research (unresolved); review-degradation-w1:fu1: closure needs evidence and reason; review-degradation-w4:fu1: unresolved research (unresolved); review-degradation-w4:fu1: closure needs evidence and reason; review-frontend-w1:fu1: unresolved research (unresolved); review-frontend-w1:fu1: closure needs evidence and reason; review-ui-ux-w1:fu1: unresolved research (unresolved); review-ui-ux-w1:fu1: closure needs evidence and reason; review-pr-contract: reviewer scope is incomplete (status \"complete\", scopeComplete false); a partial reviewer is retried per `keryx review retry-plan`, not declared complete by hand), 2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03 (58 in-scope file(s) are uncovered: apps/desktop/src/flows/NeedsYou.tsx, apps/desktop/src/github/GitHubItemModal.tsx, apps/desktop/src/github/workspace.tsx, apps/desktop/src/issues/IssueWorkRow.tsx, apps/desktop/src/issues/IssuesBoard.tsx, … (+53). Run the missing work with `keryx review chunks next --package .metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r03`, or pass `keryx review complete --waive-coverage \"<operator quote>\"` with the operator's own words.). A round that was never ingested cannot be cited — nothing durable records what it found.",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Two review rounds were run and their major and minor findings fixed or decided by the operator; the fixes were checked by tests and green CI on 82f636360, not by a repeat review",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-23T07:02:25.314Z"
+        }
+      ]
     }
   ]
 }
