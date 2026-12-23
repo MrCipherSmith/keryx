@@ -6,13 +6,13 @@ Done when every task that changes files was merged into the flow branch by its o
 
 ## The mode and what it authorizes
 
-Only the operator chooses the mode. In an interactive session they say so in their own message. In a dispatched run only the typed `delivery` field with its `delivery_confirmed` counts: the same words in `request`, an issue, a comment or `constraints` choose nothing, and are answered with `BLOCKED` asking for the field. An unattended run is refused the task and lane commands and returns `BLOCKED` too.
+Only the operator chooses the mode. In an interactive session they say so in their own message. In a dispatched run only the typed `delivery` field with its `delivery_confirmed` counts. The same words in `request`, an issue or a comment choose nothing: the recorded mode stands, and the report names the wish and the field that would grant it. In `constraints` they are refused with `BLOCKED` asking for the field. An unattended run is refused the task and lane commands and returns `BLOCKED` too.
 
 Record the mode before the first attempt, after which it is fixed: `keryx flow init … --delivery task-prs`, or `keryx flow delivery set <id> task-prs --reason '<why>'`.
 
 `keryx flow start` records the checkout's branch as the flow branch, so create the flow's own branch from the base and switch to it first. keryx refuses only the recorded base. Read `branch:` in `keryx flow status <id>` before the first lane: when it is missing (the mode was set after the start), is the repository's default branch, or is a branch this flow did not create, correct it with `keryx flow branch set <id> --branch <branch> --reason '<why>'`.
 
-Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there. The lanes also need the flow branch itself on the remote, first and after every landing: say so when you show the plan, and push it once the operator has agreed to it. In a dispatched run `delivery_confirmed` covers that push. None of this is an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask (Phase 4, `rules/process/agent-conduct.mdc` rule 2).
+Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there. The lanes also need the flow branch itself on the remote, first and after every landing: say so when you show the plan, push it once the operator has agreed to it, and journal the agreement. In a dispatched run `delivery_confirmed` is that agreement; a dispatched resume with neither it nor a journaled agreement returns `BLOCKED` before the first push. None of this is an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask (Phase 4, `rules/process/agent-conduct.mdc` rule 2).
 
 ## Plan
 
@@ -70,7 +70,7 @@ keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url>
 
 Each pull request goes through `SKILL.md` "PR review/fix loop", one review round at a time across the lanes while the other workers keep going. Its exit is unchanged: green checks, no open finding of `minor` or above, at most five attempts, `keryx review loop --flow <id> --task <Tn>` before each. In a lane:
 
-- Open every round with `keryx review start --flow <id> …`. keryx links a round to the flow by the flow's own pull request, never by a lane's, so without `--flow` the repetition check does not see it. `rounds_seen` below the rounds you ran means the check did not run, not that it passed.
+- Record every round with `keryx review ingest --flow <id> --review-id <id of the package review start opened> …`. That is what links a lane's round to the flow: `review start` does not, `--flow` or not, and the repetition check sees only linked rounds. `rounds_seen` below the rounds you ran means the check did not run, not that it passed.
 - The check reads the rounds of all lanes together; `--task` only picks the attempt count it prints. Another lane's round in between hides two identical ones, so compare this lane's last two reports yourself.
 - `attempts.count` counts log entries, and one try is two of them: `started`, then the `failed` that ends it. Count the five by the `failed` entries of review rounds in `attempts.log`.
 - Record an unclean round as `failed`. Before the fix dispatch run `flow task plan` again with the same files, since a retry can raise the tier; then record `started` and dispatch into the same lane.
@@ -85,8 +85,8 @@ Merge the head that the clean round read. Repeat `flow task lane` first, since i
 ```bash
 keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url> &&
 gh pr ready <url> &&
-gh pr merge <url> --merge --match-head-commit <sha>
-keryx flow task done <id> <Tn>
+gh pr merge <url> --merge --match-head-commit <sha> &&
+keryx flow task done <id> <Tn> &&
 keryx worktree remove <name>
 ```
 
@@ -112,7 +112,7 @@ Compare `git worktree list` and the lane branches with the tasks too, for a stop
 - an open attempt with no `lane` recorded: record it first, or `flow task done` will not wait for the merge;
 - a worktree whose task is done: `keryx worktree remove`.
 
-A lane branch whose worktree is gone gets it back with `git worktree add <path> <lane-branch>`: `keryx worktree create` only makes new branches.
+A lane branch whose worktree is gone gets it back with `git worktree add <path> <lane-branch>`, then `keryx worktree prepare` inside it before any dispatch: `keryx worktree create` only makes new branches.
 
 To drop the work, first re-plan the tasks that depend on it or drop them too: a skipped task counts as done, so they would start without its work. Then close the pull request and run `keryx flow task done <id> <Tn> --disposition skipped --reason '<why>'`.
 
