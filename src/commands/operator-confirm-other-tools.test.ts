@@ -725,6 +725,15 @@ describe("schedule tools", () => {
     expect(await cardFor("unasked", "session")).not.toHaveProperty("error");
   });
 
+  test("resume: work from outside may not turn a schedule that acts unasked back on; one that asks, and one typed here, may", async () => {
+    const cardFor = async (name: string, origin: WorkOrigin) => tool("resume").confirmation!({ name }, { workOrigin: { current: () => origin, join: () => undefined } });
+    await add("unasked", "trust");
+    for (const name of ["check-github", "unasked"]) await yes(tool("pause"), { name });
+    expect(await cardFor("check-github", "telegram")).not.toHaveProperty("error");
+    for (const origin of ["telegram", "hub", "unknown"] as const) expect(await cardFor("unasked", origin)).toMatchObject({ error: expect.stringContaining("an unattended run in trust mode acts without asking") });
+    expect(await cardFor("unasked", "session")).not.toHaveProperty("error");
+  });
+
   test("pause: no changes nothing, yes disables the entry and its timer, a second pause is refused", async () => {
     await no(tool("pause"), NAME);
     expect(enabled()).toBe(true);
