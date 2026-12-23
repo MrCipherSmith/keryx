@@ -1033,7 +1033,8 @@ export async function sessionBinding(roots: readonly string[], sessionIds: reado
       // A later pass (flow 566, R1) binds like a new round did: a session that joined only an earlier pass, and is not
       // the current one, is not nudged about the package of another session's pass.
       const pass = lastPassOf(round);
-      const joined = pass.number === 1 ? round.sessions : round.sessions.filter((session) => session.openedAt >= pass.openedAt);
+      // The recorded pass decides; times alone tie when two passes open in the same millisecond.
+      const joined = pass.number === 1 ? round.sessions : round.sessions.filter((session) => session.pass === undefined ? session.openedAt >= pass.openedAt : session.pass === pass.number);
       if (!((round.sessionId !== null && ids.has(round.sessionId)) || joined.some((session) => ids.has(session.id)))) continue;
       const parsed = Date.parse(round.updatedAt);
       const at = Number.isNaN(parsed) ? 0 : parsed;

@@ -10,6 +10,8 @@
 // own MUST NOT ("a stray console.log corrupts the stream", `context.md` §0).
 
 import { randomUUID } from "node:crypto";
+import { callDiagnostics, type CallDiagnostics } from "../lib/call-diagnostics";
+import { pruneAcpDiagnostics } from "../lib/diagnostics-journal";
 import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, isShellBehaviourProfile, type AcpProfile } from "../acp/profile";
 import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
 import { loadAcpFixture } from "../acp/fixture-provider";
@@ -624,6 +626,26 @@ export function acpProfileServeOptions(
   };
 }
 
+/**
+ * The continuous diagnostics journal for a Keryx Desktop (ACP) process, as `keryx shell` keeps one: every
+ * session this process serves runs its turns through `runAgentTurn`, whose turn trace, lease events and
+ * `turn.stall` reports reach the journal only while a watcher runs. One journal per process; its rows name
+ * the session they are about. The path is not announced: Desktop shows the end of stderr as the reason a
+ * process stopped, where a routine line would read as one. Files of earlier processes older than 14 days are
+ * removed first. Returns the stop.
+ */
+export function startAcpDiagnostics(
+  options: { diagnostics?: Pick<CallDiagnostics, "start">; configDir?: string; sessionId?: string } = {},
+): () => void {
+  const diagnostics = options.diagnostics ?? callDiagnostics;
+  pruneAcpDiagnostics({ configDir: options.configDir });
+  return diagnostics.start({
+    sessionId: options.sessionId ?? `acp-${randomUUID()}`,
+    continuous: true,
+    ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
+  });
+}
+
 export async function acpCommand(args: string[]): Promise<void> {
   if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
     printHelp();
@@ -681,6 +703,7 @@ export async function acpCommand(args: string[]): Promise<void> {
   };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
+  const stopDiagnostics = startAcpDiagnostics();
   try {
     await serveWithSessionSync({ profile, dataDir: parsed.dataDir }, () => runAcpServer({
       shutdown: shutdown.signal,
@@ -709,6 +732,7 @@ export async function acpCommand(args: string[]): Promise<void> {
       idSeq: () => randomUUID(),
     }));
   } finally {
+    stopDiagnostics();
     process.off("SIGTERM", onSignal);
     process.off("SIGINT", onSignal);
   }

@@ -1,0 +1,39 @@
+{
+  "reviewer": "review-performance",
+  "wave": 1,
+  "waves": 2,
+  "slices": [
+    "slice-01"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-01",
+      "path": "/home/user/keryx/.claude/worktrees/review-1223-main/.metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/slices/slice-01.diff",
+      "bytes": 140182
+    }
+  ],
+  "result": "raw/review-performance-w1.txt",
+  "tier": "strong",
+  "tierReason": "Assigned slice has high recorded risk.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-performance/SKILL.md",
+  "model": {
+    "tier": "deep",
+    "tier_reasons": [
+      "base:standard",
+      "floor:blast-radius",
+      "resolve:ranking-refused"
+    ],
+    "tier_resolution": "session-fallback",
+    "model_discovery": {
+      "provider": "anthropic",
+      "candidates": [],
+      "ranked": [],
+      "session_rank": null,
+      "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+    },
+    "routed": false,
+    "dispatchable": false
+  }
+}

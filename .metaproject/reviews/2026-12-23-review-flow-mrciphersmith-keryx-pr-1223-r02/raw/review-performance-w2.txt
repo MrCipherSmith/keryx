@@ -1,0 +1,53 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "One info: turns that never end stay in every 30 s snapshot row. No blocker, major or minor in the diagnostics module, the lease or the full-screen shell.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [
+    {
+      "id": "F-101",
+      "severity": "info",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "    turns: turnSnapshots(now()),",
+      "problem": "Every 30 s snapshot row lists every open turn, and only turnEnd removes a turn. The stall report cap (3 per phase) limits turn.stall rows and dumps, but not this list: a turn that never ends stays in the map and in every later snapshot row until the process exits.",
+      "impact": "By estimate about 170 bytes per abandoned turn per snapshot, roughly 490 KB a day each, against a journal that keeps 1 MB plus one .1 copy. Several abandoned turns would shorten how far back the journal reaches. No path that leaves a turn open for good was demonstrated, so this is an observation.",
+      "suggested_fix": "No change required. If abandoned turns turn out to be real, omit from snapshot rows the turns that have reached MAX_TURN_STALL_REPORTS, or give a count for them.",
+      "evidence": "Read at head: persistSnapshot maps all of `turns`; `turns.delete` appears only in turnEnd; tick calls persistSnapshot unconditionally. invokeWithBackstop aborts the child and stops waiting for it, so a child that ignores the abort would keep its turn open. The PR body names such a turn ('a turn whose owner was abandoned and never ends'). What would settle it: a child whose provider stream or tool ignores abort past the backstop. Sizes are calculated from the row's fields, not measured.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "dedupe_key": "call-diagnostics-snapshot-abandoned-turns",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 1
+  }
+}
+```
+
+## Performance review, wave 2
+
+Findings: F-101 (info). No timing was run (exec budget 0); costs are counted from the code.
+
+Checked, no finding:
+- `turnPhase`: one map lookup, one ring label and one per-turn label. The per-turn list is capped at 20 and the shared ring at 300. Only three phases reach the disk.
+- `tick`: runs every 30 s. The nested scan (open turns by in-flight calls, with a small regex) covers small sets and does not run on a turn's path.
+- `inTurn`: the async context holds a turn id string, not the turn, its history or its outputs, so work that outlives a turn does not retain them.
+- Dumps: at most three per turn phase, and the dump file keeps its size cap.
+- Lease: `session.lease_lost` is written once per lease and `session.save_refused` once per lost lease through `watchLeaseLoss`, so repeated refused saves add no writes. The module's new import adds no heavy startup dependency.
+- Full-screen shell: the notice check runs per submitted line, not per key or frame, and reads the lease file only for qualifying operator lines.
+- `native-command-coverage.json`: grouping its changed lines shows only digest replacements (270 receipt digests, 81 source hashes, equal counts removed and added). It was sampled this way, not read line by line.
+
+Not checked: measured overhead of `AsyncLocalStorage` in Bun; whether a real provider can ignore the abort and leave a child turn open (F-101).
+
+Routing: graph_used yes, wiki_used yes (nothing relevant), ctx_used yes, raw_rg_used: yes (plain `grep` on files already identified).

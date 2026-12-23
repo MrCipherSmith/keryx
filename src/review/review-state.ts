@@ -40,7 +40,13 @@ export interface RoundPlan { slices: number; waves: number; assignments: { done:
 export interface RoundReviewer { role: string; state: ReviewerState; findings?: number }
 export interface RoundUsage { tokens: number; costUsd: number | null }
 export interface RoundFindings { blocker: number; major: number; minor: number; info: number; carried: number; rechecked: number }
-export interface RoundSession { id: string; openedAt: string; reason: "start" | "restart" }
+export interface RoundSession {
+  id: string;
+  openedAt: string;
+  reason: "start" | "restart";
+  /** Number of the pass the session joined. Additive: absent in older records, whose sessions are placed by `openedAt`. */
+  pass?: number;
+}
 /**
  * One pass of a round (flow 566, R1): the review of one head inside the round. The first pass is the round's start; each
  * later one is the round caught up to a new head before publication. `mode` is the package's round.json mode once a
@@ -314,7 +320,7 @@ function settingsMatch(a: string | null, b: string | null): boolean {
 }
 
 function addSession(round: ReviewRound, sessionId: string, at: string): void {
-  round.sessions.push({ id: sessionId, openedAt: at, reason: round.sessions.length === 0 ? "start" : "restart" });
+  round.sessions.push({ id: sessionId, openedAt: at, reason: round.sessions.length === 0 ? "start" : "restart", pass: passesOf(round).at(-1)!.number });
   round.sessionId = sessionId;
 }
 

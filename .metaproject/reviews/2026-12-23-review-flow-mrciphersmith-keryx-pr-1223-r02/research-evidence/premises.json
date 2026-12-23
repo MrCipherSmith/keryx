@@ -1,0 +1,121 @@
+{
+  "judge": "review-premise",
+  "model": "session model",
+  "premises": [
+    {
+      "finding_id": "review-architecture-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The once-per-turn meaning in ACP is documented only by this branch, and the finding does not contest it. What stands is that the LeaseLossWatch comment says every surface leaves the same trace, while acp/server.ts emits the same event kind directly with a different frequency. One helper plus a corrected comment makes the surfaces more consistent."
+    },
+    {
+      "finding_id": "review-architecture-w2:F-101",
+      "verdict": "upheld",
+      "reasoning": "On base the full-screen router already treats every non-agent line starting with '/' as a command and starts no turn for it. The new predicate asks findAgentCommand instead, so an unknown or other-mode command is told it was 'not saved' although no message was sent. No signal shows this is wanted, and the fix aligns the notice with the existing router."
+    },
+    {
+      "finding_id": "review-degradation-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "Chat mode has never treated hc lines specially, but I found no comment or commit in the history I read that makes this a choice for the notice. The helper's own contract limits it to an operator's own message, and both sibling call sites exclude hc lines. The fix aligns the third site."
+    },
+    {
+      "finding_id": "review-degradation-w2:F-101",
+      "verdict": "upheld",
+      "reasoning": "The base row had no turn id because one journal served one shell. This change makes one journal serve many sessions and stores turnId on the call, but does not write it. The comment in acp.ts says the rows name the session they are about. The guide's narrower wording is introduced by this branch, so it does not show a prior choice to leave call rows unattributed."
+    },
+    {
+      "finding_id": "review-degradation-w2:F-102",
+      "verdict": "upheld",
+      "reasoning": "The ring sizes of 300 and 120 on base carry no stated reason, and the change adds labels to the ring without revisiting them. The new comment explains the per-turn list, not the reduced shared history. Either suggested fix is reasonable."
+    },
+    {
+      "finding_id": "review-highload-w2:F-101",
+      "verdict": "upheld",
+      "reasoning": "The 1 MB cap with one .1 copy is a chosen bound from #1184, but it was chosen for a journal serving one shell. Nothing addresses many sessions sharing it, or one-time lease rows being rotated out by periodic snapshots. The fix need not raise the cap: writing the turn list only on change respects it."
+    },
+    {
+      "finding_id": "review-highload-w2:F-102",
+      "verdict": "upheld",
+      "reasoning": "The stated rule is that waiting on after no own call is in flight is a stall. Ageing from the start of the wait gives no grace after a legitimately long call, and rememberAskUserAnswer is awaited before call.result is set. No signal says zero grace is wanted. The rarity is already reflected in the minor severity."
+    },
+    {
+      "finding_id": "review-logic-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The core's finishReason 'interrupted' for an unretried provider error is existing behaviour, but it returns providerError alongside it. TurnOutcome defines provider-error as a turn that ended on a failed model call, and the PR body and changelog promise that distinction. The mapping tests finishReason first and so masks the error in every host that passes recovery. Intent supports the finding, and checking the abort signal and then the error first is sound."
+    },
+    {
+      "finding_id": "review-logic-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "The comment states an intent to restore the phase with a fresh clock, not to journal the batch end again. The documented meaning of the row is that a tool batch ended, so a second row for the same batch contradicts it. Restoring without persisting keeps the stated intent."
+    },
+    {
+      "finding_id": "review-logic-w1:F-003",
+      "verdict": "upheld",
+      "reasoning": "The main loop reports model.done after the stream because what follows is bookkeeping that should be judged. The two wrap-up paths report only model.request, a phase that is never judged. No signal explains the exception, and the fix makes the three request sites consistent."
+    },
+    {
+      "finding_id": "review-logic-w2:F-102",
+      "verdict": "upheld",
+      "reasoning": "HUMAN_STAGES exists because an operator may take a while to answer, and call-watchdog.ts already treats reviewer-question as an operator wait and pauses for it. Leaving that stage out of the set is an inconsistency, not a choice with a recorded reason. The gap predates the change, but the new 30 minute promise covers the same wait."
+    },
+    {
+      "finding_id": "review-pr-contract-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The pid is written only in session.start, and rotation renames the file without writing a header row. The guide's instruction therefore fails after rotation, which the same page documents. Correcting the text or repeating the pid are both sound."
+    },
+    {
+      "finding_id": "review-pr-contract-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "Rule 1 of agent-conduct.mdc names both forms explicitly, and its exceptions (human co-author, code generator, technical provenance) do not cover them. The rule predates the branch (2026-11-17), and git log showed no Co-Authored-By trailer in the 300 commits up to the base. The suggested squash or owner decision avoids an unasked history rewrite."
+    },
+    {
+      "finding_id": "review-pr-contract-w2:F-101",
+      "verdict": "upheld",
+      "reasoning": "The turn.phase and turn.end rows carry only turnId, while the PR body says of the turn rows that they name the saved session. Joining through turn.begin is a workable design, but the guide describes it correctly and the body and changelog do not. Either fix is sound."
+    },
+    {
+      "finding_id": "review-pr-contract-w2:F-102",
+      "verdict": "upheld",
+      "reasoning": "06eb360 is this branch's merge commit, with parents 997a0a073 and f36105b7c, so it is not a commit of main and it contains the change. The sentence names the wrong commit, and naming f36105b corrects it."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "The test claims to tell a completed turn from a failed model call but drives only the path without recovery, which no interactive host uses. This is why the major outcome defect stays green. No signal shows the gap was accepted."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-003",
+      "verdict": "upheld",
+      "reasoning": "The callIds and phases passed by the loop decide whether a healthy long call is reported as a stall. The PR's stated test limits do not mention this gap, and asserting openTurns from inside a fake tool is an ordinary behavioural test."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-004",
+      "verdict": "upheld",
+      "reasoning": "Comparing two optional values without first asserting that they are defined lets undefined equal undefined, and the cast hides it. Asserting presence first is standard practice and costs one line."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-005",
+      "verdict": "upheld",
+      "reasoning": "The comment at the site states the held-line behaviour as deliberate, which makes an unpinned promise worth a test. The PR's recorded test limit covers only the full-screen shell, not these readline branches."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-006",
+      "verdict": "upheld",
+      "reasoning": "These are changed branches with no pinning test and no recorded reason for leaving them out. The maxToolCalls guard affects behaviour, not only diagnostics. The minor severity already reflects the size of the rest."
+    },
+    {
+      "finding_id": "review-testing-practices-w2:F-101",
+      "verdict": "upheld",
+      "reasoning": "batch.spawn.settled is the phase that matches the incident the PR describes, and its stall rule can be switched off without a failing test. A table-driven test with an explicit expected list is a sound fix and does not merely restate the table."
+    },
+    {
+      "finding_id": "review-testing-practices-w2:F-102",
+      "verdict": "upheld",
+      "reasoning": "The turn ids in the dump set and the session id in turn.stall are behaviour the change relies on, and no signal says they were left unpinned on purpose. The suggested two-turn test checks an observable report."
+    },
+    {
+      "finding_id": "review-testing-practices-w2:F-103",
+      "verdict": "upheld",
+      "reasoning": "The PR's recorded limit covers only the full-screen shell's call to the notice rule. The lease holder can be tested without a terminal and already has a test file, so that limit does not excuse the gap."
+    }
+  ]
+}

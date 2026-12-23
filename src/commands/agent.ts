@@ -52,7 +52,7 @@ export {
 import { redactSensitiveText } from "../security/redact";
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
-import { callDiagnostics } from "../lib/call-diagnostics";
+import { callDiagnostics, type TurnOutcome, type TurnPhase, type TurnPhaseIds } from "../lib/call-diagnostics";
 import { runWithCallWatchdog, type CallStage } from "./call-watchdog";
 import { aliasHookToolName, derivePolicyProfileId, type ShellHookContext } from "./agent-hooks";
 import { tightenOutcome } from "../harness/hooks/compose";
@@ -104,6 +104,7 @@ import { decideTurnReasoningEffort, resolveTurnReasoningEffort } from "../harnes
 import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
 import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { wrapProvider } from "../lib/wrap-provider";
+import { SESSION_LEASE_LOST_REASON } from "../session/lease";
 import { compactWithFallback, isOperatorMessage } from "../session/compact";
 import {
   argDigest,
@@ -217,8 +218,11 @@ export function untrustedDenialText(source: UntrustedSource, unattended = false)
     : `tool blocked: ${what} cannot authorize this call, and the user did not authorize it either`;
 }
 
-/** What the shell prints when the operator interrupts a model turn. */
-const TURN_INTERRUPTED_LINE = "\n[stopped] Model turn interrupted by user.\n";
+/** What the shell prints when a model turn is stopped: by the operator, or by the loss of its session's lease. */
+const turnStoppedLine = (signal: AbortSignal | undefined): string =>
+  signal?.reason === SESSION_LEASE_LOST_REASON
+    ? "\n[stopped] Model turn stopped: another shell took this session over.\n"
+    : "\n[stopped] Model turn interrupted by user.\n";
 
 /**
  * Flow 387 T7: the last provider-reported input-token usage per history array,
@@ -2900,9 +2904,22 @@ export async function runAgentTurn(
     io.onAutomaticReview?.(true);
     io.onSystem?.(`\n${describeAutomaticReviewTurn()}\n`);
   }
+  // Always-on turn trace (journaled with the diagnostics): a parent turn that parks with no tool
+  // call in flight — every result settled, nothing written back, no next model request — is
+  // otherwise invisible to the per-call registry.
+  const turnKey = callDiagnostics.turnBegin(`turn-${randomBytes(6).toString("hex")}`, traceSessionOf(options));
+  let turnOutcome: TurnOutcome = "error";
   try {
-    const coreResult = await runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors);
+    const coreResult = await callDiagnostics.inTurn(turnKey, () =>
+      runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors, turnKey));
+    // The abort first: with same-round recovery the core reports a model call that failed for good as
+    // `interrupted` too, so only the signal says the operator stopped the turn.
+    const endedAs: TurnOutcome =
+      options.signal?.aborted === true ? "interrupted"
+        : coreResult.providerError !== undefined ? "provider-error"
+          : coreResult.finishReason === "interrupted" ? "interrupted" : "completed";
     const result = caughtToolErrors.length > 0 ? { ...coreResult, caughtToolErrors } : coreResult;
+    callDiagnostics.turnPhase(turnKey, "stop-hook");
     // Without this the next turn, hours or days later, carries the old request out together with the new one. A turn
     // the operator stopped gets no note: what they type next usually adds to the request they stopped.
     if (result.providerError !== undefined && deps.subagentBudget === undefined && deps.unattended !== true && endsUnanswered(history)) {
@@ -2915,8 +2932,10 @@ export async function runAgentTurn(
       io.onHistoryChange?.("tool");
     }
     await fireStopHookBestEffort(io, deps, result);
+    turnOutcome = endedAs;
     return result;
   } finally {
+    callDiagnostics.turnEnd(turnKey, turnOutcome);
     // `closeSlateOnFlowDone` never throws — it swallows every failure
     // itself (see its own doc comment) — but the `finally` block does not
     // rely on that alone: it deliberately holds nothing here that could
@@ -3576,6 +3595,12 @@ async function pruneThenCompact(
   }
 }
 
+/** The saved session a turn belongs to, for the diagnostics journal; empty when the host names none. */
+function traceSessionOf(options: RunAgentTurnOptions): { sessionId?: string } {
+  const sessionId = options.reviewSessionId ?? (options.slateSession === undefined ? undefined : basename(options.slateSession.dir));
+  return sessionId === undefined || sessionId === "" ? {} : { sessionId };
+}
+
 async function runAgentTurnCore(
   io: AgentIO,
   deps: AgentDeps,
@@ -3587,7 +3612,42 @@ async function runAgentTurnCore(
   // settles, so this function's own many internal `return`s never need
   // touching (same posture its own doc comment already states for SLATE-5).
   caughtToolErrors: CaughtToolError[] = [],
+  // The `callDiagnostics` turn this core reports its phases to (see `runAgentTurn`).
+  turnKey?: string,
 ): Promise<RunAgentTurnResult> {
+  let lastTurnPhase: { phase: TurnPhase; ids: TurnPhaseIds | undefined } = { phase: "start", ids: undefined };
+  const turnPhase = (phase: TurnPhase, ids?: TurnPhaseIds): void => {
+    lastTurnPhase = { phase, ids };
+    if (turnKey !== undefined) callDiagnostics.turnPhase(turnKey, phase, ids);
+  };
+  // An operator question parks the turn for as long as they take; the stall watcher gives such a
+  // phase a longer limit. The phase before it is restored afterwards, with a fresh clock, and not
+  // journaled a second time.
+  const whileOperatorAnswers = async <T>(wait: () => Promise<T>): Promise<T> => {
+    const before = lastTurnPhase;
+    turnPhase("operator.wait", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);
+    try {
+      return await wait();
+    } finally {
+      lastTurnPhase = before;
+      if (turnKey !== undefined) callDiagnostics.turnPhase(turnKey, before.phase, before.ids, { resumed: true });
+    }
+  };
+  const wrapUpPhases = (): WrapUpPhases => {
+    const ids = { batchId: `r${roundState.round}` };
+    return { streaming: () => turnPhase("model.request", ids), streamed: () => turnPhase("model.done", ids) };
+  };
+  // Said once per turn: the session's directory is gone (lease lost, ref detached), so tool
+  // outputs and Trail entries are not written for this turn.
+  let detachedOutputNoted = false;
+  const noteDetachedOutput = (batchId: string, callId: string): void => {
+    if (detachedOutputNoted || options.slateSession === undefined || liveSessionDir(options) !== undefined) return;
+    detachedOutputNoted = true;
+    callDiagnostics.event("session.detached.output_skipped", `batch=${batchId} call=${callId}`, {
+      ...traceSessionOf(options),
+      ...(turnKey !== undefined ? { turnId: turnKey } : {}),
+    });
+  };
   // Session-store append time (T7, AC15): each message pushed below is
   // stamped with the time it entered `history` HERE, not with whatever
   // checkpoint later flushes it to disk — `session/store.ts`'s `writeJsonl`
@@ -3724,7 +3784,7 @@ async function runAgentTurnCore(
           const fingerprint = toolCallHash("user_prompt", promptInput);
           let approved: boolean;
           try {
-            const response = await approver("user_prompt", promptInput, {
+            const response = await whileOperatorAnswers(() => approver("user_prompt", promptInput, {
               fingerprint,
               destructive: false,
               hookAsk: true,
@@ -3735,7 +3795,7 @@ async function runAgentTurnCore(
                 }:`,
                 userLine,
               ],
-            });
+            }));
             approved = isApprovalFor(response, fingerprint);
           } catch (err) {
             io.onSystem?.(
@@ -3779,7 +3839,7 @@ async function runAgentTurnCore(
   const recovery = deps.unattended === true || deps.subagentBudget !== undefined ? undefined : options.recovery;
 
   if (isAborted()) {
-    io.onSystem?.(TURN_INTERRUPTED_LINE);
+    io.onSystem?.(turnStoppedLine(signal));
     return {};
   }
 
@@ -4044,7 +4104,7 @@ async function runAgentTurnCore(
       );
       return "stop";
     }
-    const resolution = await offerRoundLimitReset(deps, roundState, system, currentPermissionMode());
+    const resolution = await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()));
     if (resolution === "reset") {
       return "reset";
     }
@@ -4092,7 +4152,7 @@ async function runAgentTurnCore(
     // budget outcome. Review R2-4: it is not a clean finish either — the turn
     // was already stopping on a limit — so it reports `interrupted`.
     if (isAborted()) {
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return { finishReason: "interrupted" };
     }
     const why =
@@ -4110,12 +4170,13 @@ async function runAgentTurnCore(
       parentRunId,
       why,
       signal,
+      wrapUpPhases(),
       pruneSessionDir(io, deps, options),
       buildPromptCacheKey(options, history),
       (await readPlan()).snapshot,
     );
     if (outcome.aborted === true) {
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return { finishReason: "interrupted" };
     }
     return {
@@ -4123,6 +4184,7 @@ async function runAgentTurnCore(
       ...(stop !== undefined ? { budgetStop: stop } : {}),
       ...(outcome.submitted !== undefined ? { submittedResult: outcome.submitted } : {}),
       ...(outcome.error !== undefined ? { submitResultError: outcome.error } : {}),
+      ...(outcome.providerError !== undefined ? { providerError: outcome.providerError } : {}),
     };
   };
 
@@ -4449,7 +4511,7 @@ async function runAgentTurnCore(
     for (;;) {
       if (isAborted()) {
         io.onAttemptInterrupted?.();
-        system(TURN_INTERRUPTED_LINE);
+        system(turnStoppedLine(signal));
         return recovery === undefined ? {} : { finishReason: "interrupted" };
       }
       if (recovery?.canRequest?.() === false) {
@@ -4481,6 +4543,7 @@ async function runAgentTurnCore(
           ...(signal === undefined ? {} : { signal }),
           ...(deps.modelParams?.timeoutMs !== undefined ? { timeoutMs: deps.modelParams.timeoutMs } : {}),
         };
+        turnPhase("model.request", { batchId: `r${roundState.round}` });
         tracePhase("model request start");
         for await (const event of deps.provider.stream(request, streamOptions)) {
           if (isAborted()) {
@@ -4498,7 +4561,7 @@ async function runAgentTurnCore(
                 system("\n[interrupted output] Incomplete model output discarded.\n");
               }
             }
-            system(TURN_INTERRUPTED_LINE);
+            system(turnStoppedLine(signal));
             return recovery === undefined ? {} : { finishReason: "interrupted" };
           }
           if (
@@ -4581,7 +4644,7 @@ async function runAgentTurnCore(
               system("\n[interrupted output] Incomplete model output discarded.\n");
             }
           }
-          system(TURN_INTERRUPTED_LINE);
+          system(turnStoppedLine(signal));
           return recovery === undefined ? {} : { finishReason: "interrupted" };
         }
         transportCause = cause;
@@ -4589,6 +4652,9 @@ async function runAgentTurnCore(
         if (recovery === undefined) system(`\n[error] ${cause instanceof Error ? cause.message : String(cause)}\n`);
         errored = true;
       }
+      // The stream is over (an answer, tool calls or an error): what follows is bookkeeping, so a
+      // turn that parks here is a stall rather than a long model request.
+      turnPhase("model.done", { batchId: `r${roundState.round}` });
 
       if (recovery !== undefined) {
         if (!errored && !terminalSeen) {
@@ -4609,7 +4675,7 @@ async function runAgentTurnCore(
           reasoningRedacted = false;
           calls.length = 0;
           if (isAborted()) {
-            system(TURN_INTERRUPTED_LINE);
+            system(turnStoppedLine(signal));
             return { finishReason: "interrupted" };
           }
           if (!attemptUsageKnown) system("\n[recovery usage] Failed-attempt usage unknown; provider may have billed it.\n");
@@ -4621,7 +4687,7 @@ async function runAgentTurnCore(
             if (attemptError?.detail?.transientOverload403 === true) {
               if (overload403Retries >= 3) {
                 system("\n[error] OpenAI overload retry limit reached (3 retries); try again later.\n");
-                return { finishReason: "interrupted" };
+                return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };
               }
               overload403Retries += 1;
             }
@@ -4638,7 +4704,7 @@ async function runAgentTurnCore(
             } catch {
               if (!isAborted()) {
                 system("\n[error] Recovery wait failed; turn stopped.\n");
-                return { finishReason: "interrupted" };
+                return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };
               }
             }
             continue;
@@ -4719,7 +4785,7 @@ async function runAgentTurnCore(
 
     if (isAborted()) {
       releaseFinalText();
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return {};
     }
     if (errored) {
@@ -4851,7 +4917,8 @@ async function runAgentTurnCore(
       }
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
         releaseFinalText();
-        const answer = await deps.requestReviewerContext(assistantText);
+        const askOperator = deps.requestReviewerContext;
+        const answer = await whileOperatorAnswers(() => askOperator(assistantText));
         if (isAborted()) return { finishReason: "interrupted" };
         if (answer !== undefined) {
           history.push({ role: "user", content: scrub(answer), provenance: "tool", ts: now() });
@@ -4971,6 +5038,8 @@ async function runAgentTurnCore(
       if (taskRegistry !== undefined && stillRunning.length > 0) {
         releaseFinalText();
         const holdMs = resolveShellHoldMs();
+        // Bounded by `holdMs` and each task's own idle rail, not by the turn's stall limit.
+        turnPhase("tasks.wait", { batchId: `r${roundState.round}` });
         let unsubscribe: (() => void) | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let onAbort: (() => void) | undefined;
@@ -4996,9 +5065,10 @@ async function runAgentTurnCore(
         unsubscribe?.();
         if (timer !== undefined) clearTimeout(timer);
         if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+        turnPhase("model.done", { batchId: `r${roundState.round}` });
 
         if (outcome === "aborted") {
-          system(TURN_INTERRUPTED_LINE);
+          system(turnStoppedLine(signal));
           return {};
         }
         if (outcome === "timeout") {
@@ -5101,7 +5171,7 @@ async function runAgentTurnCore(
       releaseFinalText();
       // The gate returns false for an aborted turn too: the operator took the turn back, so it ends like the other abort sites.
       if (isAborted()) {
-        system(TURN_INTERRUPTED_LINE);
+        system(turnStoppedLine(signal));
         return {};
       }
 
@@ -5136,7 +5206,7 @@ async function runAgentTurnCore(
     }
 
     if (isAborted()) {
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return {};
     }
 
@@ -5221,8 +5291,13 @@ async function runAgentTurnCore(
     // condition holds; the candidates fall through to the per-call loop below,
     // which already gates them correctly one at a time.
     const untrustedGateBlocksSpawns = untrustedContentSeen || batchContainsUntrustedWeb;
+    const batchId = `r${roundState.round}`;
+    turnPhase("batch.start", { batchId });
+    const runsSpawnBatch =
+      spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined;
+    if (runsSpawnBatch) turnPhase("batch.spawn.wait", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });
     const concurrentSpawnResults: Map<string, InteractiveToolResult> | undefined =
-      spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined
+      runsSpawnBatch
         ? await runConcurrentSpawnBatch(
             spawnConcurrencyCandidates,
             toolByName,
@@ -5234,6 +5309,7 @@ async function runAgentTurnCore(
             caughtToolErrors,
           )
         : undefined;
+    if (runsSpawnBatch) turnPhase("batch.spawn.settled", { batchId });
 
     const answeredToolIds = new Set<string>();
     // SLATE-2a per-tool-call Anchors auto-inject: deferred until AFTER this
@@ -5266,7 +5342,11 @@ async function runAgentTurnCore(
 
     for (const call of calls) {
       if (isAborted()) {
-        system(TURN_INTERRUPTED_LINE);
+        turnPhase("batch.aborted", { batchId, callId: call.id });
+        // Losing the lease also cancels the turn, so results that settled in the parallel batch never
+        // reach `call.persist` below, where their skipped output is otherwise noted.
+        if (concurrentSpawnResults !== undefined) noteDetachedOutput(batchId, call.id);
+        system(turnStoppedLine(signal));
         // Parallel spawn results already settled must still answer their
         // `tool_calls` — dropping them leaves an orphaned assistant batch and
         // the next provider round never starts.
@@ -5424,6 +5504,7 @@ async function runAgentTurnCore(
         result = selfAnswered.result;
         io.onQuestionSelfAnswered?.(selfAnswered.question, selfAnswered.label);
       } else {
+        turnPhase("call.exec", { batchId, callId: call.id });
         try {
           result = await executeCall(
             call,
@@ -5474,6 +5555,7 @@ async function runAgentTurnCore(
       if (precomputedResult === undefined && storedAnswer === undefined && selfAnswered === undefined) {
         await rememberAskUserAnswer(call, result, options, now(), reviewRun);
       }
+      turnPhase("call.result", { batchId, callId: call.id });
       if (result.unconfirmedCard !== undefined) unconfirmedCards.push(result.unconfirmedCard);
       io.onToolResult?.(call.name, result);
       tracePhase(`tool ${call.name} result shown`);
@@ -5489,6 +5571,10 @@ async function runAgentTurnCore(
       // (`spillPath`) as data; prune never parses it back out of the output text.
       // Flow 393 AC11: a tool that shortened its own output (`shell_exec`) hands over the whole
       // text; it is saved here and the model sees the tool's bounded view with the path in it.
+      turnPhase("call.persist", { batchId, callId: call.id });
+      // A detached ref (the session lease was lost) skips the spill and Trail writes below. Journal it
+      // once instead of letting the outputs vanish without a trace.
+      noteDetachedOutput(batchId, call.id);
       const spilled =
         result.spill !== undefined
           ? await spillToolSuppliedOutput(result.spill, liveSessionDir(options), call.id)
@@ -5548,6 +5634,7 @@ async function runAgentTurnCore(
         ts: now(),
       });
       io.onHistoryChange?.("tool");
+      turnPhase("call.accepted", { batchId, callId: call.id });
       answeredToolIds.add(call.id);
       if (untrusted) {
         untrustedContentSeen = true;
@@ -5613,6 +5700,7 @@ async function runAgentTurnCore(
         errorStreakByHash.delete(reservation.hash);
       }
     }
+    turnPhase("batch.end", { batchId });
 
     // Both pushed here, AFTER every call in this batch has its `tool` result
     // in `history` — never mid-loop (see the two comments above the loop).
@@ -5710,7 +5798,7 @@ async function runAgentTurnCore(
       // The gate returns false for an aborted turn too: the operator took the turn back, so no wrap-up runs. The turn was
       // already stopping on no progress, so it reports `interrupted`, as an abort during the wrap-up below does.
       if (isAborted()) {
-        system(TURN_INTERRUPTED_LINE);
+        system(turnStoppedLine(signal));
         return { finishReason: "interrupted" };
       }
       if (roundState.round < roundState.maxRounds) {
@@ -5722,13 +5810,17 @@ async function runAgentTurnCore(
         parentRunId,
         { maxAttempts, toolLog },
         signal,
+        wrapUpPhases(),
         pruneSessionDir(io, deps, options),
         buildPromptCacheKey(options, history),
         (await readPlan()).snapshot,
       );
         if (wrapUp.aborted) {
-          system(TURN_INTERRUPTED_LINE);
+          system(turnStoppedLine(signal));
           return { finishReason: "interrupted" };
+        }
+        if (wrapUp.providerError !== undefined) {
+          return { finishReason: "no-progress", providerError: wrapUp.providerError };
         }
       } else {
         system(
@@ -5805,6 +5897,14 @@ export async function offerRoundLimitReset(
   return "reset";
 }
 
+type ProviderFailure = NonNullable<RunAgentTurnResult["providerError"]>;
+
+/** Where a wrap-up round reports its stream to the turn trace: a park after the stream is not a long model request. */
+interface WrapUpPhases {
+  streaming(): void;
+  streamed(): void;
+}
+
 /**
  * What one wrap-up provider round produced — see {@link streamWrapUpRound}.
  */
@@ -5814,6 +5914,8 @@ interface WrapUpRoundOutcome {
   calls: PendingCall[];
   /** The round's reasoning, ready to attach to its assistant message (`undefined` when there was none). */
   reasoning: MessageReasoning | undefined;
+  /** The round's model call failed, by either route below: what the turn reports as its `providerError`. */
+  failure?: ProviderFailure;
   /** Message of a `provider_error` event that ended the round (already shown to the operator). */
   providerError?: string;
   /** Message of an exception the stream threw (NOT shown — each caller words its own notice). */
@@ -5840,6 +5942,7 @@ async function streamWrapUpRound(
   request: NormalizedRequest,
   signal: AbortSignal | undefined,
   system: (text: string) => void,
+  phases: WrapUpPhases,
 ): Promise<WrapUpRoundOutcome> {
   const now = deps.now ?? (() => new Date().toISOString());
   let assistantText = "";
@@ -5869,9 +5972,11 @@ async function streamWrapUpRound(
   };
   const nameById = new Map<string, string>();
   const calls: PendingCall[] = [];
+  let failure: ProviderFailure | undefined;
   let providerError: string | undefined;
   let thrownError: string | undefined;
   let aborted = false;
+  phases.streaming();
   try {
     const streamOptions = {
       attemptId: deps.idSeq(),
@@ -5925,6 +6030,7 @@ async function streamWrapUpRound(
       } else if (event.kind === "provider_error") {
         system(formatProviderErrorMessage(event.error));
         providerError = event.error?.message ?? event.error?.kind ?? "provider error";
+        failure = providerErrorResult(event.error, providerError).providerError;
         break;
       } else if (event.kind === "model_end") {
         break;
@@ -5935,8 +6041,10 @@ async function streamWrapUpRound(
       aborted = true;
     } else {
       thrownError = cause instanceof Error ? cause.message : String(cause);
+      failure = providerErrorResult(undefined, cause).providerError;
     }
   }
+  phases.streamed();
 
   flushReasoning();
   const durationMs = computeReasoningDurationMs(reasoningStartedAt, reasoningEndedAt);
@@ -5954,6 +6062,7 @@ async function streamWrapUpRound(
     assistantText,
     calls,
     reasoning,
+    ...(failure !== undefined ? { failure } : {}),
     ...(providerError !== undefined ? { providerError } : {}),
     ...(thrownError !== undefined ? { thrownError } : {}),
     aborted,
@@ -5981,13 +6090,14 @@ async function finishWithBudgetSummary(
   // reached the provider call, so the round streamed to completion — the one
   // "final" turn call still uninterruptible by construction.
   signal: AbortSignal | undefined,
+  phases: WrapUpPhases,
   // Flow 387 T11: live session dir for the prune step's `tool-output/` files
   // (review r1 F-001: set only when the host keeps the originals).
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
   planSnapshot?: string,
-): Promise<{ aborted: boolean }> {
+): Promise<{ aborted: boolean; providerError?: ProviderFailure }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
       io.onSystem(text);
@@ -6052,7 +6162,7 @@ async function finishWithBudgetSummary(
   // argument `streamWrapUpRound` takes for its own `streamOptions` below.
   const request: NormalizedRequest = signal === undefined ? { ...baseRequest } : { ...baseRequest, signal };
 
-  const round = await streamWrapUpRound(io, deps, request, signal, system);
+  const round = await streamWrapUpRound(io, deps, request, signal, system, phases);
   // Review F-006, applied here too (flow 352 review r1, M-1): an abort during
   // the wrap-up is an interruption, never a budget outcome — and the text
   // streamed before the cut is not a complete turn, so it does not enter
@@ -6078,7 +6188,7 @@ async function finishWithBudgetSummary(
         "needed `keryx …` command directly (e.g. `keryx wiki enrich --all`).\n",
     );
   }
-  return { aborted: false };
+  return { aborted: false, ...(round.failure !== undefined ? { providerError: round.failure } : {}) };
 }
 
 /**
@@ -6099,13 +6209,14 @@ async function finishWithSubmitResult(
   parentRunId: string,
   why: string,
   signal: AbortSignal | undefined,
+  phases: WrapUpPhases,
   // Flow 387 T11: live session dir for the prune step's `tool-output/` files
   // (review r1 F-001: set only when the host keeps the originals).
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
   planSnapshot?: string,
-): Promise<{ submitted?: SubmittedResult; error?: string; aborted?: true }> {
+): Promise<{ submitted?: SubmittedResult; error?: string; providerError?: ProviderFailure; aborted?: true }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
       io.onSystem(text);
@@ -6149,7 +6260,7 @@ async function finishWithSubmitResult(
   };
   const request: NormalizedRequest = signal === undefined ? { ...baseRequest } : { ...baseRequest, signal };
 
-  const round = await streamWrapUpRound(io, deps, request, signal, system);
+  const round = await streamWrapUpRound(io, deps, request, signal, system, phases);
   // Review F-006: an abort during this round is an interruption, never a
   // budget outcome — checked before the thrown-error branch, since an abort
   // commonly surfaces as a stream exception.
@@ -6158,7 +6269,7 @@ async function finishWithSubmitResult(
   }
   if (round.thrownError !== undefined) {
     system(`\n[error] final round failed: ${round.thrownError}\n`);
-    return { error: `the final round failed: ${round.thrownError}` };
+    return { error: `the final round failed: ${round.thrownError}`, ...(round.failure !== undefined ? { providerError: round.failure } : {}) };
   }
   const { assistantText, calls } = round;
 
@@ -6205,7 +6316,7 @@ async function finishWithSubmitResult(
   // Review F-005: a round that ended on a provider error failed; it did not
   // merely "make no call", and the reason must say which.
   if (round.providerError !== undefined) {
-    return { error: `the final round failed: ${round.providerError}` };
+    return { error: `the final round failed: ${round.providerError}`, ...(round.failure !== undefined ? { providerError: round.failure } : {}) };
   }
   if (calls.length === 0) {
     system(`\n[budget] The final round returned no ${SUBMIT_RESULT_TOOL_NAME} call.\n`);

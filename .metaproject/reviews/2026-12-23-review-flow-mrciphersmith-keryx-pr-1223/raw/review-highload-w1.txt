@@ -1,0 +1,153 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "The diagnostics added here are safe to run concurrently: maps are mutated synchronously, reports are capped and files are size-bounded. They were designed for one shell session, though, and `keryx acp` now shares them between sessions. As a result a stall can be hidden by another turn's call, journal rows do not name their session, and a dump can lose the stalled turn's recent steps.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "title": "Another session's call with the same provider id hides a turn's stall",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "const ownCallInFlight = (t: DiagTurn): boolean => t.waitingOn.some((id) => inFlight.has(id));",
+      "problem": "\"Own call\" is decided by provider call id alone, with the ~n collision suffix stripped, against the process-wide call registry. Provider ids are not unique across turns: when the response has no id, the Gemini adapter uses `<tool>#<index in response>` (`spawn_subagent#0`, `shell_exec#0`), and the OpenAI-compatible adapter uses `call_idx:<n>`. Stripping the suffix therefore makes turn B's `spawn_subagent#0~2` count as turn A's `spawn_subagent#0`.",
+      "impact": "Trigger: one `keryx acp` process runs two turns at once (two sessions, or a parent and its in-process subagent) on such a provider. Turn A is parked in batch.spawn.wait or call.exec with its own calls settled, while B has a same-named call in flight. No turn.stall and no dump for A is produced until a tick finds no matching id in flight: delayed by B's long call, or never if B's call hangs. This is the incident the PR targets, and it contradicts the stated rule that another turn's calls never hide a stall.",
+      "suggested_fix": "Record the owning turn on the call: pass the turn key to `begin` (through executeCallRegistered and runWithCallWatchdog), store it on DiagCall, and test `[...calls.values()].some((c) => c.turnId === t.id)` in place of the id comparison. Drop baseCallId. Add a test with two turns that both wait on `spawn_subagent#0`, where only the other turn's call is in flight.",
+      "evidence": "Read, not run. src/lib/call-diagnostics.ts tick(): `new Set([...calls.keys()].map(baseCallId))`, and the `begin` doc comment itself says provider call ids are not unique across turns. src/harness/provider/gemini/gemini-provider.ts: `asString(functionCall.id) ?? `${callName}#${functionCallIndexInRound}``, with the comment that the id is absent on plenty of live responses. src/harness/provider/compat/openai-compat-provider.ts: `toolCallId ?? `call_${key...}`` with toolCallKey returning `idx:<index>`. src/commands/agent.ts passes call.id unchanged to begin and to turnPhase. src/acp/server.ts keeps activeTurns per session, so turns overlap. The existing test 'another turn's call in flight does not hide a turn's stall' uses different ids (c1, child-call), so it does not cover this.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "call-diagnostics:own-call-by-provider-id",
+      "class_scope": {
+        "sites": [
+          "src/lib/call-diagnostics.ts (tick: inFlight / ownCallInFlight)",
+          "src/commands/agent.ts (turnPhase batch.spawn.wait, callIds)",
+          "src/commands/agent.ts (turnPhase call.exec, callId)"
+        ],
+        "enumeration_method": "Read every use of waitingOn and baseCallId in src/lib/call-diagnostics.ts (one comparison), then the two tool-wait phases in TOOL_WAIT_TURN_PHASES and their turnPhase calls in src/commands/agent.ts. Id sources: ctx rg for toolCallId fallbacks in src/harness/provider; two adapters synthesise repeating ids."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "title": "The shared ACP journal does not say which session lost its lease or its save",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "callDiagnostics.event(\"session.save_refused\");",
+      "problem": "One journal now serves every session of the `keryx acp` process, but no row names a session. `session.lease_lost` and `session.save_refused` are written with a kind and a timestamp only. turn.begin carries a random turn id that is never tied to a session id, so the turn rows cannot supply the link either.",
+      "impact": "Trigger: a Desktop process holds several sessions with turns running and one lease is taken over. The journal then holds `session.lease_lost` beside interleaved turn rows from the others, and the reader cannot tell which conversation stopped being saved or which turn was refused. In `keryx shell` the file belongs to one shell, so the gap opens with this ACP wiring.",
+      "suggested_fix": "Let `event` take journalable ids, for example `event(kind, detail, { sessionId })`, and persist only that id. Pass the session id at the three ACP sites. Give turnBegin an optional session id, supplied by the ACP turn, and write it on turn.begin. Session ids are ids, not content, so the journal's privacy rule still holds.",
+      "evidence": "Read, not run. src/lib/call-diagnostics.ts event(): `persist(kind)`; even `detail` reaches only the ring. turnBegin persists `{ turnId: key }`, and src/commands/agent.ts builds the key from randomBytes(6). src/acp/session.ts has sessionId in scope at both onLost registrations and does not pass it. The session.start row carries the process journal id `acp-<uuid>`, not a conversation. The startAcpDiagnostics comment says turn ids keep the sessions apart: they separate turns but do not identify a session. The client does receive the session id in the refusal, but the journal does not.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "acp-journal:no-session-id",
+      "class_scope": {
+        "sites": [
+          "src/acp/session.ts (create: onLost)",
+          "src/acp/session.ts (load: onLost)",
+          "src/acp/server.ts (session.save_refused)",
+          "src/commands/agent.ts (turnBegin)",
+          "src/commands/agent.ts (session.detached.output_skipped)"
+        ],
+        "enumeration_method": "ctx rg --all for callDiagnostics.event( / turnBegin( / begin( over src without tests: 15 matches. Kept those that describe a session or turn and run in the ACP process; the lease.ts sites serve single-session shells."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "major",
+      "title": "Other active sessions push a stalled turn's fine steps out of the shared ring before its dump",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "if (!JOURNALED_TURN_PHASES.has(phase)) return;",
+      "problem": "Per-call phases are kept only in the process-wide ring (300 labels, the last 120 in a dump), and a stall is dumped at least 10 minutes after the turn's last phase. The ring is shared by all turns and evicts by age, not by turn.",
+      "impact": "Trigger: one session's turn parks while another session in the same `keryx acp` process keeps working. A round with one plain tool call writes about 13 labels, so about 9 rounds elsewhere push the parked turn out of the 120 dumped labels and about 23 rounds push it out of the ring. The dump then shows the other session's steps. It still names the stalled turn's current phase, batch and call, but not the path that led there, which the docs say a dump contains.",
+      "suggested_fix": "Keep a short per-turn history on DiagTurn (for example the last 30 phase labels with timestamps), include it for stalled turns in the dump, and free it at turnEnd. The shared ring can stay as it is.",
+      "evidence": "Read, not run. src/lib/call-diagnostics.ts: ringSize 300, SNAPSHOT_RECENT 120, DEFAULT_STALL_MS 10 min. Labels per round, counted in src/commands/agent.ts: model.request, 'model request start', model.done, batch.start, call.exec, tool dispatch, tool returned, call.result, 'result shown', call.persist, 'output spilled', call.accepted, batch.end = 13. The tracePhase labels carry no turn id, so the ones that remain cannot be assigned to a session. The figure of 9 rounds in 10 minutes is a count from the code, not a measurement.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "call-diagnostics:shared-ring-eviction",
+      "class_scope": {
+        "sites": [
+          "src/lib/call-diagnostics.ts (record / ring)",
+          "src/lib/call-diagnostics.ts (snapshot: recent)",
+          "src/lib/phase-trace.ts (tracePhase)"
+        ],
+        "enumeration_method": "Read every reader and writer of `ring` in src/lib/call-diagnostics.ts, and ctx rg --all for tracePhase( over src (12 call sites in 3 files), all feeding the one ring."
+      }
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "title": "Every `keryx acp` launch leaves a new journal file that nothing removes",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "sessionId: options.sessionId ?? `acp-${randomUUID()}`,",
+      "problem": "Each ACP process creates its own `diagnostics/acp-<uuid>.events.ndjson`, plus a `.1` copy and a dump file when those are needed. Rotation bounds one process's files, but no code removes the files of processes that have ended.",
+      "impact": "The directory grows by one to three files per Desktop, assistant or editor launch, up to about 3 MB per process. Whoever looks for an incident must pick the right uuid among all of them, and has to clean up by hand. `keryx shell` already does this once per launch; the change adds the ACP launches.",
+      "suggested_fix": "At start, delete `*.events.ndjson`, `.1` and dump files in `diagnostics/` older than a fixed age (for example 14 days) or beyond a fixed count, best effort. That covers shell and ACP together.",
+      "evidence": "src/lib/diagnostics-journal.ts only renames to `.1`. ctx rg --all for events.ndjson and \"diagnostics\" over src and docs/docs shows no removal of these files. Launchers read: src/commands/assistant.ts, apps/desktop/src-tauri/src/bridge.rs and assistant_chat.rs.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "diagnostics:no-retention"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "title": "The 1 MB journal and dump caps now cover a whole multi-session process",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "const stop = diagnostics.start({",
+      "problem": "The caps chosen for one shell session are reused for a process that can hold 8 or more sessions for days. The journal keeps at most about 2 MB for all of them, and the dump file does not rotate: once it reaches 1 MB, later dumps are dropped for the rest of the process's life (turn.stall rows are still journaled).",
+      "impact": "Evidence of an early lease loss or stall may already be rotated away when someone looks. No run shows how soon, so this is an observation.",
+      "suggested_fix": "Measure the journal's growth in a busy Desktop process. If it is short, pass a larger maxFileBytes from startAcpDiagnostics, and rotate the dump file as the journal does.",
+      "evidence": "startAcpDiagnostics passes no maxFileBytes, so DEFAULT_MAX_FILE_BYTES (1,000,000) applies. The dump sink in src/lib/call-diagnostics.ts throws at the cap; createDiagnosticsJournal renames to a single `.1`. src/acp/server.ts: MAX_HELD_SESSIONS = 8. Growth rate not measured.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "diagnostics:process-wide-caps"
+    }
+  ],
+  "slices": [
+    "slice-01"
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 3,
+    "minor": 1,
+    "info": 1
+  }
+}
+```
+
+## High-Load Review
+Scope: feat-/funny-archimedes-6akzur, base f36105b7, head 023b5900, diff mode, slice-01. Load profile: not provided; the triggers used are several sessions in one `keryx acp` process and overlapping turns. No tests or probes were run (exec_budget_s 0).
+
+The diagnostics added here are safe to run concurrently: maps are mutated synchronously, reports are capped and files are size-bounded. They were designed for one shell session, though, and `keryx acp` now shares them between sessions. As a result a stall can be hidden by another turn's call, journal rows do not name their session, and a dump can lose the stalled turn's recent steps.
+
+Stats: blocker 0 | major 3 | minor 1 | info 1
+
+### Findings
+- CLI / Multi-Session: F-001, F-002, F-003
+- Resources: F-004, F-005
+- Concurrency & Races, Caching, Lock Contention, Async / Queues, Retry / Timeout / Circuit Breaker, Idempotency: None detected.
+
+### Verified clean
+- Turn registry growth: `runAgentTurn` in src/commands/agent.ts ends the turn in `finally`, so an ended turn is always removed; one that never settles stops reporting after 3 per phase.
+- Lease listeners: both `onLost` registrations in src/acp/session.ts sit on the session's lease, and `release()` and `markLost()` in src/session/lease.ts clear them.
+- Journal writes: `appendPrivateRecord` gets one whole line per row, and each process writes its own file.
+- Watcher timer: unref'd in src/lib/call-diagnostics.ts and cleared by `stopDiagnostics()` in the `finally` of src/commands/acp.ts.
+- Approvals inside a tool call: `executeCallTraced` registers the call before the approval prompt, so an open card is not reported as a turn stall.
+
+Routing audit: graph_used: not-relevant (bounded slice, direct reads); wiki_used: not-relevant; ctx_used: yes; raw_rg_used: yes (plain grep within single named files, to find line ranges).

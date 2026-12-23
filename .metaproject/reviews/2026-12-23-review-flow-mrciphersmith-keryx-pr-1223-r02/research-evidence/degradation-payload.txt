@@ -1,0 +1,73 @@
+SCOPE: degradation
+
+QUESTION: after this change, is the code worse than on the base branch: in behaviour, in defaults, in speed or in
+structure, and can that be shown? Scope is the diff plus the consumers below. The consumer list is the code
+graph's, not yours: trace those, and say so when you traced fewer.
+
+CHANGED SHARED EXPORTS (20):
+  - src/acp/server.ts  runAcpServer
+  - src/acp/session-lease.test.ts  (every export)
+  - src/commands/acp.process.test.ts  (every export)
+  - src/commands/acp.test.ts  (every export)
+  - src/commands/acp.ts  acpCommand, startAcpDiagnostics
+  - src/commands/agent-lifecycle-hooks.test.ts  (every export)
+  - src/commands/agent.test.ts  (every export)
+  - src/commands/agent.ts  runAgentTurn
+  - src/commands/shell-agent-repl.test.ts  (every export)
+  - src/commands/shell-initial-prompt.test.ts  (every export)
+  - src/commands/shell-lease.test.ts  (every export)
+  - src/commands/shell.ts  SignalShutdownParts, bareResumeTarget, makeSignalShutdown, resolveLeasedChoice, runAgentRepl, runLeasedChatShell, runShell, runWithLeaseChoice, shellCommand
+  - src/lib/call-diagnostics-continuous.test.ts  (every export)
+  - src/lib/call-diagnostics.test.ts  (every export)
+  - src/lib/call-diagnostics.ts  CallDiagnostics, DiagCall, DiagSnapshot, DiagTurn, EventIds, MAX_TURN_STALL_REPORTS, TURN_PHASES, TurnOutcome, TurnPhase, TurnPhaseIds, TurnSnapshot, callDiagnostics, createCallDiagnostics
+  - src/session/lease.test.ts  (every export)
+  - src/session/lease.ts  LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, needsLostLeaseNotice, openLeasedSession, watchLeaseLoss
+  - src/tui/tui-hold.test.ts  (every export)
+  - src/tui/tui-session-lease.ts  TuiLeaseHolder, createTuiLeaseHolder
+  - src/tui/tui-shell.ts  launchTuiAgentShell
+
+CONSUMERS (40 of 218; the files that import the module holding each changed export, or a barrel re-exporting it; most imported first, cap 40):
+  - src/harness/tool/builtin/interactive-tools.ts  imports src/commands/agent.ts  [fan-in 132]
+  - src/remote/remote.test-helpers.ts  imports src/session/lease.ts  [fan-in 90]
+  - src/acp/shell-profile.test-helpers.ts  imports src/acp/server.ts  [fan-in 63]
+  - src/commands/agent.test-helpers.ts  imports src/commands/agent.ts  [fan-in 59]
+  - src/harness/tool/builtin/spawn-subagent-tool.ts  imports src/commands/agent.ts  [fan-in 40]
+  - src/acp/server-harness.test-helpers.ts  imports src/acp/server.ts  [fan-in 33]
+  - src/bus/client.ts  imports src/session/lease.ts  [fan-in 30]
+  - src/remote/client.ts  imports src/session/lease.ts  [fan-in 29]
+  - src/acp/permission.ts  imports src/commands/agent.ts  [fan-in 21]
+  - src/remote/hub.ts  imports src/session/lease.ts  [fan-in 21]
+  - src/commands/trigger-dispatch.ts  imports src/commands/agent.ts  [fan-in 20]
+  - src/session/native-runtime.ts  imports src/commands/agent.ts  [fan-in 20]
+  - src/review/review-system.ts  imports src/commands/agent.ts  [fan-in 19]
+  - src/session/host-types.ts  imports src/commands/agent.ts  [fan-in 19]
+  - src/acp/models.ts  imports src/commands/agent.ts  [fan-in 14]
+  - src/commands/trigger-agent-task.ts  imports src/commands/agent.ts  [fan-in 14]
+  - src/assistant/session-feed.ts  imports src/session/lease.ts  [fan-in 13]
+  - src/cli.ts  imports src/commands/shell.ts  [fan-in 12]
+  - src/session/host.ts  imports src/commands/agent.ts  [fan-in 10]
+  - src/tui/settings-model.ts  imports src/commands/agent.ts  [fan-in 10]
+  - src/acp/assistant-leg.ts  imports src/commands/agent.ts  [fan-in 9]
+  - src/cli-registry.ts  imports src/commands/acp.ts  [fan-in 9]
+  - src/session/organize.ts  imports src/session/lease.ts  [fan-in 9]
+  - src/acp/shell-command-runners.ts  imports src/session/lease.ts  [fan-in 8]
+  - src/commands/approval-cause.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/goal-command.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/review-agents-runtime/host.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/shell-approval.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/commands/shell-types.ts  imports src/session/lease.ts  [fan-in 8]
+  - src/harness/external/acp-permission.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/session/commands/reasoning.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/tui/foreground-operation.ts  imports src/commands/agent.ts  [fan-in 8]
+  - src/acp/agent-io.ts  imports src/commands/agent.ts  [fan-in 7]
+  - src/commands/agents-external.ts  imports src/commands/agent.ts  [fan-in 7]
+  - src/session/native-runtime-production.ts  imports src/commands/agent.ts  [fan-in 7]
+  - src/session/sync/fixture.test-support.ts  imports src/session/lease.ts  [fan-in 7]
+  - src/lib/hub-machine/bridge.ts  imports src/session/lease.ts  [fan-in 6]
+  - src/review/arbiter-floor.ts  imports src/commands/agent.ts  [fan-in 6]
+  - src/acp/assistant-service.ts  imports src/session/lease.ts  [fan-in 5]
+  - src/commands/sessions.ts  imports src/session/lease.ts  [fan-in 5]
+
+CAP: the cap of 40 dropped 178 of 218 consumers; the first 20 dropped ones are listed, the rest are counted, and none were traced. The cap is one budget shared by all changed exports, not one per export.
+NOT TRACED (178): src/session/lease-choice.ts, src/session/question-service.ts, src/tui/settings-state.ts, src/tui/sidebar-cards.ts, src/commands/review-session-lease.ts, src/harness/external/acp-client.ts, src/harness/external/acp-run.ts, src/lib/phase-trace.ts, src/session/commands/terminal-adapter.ts, src/session/issues/issue-turn.ts, src/tui/diag-command.ts, src/tui/operator-confirmations.ts, src/acp/session.ts, src/assistant/classifier.ts, src/commands/call-watchdog.ts, src/commands/rewindable-turn.ts, src/harness/probe/native-turn.ts, scripts/benchmark/run-containment.ts, scripts/benchmark/run-safety.ts, src/acp/assistant-service.test-helpers.ts, and 158 more
+

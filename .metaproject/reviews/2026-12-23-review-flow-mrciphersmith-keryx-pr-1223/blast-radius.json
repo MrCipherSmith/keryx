@@ -1,0 +1,5514 @@
+{
+  "schemaVersion": 1,
+  "scope": "blast-radius",
+  "depth": 2,
+  "maxFiles": 40,
+  "changedFiles": [
+    "CHANGELOG.md",
+    "docs/docs/guides/shell-startup.md",
+    "output/hub-remote-sessions/native-command-coverage.json",
+    "src/acp/server.ts",
+    "src/acp/session-lease.test.ts",
+    "src/acp/session.ts",
+    "src/commands/acp.test.ts",
+    "src/commands/acp.ts",
+    "src/commands/agent-lifecycle-hooks.test.ts",
+    "src/commands/agent.test.ts",
+    "src/commands/agent.ts",
+    "src/commands/shell.ts",
+    "src/lib/call-diagnostics-continuous.test.ts",
+    "src/lib/call-diagnostics.test.ts",
+    "src/lib/call-diagnostics.ts",
+    "src/session/lease.test.ts",
+    "src/session/lease.ts",
+    "src/session/native-coverage.generated.ts",
+    "src/tui/tui-session-lease.test.ts",
+    "src/tui/tui-session-lease.ts",
+    "src/tui/tui-shell.ts"
+  ],
+  "files": [
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.ts",
+      "hop": 1,
+      "fanIn": 40,
+      "via": "src/lib/call-diagnostics.ts",
+      "path": [
+        "src/harness/tool/builtin/spawn-subagent-tool.ts",
+        "src/lib/call-diagnostics.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/acp/server-harness.test-helpers.ts",
+      "hop": 1,
+      "fanIn": 33,
+      "via": "src/acp/server.ts",
+      "path": [
+        "src/acp/server-harness.test-helpers.ts",
+        "src/acp/server.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/review/readiness.ts",
+      "hop": 1,
+      "fanIn": 21,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/review/readiness.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/trigger-dispatch.ts",
+      "hop": 1,
+      "fanIn": 20,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/commands/trigger-dispatch.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/session/native-runtime.ts",
+      "hop": 1,
+      "fanIn": 20,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/session/native-runtime.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/trigger-agent-task.ts",
+      "hop": 1,
+      "fanIn": 14,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/commands/trigger-agent-task.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/session/host.ts",
+      "hop": 1,
+      "fanIn": 10,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/session/host.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "hop": 1,
+      "fanIn": 9,
+      "via": "src/commands/acp.ts",
+      "path": [
+        "src/cli-registry.ts",
+        "src/commands/acp.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/review/reviewer-activity.ts",
+      "hop": 1,
+      "fanIn": 9,
+      "via": "src/commands/acp.test.ts",
+      "path": [
+        "src/review/reviewer-activity.ts",
+        "src/commands/acp.test.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/acp.test.ts",
+      "path": [
+        "src/commands/assistant.ts",
+        "src/commands/acp.test.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/goal-command.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/commands/goal-command.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/desktop/src/session/remoteTurn.ts",
+      "hop": 1,
+      "fanIn": 6,
+      "via": "src/commands/acp.test.ts",
+      "path": [
+        "apps/desktop/src/session/remoteTurn.ts",
+        "src/commands/acp.test.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/tui/subagent-session.ts",
+      "hop": 1,
+      "fanIn": 6,
+      "via": "src/commands/acp.test.ts",
+      "path": [
+        "src/tui/subagent-session.ts",
+        "src/commands/acp.test.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/metrics/skill-runs/pricing.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/metrics/skill-runs/pricing.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/review/desk-reviewer-progress.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/commands/acp.test.ts",
+      "path": [
+        "src/review/desk-reviewer-progress.ts",
+        "src/commands/acp.test.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/tui/sidebar-cards.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/lib/call-diagnostics.ts",
+      "path": [
+        "src/tui/sidebar-cards.ts",
+        "src/lib/call-diagnostics.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/lib/phase-trace.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/lib/call-diagnostics.ts",
+      "path": [
+        "src/lib/phase-trace.ts",
+        "src/lib/call-diagnostics.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/tui/diag-command.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/lib/call-diagnostics.ts",
+      "path": [
+        "src/tui/diag-command.ts",
+        "src/lib/call-diagnostics.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/call-watchdog.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/lib/call-diagnostics.ts",
+      "path": [
+        "src/commands/call-watchdog.ts",
+        "src/lib/call-diagnostics.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/harness/probe/native-turn.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/harness/probe/native-turn.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "apps/desktop/src/review/ReviewSessions.tsx",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/acp.test.ts",
+      "path": [
+        "apps/desktop/src/review/ReviewSessions.tsx",
+        "src/commands/acp.test.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "scripts/benchmark/run-containment.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "scripts/benchmark/run-containment.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "scripts/benchmark/run-safety.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "scripts/benchmark/run-safety.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/acp/assistant-service.test-helpers.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/acp/server.ts",
+      "path": [
+        "src/acp/assistant-service.test-helpers.ts",
+        "src/acp/server.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/review-agents-runtime/keryx-general-worker.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/commands/review-agents-runtime/keryx-general-worker.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/review-agents-runtime/native-adapter.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/commands/review-agents-runtime/native-adapter.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/metrics/skill-runs/step-table.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/metrics/skill-runs/step-table.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": "src/wiki/deep-enrich.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/wiki/deep-enrich.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "scripts/benchmark/run-ablation-mutating.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "scripts/benchmark/run-ablation-mutating.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "scripts/benchmark/run-ablation-raw.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "scripts/benchmark/run-ablation-raw.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "scripts/benchmark/run-ablation.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "scripts/benchmark/run-ablation.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/issue-workspace.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/shell.ts",
+      "path": [
+        "src/commands/issue-workspace.ts",
+        "src/commands/shell.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": "src/commands/pr-repair-agent.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "path": [
+        "src/commands/pr-repair-agent.ts",
+        "src/commands/agent.ts"
+      ],
+      "source": "graph",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/flows/481-2026-11-02-herdr-app-herdr-core-keryx-osc-7501-prog/context.md",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/acp.test.ts",
+      "path": [
+        ".metaproject/flows/481-2026-11-02-herdr-app-herdr-core-keryx-osc-7501-prog/context.md",
+        "src/commands/acp.test.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-18-review-flow-github-com-mrciphersmith-keryx-pull-1048-r02/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "path": [
+        ".metaproject/reviews/2026-10-18-review-flow-github-com-mrciphersmith-keryx-pull-1048-r02/layers/graph/storage/calls.jsonl",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-18-review-flow-github-com-mrciphersmith-keryx-pull-1048-r03/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "path": [
+        ".metaproject/reviews/2026-10-18-review-flow-github-com-mrciphersmith-keryx-pull-1048-r03/layers/graph/storage/calls.jsonl",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-18-review-flow-github-com-mrciphersmith-keryx-pull-1048/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "path": [
+        ".metaproject/reviews/2026-10-18-review-flow-github-com-mrciphersmith-keryx-pull-1048/layers/graph/storage/calls.jsonl",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r02/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "path": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r02/layers/graph/storage/calls.jsonl",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r03/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "path": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r03/layers/graph/storage/calls.jsonl",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r04/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "path": [
+        ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r04/layers/graph/storage/calls.jsonl",
+        "src/commands/agent.ts"
+      ],
+      "source": "text-link",
+      "isTest": false
+    }
+  ],
+  "dropped": [
+    {
+      "file": "scripts/benchmark/long-runner-turn.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/child-channel-review.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/child-channel-wiring.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/session.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {AcpSessionRegistry} of src/acp/session.ts (hop 1, from src/acp/session.ts): run it, it is not read"
+    },
+    {
+      "file": "src/bus/delivery.integration.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/cli.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-action-boundary.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-approval-binding.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-bus-notification.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-destructive-gate.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-fewer-prompts.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-model-effort.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-orchestrator-log.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-output-limit.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-permission-mode.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-plan-notes.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-plan-staleness.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-question-axis.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-review-gate.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-rewind-seam.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-task-notification.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-tool-call-budget.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-trust-orchestration.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-untrusted-batch.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.context-guard.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.error-hint.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.host-contracts.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.overflow-retry.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.recovery.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.repeat-guard-prune.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.restore-note.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.restored-history.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.slate-trail.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent.working-memory.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/help-grouped.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/mcp-tool-surface.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/mcp-untrusted.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/operator-confirm-tools.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/schedule-security.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/schedule-tools.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-agent-repl.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-bus.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell, shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-chat-preservation.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-chat-session-sync.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-cli-validation.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-hub-sessions.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl, runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-launch.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-lease.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell, shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-restored-session.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl, runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-restored-system-line.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl, runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-session-sync.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-slash-registry.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl, runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-subcommands-repl.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-subscription-selection.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-task-tools.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices} of src/tui/tui-shell.ts (hop 1, from src/tui/tui-shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell, shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/trigger-unattended.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/decisions/quality.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "test-consumer",
+      "detail": "exercises src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/probe/native-turn.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/provider/make-provider.accounts.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl, runLeasedChatShell, runShell, shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/shell-exec-spill.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-linked.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {callDiagnostics} of src/lib/call-diagnostics.ts (hop 1, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/intake/intake-card.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "test-consumer",
+      "detail": "exercises src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/reasoning-effort.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/remote/telegram-permission.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/review/agents/keryx-general-worker.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/review/agents/native-adapter.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/review/memory-outside-stage.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "test-consumer",
+      "detail": "exercises src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/rewind/history.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/security/web-taint-durable-boundary.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/commands/reasoning.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/store.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/sync/emit-points.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/chat-shell.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runShell} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/connect-accounts.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentRepl, runLeasedChatShell, runShell, shellCommand} of src/commands/shell.ts (hop 1, from src/commands/shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/diag-command.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {callDiagnostics} of src/lib/call-diagnostics.ts (hop 1, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/hub-session-picker.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {pickSessionInTui} of src/tui/tui-shell.ts (hop 1, from src/tui/tui-shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/hub-session-switch.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {pickSessionInTui} of src/tui/tui-shell.ts (hop 1, from src/tui/tui-shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/model-session-picker-modal.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {pickSessionInTui} of src/tui/tui-shell.ts (hop 1, from src/tui/tui-shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/session-picker-acp.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {sessionPickerOptions} of src/tui/tui-shell.ts (hop 1, from src/tui/tui-shell.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/session-switch.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-session-lease.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createTuiLeaseHolder} of src/tui/tui-session-lease.ts (hop 1, from src/tui/tui-session-lease.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/sidebar-cards.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {CallDiagnostics, DiagSnapshot, DiagTurn, MAX_TURN_STALL_REPORTS, TurnPhaseIds, TurnSnapshot, callDiagnostics, createCallDiagnostics} of src/lib/call-diagnostics.ts (hop 1, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/tui/tui-shell.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTurn} of src/commands/agent.ts (hop 1, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/assistant-profile.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/assistant-service-attach.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {inProcessChat} of src/acp/assistant-service.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/assistant-service.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {inProcessChat} of src/acp/assistant-service.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/broker-request-registry.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/hook-notices.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-archive.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-mcp.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-models.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-remember-model.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-side.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-thought-level.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-turn-mark.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/shell-profile.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/telegram-session.server.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {harness} of src/acp/server-harness.test-helpers.ts (hop 2, from src/acp/server.ts): run it, it is not read"
+    },
+    {
+      "file": "src/agents/compile.spawn-subagent.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/call-watchdog.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runWithCallWatchdog} of src/commands/call-watchdog.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/goal-command.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runGoalCommand} of src/commands/goal-command.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/operator-confirm-rosters.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/commands/trigger-agent-task.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runAgentTaskDispatch} of src/commands/trigger-agent-task.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/review-remediation-architecture.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/reviewer-deadline.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {invokeWithBackstop} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-audit.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-backstop.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {invokeWithBackstop} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-child-slate.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-childtools.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-cwd.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-external-seam.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-isolation.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-lifecycle.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-native-budget.e2e.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-parallel-hang.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {runWithCallWatchdog} of src/commands/call-watchdog.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-pools.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-routing.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.hooks.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.provider-class.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.reasoning-guard.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.control.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {NativeSessionRuntime, createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {NativeSessionRuntime, createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/context-native.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSessionHost} of src/session/host.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/hub-machine/production.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSessionHost} of src/session/host.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/phase-trace.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {tracePhase} of src/lib/phase-trace.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/lib/provider-accounts.policy.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSpawnSubagentTool} of src/harness/tool/builtin/spawn-subagent-tool.ts (hop 2, from src/lib/call-diagnostics.ts): run it, it is not read"
+    },
+    {
+      "file": "src/metrics/skill-runs/step-table.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {CLI_ROUTES} of src/cli-registry.ts (hop 2, from src/commands/acp.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/commands/catalogue-owners.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSessionHost} of src/session/host.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/commands/handlers.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {NativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/host.rewind.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSessionHost} of src/session/host.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/host.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSessionHost} of src/session/host.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/model-identity.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/native-runtime.analysis.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/native-runtime.approval.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/native-runtime.cancel.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/native-runtime.plan-notes.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/native-runtime.production.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createSessionHost} of src/session/host.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/session/native-runtime.routing.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {createNativeSessionRuntime} of src/session/native-runtime.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/wiki/deep-enrich.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "test-consumer",
+      "detail": "exercises {enrichPageDeep} of src/wiki/deep-enrich.ts (hop 2, from src/commands/agent.ts): run it, it is not read"
+    },
+    {
+      "file": "src/acp/assistant-address-book-method.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/assistant-mentions.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/child-channel-server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/hub-sessions-cancel.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/hub-sessions.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/mcp-servers.process.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/permission-timeout.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/restore-origin-note-nonce.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/restore-origin-note-rewind.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/restore-origin-note.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/restored-system-line.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/server-service-turn.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/session-mcp.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/session-review-store.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/session-reviews.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/session-sync-status.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/shell-session-organize.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/shell-session-switch.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/telegram-session.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/session.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/session.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/terminal-result.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/turn-recovery.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/acp/unanswered-message.server.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/acp/server.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/acp.process.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/acp.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/acp.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-approval-context-p0.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-approval-context.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-commands.confusable.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-commands.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-context-window.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-granted-json.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-hooks.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agent-instruction-roster.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agents-catalog-commands.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agents-external-antigravity.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agents-external-run.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agents-external-summary.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agents-external-write.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agents-external.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/agents.monitor.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/interactive-agent-questions.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/interactive-agent-tools.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/review-agents-serve.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/review-agents.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-approval.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-bus.process.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-events.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-grant-refresh.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-headless-sigint.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-initial-prompt.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-lease.process.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-pause.process.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-preservation-signal.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-pty-launch.smoke.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-starting-line.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-startup-exit.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-subcommand-route.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/shell-task-registry-wiring.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/shell.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/trigger-agent-task-gate.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/commands/trigger-agent-task-report.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/commands/agent.ts: run it, it is not read"
+    },
+    {
+      "file": "src/session/lease-choice.test.ts",
+      "hop": 3,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "related-test",
+      "reason": "test-consumer",
+      "detail": "a test named after the changed src/session/lease.ts: run it, it is not read"
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r05/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 41 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r06/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 42 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052-r07/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 43 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1052/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 44 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-github-com-mrciphersmith-keryx-pull-1058/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 45 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": ".metaproject/reviews/2026-10-19-review-flow-pr/layers/graph/storage/calls.jsonl",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "text-link",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 46 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "fixtures/routing-shell-pty.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 47 of 71 at hop 1, fan-in 0, reached via src/tui/tui-shell.ts. It was NOT reviewed."
+    },
+    {
+      "file": "scripts/benchmark/run-ablation-long.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 48 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "scripts/stress/keryx-shell-stress.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 49 of 71 at hop 1, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/acp/shell-profile.test-helpers.ts",
+      "hop": 2,
+      "fanIn": 63,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 50 of 71 at hop 2, fan-in 63, reached via src/acp/server.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/session/commands/handlers.ts",
+      "hop": 2,
+      "fanIn": 37,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 51 of 71 at hop 2, fan-in 37, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.test-support.ts",
+      "hop": 2,
+      "fanIn": 19,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 52 of 71 at hop 2, fan-in 19, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/session/host-types.ts",
+      "hop": 2,
+      "fanIn": 19,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 53 of 71 at hop 2, fan-in 19, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/trigger.ts",
+      "hop": 2,
+      "fanIn": 16,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 54 of 71 at hop 2, fan-in 16, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/cli.ts",
+      "hop": 2,
+      "fanIn": 12,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 55 of 71 at hop 2, fan-in 12, reached via src/commands/acp.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/wiki/enrich.ts",
+      "hop": 2,
+      "fanIn": 11,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 56 of 71 at hop 2, fan-in 11, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/acp/shell-command-runners.ts",
+      "hop": 2,
+      "fanIn": 8,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 57 of 71 at hop 2, fan-in 8, reached via src/lib/call-diagnostics.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/review-agents-runtime/host.ts",
+      "hop": 2,
+      "fanIn": 8,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 58 of 71 at hop 2, fan-in 8, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/session/native-runtime-production.ts",
+      "hop": 2,
+      "fanIn": 7,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 59 of 71 at hop 2, fan-in 7, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.ts",
+      "hop": 2,
+      "fanIn": 6,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 60 of 71 at hop 2, fan-in 6, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/lib/hub-machine/production.ts",
+      "hop": 2,
+      "fanIn": 6,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 61 of 71 at hop 2, fan-in 6, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/acp/shell-roster.ts",
+      "hop": 2,
+      "fanIn": 5,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 62 of 71 at hop 2, fan-in 5, reached via src/lib/call-diagnostics.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/learn-probe.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 63 of 71 at hop 2, fan-in 4, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/review-agents-runtime/keryx-general-worker-entry.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 64 of 71 at hop 2, fan-in 4, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "scripts/verify-native-coverage.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 65 of 71 at hop 2, fan-in 2, reached via src/commands/acp.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/help.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 66 of 71 at hop 2, fan-in 2, reached via src/commands/acp.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/issues.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 67 of 71 at hop 2, fan-in 2, reached via src/commands/shell.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/commands/review-watch.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 68 of 71 at hop 2, fan-in 2, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "scripts/native-lifecycle-parity.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 69 of 71 at hop 2, fan-in 1, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/session/host.production.test-support.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 70 of 71 at hop 2, fan-in 1, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "scripts/smoke/keryx-native-machine.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "cap",
+      "detail": "cut by blast_radius_max_files=40: ranked 71 of 71 at hop 2, fan-in 0, reached via src/commands/agent.ts. It was NOT reviewed."
+    },
+    {
+      "file": "src/harness/tool/builtin/interactive-tools.ts",
+      "hop": 1,
+      "fanIn": 132,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentDeps, AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/remote/remote.test-helpers.ts",
+      "hop": 1,
+      "fanIn": 90,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_STALE_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/commands/agent.test-helpers.ts",
+      "hop": 1,
+      "fanIn": 59,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentDeps, AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/bus/client.ts",
+      "hop": 1,
+      "fanIn": 30,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {processInstanceId} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/remote/client.ts",
+      "hop": 1,
+      "fanIn": 29,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_HEARTBEAT_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/acp/permission.ts",
+      "hop": 1,
+      "fanIn": 21,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta, ApprovalResponse} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/remote/hub.ts",
+      "hop": 1,
+      "fanIn": 21,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_HEARTBEAT_MS, SESSION_LEASE_STALE_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/review/review-system.ts",
+      "hop": 1,
+      "fanIn": 19,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/models.ts",
+      "hop": 1,
+      "fanIn": 14,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentDeps} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/assistant/session-feed.ts",
+      "hop": 1,
+      "fanIn": 13,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeaseState} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/tui/settings-model.ts",
+      "hop": 1,
+      "fanIn": 10,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {REASONING_EFFORT_LEVELS, ReasoningEffortLevel} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "hop": 1,
+      "fanIn": 9,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/session/organize.ts",
+      "hop": 1,
+      "fanIn": 9,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeaseState} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/commands/approval-cause.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/shell-approval.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/shell-types.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {OpenLeasedSessionOptions, OpenLeasedSessionResult, SessionLeaseHandle} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/harness/external/acp-permission.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO, ApprovalResponse} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/session/commands/reasoning.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ReasoningEffortLevel, isReasoningEffortLevel} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/tui/foreground-operation.ts",
+      "hop": 1,
+      "fanIn": 8,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO, ApprovalMeta, ApprovalResponse} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/agent-io.ts",
+      "hop": 1,
+      "fanIn": 7,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO, ApprovalMeta, ApprovalResponse} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/agents-external.ts",
+      "hop": 1,
+      "fanIn": 7,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/session/sync/fixture.test-support.ts",
+      "hop": 1,
+      "fanIn": 7,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {openLeasedSession, releaseSessionLease} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/review/arbiter-floor.ts",
+      "hop": 1,
+      "fanIn": 6,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/assistant-service.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_STALE_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/commands/sessions.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeaseState} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/session/lease-choice.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SessionLeasedError, SkippedSession, describeLeaseHolder} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/session/question-service.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalResponse} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/tui/settings-state.ts",
+      "hop": 1,
+      "fanIn": 5,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {describeReasoningEffortSource} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/review-session-lease.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeaseState} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/harness/external/acp-client.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/harness/external/acp-run.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/session/commands/terminal-adapter.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {isReasoningEffortLevel} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/session/issues/issue-turn.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeaseState} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/tui/operator-confirmations.ts",
+      "hop": 1,
+      "fanIn": 4,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalResponse} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/assistant/classifier.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/rewindable-turn.ts",
+      "hop": 1,
+      "fanIn": 3,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentDeps, AgentIO, RunAgentTurnOptions, addRestoreOriginNoteBeforeTurn} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/hub-share.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/model-probe.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ReasoningEffortLevel} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/review-agents-serve.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/harness/external/supervise-mcp.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO, isApprovalFor} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/remote/registry.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_STALE_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/remote/telegram-permission.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/tui/chat-shell.ts",
+      "hop": 1,
+      "fanIn": 2,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {TuiSelection, estimateContextTokens, fmtTokens, modelPickerNotice, modelsForPicker, onKeypress, pickModelInTui, selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/acp/assistant-shell-audit.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalResponse} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/shell-goal.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/session/issues/issue-shell.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeaseState} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "test/scenarios/assistant/live-provider.ts",
+      "hop": 1,
+      "fanIn": 1,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {parseAcpArgs, readAssistantChatSelection, resolveAcpProvider} from src/commands/acp.ts; changed: {acpCommand, startAcpDiagnostics}"
+    },
+    {
+      "file": "src/acp/hub-share.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/permission.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta, isApprovalFor} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/acp/shell-providers.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {shellModelSource} from src/commands/acp.ts; changed: {acpCommand, startAcpDiagnostics}"
+    },
+    {
+      "file": "src/acp/terminal-result.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {buildAgentSystemInstruction} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/bus/client.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {processInstanceId} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/commands/providers.anthropic.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {probeProviderConnection} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/commands/providers.subscription.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {filterConnectedDetectedProviders} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/commands/review-arbiter.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/review-reviews.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {openLeasedSession} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/commands/rewindable-turn.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentDeps, generateControlNonce, harnessEnvelopePrefix} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/select.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ShellIO} from src/commands/shell.ts; changed: {runAgentRepl, runLeasedChatShell, runShell, shellCommand}"
+    },
+    {
+      "file": "src/commands/sessions.list.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_STALE_MS, SessionLeaseOwner, sessionLeasePath} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/commands/startup-limits.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {agentContextWindow} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/commands/trigger-dispatch.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApproverProvenance} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/decisions/coverage.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentDeps, offerRoundLimitReset} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/harness/external/acp-client.process.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/harness/external/acp-interop.process.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/harness/provider-catalog.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {resolveTuiStartup} from src/commands/shell.ts; changed: {runAgentRepl, runLeasedChatShell, runShell, shellCommand}"
+    },
+    {
+      "file": "src/lib/agent-conduct.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {buildAgentSystemInstruction} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/lib/linked-projects.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {buildAgentSystemInstruction} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/remote/hub-link.http.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_HEARTBEAT_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/remote/lifecycle.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_HEARTBEAT_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/remote/mirror-undelivered.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {withMirrorNote} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/remote/orphan.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SESSION_LEASE_HEARTBEAT_MS} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/review/completion-gate.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {REPEATABLE_TOOL_NAMES} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/review/review-system.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {ApprovalMeta} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/session/external-run-sessions.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {openLeasedSession, releaseSessionLease} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/session/organize.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeasePath} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/session/sync/sync-integration.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/session/lease.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {sessionLeasePath} from src/session/lease.ts; changed: {LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss}"
+    },
+    {
+      "file": "src/tui/boot-animation.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {onKeypress} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/connect-modal.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/connect-provider-buttons.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/custom-provider-wizard.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {validateOptionalWizardNumber} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/foreground-operation.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentIO, ApproverProvenance} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/tui/hc-message.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {buildAgentSystemInstruction} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/tui/model-picker-notice.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {modelPickerNotice, pickModelInTui, selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/picker-theme.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/provider-endpoint-retry.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {endpointMayBeAtFault, selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/provider-probe.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {probeProviderConnection} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/remote-control-surface.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {createTuiAgentIo} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/routing-blocked-message.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {renderRoutingBlockedMessage} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/settings-model.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {REASONING_EFFORT_LEVELS} from src/commands/agent.ts; changed: {runAgentTurn}"
+    },
+    {
+      "file": "src/tui/subscription-provider-wizard.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/tui/wizard-modal.test.ts",
+      "hop": 1,
+      "fanIn": 0,
+      "via": "src/tui/tui-shell.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {searchProviderWizardInTui, selectProviderModelInTui} from src/tui/tui-shell.ts; changed: {launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices}"
+    },
+    {
+      "file": "src/intake/poll.ts",
+      "hop": 2,
+      "fanIn": 16,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {agentTaskScratchParent, pruneReports, scrubGrantedOutput} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "test/scenarios/assistant/harness.ts",
+      "hop": 2,
+      "fanIn": 14,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/scheduler/digest-gh.ts",
+      "hop": 2,
+      "fanIn": 12,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {runGrantedCommand} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "src/harness/run-external-factory.ts",
+      "hop": 2,
+      "fanIn": 11,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SpawnSubagentToolDeps, StructuredSubagentResult, SubagentMode} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/commands/schedule-tools.ts",
+      "hop": 2,
+      "fanIn": 7,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {providerHasUsableCredential} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/commands/schedule.ts",
+      "hop": 2,
+      "fanIn": 7,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {providerHasUsableCredential} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/tui/schedule-command.ts",
+      "hop": 2,
+      "fanIn": 7,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {providerHasUsableCredential} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/commands/serve-digest.ts",
+      "hop": 2,
+      "fanIn": 6,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentTaskDeps} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "src/commands/spawn-deps.ts",
+      "hop": 2,
+      "fanIn": 6,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SpawnSubagentToolDeps} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/scheduler/digest-limits.ts",
+      "hop": 2,
+      "fanIn": 6,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {defaultArmTimeout} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "src/harness/tool/builtin/reviewer-activity.ts",
+      "hop": 2,
+      "fanIn": 5,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {StructuredSubagentResult} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/acp/shell-delegate.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SpawnSubagentFleetEvent, StructuredSubagentResult} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/scheduler/digest-run.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentTaskDeps, AgentTaskResult, agentTaskScratchParent, pruneReports, refusal, scrubGrantedOutput} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "src/tui/external-operator.ts",
+      "hop": 2,
+      "fanIn": 4,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {StructuredSubagentResult} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/tui/external-bridge.ts",
+      "hop": 2,
+      "fanIn": 3,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {StructuredSubagentResult} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/commands/review-next-run.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {saveDispatchRecord} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/intake/assess.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {createSpendMeter, defaultMakeProvider, guardUsage} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/scheduler/digest-summary.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {scrubThenCap} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "src/tui/sidebar-work.ts",
+      "hop": 2,
+      "fanIn": 2,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SidebarSnapshot} from src/tui/sidebar-cards.ts; changed: {openSidebarCard}"
+    },
+    {
+      "file": "src/commands/trigger-review.ts",
+      "hop": 2,
+      "fanIn": 1,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {AgentTaskResult} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "src/acp/ask-user-journal.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame, pinDecisionArm} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/assistant-tools.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/child-channel-hub-share.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/child-channel-wake.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/hub-share-stored-copy.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/hub-share.network.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/shell-goal-delegate.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/shell-routing.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/shell-subagents.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/shell-tasks.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/shell-voice-recap.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/acp/terminal-result-hub-share.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/acp/server.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {Frame} from src/acp/server-harness.test-helpers.ts; changed: {harness}"
+    },
+    {
+      "file": "src/commands/approvals.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {groupUsage} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, model, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/commands/permissions-command.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {groupUsage} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, model, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/commands/skills-references.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {knownSubcommandsFor} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, model, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/commands/skills-remove.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/acp.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {knownSubcommandsFor} from src/cli-registry.ts; changed: {CLI_ROUTES, approvals, auth, dash, dashboard, doctor, external, help, hub, init, model, modules, permissions, printCommandHelp, projects, providers, ref, routing, serve, setup, status, update}"
+    },
+    {
+      "file": "src/commands/trigger-dispatch-accounts.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {makeScheduleProvider, providerHasUsableCredential, providerReportsUsage} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/commands/verify-kind-creation-paths.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {autoProvisionFlow} from src/commands/goal-command.ts; changed: {runGoalCommand}"
+    },
+    {
+      "file": "src/gdskills/round-bound.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {DEFAULT_AUTO_GOAL_ROUNDS} from src/commands/goal-command.ts; changed: {runGoalCommand}"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-pool-hint.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {SUBAGENT_MIN_USEFUL_RUNTIME_MS, runtimePoolHint} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/lib/wrap-provider.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {guardUsage} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/review/harness-robustness.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {recordSaveNote, saveDispatchRecord} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/scheduler/digest-delivery.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {dispatchLockPath} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/scheduler/digest-report-locator.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {scrubGrantedOutput} from src/commands/trigger-agent-task.ts; changed: {runAgentTaskDispatch}"
+    },
+    {
+      "file": "src/standard/command-registry.coverage.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/commands/agent.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {dispatchLockPath} from src/commands/trigger-dispatch.ts; changed: {runFlowNextDispatch}"
+    },
+    {
+      "file": "src/tui/external-antigravity-surfaces.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {StructuredSubagentResult} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/tui/external-operator.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {StructuredSubagentResult} from src/harness/tool/builtin/spawn-subagent-tool.ts; changed: {createSpawnSubagentTool, invokeWithBackstop}"
+    },
+    {
+      "file": "src/tui/sidebar-cards-read.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {collectRenderableText} from src/tui/sidebar-cards.ts; changed: {openSidebarCard}"
+    },
+    {
+      "file": "src/tui/sidebar-work.test.ts",
+      "hop": 2,
+      "fanIn": 0,
+      "via": "src/lib/call-diagnostics.ts",
+      "source": "graph",
+      "reason": "unrelated-symbol",
+      "detail": "imports {buildSidebarCards} from src/tui/sidebar-cards.ts; changed: {openSidebarCard}"
+    }
+  ],
+  "unresolved": [
+    {
+      "file": "CHANGELOG.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "docs/docs/guides/shell-startup.md",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "reason": "not-a-graph-node",
+      "detail": "the code graph has no node for this path, so it has no dependents to walk. This is NOT `nothing depends on it`: the graph indexes code, and Markdown, JSON and shell files are absent from it by construction."
+    },
+    {
+      "file": "src/session/native-coverage.generated.ts",
+      "reason": "excluded-by-pre-filter",
+      "detail": "generated: filename ends with \".generated.ts\" — not seeded, on the same rule scope A drops it by"
+    }
+  ],
+  "counts": {
+    "changedFilesSeen": 21,
+    "changedFilesResolved": 17,
+    "changedFilesUnresolved": 4,
+    "candidates": 269,
+    "retained": 40,
+    "droppedByCap": 31,
+    "droppedByPreFilter": 0,
+    "droppedUnrelatedSymbol": 140,
+    "droppedHubDamped": 0,
+    "droppedTextHub": 0,
+    "droppedTestConsumer": 198,
+    "textLinksAdded": 25,
+    "relatedTestsAdded": 59,
+    "testsRetained": 0,
+    "hopHistogram": {
+      "1": 40
+    }
+  },
+  "graph": {
+    "nodes": 5780,
+    "edges": 23601
+  },
+  "reach": {
+    "mode": "symbol",
+    "seeds": [
+      {
+        "file": "src/acp/server.ts",
+        "names": [
+          "runAcpServer"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: runAcpServer"
+      },
+      {
+        "file": "src/acp/session-lease.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/acp/session.ts",
+        "names": [
+          "AcpSessionRegistry"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: AcpSessionRegistry"
+      },
+      {
+        "file": "src/commands/acp.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/commands/acp.ts",
+        "names": [
+          "acpCommand",
+          "startAcpDiagnostics"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: acpCommand, startAcpDiagnostics"
+      },
+      {
+        "file": "src/commands/agent-lifecycle-hooks.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/commands/agent.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/commands/agent.ts",
+        "names": [
+          "runAgentTurn"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: runAgentTurn"
+      },
+      {
+        "file": "src/commands/shell.ts",
+        "names": [
+          "runAgentRepl",
+          "runLeasedChatShell",
+          "runShell",
+          "shellCommand"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: runAgentRepl, runLeasedChatShell, runShell, shellCommand"
+      },
+      {
+        "file": "src/lib/call-diagnostics-continuous.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/lib/call-diagnostics.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/lib/call-diagnostics.ts",
+        "names": [
+          "CallDiagnostics",
+          "DiagSnapshot",
+          "DiagTurn",
+          "MAX_TURN_STALL_REPORTS",
+          "TurnPhaseIds",
+          "TurnSnapshot",
+          "callDiagnostics",
+          "createCallDiagnostics"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: CallDiagnostics, DiagSnapshot, DiagTurn, MAX_TURN_STALL_REPORTS, TurnPhaseIds, TurnSnapshot, callDiagnostics, createCallDiagnostics"
+      },
+      {
+        "file": "src/session/lease.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/session/lease.ts",
+        "names": [
+          "LOST_LEASE_INPUT_NOTICE",
+          "LeaseLossWatch",
+          "watchLeaseLoss"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: LOST_LEASE_INPUT_NOTICE, LeaseLossWatch, watchLeaseLoss"
+      },
+      {
+        "file": "src/tui/tui-session-lease.test.ts",
+        "names": "*",
+        "mode": "file-edge",
+        "detail": "the change touches module-level code (a side effect), not only exported declarations"
+      },
+      {
+        "file": "src/tui/tui-session-lease.ts",
+        "names": [
+          "TuiLeaseHolder",
+          "createTuiLeaseHolder",
+          "needsLostLeaseNotice"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: TuiLeaseHolder, createTuiLeaseHolder, needsLostLeaseNotice"
+      },
+      {
+        "file": "src/tui/tui-shell.ts",
+        "names": [
+          "launchTuiAgentShell",
+          "pickSessionInTui",
+          "sessionPickerOptions",
+          "startupSessionChoices"
+        ],
+        "mode": "symbol",
+        "detail": "changed exports: launchTuiAgentShell, pickSessionInTui, sessionPickerOptions, startupSessionChoices"
+      }
+    ],
+    "barrels": [],
+    "textKeys": 20,
+    "textHubs": [],
+    "textSkipped": 0
+  },
+  "testsToRun": [
+    {
+      "file": "scripts/benchmark/long-runner-turn.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/acp/assistant-address-book-method.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/assistant-mentions.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/assistant-profile.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/assistant-service-attach.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "inProcessChat"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/assistant-service.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "inProcessChat"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/broker-request-registry.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/child-channel-review.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/acp/child-channel-server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/child-channel-wiring.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/acp/hook-notices.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/hub-sessions-cancel.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/hub-sessions.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/mcp-servers.process.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/permission-timeout.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/restore-origin-note-nonce.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/restore-origin-note-rewind.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/restore-origin-note.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/restored-system-line.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-archive.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-mcp.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-models.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-remember-model.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-service-turn.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-side.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-thought-level.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/server-turn-mark.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/session-mcp.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/session-review-store.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/session-reviews.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/session-sync-status.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/session.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "AcpSessionRegistry"
+      ],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/shell-profile.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/acp/shell-session-organize.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/shell-session-switch.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/telegram-session.server.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "harness"
+      ],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/telegram-session.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/session.ts"
+    },
+    {
+      "file": "src/acp/terminal-result.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/turn-recovery.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/acp/unanswered-message.server.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/acp/server.ts"
+    },
+    {
+      "file": "src/agents/compile.spawn-subagent.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/bus/delivery.integration.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/cli.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/acp.process.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/acp.ts"
+    },
+    {
+      "file": "src/commands/agent-action-boundary.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-approval-binding.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-approval-context-p0.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-approval-context.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-bus-notification.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-commands.confusable.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-commands.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-context-window.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-destructive-gate.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-fewer-prompts.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-granted-json.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-hooks.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-instruction-roster.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-model-effort.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-orchestrator-log.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-output-limit.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-permission-mode.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-plan-notes.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-plan-staleness.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-question-axis.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-review-gate.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-rewind-seam.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-task-notification.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-tool-call-budget.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-trust-orchestration.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent-untrusted-batch.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.context-guard.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.error-hint.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.host-contracts.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.overflow-retry.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.recovery.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.repeat-guard-prune.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.restore-note.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.restored-history.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.slate-trail.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agent.working-memory.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agents-catalog-commands.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agents-external-antigravity.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agents-external-run.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agents-external-summary.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agents-external-write.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agents-external.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/agents.monitor.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/call-watchdog.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runWithCallWatchdog"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/commands/goal-command.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runGoalCommand"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/help-grouped.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/interactive-agent-questions.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/interactive-agent-tools.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/mcp-tool-surface.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/mcp-untrusted.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/operator-confirm-rosters.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/commands/operator-confirm-tools.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/review-agents-serve.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/review-agents.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/schedule-security.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/schedule-tools.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/shell-agent-repl.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-approval.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-bus.process.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-bus.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell",
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-chat-preservation.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-chat-session-sync.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-cli-validation.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-events.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-grant-refresh.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-headless-sigint.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-hub-sessions.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl",
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-initial-prompt.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-launch.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-lease.process.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-lease.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell",
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-pause.process.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-preservation-signal.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-pty-launch.smoke.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-restored-session.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl",
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-restored-system-line.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl",
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-session-sync.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-slash-registry.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl",
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-starting-line.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-startup-exit.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-subcommand-route.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-subcommands-repl.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-subscription-selection.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-task-registry-wiring.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/shell-task-tools.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "launchTuiAgentShell",
+        "pickSessionInTui",
+        "sessionPickerOptions",
+        "startupSessionChoices"
+      ],
+      "via": "src/tui/tui-shell.ts"
+    },
+    {
+      "file": "src/commands/shell.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell",
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/commands/trigger-agent-task-gate.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/trigger-agent-task-report.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/trigger-agent-task.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTaskDispatch"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/commands/trigger-unattended.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/decisions/quality.test.ts",
+      "reason": "text-link",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/harness/probe/native-turn.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/harness/provider/make-provider.accounts.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl",
+        "runLeasedChatShell",
+        "runShell",
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/review-remediation-architecture.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/reviewer-deadline.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "invokeWithBackstop"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/shell-exec-spill.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-audit.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-backstop.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "invokeWithBackstop"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-child-slate.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-childtools.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-cwd.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-external-seam.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-isolation.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-lifecycle.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-linked.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "callDiagnostics"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-native-budget.e2e.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-parallel-hang.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runWithCallWatchdog"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-pools.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-routing.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.hooks.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.provider-class.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.reasoning-guard.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/harness/tool/builtin/spawn-subagent-tool.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/intake/intake-card.test.ts",
+      "reason": "text-link",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.control.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "NativeSessionRuntime",
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/bridge.network.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "NativeSessionRuntime",
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/context-native.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSessionHost"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/lib/hub-machine/production.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSessionHost"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/lib/phase-trace.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "tracePhase"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/lib/provider-accounts.policy.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSpawnSubagentTool"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/lib/reasoning-effort.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/metrics/skill-runs/step-table.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "CLI_ROUTES"
+      ],
+      "via": "src/commands/acp.ts"
+    },
+    {
+      "file": "src/remote/telegram-permission.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/review/agents/keryx-general-worker.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/review/agents/native-adapter.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/review/memory-outside-stage.test.ts",
+      "reason": "text-link",
+      "symbols": [],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/rewind/history.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/security/web-taint-durable-boundary.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/commands/catalogue-owners.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSessionHost"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/commands/handlers.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "NativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/commands/reasoning.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/session/host.rewind.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSessionHost"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/host.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSessionHost"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/lease-choice.test.ts",
+      "reason": "related-test",
+      "symbols": [],
+      "via": "src/session/lease.ts"
+    },
+    {
+      "file": "src/session/model-identity.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/native-runtime.analysis.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/native-runtime.approval.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/native-runtime.cancel.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/native-runtime.plan-notes.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/native-runtime.production.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createSessionHost"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/native-runtime.routing.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createNativeSessionRuntime"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/store.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/session/sync/emit-points.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/tui/chat-shell.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runShell"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/tui/connect-accounts.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentRepl",
+        "runLeasedChatShell",
+        "runShell",
+        "shellCommand"
+      ],
+      "via": "src/commands/shell.ts"
+    },
+    {
+      "file": "src/tui/diag-command.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "callDiagnostics"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/tui/hub-session-picker.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "pickSessionInTui"
+      ],
+      "via": "src/tui/tui-shell.ts"
+    },
+    {
+      "file": "src/tui/hub-session-switch.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "pickSessionInTui"
+      ],
+      "via": "src/tui/tui-shell.ts"
+    },
+    {
+      "file": "src/tui/model-session-picker-modal.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "pickSessionInTui"
+      ],
+      "via": "src/tui/tui-shell.ts"
+    },
+    {
+      "file": "src/tui/session-picker-acp.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "sessionPickerOptions"
+      ],
+      "via": "src/tui/tui-shell.ts"
+    },
+    {
+      "file": "src/tui/session-switch.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "createTuiLeaseHolder"
+      ],
+      "via": "src/tui/tui-session-lease.ts"
+    },
+    {
+      "file": "src/tui/sidebar-cards.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "CallDiagnostics",
+        "DiagSnapshot",
+        "DiagTurn",
+        "MAX_TURN_STALL_REPORTS",
+        "TurnPhaseIds",
+        "TurnSnapshot",
+        "callDiagnostics",
+        "createCallDiagnostics"
+      ],
+      "via": "src/lib/call-diagnostics.ts"
+    },
+    {
+      "file": "src/tui/tui-shell.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "runAgentTurn"
+      ],
+      "via": "src/commands/agent.ts"
+    },
+    {
+      "file": "src/wiki/deep-enrich.test.ts",
+      "reason": "graph-consumer",
+      "symbols": [
+        "enrichPageDeep"
+      ],
+      "via": "src/commands/agent.ts"
+    }
+  ],
+  "testCommand": "bun test"
+}

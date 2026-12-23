@@ -1,0 +1,94 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "The dependency direction is sound: agent, ACP, session and TUI code import the diagnostics library, which imports none of them. Three minor structural findings: lease-loss journaling is duplicated in ACP, the shared ACP journal has no session key, and turn-phase names are an untyped contract.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/acp/session.ts",
+      "line": null,
+      "quote": "      lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+      "problem": "Journaling a lost lease is implemented twice. `watchLeaseLoss` (src/session/lease.ts) says the loss and the first refused save are \"journaled here, so every surface leaves the same trace\", but the ACP registry bypasses it: `create` and `load` each attach their own `onLost` listener that emits `session.lease_lost`, and server.ts emits `session.save_refused` itself. The copies already differ: the watch writes one refusal per lost lease, ACP one per refused turn, and the ACP listener is never unsubscribed.",
+      "impact": "An editor-profile `session/load` of a session the connection already holds calls `registry.load` again; `openLeasedSession` returns the same lease handle, so a second listener is added and one later take-over writes two `session.lease_lost` rows. No user data is affected. A reader of the journal sees two losses for one, and a change to what is journaled must be made in each copy.",
+      "suggested_fix": "Emit `session.lease_lost` once at the source, in `markLost` in src/session/lease.ts, which already runs once per handle, and drop the emission from `watchLeaseLoss` and both ACP listeners. Alternatively have the registry keep one `LeaseLossWatch` per session. Keep the per-turn refusal in ACP only if intended, and correct the \"every surface\" comment.",
+      "evidence": "Sites: src/session/lease.ts:479 and :490 (watch), src/acp/session.ts:153 and :239 (listeners), src/acp/server.ts:4677 (refusal). Double registration: src/acp/server.ts `handleSessionLoad` returns early for a held session only when `shellProfile`; otherwise it calls `registry.load`. `leaseSession` returns `heldByThisProcess.get(lockPath)` when it is neither released nor lost, and `lostListeners` is a Set of distinct closures. src/session/host.ts:310 is another surface with its own `onLost` that journals nothing. Read from code; not executed.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "lease-loss-journaling-duplicated",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/session/lease.ts:479",
+          "src/session/lease.ts:490",
+          "src/acp/session.ts:153",
+          "src/acp/session.ts:239",
+          "src/acp/server.ts:4677",
+          "src/session/host.ts:310"
+        ],
+        "enumeration_method": "grep over src for `lease_lost|save_refused` and for `onLost|checkLost`, tests excluded"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": " * `turn.stall` reports reach the journal only while a watcher runs. One journal per process; turn ids keep",
+      "problem": "A process-wide journal now holds events of several sessions with no session key. The comment says turn ids keep the sessions apart, but `turnBegin` receives only a random `turn-<hex>` id and no row maps it to a session. `session.lease_lost`, `session.save_refused` and `session.detached.output_skipped` carry no id at all: `event(kind, detail)` persists only `kind`, so even the batch and call ids passed for the skipped output stay in memory.",
+      "impact": "With two Desktop sessions open in one `keryx acp` process, a take-over of one writes a bare `session.lease_lost`, and a `turn.stall` names a turn that cannot be tied to a conversation. The journal shows that something was lost but not which session, which is the question this change is meant to answer. In `keryx shell` one process normally drives one conversation, so the gap opens with the ACP use.",
+      "suggested_fix": "Pass the session id as a typed correlation field: `turnBegin(id, { sessionId })`, written on `turn.begin`, and `event(kind, { ids: { sessionId, turnId, batchId, callId } })` with only those named ids persisted. Keep free-form `detail` out of the journal, as now.",
+      "evidence": "src/lib/call-diagnostics.ts: `event(kind, detail)` ends in `persist(kind)`, and `turnBegin` persists only `{ turnId: key }`. src/commands/agent.ts:2906 mints the id from `randomBytes(6)`. src/commands/acp.ts passes `acp-<uuid>` as the watcher's sessionId, so `session.start` names the process, not a conversation. docs/docs/guides/shell-startup.md says the journal is \"for all the sessions it serves\".",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "acp-journal-rows-lack-session-id",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "const LONG_TURN_PHASES: ReadonlySet<string> = new Set([\"model.request\", \"batch.spawn.wait\", \"call.exec\"]);",
+      "problem": "The turn-phase vocabulary is an untyped contract between two modules. src/commands/agent.ts passes free string literals, while src/lib/call-diagnostics.ts decides by those same strings, in four separate sets, whether a phase may be long, waits on tools, waits on a human or is journaled. `turnPhase(id, phase: string)` and `ReadonlySet<string>` leave the two sides unconnected, and an unlisted phase silently counts as millisecond bookkeeping.",
+      "impact": "Whoever adds or renames a phase in the turn loop gets no compiler error. A new long wait would be reported as `turn.stall` after 10 minutes, and a renamed `batch.end` would vanish from the journal. All current names match, so nothing is wrong today.",
+      "suggested_fix": "Export one table from call-diagnostics.ts, for example `TURN_PHASES = { \"model.request\": { wait: \"long\" }, \"call.exec\": { wait: \"tools\" }, \"operator.wait\": { wait: \"human\" }, \"batch.end\": { wait: \"none\", journaled: true }, ... } as const`, derive `TurnPhase = keyof typeof TURN_PHASES`, and type `turnPhase` and agent.ts's wrapper with it.",
+      "evidence": "Compared the literals passed to `turnPhase(` in src/commands/agent.ts (stop-hook, operator.wait, model.request, model.done, batch.start, batch.spawn.wait, batch.spawn.settled, batch.aborted, call.exec, call.result, call.persist, call.accepted, batch.end) with LONG_TURN_PHASES, TOOL_WAIT_TURN_PHASES, HUMAN_TURN_PHASES and JOURNALED_TURN_PHASES.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "turn-phase-names-untyped-contract",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 3,
+    "info": 0
+  },
+  "slices": [
+    "slice-01"
+  ]
+}
+```
+
+## Architecture Review, wave 1 (slice-01)
+
+Stack: generic TypeScript. Blocker 0, major 0, minor 3, info 0.
+
+- **F-001 (minor)**: lease-loss journaling is implemented in `watchLeaseLoss` and again in ACP; an editor reload of a held session doubles the row.
+- **F-002 (minor)**: rows in the per-process ACP journal cannot be tied to a session.
+- **F-003 (minor)**: turn-phase names are plain strings shared by agent.ts and call-diagnostics.ts.
+
+Verified clean:
+- Layering and cycles: src/lib/call-diagnostics.ts imports only src/lib/config-dir.ts and src/lib/diagnostics-journal.ts, so the new imports in src/session/lease.ts, src/acp/session.ts and src/acp/server.ts add no cycle through it.
+- `startAcpDiagnostics` takes its diagnostics instance as an option, and `acpCommand` stops the watcher in `finally`.
+
+Routing audit: graph_used yes (package graph), wiki_used no (not relevant), ctx_used yes, raw_rg_used yes (plain grep for exhaustive lists, because `ctx rg` truncated its output). No tests were run.

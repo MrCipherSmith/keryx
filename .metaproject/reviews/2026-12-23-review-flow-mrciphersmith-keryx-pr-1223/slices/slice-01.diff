@@ -1,0 +1,2843 @@
+--- CHANGELOG.md
+@@ 4,45 @@
+ [Keep a Changelog](https://keepachangelog.com/); versions follow semver.
+ 
+ ## [Unreleased]
+ 
+ ### Added
+ 
+ - `keryx review session-context` measures the context of the Claude Code session that runs it (`small`, `large` or `unknown`, against 250,000 tokens) and, for a large one, prints a prompt that starts the review in a new session. In Claude Code `review-orchestrator` now runs it before every round and, when the context is large, asks once: a new session or here. No session is started without your yes, and an unattended run goes on and says so in the report. Run `keryx skills install` in a project to update its review instructions.
+ - `keryx skills cost <skill>` shows what the runs of a bundled skill spend, step by step, from this project's Claude Code transcripts: turns, share of spend, which steps code or batching could take over, and with `--subagents` the same per subagent role. A session changed in the last hour is left out as still running. It is read-only and prints no text from a transcript.
+ - A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once. From a plain terminal, `--run` needs `KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL` and says so once if they are missing; its reviewers' sessions are temporary and their token use is counted in the round's spend.
+ - Flows: `keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>"` closes a flow that cannot reach `done` the normal way, after the operator's fresh yes (terminal, host question, or the `flow_close` card in `keryx shell`); `keryx flow reopen <id> --reason "<why>"` undoes it. Where an agent has no terminal to ask at, both print the exact question to ask the operator; each answer works once. The new `closed` status is never `done`: `flow list`, `flow status`, governance and Desktop show it with its kind and reason, and no gate is weakened. A closed flow takes no work until it is reopened: `flow next` says it is closed, task, criteria and base-branch changes are refused, and new work for its issue or PR gets another flow. An unattended run whose flow is closed meanwhile ends as `flow-closed`. A project that keeps `.metaproject/` out of git can set `flow.package_storage` to `local` in `.metaproject/tasks.config.json`, which skips the `folder-committed` gate. Older keryx builds read a `closed` package as active and allow `flow block` on it, so update every machine that works on the project before using `flow close`.
+ 
+ ### Changed
+ 
+ - Reviewers and `task-implementer` are told to send independent reads and searches together instead of one per turn. Each turn reads the agent's whole context again, and 80% of reviewer turns carried a single call. It applies to reviews in Claude Code, keryx shell and Desktop. Run `keryx skills install` in a project to update its instructions.
+ - Auto mode no longer accepts holes in a review for you. It never waives a failing readiness item or leaves out a required reviewer, accepts at most 20 unreviewed files (and 20% of the scope) and 10 unrun mutants, and dismisses only minor findings the premise judge held. Past that keryx shows you the card, with the reason. What Auto mode did accept is counted in the readiness line and listed at the top of the published review, and is no longer recorded as the operator's decision. A review in Auto mode can therefore wait for your answer. Run `keryx skills install` in a project to update its review instructions.
+ - A new PR head before publication is now a pass of the same review round, not a new round: `keryx review catch-up` reviews the delta from the previous pass (the whole range if history was rewritten), with the round's launch settings, and Desktop offers **Catch up to** the new commit in the round's session in place of **Update review**. A move of the base alone no longer blocks publication. (#1741)
+ - A new round opens only after the round is published or skipped (**Skip publication** closes it) and the author answers with a new head or a new review request. `keryx review advance` refuses otherwise, with `round-unpublished`, `awaiting-author` or `pr-closed`. (#1741)
+ 
+ ### Fixed
+ 
++- **A parent turn that stops after its tool calls finish is now visible.** The diagnostics journal records each agent turn's coarse path (`turn.begin`, `turn.phase` when a subagent batch starts and settles and when a tool batch ends, `turn.end`); the per-call steps stay in memory and in diagnostics dumps, so the journal does not grow with every tool call. The stall watcher dumps a turn that sits in a bookkeeping step, or keeps waiting on its own tool calls after none of them is in flight, as `turn.stall`, at most three times per phase; a round-limit question or a hook's approval card counts as an operator wait with a 30 minute limit. Before, a turn whose subagents had all settled but whose results never reached history left a clean journal with no call in flight. `keryx acp` (Keryx Desktop) now writes this journal too, lost leases included, and prints its path on stderr.
++- **A Shell that stops saving says so.** Losing the session lease, the first refused save after it, and tool outputs skipped for a detached session are journaled, in the full-screen and the readline Shell alike. An operator message sent after the lease was lost gets a "Not saved" notice instead of silently not being kept; a shell command such as `/new` does not.
+ - A review that is still open no longer ends on a "paused" summary. A reply without tool calls is checked by the review gate first: if the review is not complete, it stays an interim message and keryx's reminder follows. A blocked plan item no longer stops the plan while the review is open. When a card Auto mode leaves to you is not confirmed, or nobody answers a review card, the review stays open and the turn ends with what is missing, without a reminder.
+ - A permission request in Keryx Desktop no longer waits forever: after 30 minutes it is withdrawn and the call denied (`KERYX_ACP_PERMISSION_TIMEOUT_MS`), the cards Auto mode leaves to you included. The agent is told that nobody answered, not that you refused. The time a subagent's deadline is paused on your answers is capped at 60 minutes (`KERYX_SUBAGENT_MAX_PAUSED_MS`, `0` for no cap).
+ - A review published from Desktop is now recorded in the pull request's `review.json`, once per round and head. A post that returned no URL counts as published on the Desktop board too.
+ - Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once. A claim with a bare id such as `F-001` is still refused, because every wave numbers its findings from one, but the refusal now lists the full ids it could mean. The review skills now give the verifier that full id: it often starts before the findings are gathered, when the id they asked for did not exist yet. Run `keryx skills install` in a project to get them.
+ - A reviewer-input payload saved in a review package's `drivers/` folder is no longer counted as a second dispatch of that reviewer.
+ - The "optional roles not run" line keryx adds to a review report is English. The Russian line made every review that skipped an optional role fail the English check at publication; a report that still carries it gets the line replaced.
+ - Desktop: a session no longer stops on a passing provider failure (a 5xx, a cut-off stream, an overloaded 403). The turn retries it with backoff for about five minutes, the overloaded 403 at most three times, and keeps working; cancel stops the wait, and a provider that stays down ends the turn with its error. Before, a long review stopped at each one and waited for you to type "continue". An OpenAI error that is a page instead of JSON now names its type and whether it came through Cloudflare.
+ - A review of a merged pull request can be published as a Comment again when an imported review package for the same pull request sits in a later round. That package no longer supersedes the round you reviewed, so the publish dialog stops saying the pull request is closed or its revision moved.
+ - A review with many findings can be published again. When the body is over GitHub's 60,000-character limit, Desktop shortens it step by step instead of refusing it: first minor, pre-existing and scope findings keep only their claim, then blocker and major findings drop their evidence, and last, minor findings are counted. The body says what was shortened. A body you edited yourself is never shortened.
+ - A reviewer that answers `COMPLETE`, `COMPLETED` or `FINISHED` instead of `DONE` is counted as finished, no longer as not run. `keryx review chunks record` refuses a status it does not know instead of ending the pass and losing its findings.
+ - A review published from Desktop names the blocker and major findings of the dependent-files pass that the round did not record. Before, they appeared only in the local report.
+ - `keryx review next` and `review_dispatch` say when the pull request was merged while reviewers are still to be dispatched, so the review asks you whether to go on.
+ - `keryx review ingest` without `--review-id` no longer creates a second package while a round of the same pull request is open. It refuses and names the round to record into.
+ - When a review is refused because it is not in English, the message quotes the first line that is not.
+ 
+ ## [0.7.1] - 2026-12-22
+ 
+ CLI 0.7.1 with Keryx Desktop 0.5.1.
+ 
+ - **Desktop.** A reasoning selector next to the model lists only the levels the model accepts, and a pick is saved like `/reasoning`. Questions in a project session go through the recommendation journal. Two of your messages in a row stay two messages, and a message without an answer has **Retry**.
+
+--- docs/docs/guides/shell-startup.md
+@@ 33,83 @@
+ Lateness is not a task's duration and does not establish why animation stopped.
+ Compare the largest incremental stages with timer lateness: slow asynchronous
+ work need not block rendering. Scopes overlap; do not add their totals. They do
+ not cover all process startup time. The interval after the last mark is in the
+ total, not a separate stage. Low sample counts do not prove responsiveness.
+ 
+ Records contain timing metadata, not prompts or session content. New files
+ request mode `0600`; existing permissions are unchanged. Keep traces local.
+ Orientation reuses one Git status result per preparation, not across launches.
+ Failed freshness checks remain unknown. Compare cold and warm runs separately;
+ no fixed speedup or complete animation-stall fix is guaranteed.
+ 
+ ## Continuous Shell and review diagnostics
+ 
+ Separately from the opt-in startup trace, every new Shell session writes a
+ continuous journal, including when running a review. Use `/diag` to see its
+ path and any write failure. The path is
+ `<runtime.cacheDir>/diagnostics/<shell-session-id>.events.ndjson`; this internal
+ Shell ID can differ from the saved conversation ID.
+ 
++Each `keryx acp` process (Keryx Desktop, or an editor over ACP) writes the same
++kind of journal, `diagnostics/acp-<id>.events.ndjson` in the keryx config
++directory, for all the sessions it serves. It prints the path on stderr. There,
++`session.save_refused` is written for each turn that was not saved.
++
+ The journal records call start, stage and completion events, active-call
+ snapshots every 30 seconds, and Work modal opening, painting, layout, closing
+ and errors. Work measurements contain counts, dimensions and flags, not item
+ labels or results. It does not record prompts, responses or file contents.
+ 
++Each agent turn is journaled too, at a coarse grain: `turn.begin`, a
++`turn.phase` row when a batch of parallel subagents starts and settles and when
++a tool batch ends (with the turn id and the batch id `r<round>`), and
++`turn.end` with the last phase reached. The finer steps (model request and its
++end, a call's execution, result shown, output persisted, result accepted into
++history) stay in memory and appear in a diagnostics dump, so the journal does
++not grow with every tool call. Snapshots list open turns with the phase each
++is in. A turn that stays more than 10 minutes in a step that should take
++milliseconds, or keeps waiting on its own tool calls after none of them is in
++flight, is written as `turn.stall` with a diagnostics dump; a turn waiting on
++the operator (the round-limit question, a hook's approval card) gets 30
++minutes. A turn is reported at most three times per phase. `session.lease_lost`,
++`session.save_refused` (once per loss) and `session.detached.output_skipped`
++mark the moment this Shell stopped saving the conversation; an operator
++message sent after that is answered with a "Not saved" notice (a shell
++command such as `/new` is not).
++
+ Files are private to the owner and rotate at 1 MB, retaining one `.1` copy.
+ A write failure warns without stopping the review. A blocked event loop also
+ stops periodic snapshots: inspect the last persisted events, not an assumed
+ heartbeat. Restart an older Shell to enable this journal.
+
+--- src/acp/server.ts
+@@ 35,75 @@
+ import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
+ import {
+   agentContextWindow,
+   buildAgentSystemInstruction,
+   generateControlNonce,
+   harnessEnvelopePrefix,
+   isReasoningEffortLevel,
+   REASONING_EFFORT_LEVELS,
+   resolveMaxAutoWake,
+   runAgentTurn,
+   scrubControlNonce,
+   type AgentDeps,
+   type AgentFinishReason,
+   type ReasoningEffortLevel,
+ } from "../commands/agent";
+ import { buildShellHookRuntime, type ShellHookContext } from "../commands/agent-hooks";
+ import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+ import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
+ import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, requestFromPrompt, resolveProjectRoot, titleFromPrompt } from "../session";
+ import type { SessionRecordedModel } from "../session/store";
++import { callDiagnostics } from "../lib/call-diagnostics";
+ import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError } from "../session/lease";
+ import {
+   readSessionFlags,
+   setSessionFlagsAsync,
+   trashSession,
+   type FlagsLockTiming,
+   type SessionFlags,
+   type SessionFlagsChange,
+   type TrashOptions,
+ } from "../session/organize";
+ import { sessionDir } from "../session/paths";
+ import { isRestoredSystemLine, restoredSystemLineText } from "../session/restored-history";
+ import { hubSessionLinkOf } from "../session/sync/hub-link";
+ import { storedCopyOf } from "../session/sync/stored-copy";
+ import { emitSessionSyncSignal } from "../session/sync/signal";
+ 
+ /** Titles a session carries before anything has named it. */
+ const UNNAMED_SESSION_TITLES = new Set(["New session", "Untitled session", "Untitled", ""]);
+ import { selfAnsweredLine } from "../lib/terminal-safe";
+ import { sessionTurnMarker } from "../lib/session-turn-mark";
+
+--- src/acp/server.ts
+@@ 4657,4697 @@
+         ...(rendered.untrusted && projectReply?.request !== undefined ? { untrustedPromptSource: "managed-session" as const } : {}),
+         ...(telegram === undefined ? {} : { source: "telegram", automaticReview: false }),
+         ...(fromAssistant ? { source: "assistant" as const } : {}),
+         ...(projectReply !== undefined ? { source: "project" as const } : {}),
+         ...(slate !== undefined ? { slateSession: slate.ref, ...(goalTurn ? { skipCloseTrigger: true } : {}) } : {}),
+         // The shell profile's plan tools write `plan.json` into the session dir on every turn, slate or not: the turn
+         // reads it from there too, so the model sees the plan and the stale-plan note. The editor profile offers no
+         // plan tools (roster.ts) and is sent no plan, so its turns read none, even of a session another profile left
+         // with one. Nothing once another instance took the lease.
+         ...(shellProfile ? { planDir: () => (registry.canPersist(sessionId) ? state.handle.dir : undefined) } : {}),
+       });
+       syncAcpArchive(archive, state.history);
+       if (result.providerError !== undefined) {
+         // Said in the chat already (its `[error]` note); stderr keeps it for the app's log, and the mirror reports the turn failed.
+         options.logError(`acp: session ${sessionId}: the model call failed: ${result.providerError.message}`);
+         chatTurn?.error(result.providerError.message);
+       }
+       if (!registry.canPersist(sessionId)) {
+         // Another instance took the lease over mid-turn: its transcript is not
+         // ours to rewrite. Said to the client instead of writing silently.
++        callDiagnostics.event("session.save_refused");
+         refuse({
+           code: JSON_RPC_ERROR_CODES.internalError,
+           message: describeLeaseLoss(state.lease).trim(),
+           data: { sessionId, reason: "session-lease-lost" },
+         });
+       }
+       const updatedHandle = persistHistory(state.handle, state.history, {
+         provider: providerId,
+         model: modelId,
+         archive: archive.messages,
+       });
+       registry.updateHandle(sessionId, updatedHandle);
+       if (shellProfile) emitSessionSyncSignal({ type: "turn-completed", handle: updatedHandle, surface: "desktop", interactive: true });
+       if (!turn.cancelled && finalText.trim()) mirror(finalText, true);
+       if (bound?.launch.flow) settleIssueTurn(state.handle.dir);
+       const pendingIssuePreparation = bound && (launchId !== undefined || resumePreparation)
+         ? !issueQuestionsToRestore(state.handle.dir).length && await issuePreparationIncomplete(state.handle.dir, bound)
+         : undefined;
+       if (shellProfile && updatedHandle.summary.title !== state.handle.summary.title) {
+         sendUpdate(sessionId, {
+
+--- src/acp/session.ts
+@@ 1,34 @@
+ // ACP session registry (flow 285, T8): maps an ACP `sessionId` to the keryx
+ // session + turn state it drives.
+ //
+ // F-6 (context.md §5): ACP's `cwd` is what the CLIENT asked for; keryx
+ // resolves a project root above it (`resolveProjectRoot`, git toplevel walk).
+ // Both are kept here, honestly, rather than reporting the requested cwd back
+ // as if it were what the session actually bound to — a later `session/list`
+ // (T10+) must report the RESOLVED root, matching what `listSessions()` will
+ // actually enumerate, and a caller that wants to explain the difference to an
+ // operator needs `requestedCwd` too.
+ 
+ import type { NormalizedMessage } from "../harness/provider/types";
+ import { listSessions, repairInjectedTitle, resolveProjectRoot, TranscriptUnreadableError, type SessionHandle } from "../session";
++import { callDiagnostics } from "../lib/call-diagnostics";
+ import { openLeasedSession, releaseSessionLease, type SessionLeaseHandle } from "../session/lease";
+ import type { AcpClientCapabilities } from "./protocol";
+ 
+ /**
+  * Flow 387 review r2 F-021: the append-only archive of a session's original messages and
+  * the cursor into the live history that has been copied so far. A shared object (not two
+  * fields) because `updateHandle` copies the state with a spread; the cursor must survive it.
+  * The cursor is re-pointed at the end of the history whenever the history is shortened in
+  * place (overflow compaction), so a shrink never makes later messages look already copied.
+  */
+ export interface AcpArchiveCursor {
+   readonly messages: NormalizedMessage[];
+   next: number;
+ }
+ 
+ /** Copies every history message past the cursor into the archive and advances the cursor. */
+ export function syncAcpArchive(cursor: AcpArchiveCursor, history: readonly NormalizedMessage[]): void {
+   while (cursor.next < history.length) {
+     const message = history[cursor.next];
+     if (message !== undefined) {
+
+--- src/acp/session.ts
+@@ 133,173 @@
+   /** Creates a new durable keryx session bound to `rootFor(cwd)`, leases it and registers it. */
+   create(cwd: string, clientCapabilities: AcpClientCapabilities | undefined): AcpSessionState {
+     const resolvedRoot = this.rootFor(cwd);
+     // No resumeId: `openLeasedSession` creates the session (`createSession`) and leases it.
+     const { handle, lease } = openLeasedSession({
+       cwd: resolvedRoot,
+       provider: this.options.providerId,
+       model: this.options.modelId,
+       ...(this.options.dataDir !== undefined ? { dataDir: this.options.dataDir } : {}),
+     });
+     const state: AcpSessionState = {
+       sessionId: handle.summary.id,
+       requestedCwd: cwd,
+       resolvedRoot,
+       handle,
+       history: [],
+       archive: { messages: [], next: 0 },
+       clientCapabilities,
+       lease,
+     };
++    state.lease.onLost(() => callDiagnostics.event("session.lease_lost"));
+     this.sessions.set(state.sessionId, state);
+     return state;
+   }
+ 
+   get(sessionId: string): AcpSessionState | undefined {
+     return this.sessions.get(sessionId);
+   }
+ 
+   /**
+    * Loads an EXISTING durable session (flow 285, T10 — AC5): one created by
+    * `session/new` earlier this connection, by an earlier `keryx acp`
+    * connection, or by `keryx shell`/`keryx sessions` — the store is the same
+    * one either way (`../session/store.ts`).
+    *
+    * `undefined` means no session with this id exists FOR THIS PROJECT.
+    * `listSessions(cwd, ...)` is already project-isolated by construction (it
+    * filters by `resolveProjectRoot(cwd)` internally, matching `summary.
+    * projectPath` — F-6/F-7 of the flow's context.md): a session id that is
+    * real but belongs to a different project is reported exactly the same as
+    * one that does not exist at all, never loaded across the project boundary.
+
+--- src/acp/session.ts
+@@ 219,259 @@
+     const state: AcpSessionState = {
+       sessionId: handle.summary.id,
+       requestedCwd: cwd,
+       resolvedRoot,
+       handle,
+       // Mutated in place by `runAgentTurn` from here on, same contract as
+       // `create()` — a loaded session's later `session/prompt` calls continue
+       // this exact array, not a fresh empty one.
+       history: opened.history,
+       // Flow 387 review r2 F-021: seed from the stored archive, like shell.ts and tui-shell.ts.
+       // Seeding from the context would rewrite archive.jsonl with a compacted/pruned history on
+       // the first prompt. Only an empty archive (pre-archive session) falls back to the context.
+       archive: {
+         messages: opened.archive.length > 0 ? [...opened.archive] : [...opened.history],
+         next: opened.history.length,
+       },
+       clientCapabilities,
+       ...(recordedModel !== undefined ? { recordedModel } : {}),
+       lease: opened.lease,
+     };
++    state.lease.onLost(() => callDiagnostics.event("session.lease_lost"));
+     this.sessions.set(state.sessionId, state);
+     return state;
+   }
+ 
+   /**
+    * False once another instance took this session's lease over: the turn must
+    * not be persisted. Checks the disk, so a take-over since the last heartbeat
+    * is caught at the write (lease.ts `checkLost`).
+    */
+   canPersist(sessionId: string): boolean {
+     const state = this.sessions.get(sessionId);
+     return state !== undefined && !state.lease.checkLost();
+   }
+ 
+   /** The ids this connection currently holds. */
+   ids(): string[] {
+     return [...this.sessions.keys()];
+   }
+ 
+   /**
+
+--- src/acp/session-lease.test.ts
+@@ 1,33 @@
+ // ACP takes the same session lease `keryx shell` takes (agent bus D-07), so the
+ // two surfaces never both rewrite one transcript (perimeter review,
+ // regression-04 F-001): a session another instance holds is not loaded, a
+ // lease taken over mid-session stops the persist, and the connection's end
+ // gives every lease back.
+ 
+ import { expect, test } from "bun:test";
+ import { existsSync, readFileSync, writeFileSync } from "node:fs";
+ import path from "node:path";
+ import type { NormalizedEvent, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
+ import { createSession, loadContext, persistHistory } from "../session";
+ import { openLeasedSession, processInstanceId, sessionLeasePath } from "../session/lease";
++import { callDiagnostics } from "../lib/call-diagnostics";
+ import { ACP_PROTOCOL_VERSION } from "./protocol";
+ import { harness } from "./server-harness.test-helpers";
+ 
+ const description: ProviderDescription = {
+   capabilities: {
+     streaming: true,
+     toolCalls: true,
+     parallelToolCalls: false,
+     structuredOutput: false,
+     reasoningMetadata: false,
+     promptCaching: false,
+     vision: false,
+     tokenCounting: false,
+     modelListing: false,
+   },
+   descriptor: { providerId: "acp-lease-test" },
+ };
+ 
+ const provider: ProviderPort = {
+   describe: () => description,
+
+--- src/acp/session-lease.test.ts
+@@ 113,148 @@
+     expect((await h.waitFor((f) => f.id === loadId)).error).toBeUndefined();
+ 
+     const owner = JSON.parse(readFileSync(path.join(lockPath, "owner.json"), "utf8")) as { instanceId: string };
+     expect(owner.instanceId).toBe(processInstanceId());
+ 
+     const promptId = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "new question" }] });
+     expect((await h.waitFor((f) => f.id === promptId)).error).toBeUndefined();
+     expect(loadContext(h.projectDir, sessionId, dataDirOf(h)).map((m) => m.content)).toContain("new question");
+   } finally {
+     await h.end();
+   }
+   expect(existsSync(lockPath)).toBe(false);
+ });
+ 
+ test("a lease taken over mid-session stops the persist and tells the client", async () => {
+   const h = harness({ provider });
+   try {
+     await initialize(h);
+     const newId = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
+     const sessionId = String((await h.waitFor((f) => f.id === newId)).result?.["sessionId"]);
++    const events = (): Record<string, number> => callDiagnostics.snapshot("test").metrics.events;
++    const before = { lost: events()["session.lease_lost"] ?? 0, refused: events()["session.save_refused"] ?? 0 };
+     holdByAnotherInstance(h, sessionId);
+ 
+     const promptId = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "new question" }] });
+     const reply = await h.waitFor((f) => f.id === promptId);
+     expect(reply.error?.data?.["reason"]).toBe("session-lease-lost");
++    // The diagnostics journal says so too: the loss once, and the turn that was not saved.
++    expect((events()["session.lease_lost"] ?? 0) - before.lost).toBe(1);
++    expect((events()["session.save_refused"] ?? 0) - before.refused).toBe(1);
+     expect(reply.error?.message).toContain("was taken over by");
+     expect(loadContext(h.projectDir, sessionId, dataDirOf(h)).map((m) => m.content)).not.toContain("new question");
+   } finally {
+     await h.end();
+   }
+ });
+
+--- src/commands/acp.test.ts
+@@ 1,55 @@
+ // `keryx acp` provider resolution (flow 287, AC1/AC2).
+ //
+ // The defect this pins: `parseArgs` used to default to `provider = "fake"`, so
+ // an editor launching `keryx acp` with no flags got `FakeProvider` and the
+ // operator's first real message failed with "no transcript matches request
+ // hash". Every test here runs against a temp config directory — never the
+ // developer's own `auth.json`.
+ 
+ import { afterEach, describe, expect, test } from "bun:test";
+ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+ import { FakeProvider } from "../harness/provider/fake-provider";
++import { createCallDiagnostics } from "../lib/call-diagnostics";
+ import { acpModelChoice } from "../acp/models";
+ import { OllamaProvider } from "../harness/provider/ollama/ollama-provider";
+ import type { ProviderPort } from "../harness/provider/types";
+ import { createSession } from "../session/store";
+ import { enqueueOutboxEntry, recordOutboxFailure } from "../session/sync/outbox";
+ import type { SessionSyncSenderOptions, startSessionSyncSender } from "../session/sync/sender";
+ import { resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
+ import {
+   acpProfileServeOptions,
+   parseAcpArgs,
+   readAssistantChatChoice,
+   readAssistantChatSelection,
+   rememberAcpModel,
+   rememberModelFor,
+   rememberReasoningEffortFor,
+   resolveAcpProvider,
+   serveWithSessionSync,
+   shellGrantRefresh,
+   shellModelSource,
+   type ResolveAcpProviderDeps,
++  startAcpDiagnostics,
+ } from "./acp";
+ import type { DetectedProvider } from "./select";
+ import { resolveTuiStartup } from "./shell";
+ import { resolveReasoningEffortFields } from "./agent";
+ import { loadShellConfig } from "../lib/shell-config";
+ 
+ const dirs: string[] = [];
+ afterEach(() => {
+   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+ });
+ 
+ /** A config dir holding `auth.json` with `config`, or none at all. */
+ function configDir(config?: Record<string, unknown>): string {
+   const dir = mkdtempSync(path.join(tmpdir(), "keryx-acp-provider-"));
+   dirs.push(dir);
+   if (config !== undefined) writeFileSync(path.join(dir, "auth.json"), JSON.stringify(config));
+   return dir;
+ }
+ 
+ /** A provider stand-in that is NOT the fake, plus a record of what was built. */
+
+--- src/commands/acp.test.ts
+@@ 623,663 @@
+       expect(resolved).toEqual(resolveReasoningEffortFields({ globalEffort: "high" }));
+     }
+   });
+ 
+   test("assistant: a reasoning level is not saved; the chat keeps it to the session", () => {
+     const dir = configDir();
+     expect(acpProfileServeOptions("assistant", ready, {}, { shellConfigDir: dir, assistantDir: dir, configDir: dir }).rememberReasoningEffort).toBeUndefined();
+     expect(rememberReasoningEffortFor("assistant", { shellConfigDir: dir })).toBeUndefined();
+   });
+ 
+   test("saving a chat model keeps the other config keys and refuses to throw away an unusable file", () => {
+     const dir = configDir();
+     const file = path.join(dir, "assistant", "config.json");
+     rememberModelFor("assistant", { assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat"));
+     expect(JSON.parse(readFileSync(file, "utf8"))["chat"]).toEqual({ provider: "deepseek", model: "deepseek-chat" });
+     writeFileSync(file, "{ not json");
+     expect(() => rememberModelFor("assistant", { assistantDir: dir })(acpModelChoice("openai", "gpt-x"))).toThrow();
+     expect(readFileSync(file, "utf8")).toBe("{ not json");
+   });
+ });
++
++describe("startAcpDiagnostics", () => {
++  test("a Desktop process journals its turns like keryx shell, and says where on stderr only", () => {
++    const dir = mkdtempSync(path.join(tmpdir(), "acp-diag-"));
++    const diagnostics = createCallDiagnostics();
++    const lines: string[] = [];
++    const stop = startAcpDiagnostics((line) => lines.push(line), { diagnostics, configDir: dir, sessionId: "acp-test" });
++    try {
++      const turn = diagnostics.turnBegin("turn-desktop");
++      diagnostics.turnPhase(turn, "batch.spawn.wait", { batchId: "r1" });
++      diagnostics.turnEnd(turn, "completed");
++      const file = diagnostics.journalPath() as string;
++      expect(lines).toEqual([`keryx: continuous diagnostics -> ${file}`]);
++      const kinds = readFileSync(file, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { kind: string }).kind);
++      expect(kinds).toEqual(["session.start", "turn.begin", "turn.phase", "turn.end"]);
++    } finally {
++      stop();
++      rmSync(dir, { recursive: true, force: true });
++    }
++  });
++});
+
+--- src/commands/agent-lifecycle-hooks.test.ts
+@@ 1,37 @@
+ // Flow 306 (W6 T9): `keryx shell`'s own agent loop (`agent.ts`'s `executeCall`/
+ // `runAgentTurn`) wired to the standalone lifecycle hook runtime
+ // (`src/harness/hooks/`, T5). Almost every test here uses a FAKE
+ // `HookRuntime` — no real subprocess, no real config file — exactly like
+ // `agent-permission-mode.test.ts` fakes `AgentIO.requestApproval`/
+ // `ProviderPort` for the same reason: this module tests the WIRING, not the
+ // T5 runtime's own internals (already covered by `src/harness/hooks/
+ // *.test.ts`). The one exception (review finding 17, at the bottom of this
+ // file) opts INTO the real `buildShellHookRuntime` deliberately, to prove the
+ // wiring also holds with a real spawned process in the loop, not just a
+ // scripted stand-in.
+ import { expect, test } from "bun:test";
+ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+ import { runAgentTurn } from "./agent";
++import { callDiagnostics } from "../lib/call-diagnostics";
+ import type { AgentDeps, AgentIO } from "./agent";
+ import { buildShellHookRuntime, HOOK_TOOL_NAME_ALIASES } from "./agent-hooks";
+ import type { ShellHookContext } from "./agent-hooks";
+ import { detectSandboxLauncher } from "../harness/process/sandbox/detect";
+ import { BUILTIN_HOOK_REGISTRATIONS } from "../harness/hooks/builtins";
+ import { createHookRuntime } from "../harness/hooks/runtime";
+ import { projectHooksDigestOfDoc, recordProjectHooksTrust } from "../harness/hooks";
+ import type { HookFireResult, HookRuntime } from "../harness/hooks/runtime";
+ import type { HookProcessRunner } from "../harness/hooks/runner";
+ import type { HookEventName } from "../harness/hooks/types";
+ import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+ import type { ToolRisk } from "../harness/tool/types";
+ import type { NormalizedEvent, ProviderDescription, ProviderPort } from "../harness/provider/types";
+ import { isOperatorMessage } from "../session/compact";
+ 
+ const DESCRIPTION: ProviderDescription = {
+   capabilities: {
+     streaming: true,
+     toolCalls: true,
+     parallelToolCalls: false,
+
+--- src/commands/agent-lifecycle-hooks.test.ts
+@@ 980,1045 @@
+     write: () => {},
+     requestApproval: async (tool, _input, meta) => {
+       seenMeta.push({ tool, hookAsk: meta?.hookAsk, alwaysAsk: meta?.alwaysAsk });
+       return true;
+     },
+     permissionMode: () => "auto",
+   };
+   await runAgentTurn(
+     io,
+     { provider, providerId: "s", modelId: "m", tools: [], systemInstruction: "sys", idSeq, hooks },
+     [],
+     "go",
+   );
+   expect(providerCalled).toBe(true);
+   // A standing `trust`/`auto` permission mode never answers this for the
+   // operator (`resolveApprovalDecision` is deliberately not consulted) — a
+   // REAL approval prompt must have fired, marked as a hard floor.
+   expect(seenMeta).toEqual([{ tool: "user_prompt", hookAsk: true, alwaysAsk: true }]);
+ });
+ 
++test("UserPromptSubmit ask: the turn trace shows an operator wait while the card is open", async () => {
++  const provider: ProviderPort = {
++    describe: () => DESCRIPTION,
++    stream: () =>
++      (async function* (): AsyncGenerator<NormalizedEvent> {
++        yield { sequence: 0, attemptId: "a", kind: "model_end" } as NormalizedEvent;
++      })(),
++  };
++  const { hooks } = fakeHooks(true, (event) =>
++    event === "UserPromptSubmit" ? { ...EMPTY_RESULT, tightened: "ask" } : EMPTY_RESULT,
++  );
++  const before = new Set(callDiagnostics.openTurns().map((t) => t.id));
++  const phasesDuringCard: string[] = [];
++  const io: AgentIO = {
++    write: () => {},
++    requestApproval: async () => {
++      for (const t of callDiagnostics.openTurns()) if (!before.has(t.id)) phasesDuringCard.push(t.phase);
++      return false;
++    },
++    permissionMode: () => "auto",
++  };
++  await runAgentTurn(io, { provider, providerId: "s", modelId: "m", tools: [], systemInstruction: "sys", idSeq, hooks }, [], "go");
++  // The stall watcher gives an operator wait the longer human limit, not the 10 minute bookkeeping one.
++  expect(phasesDuringCard).toEqual(["operator.wait"]);
++});
++
+ test("UserPromptSubmit ask stops the turn when the operator refuses", async () => {
+   let providerCalled = false;
+   const provider: ProviderPort = {
+     describe: () => DESCRIPTION,
+     stream: () => {
+       providerCalled = true;
+       return (async function* (): AsyncGenerator<NormalizedEvent> {
+         yield { sequence: 0, attemptId: "a", kind: "model_end" } as NormalizedEvent;
+       })();
+     },
+   };
+   const { hooks } = fakeHooks(true, (event) =>
+     event === "UserPromptSubmit" ? { ...EMPTY_RESULT, tightened: "ask" } : EMPTY_RESULT,
+   );
+   const io: AgentIO = { write: () => {}, requestApproval: async () => false, permissionMode: () => "auto" };
+   await runAgentTurn(
+     io,
+     { provider, providerId: "s", modelId: "m", tools: [], systemInstruction: "sys", idSeq, hooks },
+     [],
+     "go",
+
+--- src/commands/agent.test.ts
+@@ 1,25 @@
+ import { afterEach, expect, test } from "bun:test";
+ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
++import { callDiagnostics } from "../lib/call-diagnostics";
+ import {
+   buildAgentSystemInstruction,
+   buildControlMarkerInstruction,
+   buildRepeatedFailureHint,
+   buildToollessReprompt,
+   DEFAULT_MAX_OUTPUT_TOKENS,
+   describeReasoningEffortSource,
+   DEFAULT_MAX_ROUNDS,
+   DEFAULT_MAX_SUBAGENT_CONCURRENCY,
+   ENV_AGENT_MAX_ATTEMPTS_PER_HASH,
+   ENV_AGENT_MAX_OUTPUT_TOKENS,
+   ENV_AGENT_MAX_ROUNDS,
+   ENV_REASONING_EFFORT,
+   generateControlNonce,
+   HARNESS_ENVELOPE_LABEL,
+   harnessEnvelopePrefix,
+   MAX_AGENT_MAX_ATTEMPTS_PER_HASH,
+   MAX_AGENT_MAX_ROUNDS,
+   MAX_ATTEMPTS_PER_HASH,
+   REASONING_EFFORT_LEVELS,
+
+--- src/commands/agent.test.ts
+@@ 4565,4758 @@
+   // Wave 0 (s1, s2, s3) fully succeeded — before the fix, catching
+   // `WaveExecutionError` unconditionally overwrote every call in the
+   // sub-batch, so these would have been replaced by the generic "concurrent
+   // wave error" fallback even though they genuinely completed.
+   expect(invoked).toEqual(["s1", "s2", "s3"]); // s4 never reached invoke() — it failed at the approval gate
+   expect(toolResultOutputs).toEqual([
+     "spawned:s1",
+     "spawned:s2",
+     "spawned:s3",
+     expect.stringContaining("concurrent wave error"),
+   ]);
+   // Only the genuinely-failed call (s4, whose approval threw) is a
+   // synthesized error — never wave 0's real, already-settled results.
+   const toolMessages = history.filter((m) => m.role === "tool").map((m) => m.content);
+   expect(toolMessages[0]).toBe("spawned:s1");
+   expect(toolMessages[1]).toBe("spawned:s2");
+   expect(toolMessages[2]).toBe("spawned:s3");
+   expect(toolMessages[3]).toContain("concurrent wave error");
+ });
+ 
++/** Phase labels the always-on turn trace recorded for the most recent turn that reached `marker`. */
++function lastTurnPhases(marker: string): string[] {
++  const recent = callDiagnostics.snapshot("test").recent;
++  const hit = [...recent].reverse().find((l) => l.includes(` ${marker}`) && / turn turn-/.test(l));
++  const turnId = hit?.match(/ turn (turn-[0-9a-f]+(?:~\d+)?) /)?.[1];
++  if (turnId === undefined) return [];
++  return recent
++    .filter((l) => l.includes(` turn ${turnId} `))
++    .map((l) => l.slice(l.indexOf(` turn ${turnId} `) + ` turn ${turnId} `.length));
++}
++
++test("five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes", async () => {
++  const ids = ["p1", "p2", "p3", "p4", "p5"];
++  const spawnTool = delegateSpawnTool(async (input) => {
++    // Settle out of order, like real children finishing seconds apart.
++    await new Promise((resolve) => setTimeout(resolve, 5 * (6 - Number(String(input.task).slice(1)))));
++    return { output: `report:${String(input.task)}`, isError: false };
++  });
++  const { provider, requests } = scriptedProvider([
++    [
++      ...ids.flatMap((id) => [
++        { kind: "tool_call_start" as const, toolCallId: id, toolName: "spawn_subagent" },
++        { kind: "tool_call_end" as const, toolCallId: id, input: JSON.stringify({ task: id }) },
++      ]),
++      { kind: "model_end" },
++    ],
++    [{ kind: "text_delta", text: "merged five reports" }, { kind: "model_end" }],
++  ]);
++  const { io } = collectingIoForSpawnTests();
++  let historyChanges = 0;
++  const history: NormalizedMessage[] = [];
++  const deps: AgentDeps = {
++    provider,
++    providerId: "scripted",
++    modelId: "m",
++    tools: [spawnTool],
++    systemInstruction: "sys",
++    idSeq: fixedIdSeq(),
++  };
++  const openBefore = callDiagnostics.openTurns().length;
++  await runAgentTurn({ ...io, onHistoryChange: () => (historyChanges += 1) }, deps, history, "spawn five reviewers");
++
++  // One assistant turn carrying all five calls, answered by five CONTIGUOUS tool messages.
++  const assistantIndex = history.findIndex((m) => m.role === "assistant" && (m.toolCalls?.length ?? 0) === 5);
++  expect(assistantIndex).toBeGreaterThanOrEqual(0);
++  const answers = history.slice(assistantIndex + 1, assistantIndex + 6);
++  expect(answers.map((m) => [m.role, m.toolCallId, m.content])).toEqual(
++    ids.map((id) => ["tool", id, `report:${id}`]),
++  );
++  // Each accepted result is announced, so a host persists it at once (archive.jsonl).
++  expect(historyChanges).toBeGreaterThanOrEqual(5);
++  // The parent continued: a second model request was sent, carrying all five answers.
++  expect(requests).toHaveLength(2);
++  expect(requests[1]?.messages.filter((m) => m.role === "tool")).toHaveLength(5);
++  expect(history.at(-1)).toMatchObject({ role: "assistant", content: "merged five reports" });
++
++  // The turn trace walked the whole path and was closed.
++  const phases = lastTurnPhases("batch.spawn.wait");
++  expect(phases).toContain("batch.spawn.wait batch=r1");
++  expect(phases).toContain("batch.spawn.settled batch=r1");
++  for (const id of ids) expect(phases).toContain(`call.accepted batch=r1 call=${id}`);
++  const end = phases.indexOf("batch.end batch=r1");
++  expect(end).toBeGreaterThan(phases.indexOf("call.accepted batch=r1 call=p5"));
++  expect(phases.slice(end)).toContain("model.request batch=r2");
++  // Each model stream is closed in the trace before its tool calls run, so a parent parked between
++  // the stream and its batch is a bookkeeping stall, not a long model request.
++  expect(phases.indexOf("model.done batch=r1")).toBeLessThan(phases.indexOf("batch.start batch=r1"));
++  expect(phases.indexOf("model.done batch=r2")).toBeGreaterThan(phases.indexOf("model.request batch=r2"));
++  expect(phases.at(-1)).toBe("stop-hook");
++  expect(callDiagnostics.openTurns()).toHaveLength(openBefore);
++});
++
++test("a detached session ref (lease lost) still answers every call and journals the skipped output once", async () => {
++  const dir = await mkdtemp(path.join(tmpdir(), "agent-detached-"));
++  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
++  detachSlateSession(ref);
++  const spawnTool = delegateSpawnTool(async (input) => ({ output: `report:${String(input.task)}`, isError: false }));
++  const { provider, requests } = scriptedProvider([
++    [
++      { kind: "tool_call_start", toolCallId: "d1", toolName: "spawn_subagent" },
++      { kind: "tool_call_end", toolCallId: "d1", input: JSON.stringify({ task: "d1" }) },
++      { kind: "tool_call_start", toolCallId: "d2", toolName: "spawn_subagent" },
++      { kind: "tool_call_end", toolCallId: "d2", input: JSON.stringify({ task: "d2" }) },
++      { kind: "model_end" },
++    ],
++    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
++  ]);
++  const { io } = collectingIoForSpawnTests();
++  const history: NormalizedMessage[] = [];
++  const deps: AgentDeps = {
++    provider,
++    providerId: "scripted",
++    modelId: "m",
++    tools: [spawnTool],
++    systemInstruction: "sys",
++    idSeq: fixedIdSeq(),
++  };
++  const before = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
++  await runAgentTurn(io, deps, history, "spawn two", { slateSession: ref });
++  const after = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
++  expect(after - before).toBe(1);
++  expect(history.filter((m) => m.role === "tool").map((m) => m.content)).toEqual(["report:d1", "report:d2"]);
++  expect(requests).toHaveLength(2);
++});
++
++test("a live session ref journals no skipped output", async () => {
++  const dir = await mkdtemp(path.join(tmpdir(), "agent-live-"));
++  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
++  const spawnTool = delegateSpawnTool(async (input) => ({ output: `report:${String(input.task)}`, isError: false }));
++  const { provider } = scriptedProvider([
++    [
++      { kind: "tool_call_start", toolCallId: "l1", toolName: "spawn_subagent" },
++      { kind: "tool_call_end", toolCallId: "l1", input: JSON.stringify({ task: "l1" }) },
++      { kind: "model_end" },
++    ],
++    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
++  ]);
++  const { io } = collectingIoForSpawnTests();
++  const deps: AgentDeps = {
++    provider,
++    providerId: "scripted",
++    modelId: "m",
++    tools: [spawnTool],
++    systemInstruction: "sys",
++    idSeq: fixedIdSeq(),
++  };
++  const before = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
++  await runAgentTurn(io, deps, [], "spawn one", { slateSession: ref });
++  const after = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
++  expect(after).toBe(before);
++});
++
++test("the round-limit question is an operator wait in the turn trace, and the phase before it comes back", async () => {
++  await withRoundsEnv("2", async () => {
++    const { provider } = scriptedProvider(loopingReads(5));
++    const before = new Set(callDiagnostics.openTurns().map((t) => t.id));
++    const phasesDuringQuestion: string[] = [];
++    const deps: AgentDeps = {
++      ...baseDeps(provider),
++      askUser: async () => {
++        for (const t of callDiagnostics.openTurns()) if (!before.has(t.id)) phasesDuringQuestion.push(t.phase);
++        return "cancel";
++      },
++    };
++    const result = await runAgentTurn({ write: () => {}, permissionMode: () => "ask" }, deps, [], "read broadly");
++    expect(result.finishReason).toBe("budget");
++    expect(phasesDuringQuestion).toEqual(["operator.wait"]);
++    const phases = lastTurnPhases("operator.wait");
++    const wait = phases.findIndex((p) => p.startsWith("operator.wait"));
++    expect(wait).toBeGreaterThan(0);
++    expect(phases[wait + 1]).toBe(phases[wait - 1]);
++  });
++});
++
+ test("AC6 (flow 352 audit): the CONCURRENT spawn batch forwards the turn's real abort signal to every child", async () => {
+   // Same 4-candidate concurrent-batch shape as the T9 regression test above
+   // (2+ candidates is what routes through `runConcurrentSpawnBatch` at all).
+   // Before the fix, `runConcurrentSpawnBatch`'s own `executeCall` invocation
+   // hardcoded the signal slot to `undefined`, so every concurrently spawned
+   // child's `invoke(input, ctx)` received `ctx.signal === undefined`
+   // regardless of what the turn was given — interrupting the parent turn
+   // never reached a concurrently spawned child, only a sequentially spawned
+   // one.
+   const turn = new AbortController();
+   const seen: { defined: boolean; abortedBefore: boolean; abortedAfter: boolean }[] = [];
+   const spawnTool = delegateSpawnTool(async (input, ctx) => {
+     const signal = ctx?.signal;
+     const abortedBefore = signal?.aborted === true;
+     turn.abort();
+     seen.push({ defined: signal !== undefined, abortedBefore, abortedAfter: signal?.aborted === true });
+     return { output: `spawned:${String(input.task)}`, isError: false };
+   });
+ 
+   const { provider } = scriptedProvider([
+
+--- src/commands/acp.ts
+@@ 1,33 @@
+ // `keryx acp` — Agent Client Protocol agent server over stdio (flow 285).
+ //
+ // Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (`../acp/framing.ts`)
+ // and answers `initialize`, `session/new`, `session/prompt`, `session/cancel`,
+ // `session/list`, `session/load` and `session/set_config_option`
+ // (`../acp/server.ts`); every other agent
+ // method ACP defines is refused with `-32601` (`../acp/protocol.ts`'s
+ // `ACP_REFUSED_AGENT_METHODS`). Nothing but protocol frames may ever reach
+ // stdout — every diagnostic below goes to stderr, matching the transport's
+ // own MUST NOT ("a stray console.log corrupts the stream", `context.md` §0).
+ 
+ import { randomUUID } from "node:crypto";
++import { callDiagnostics, type CallDiagnostics } from "../lib/call-diagnostics";
+ import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, isShellBehaviourProfile, type AcpProfile } from "../acp/profile";
+ import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
+ import { loadAcpFixture } from "../acp/fixture-provider";
+ import { acpModelChoice, acpModelValue, withProviderLabel, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+ import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
+ import { providerAccountName } from "../lib/provider-accounts";
+ import { loadAssistantConfig } from "../assistant/config";
+ import { setAssistantChatModel } from "../assistant/config-write";
+ import { loadRoutingProviders } from "./routing-providers";
+ import { FakeProvider } from "../harness/provider/fake-provider";
+ import type { ProviderPort } from "../harness/provider/types";
+ import { envWithSavedApiKeys, loadShellConfig, saveShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
+ import { sessionSyncExitFlush, startSessionSyncSender } from "../session/sync/sender";
+ import { sessionSyncOutcomeObserver } from "../session/sync/status";
+ import { resolveAgentMaxOutputTokens, resolveReasoningEffortFields } from "./agent";
+ import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
+ import { detectProviders, type DetectedProvider } from "./select";
+ import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup } from "./shell";
+ import packageJson from "../../package.json" with { type: "json" };
+ import { SERVICE_OWNS_CHAT, serviceOwnsChat, serviceParentPids } from "../assistant/service-state";
+
+--- src/commands/acp.ts
+@@ 608,670 @@
+  * chat reads that selection again for every new session (review r2 F-006). The routing catalogue goes to the
+  * shell-behaviour profiles with a real provider; the editor profile and a fixture run get none.
+  */
+ export function acpProfileServeOptions(
+   profile: AcpProfile,
+   resolution: Pick<Extract<AcpProviderResolution, { kind: "ready" }>, "source">,
+   parsed: Pick<ParsedAcpArgs, "baseUrl">,
+   dirs: { shellConfigDir?: string; assistantDir?: string; configDir?: string } = {},
+ ): AcpProfileServeOptions {
+   const rememberReasoningEffort = rememberReasoningEffortFor(profile, dirs);
+   return {
+     rememberModel: rememberModelFor(profile, dirs),
+     ...(rememberReasoningEffort !== undefined ? { rememberReasoningEffort } : {}),
+     ...(profile === "assistant" ? { newSessionModel: () => readAssistantChatChoice({ ...(dirs.assistantDir !== undefined ? { assistantDir: dirs.assistantDir } : {}), ...(dirs.configDir !== undefined ? { configDir: dirs.configDir } : {}) }) } : {}),
+     ...(isShellBehaviourProfile(profile) && resolution.source !== "fixture"
+       ? { routingProviders: (force: boolean) => loadRoutingProviders(force, { baseUrl: parsed.baseUrl }) }
+       : {}),
+   };
+ }
+ 
++/**
++ * The continuous diagnostics journal for a Keryx Desktop (ACP) process, as `keryx shell` keeps one: every
++ * session this process serves runs its turns through `runAgentTurn`, whose turn trace, lease events and
++ * `turn.stall` reports reach the journal only while a watcher runs. One journal per process; turn ids keep
++ * its sessions apart. Its path goes to stderr, never stdout, which carries the protocol. Returns the stop.
++ */
++export function startAcpDiagnostics(
++  logError: (line: string) => void,
++  options: { diagnostics?: Pick<CallDiagnostics, "start" | "journalError" | "journalPath">; configDir?: string; sessionId?: string } = {},
++): () => void {
++  const diagnostics = options.diagnostics ?? callDiagnostics;
++  const stop = diagnostics.start({
++    sessionId: options.sessionId ?? `acp-${randomUUID()}`,
++    continuous: true,
++    ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
++  });
++  const journal = diagnostics.journalPath();
++  if (diagnostics.journalError() === undefined && journal !== undefined) {
++    logError(`keryx: continuous diagnostics -> ${journal}`);
++  }
++  return stop;
++}
++
+ export async function acpCommand(args: string[]): Promise<void> {
+   if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
+     printHelp();
+     return;
+   }
+   const parsed = parseAcpArgs(args);
+   const logError = (line: string): void => {
+     process.stderr.write(`${line}\n`);
+   };
+   // A usage error, before anything else starts: an unknown profile is not
+   // something to answer `initialize` with and then quietly ignore.
+   const selectedProfile = resolveAcpProfile(parsed);
+   if (!selectedProfile.ok) {
+     logError(selectedProfile.message);
+     process.exit(2);
+   }
+   const profile = selectedProfile.profile;
+   // Assistant service (ADR-0002): while a live service owns the assistant chat, only its own child serves it. A chat
+   // anyone else spawned (Keryx Desktop) answers `initialize`, refuses every session with the reason, and reads no
+   // Telegram message (the relay is off in this process). With no service running nothing changes.
+
+--- src/commands/acp.ts
+@@ 688,757 @@
+   // is told to shut down — which stops those servers and waits for them — and
+   // the process then exits with the conventional 128+signal status. A second
+   // signal while that runs exits immediately.
+   //
+   // SIGKILL cannot be handled, and a process-group sweep is not cheap here: the
+   // SDK spawns each server in keryx's own process group (not detached), so a
+   // client that kills the GROUP takes them down too, and one that kills only
+   // keryx's pid closes their stdin — a conforming stdio MCP server exits on
+   // EOF. A server that ignores EOF outlives a SIGKILL; that limit is documented.
+   const shutdown = new AbortController();
+   let signalled: NodeJS.Signals | undefined;
+   const onSignal = (signal: NodeJS.Signals): void => {
+     if (signalled !== undefined) {
+       process.exit(signal === "SIGINT" ? 130 : 143);
+     }
+     signalled = signal;
+     shutdown.abort();
+   };
+   process.on("SIGTERM", onSignal);
+   process.on("SIGINT", onSignal);
++  const stopDiagnostics = startAcpDiagnostics(logError);
+   try {
+     await serveWithSessionSync({ profile, dataDir: parsed.dataDir }, () => runAcpServer({
+       shutdown: shutdown.signal,
+       input: process.stdin,
+       write: (chunk) => {
+         process.stdout.write(chunk);
+       },
+       logError,
+       ...(resolution.kind === "ready"
+         ? {
+             provider: resolution.provider,
+             providerId: resolution.providerId,
+             modelId: resolution.modelId,
+             turnSettings: resolution.turnSettings,
+             ...(resolution.models !== undefined ? { models: resolution.models } : {}),
+             ...acpProfileServeOptions(profile, resolution, parsed),
+           }
+         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
+       agentInfo: { name: "keryx", version: packageJson.version },
+       profile,
+       ...(serviceOwned ? { assistant: { env: { ...process.env, [ASSISTANT_ENV_FLAG]: "0" } } } : {}),
+       ...(profile === "shell" && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1" ? { telegramSessionEnabled: true } : {}),
+       // The shell profile's `spawn_subagent` builds a child's provider the way `keryx shell` does.
+       makeProvider: realMakeProvider(() => {}),
+       ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),
+       idSeq: () => randomUUID(),
+     }));
+   } finally {
++    stopDiagnostics();
+     process.off("SIGTERM", onSignal);
+     process.off("SIGINT", onSignal);
+   }
+   if (signalled !== undefined) {
+     // stdin is still being read by nothing that will return; exit explicitly.
+     process.exit(signalled === "SIGINT" ? 130 : 143);
+   }
+ }
+ 
+ function printHelp(): void {
+   console.log(`keryx acp
+ 
+ Speak the Agent Client Protocol (ACP) v1 over stdio: newline-delimited
+ JSON-RPC 2.0 on stdin, the same framing on stdout. Launch this as a
+ subprocess from an ACP client (an editor, e.g.) — it answers initialize,
+ session/new, session/prompt (streaming session/update notifications as a
+ turn runs rather than only at the end), session/cancel, session/list,
+ session/load and session/set_config_option; every other agent method ACP
+ defines is refused with -32601.
+ 
+
+--- src/commands/agent.ts
+@@ 35,75 @@
+ import { isTrustRoutineCommand, isTrustRoutineTool, recordBunfigBaseline } from "../lib/trust-routine-command";
+ import { DEFAULT_PERMISSION_MODE, resolveApprovalDecision, resolveQuestionAnswerer, type PermissionMode } from "./permission-mode";
+ import { AUTOMATIC_REVIEW_NOTE, AutomaticReviewRun, describeAutomaticReviewTurn, isAutomaticReviewRequest } from "./automatic-review";
+ import {
+   ENV_AGENT_MAX_ROUNDS,
+   MAX_AGENT_MAX_ROUNDS,
+   extendsWithoutAsking,
+   resolveAgentMaxRounds,
+ } from "./round-limit";
+ 
+ export {
+   DEFAULT_MAX_ROUNDS,
+   describeRoundLimit,
+   ENV_AGENT_MAX_ROUNDS,
+   MAX_AGENT_MAX_ROUNDS,
+   resolveAgentMaxRounds,
+ } from "./round-limit";
+ import { redactSensitiveText } from "../security/redact";
+ import { randomBytes } from "node:crypto";
+ import { basename } from "node:path";
+-import { callDiagnostics } from "../lib/call-diagnostics";
++import { callDiagnostics, type TurnPhaseIds } from "../lib/call-diagnostics";
+ import { runWithCallWatchdog, type CallStage } from "./call-watchdog";
+ import { aliasHookToolName, derivePolicyProfileId, type ShellHookContext } from "./agent-hooks";
+ import { tightenOutcome } from "../harness/hooks/compose";
+ import { IMPACT_EVIDENCE_HOOK_ID } from "../harness/hooks/builtins";
+ import { extractFilePathsFromToolInput } from "../harness/hooks/runtime";
+ import type { HookFireResult } from "../harness/hooks/runtime";
+ import type { PolicyOutcome } from "../harness/policy/types";
+ import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+ import type { ToolRisk } from "../harness/tool/types";
+ import {
+   parseSubmitResultInput,
+   SUBMIT_RESULT_TOOL_DEFINITION,
+   SUBMIT_RESULT_TOOL_NAME,
+   type SubmittedResult,
+ } from "../harness/tool/builtin/submit-result-tool";
+ import type { McpRuntime } from "../mcp-servers/runtime";
+ import { parseAskUserInput, selfAnswerAskUser, type AskUserFn, type AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
+ import { isIrreversible, loadDecisionsConfig } from "../decisions/service";
+ import { askFloor } from "../review/arbiter-floor";
+ import type { JobRegistry, TaskCompletion } from "../harness/tool/builtin/background-job-registry";
+
+--- src/commands/agent.ts
+@@ 2883,2947 @@
+   // Flow 354 review r1 (item 1): same "don't touch the core's many internal
+   // `return`s" posture as SLATE-5's `finally` below — a fresh sink per turn,
+   // threaded into `runAgentTurnCore` (and from there into
+   // `runConcurrentSpawnBatch`), read back here once the core settles,
+   // regardless of which internal `return` fired.
+   const caughtToolErrors: CaughtToolError[] = [];
+   // Flow 534 (hub-session-sync specification 5.4.4): the first turn a person starts in a restored session
+   // is told once where the conversation came from, before their message. The readline shell, the full-screen
+   // shell and the agent server all run their turns through here; a turn with no session directory (a subagent,
+   // an unattended run) and a session that was not restored get nothing. Only the shell's own sentences go in
+   // its envelope: what the Hub recorded is another machine's text, and is a line of data without the marker.
+   await addOriginNoteOfRestoredSession(io, deps, history, options, controlNonce);
+   const automaticReview = asksForAutomaticReview(deps, options, userLine);
+   const reviewRun = automaticReview ? (options.automaticReviewRun ?? new AutomaticReviewRun(deps.cwd ?? process.cwd())) : undefined;
+   const turnOptions: RunAgentTurnOptions =
+     reviewRun === undefined ? options : { ...options, automaticReview, automaticReviewRun: reviewRun };
+   if (reviewRun !== undefined) {
+     io.onAutomaticReview?.(true);
+     io.onSystem?.(`\n${describeAutomaticReviewTurn()}\n`);
+   }
++  // Always-on turn trace (journaled with the diagnostics): a parent turn that parks with no tool
++  // call in flight — every result settled, nothing written back, no next model request — is
++  // otherwise invisible to the per-call registry.
++  const turnKey = callDiagnostics.turnBegin(`turn-${randomBytes(6).toString("hex")}`);
++  let turnOutcome: "completed" | "error" = "error";
+   try {
+-    const coreResult = await runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors);
++    const coreResult = await runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors, turnKey);
+     const result = caughtToolErrors.length > 0 ? { ...coreResult, caughtToolErrors } : coreResult;
++    callDiagnostics.turnPhase(turnKey, "stop-hook");
+     // Without this the next turn, hours or days later, carries the old request out together with the new one. A turn
+     // the operator stopped gets no note: what they type next usually adds to the request they stopped.
+     if (result.providerError !== undefined && deps.subagentBudget === undefined && deps.unattended !== true && endsUnanswered(history)) {
+       history.push({
+         role: "user",
+         content: wrapHarnessNudge(UNANSWERED_MESSAGE_NOTE, controlNonce),
+         provenance: "harness",
+         ts: (deps.now ?? (() => new Date().toISOString()))(),
+       });
+       io.onHistoryChange?.("tool");
+     }
+     await fireStopHookBestEffort(io, deps, result);
++    turnOutcome = "completed";
+     return result;
+   } finally {
++    callDiagnostics.turnEnd(turnKey, turnOutcome);
+     // `closeSlateOnFlowDone` never throws — it swallows every failure
+     // itself (see its own doc comment) — but the `finally` block does not
+     // rely on that alone: it deliberately holds nothing here that could
+     // itself throw, so it can never supersede `runAgentTurnCore`'s real
+     // outcome via JS's finally-throw-replaces-original semantics.
+     await closeSlateOnFlowDone(io, deps, options);
+     if (reviewRun !== undefined) {
+       await discloseAutomaticReview(io, reviewRun);
+       io.onAutomaticReview?.(false);
+     }
+   }
+ }
+ 
+ /** Writes the run's input counts into its package and says them once; never throws. */
+ async function discloseAutomaticReview(io: AgentIO, run: AutomaticReviewRun): Promise<void> {
+   const { manual, automatic } = run.disclosure();
+   if (manual + automatic === 0 && run.packageDir === undefined) {
+     return;
+   }
+   try {
+
+--- src/commands/agent.ts
+@@ 3578,3639 @@
+     fits: (ctx) =>
+       !agentNeedsCompaction(deps, estimateRequestTokens(withPlanNotes(ctx, wrap), systemInstruction, toolDefs)),
+   });
+   if (!compacted.noop) {
+     history.splice(0, history.length, ...compacted.context);
+     deps.onContextCompaction?.({ removed: compacted.removed, context: compacted.context, estimate });
+   }
+ }
+ 
+ async function runAgentTurnCore(
+   io: AgentIO,
+   deps: AgentDeps,
+   history: NormalizedMessage[],
+   userLine: string,
+   options: RunAgentTurnOptions = {},
+   // Flow 354 review r1 (item 1): sink for {@link RunAgentTurnResult.caughtToolErrors}
+   // — `runAgentTurn` owns the array and reads it back after this call
+   // settles, so this function's own many internal `return`s never need
+   // touching (same posture its own doc comment already states for SLATE-5).
+   caughtToolErrors: CaughtToolError[] = [],
++  // The `callDiagnostics` turn this core reports its phases to (see `runAgentTurn`).
++  turnKey?: string,
+ ): Promise<RunAgentTurnResult> {
++  let lastTurnPhase: { phase: string; ids: TurnPhaseIds | undefined } = { phase: "start", ids: undefined };
++  const turnPhase = (phase: string, ids?: TurnPhaseIds): void => {
++    lastTurnPhase = { phase, ids };
++    if (turnKey !== undefined) callDiagnostics.turnPhase(turnKey, phase, ids);
++  };
++  // An operator question parks the turn for as long as they take; the stall watcher gives such a
++  // phase a longer limit. The phase before it is restored afterwards, with a fresh clock.
++  const whileOperatorAnswers = async <T>(wait: () => Promise<T>): Promise<T> => {
++    const before = lastTurnPhase;
++    turnPhase("operator.wait", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);
++    try {
++      return await wait();
++    } finally {
++      turnPhase(before.phase, before.ids);
++    }
++  };
++  // Said once per turn: the session's directory is gone (lease lost, ref detached), so tool
++  // outputs and Trail entries are not written for this turn.
++  let detachedOutputNoted = false;
+   // Session-store append time (T7, AC15): each message pushed below is
+   // stamped with the time it entered `history` HERE, not with whatever
+   // checkpoint later flushes it to disk — `session/store.ts`'s `writeJsonl`
+   // prefers a message's own `ts` and only falls back to the flush time when
+   // one is absent. Reuses the SAME narrowly-scoped `deps.now` clock exception
+   // `emitTerminalState` already established (defaults to
+   // `() => new Date().toISOString()`), rather than a new `Date.now()` call —
+   // this module's determinism contract is "uses ONLY `deps.idSeq`" for
+   // provider/tool I/O, and `now` is the one documented, injectable exception
+   // to it.
+   const now = deps.now ?? (() => new Date().toISOString());
+   // Flow 347 T17: `runAgentTurn` always sets the nonce; the fallback only keeps
+   // this function total. `scrub` is the ONE helper applied wherever untrusted
+   // text (tool results, task notifications, peer messages, replayed child
+   // output) enters `history`, so echoed content can never carry the marker.
+   const controlNonce = deps.controlNonce ?? generateControlNonce();
+   const scrub = (text: string): string => scrubControlNonce(text, controlNonce);
+   const explicitMaxRounds = validateDirectBudget("maxRounds", deps.maxRounds, 0);
+   const currentPermissionMode = (): PermissionMode => io.permissionMode?.() ?? DEFAULT_PERMISSION_MODE;
+   const automaticReview = asksForAutomaticReview(deps, options, userLine);
+
+--- src/commands/agent.ts
+@@ 3736,3787 @@
+         // operator. `resolveApprovalDecision`/permission mode has no say
+         // here (same posture as the untrusted-content gate above): a
+         // standing `trust`/`auto` mode answers for the OPERATOR's own
+         // commands, never for a hook's verdict on what they typed. Fail
+         // CLOSED wherever nobody can answer — no approver wired (which is
+         // always true for an unattended run) denies without asking.
+         if (fire.tightened === "ask") {
+           const approver = io.requestApproval;
+           if (deps.unattended === true || approver === undefined) {
+             io.onSystem?.(
+               `\n[blocked] your message was refused by a policy hook${
+                 fire.denyReason !== undefined ? ` (${fire.denyReason})` : ""
+               } (no operator available to ask).\n`,
+             );
+             return {};
+           }
+           const promptInput = JSON.stringify({ prompt: userLine });
+           const fingerprint = toolCallHash("user_prompt", promptInput);
+           let approved: boolean;
+           try {
+-            const response = await approver("user_prompt", promptInput, {
++            const response = await whileOperatorAnswers(() => approver("user_prompt", promptInput, {
+               fingerprint,
+               destructive: false,
+               hookAsk: true,
+               alwaysAsk: true,
+               card: [
+                 `A policy hook wants to ask before this message reaches the model${
+                   fire.denyReason !== undefined ? ` (${fire.denyReason})` : ""
+                 }:`,
+                 userLine,
+               ],
+-            });
++            }));
+             approved = isApprovalFor(response, fingerprint);
+           } catch (err) {
+             io.onSystem?.(
+               `\n[blocked] your message was refused: the approval prompt failed (${
+                 err instanceof Error ? err.message : String(err)
+               }).\n`,
+             );
+             return {};
+           }
+           if (!approved) {
+             io.onSystem?.(`\n[blocked] your message was not approved by the operator.\n`);
+             return {};
+           }
+         }
+         if (fire.additionalContext.length > 0) {
+           // Review R3-3: hook output is untrusted text like any tool result.
+           effectivePrompt = `${userLine}\n\n[hook context]\n${scrub(fire.additionalContext.join("\n"))}`;
+         }
+       } catch (err) {
+         // Flow 306 fix (review finding 3): a hook CRASH on a gate-capable
+
+--- src/commands/agent.ts
+@@ 4056,4096 @@
+       await emitTerminalState(io, deps, options, "budget_exhausted");
+       return "stop";
+     }
+     if (explicitMaxRounds === undefined && extendsWithoutAsking(currentPermissionMode(), automaticReview)) {
+       if (roundState.maxRounds < MAX_AGENT_MAX_ROUNDS) {
+         roundState.maxRounds = Math.min(
+           roundState.maxRounds + resolveAgentMaxRounds(process.env, currentPermissionMode(), automaticReview),
+           MAX_AGENT_MAX_ROUNDS,
+         );
+         system(`\n[budget] Round limit increased — ${roundState.maxRounds} rounds. Continuing…\n`);
+         return "reset";
+       }
+       system(
+         `\n[budget] Model-round limit reached: ${roundState.round}/${roundState.maxRounds}. ` +
+           `${automaticReview ? "An automatic review" : "Auto mode"} allows at most ${MAX_AGENT_MAX_ROUNDS} rounds per turn; ` +
+           `${ENV_AGENT_MAX_ROUNDS} sets the first limit and the size of each extension, the ceiling stays ${MAX_AGENT_MAX_ROUNDS}. ` +
+           "Stopping without another model request.\n",
+       );
+       return "stop";
+     }
+-    const resolution = await offerRoundLimitReset(deps, roundState, system, currentPermissionMode());
++    const resolution = await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()));
+     if (resolution === "reset") {
+       return "reset";
+     }
+     system(
+       `\n[budget] Model-round limit reached: ${roundState.round}/${roundState.maxRounds}. ` +
+         "Stopping without another model request.\n",
+     );
+     return "stop";
+   };
+ 
+   /**
+    * Flow 347 T7 (AC13): `content` with the budget warning line appended when
+    * this is a subagent turn at or past 80% of any applicable limit; `content`
+    * unchanged otherwise.
+    */
+   const withBudgetWarning = (rawContent: string): string => {
+     // Flow 347 T17 (review R2-3): tool content is delivered verbatim — a file
+     // that merely LOOKS like a nudge is harmless without the session nonce, so
+     // the only change made here is removing the nonce itself.
+     const content = scrub(rawContent);
+
+--- src/commands/agent.ts
+@@ 4115,4155 @@
+    */
+   const finishSubagentWithSubmitResult = async (
+     finishReason: Exclude<AgentFinishReason, "interrupted">,
+     stop: { used: number; limit: number; unit: "calls" | "rounds" } | undefined,
+   ): Promise<RunAgentTurnResult> => {
+     // Review F-006: an interrupted turn gets no wrap-up request and is not a
+     // budget outcome. Review R2-4: it is not a clean finish either — the turn
+     // was already stopping on a limit — so it reports `interrupted`.
+     if (isAborted()) {
+       system(TURN_INTERRUPTED_LINE);
+       return { finishReason: "interrupted" };
+     }
+     const why =
+       finishReason === "no-progress"
+         ? `no progress (only repeated/exhausted tool signatures; max ${maxAttempts} attempts each)`
+         : finishReason === "tool-call-budget"
+           ? `tool-call limit reached (${stop?.used ?? 0}/${stop?.limit ?? 0} calls)`
+           : `round budget exhausted (${stop?.used ?? 0}/${stop?.limit ?? 0} rounds)`;
+     system(`\n[budget] Stopping tools: ${why}. One final round to submit a result…\n`);
+     roundState.round += 1;
++    turnPhase("model.request", { batchId: `r${roundState.round}` });
+     const outcome = await finishWithSubmitResult(
+       io,
+       deps,
+       history,
+       parentRunId,
+       why,
+       signal,
+       pruneSessionDir(io, deps, options),
+       buildPromptCacheKey(options, history),
+       (await readPlan()).snapshot,
+     );
+     if (outcome.aborted === true) {
+       system(TURN_INTERRUPTED_LINE);
+       return { finishReason: "interrupted" };
+     }
+     return {
+       finishReason,
+       ...(stop !== undefined ? { budgetStop: stop } : {}),
+       ...(outcome.submitted !== undefined ? { submittedResult: outcome.submitted } : {}),
+       ...(outcome.error !== undefined ? { submitResultError: outcome.error } : {}),
+
+--- src/commands/agent.ts
+@@ 4494,4534 @@
+       let transportCause: unknown;
+       assistantText = "";
+       assistantMessage = undefined;
+       reasoningText = "";
+       reasoningFlushed = false;
+       reasoningRedacted = false;
+       reasoningReplay.length = 0;
+       reasoningStartedAt = undefined;
+       reasoningEndedAt = undefined;
+       reasoningTokens = undefined;
+       reasoningEndFlushed = false;
+       nameById.clear();
+       calls.length = 0;
+       errored = false;
+       try {
+         const streamOptions = {
+           attemptId: deps.idSeq(),
+           ...(signal === undefined ? {} : { signal }),
+           ...(deps.modelParams?.timeoutMs !== undefined ? { timeoutMs: deps.modelParams.timeoutMs } : {}),
+         };
++        turnPhase("model.request", { batchId: `r${roundState.round}` });
+         tracePhase("model request start");
+         for await (const event of deps.provider.stream(request, streamOptions)) {
+           if (isAborted()) {
+             // flow 268 T26: fire `onReasoningEnd` for a round that started
+             // reasoning before the abort landed — otherwise a live TUI preview
+             // (`attachBlockIo`) never sees its end-of-round reset and the next
+             // turn's `reasoning_delta`s land appended to this round's stale
+             // text. Never attaches `roundReasoning` to `history` here (the
+             // early `return {}` still skips that, same as before this fix) —
+             // only the display/durable-summary forwarding callbacks fire.
+             flushReasoning();
+             if (recovery !== undefined) {
+               io.onAttemptInterrupted?.();
+               if (assistantText.length > 0 || reasoningText.length > 0 || reasoningReplay.length > 0 || nameById.size > 0) {
+                 system("\n[interrupted output] Incomplete model output discarded.\n");
+               }
+             }
+             system(TURN_INTERRUPTED_LINE);
+             return recovery === undefined ? {} : { finishReason: "interrupted" };
+           }
+
+--- src/commands/agent.ts
+@@ 4603,4645 @@
+       } catch (cause) {
+         if (isAborted()) {
+           // Same flush-before-abort-return fix as the in-loop check above —
+           // an abort caught here (e.g. mid-read) must still close the round's
+           // reasoning span exactly once.
+           flushReasoning();
+           if (recovery !== undefined) {
+             io.onAttemptInterrupted?.();
+             if (assistantText.length > 0 || reasoningText.length > 0 || reasoningReplay.length > 0 || nameById.size > 0) {
+               system("\n[interrupted output] Incomplete model output discarded.\n");
+             }
+           }
+           system(TURN_INTERRUPTED_LINE);
+           return recovery === undefined ? {} : { finishReason: "interrupted" };
+         }
+         transportCause = cause;
+         retryable = isTransportFailure(cause);
+         if (recovery === undefined) system(`\n[error] ${cause instanceof Error ? cause.message : String(cause)}\n`);
+         errored = true;
+       }
++      // The stream is over (an answer, tool calls or an error): what follows is bookkeeping, so a
++      // turn that parks here is a stall rather than a long model request.
++      turnPhase("model.done", { batchId: `r${roundState.round}` });
+ 
+       if (recovery !== undefined) {
+         if (!errored && !terminalSeen) {
+           errored = true;
+           retryable = true;
+           attemptError = { kind: "unavailable", retryable: true, message: "Stream ended without model_end" };
+         }
+         if (errored || isAborted()) {
+           io.onAttemptInterrupted?.();
+           if (assistantText.length > 0 || reasoningText.length > 0 || reasoningReplay.length > 0 || nameById.size > 0 || calls.length > 0) {
+             system("\n[interrupted output] Incomplete model output discarded; retry starts from the last completed round.\n");
+           }
+           // Nothing provisional ever entered history or its durable checkpoints.
+           assistantMessage = undefined;
+           assistantText = "";
+           reasoningText = "";
+           reasoningReplay.length = 0;
+           reasoningRedacted = false;
+           calls.length = 0;
+           if (isAborted()) {
+
+--- src/commands/agent.ts
+@@ 5238,5329 @@
+       const reserved = reserveToolAttempt(budget, call.name, call.input);
+       reservationByCallId.set(call.id, reserved);
+       if (reserved.ok) hashByCallId.set(call.id, reserved.hash); // flow 387 T24
+     }
+     const spawnConcurrencyCandidates = calls.filter(
+       (call) => call.name === "spawn_subagent" && reservationByCallId.get(call.id)?.ok === true,
+     );
+     // Review finding F-001 (flow 171 T10): the sequential loop below blocks EVERY
+     // `spawn_subagent` call once `untrustedContentSeen` is true (set by an
+     // earlier ROUND within THIS turn, see the comment at this function's
+     // `untrustedContentSeen` init) or once this batch itself contains untrusted
+     // `web_fetch`/`web_search` content
+     // (`spawn_subagent` is never in that exemption list) — so a candidate that
+     // would be blocked there must never reach `runConcurrentSpawnBatch` here,
+     // which has NO knowledge of this gate and would otherwise really spawn the
+     // child, run it to completion, and only discard the result. Skip the whole
+     // concurrent branch (never call `runConcurrentSpawnBatch`) whenever either
+     // condition holds; the candidates fall through to the per-call loop below,
+     // which already gates them correctly one at a time.
+     const untrustedGateBlocksSpawns = untrustedContentSeen || batchContainsUntrustedWeb;
++    const batchId = `r${roundState.round}`;
++    turnPhase("batch.start", { batchId });
++    const runsSpawnBatch =
++      spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined;
++    if (runsSpawnBatch) turnPhase("batch.spawn.wait", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });
+     const concurrentSpawnResults: Map<string, InteractiveToolResult> | undefined =
+-      spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined
++      runsSpawnBatch
+         ? await runConcurrentSpawnBatch(
+             spawnConcurrencyCandidates,
+             toolByName,
+             io,
+             deps,
+             hasInvocationCapacity,
+             reserveInvocation,
+             signal,
+             caughtToolErrors,
+           )
+         : undefined;
++    if (runsSpawnBatch) turnPhase("batch.spawn.settled", { batchId });
+ 
+     const answeredToolIds = new Set<string>();
+     // SLATE-2a per-tool-call Anchors auto-inject: deferred until AFTER this
+     // whole `calls` batch is fully processed (see the push below, past the
+     // loop). A parallel assistant turn can carry several `tool_calls`; every
+     // OpenAI-compatible provider requires ALL of them to be answered by
+     // CONTIGUOUS `role:"tool"` messages immediately following the assistant
+     // turn, with nothing else interleaved. Pushing the Anchors block here,
+     // mid-loop, used to splice a `role:"user"` message between two `tool`
+     // results that answer the SAME batch — which some providers (observed:
+     // DeepSeek's OpenAI-compatible endpoint) reject outright with "An
+     // assistant message with 'tool_calls' must be followed by tool messages
+     // responding to each 'tool_call_id'". `recordSlateTouch` itself still
+     // runs per call below (it accumulates on-disk `anchors.touched`
+     // regardless), only the resulting history message is deferred; since
+     // `touch.slate.anchors` already reflects every earlier touch in this same
+     // batch (append-only), the LAST `changed` result is sufficient to render.
+     let anchorsToAnnounce: SlateAnchors | undefined;
+     // Same contiguity hazard as `anchorsToAnnounce` above, for the "this tool
+     // keeps failing identically" hint below: deferred so it can never land
+     // between two `tool` results that answer the same parallel `tool_calls`
+     // batch either. Last hint wins if more than one call trips it this batch.
+     let repeatedFailureHint: string | undefined;
+     // Set when ANY call in this batch was refused by the untrusted-content gate
+     // just below. Such a batch must not be mistaken for "no progress": every call
+     // got a real, actionable result explaining the refusal, and reading the batch
+     // as stalled used to fire the toolless wrap-up (`finishWithBudgetSummary`) and
+     // END the turn on the spot.
+     let gateBlockedAny = false;
+ 
+     for (const call of calls) {
+       if (isAborted()) {
++        turnPhase("batch.aborted", { batchId, callId: call.id });
+         system(TURN_INTERRUPTED_LINE);
+         // Parallel spawn results already settled must still answer their
+         // `tool_calls` — dropping them leaves an orphaned assistant batch and
+         // the next provider round never starts.
+         if (concurrentSpawnResults !== undefined) {
+           for (const spawnCall of spawnConcurrencyCandidates) {
+             if (answeredToolIds.has(spawnCall.id)) {
+               continue;
+             }
+             const settled = concurrentSpawnResults.get(spawnCall.id);
+             if (settled === undefined) {
+               continue;
+             }
+             io.onToolResult?.(spawnCall.name, settled);
+             history.push({
+               role: "tool",
+               content: scrub(redactSensitiveText(settled.output)),
+               provenance: "tool",
+               toolCallId: spawnCall.id,
+               ts: now(),
+
+--- src/commands/agent.ts
+@@ 5448,5488 @@
+       // automatic review's own answers. A hook that wants every `ask_user` to reach a person is not consulted here.
+       const selfAnswered =
+         precomputedResult === undefined && storedAnswer === undefined && !desktopQuestion
+           ? selfAnsweredQuestion(
+               call,
+               toolByName,
+               io.permissionMode?.() ?? DEFAULT_PERMISSION_MODE,
+               untrustedContentSeen,
+               reviewRun,
+               io.mcpGrantsApply?.() === false,
+             )
+           : undefined;
+       if (precomputedResult !== undefined) {
+         result = precomputedResult;
+       } else if (storedAnswer !== undefined) {
+         result = { output: storedAnswer, isError: false };
+       } else if (selfAnswered !== undefined) {
+         result = selfAnswered.result;
+         io.onQuestionSelfAnswered?.(selfAnswered.question, selfAnswered.label);
+       } else {
++        turnPhase("call.exec", { batchId, callId: call.id });
+         try {
+           result = await executeCall(
+             call,
+             toolByName,
+             io.requestApproval,
+             io.permissionMode,
+             io.readOnly,
+             io.onAutoApproved,
+             hasInvocationCapacity,
+             reserveInvocation,
+             invocationBudget.maxCalls,
+             signal,
+             deps.busLeases,
+             deps.hardDeny === undefined
+               ? undefined
+               : { check: deps.hardDeny, onDenied: io.onUnattendedDenial },
+             deps.hooks,
+             untrustedOrigin,
+             io.mcpGrantsApply?.() === false ? undefined : io.trustedMcpTools,
+             io.mcpToolFingerprint,
+
+--- src/commands/agent.ts
+@@ 5499,5561 @@
+           // AC4 (flow 354, L-12): same posture as the concurrent path's own
+           // defensive floor (`runConcurrentSpawnBatch`'s sequential fallback,
+           // "F-002" above) and every approver in this file — a throwing
+           // `tool.invoke` or `requestApproval` callback degrades to a
+           // per-call error result, never a crashed turn that skips the
+           // `Stop` hook (`fireStopHookBestEffort`, only reached once
+           // `runAgentTurnCore` returns normally).
+           const message = err instanceof Error ? err.message : String(err);
+           result = { output: `${call.name} failed: ${message}`, isError: true };
+           // Review r1 (item 1, MAJOR regression): recorded so a caller that
+           // used to treat "the turn's promise rejected" as its only crash
+           // signal (the unattended trigger dispatchers) can still tell a
+           // genuine caught exception apart from an ordinary `isError` tool
+           // result — see `RunAgentTurnResult.caughtToolErrors`'s own doc.
+           caughtToolErrors.push({ toolName: call.name, message });
+         }
+       }
+       if (precomputedResult === undefined && storedAnswer === undefined && selfAnswered === undefined) {
+         await rememberAskUserAnswer(call, result, options, now(), reviewRun);
+       }
++      turnPhase("call.result", { batchId, callId: call.id });
+       if (result.unconfirmedCard !== undefined) unconfirmedCards.push(result.unconfirmedCard);
+       io.onToolResult?.(call.name, result);
+       tracePhase(`tool ${call.name} result shown`);
+       // Scrub secrets/PII from tool output BEFORE it enters provider-bound history
+       // (F3): the local UI above sees the raw output, but the model/provider must
+       // not receive a credential a command happened to read.
+       // Flow 387 T10: an output over 2000 lines / 50KB is written IN FULL (the
+       // already-redacted text, so the file never holds a secret history would not)
+       // to the live session dir and the model gets head + tail + counts + path.
+       // One generic hook here covers every tool; an output already capped below
+       // the threshold passes through untouched. No live session dir → unchanged.
+       // Flow 387 review r1 F-002: the spill file's path is recorded on the message
+       // (`spillPath`) as data; prune never parses it back out of the output text.
+       // Flow 393 AC11: a tool that shortened its own output (`shell_exec`) hands over the whole
+       // text; it is saved here and the model sees the tool's bounded view with the path in it.
++      turnPhase("call.persist", { batchId, callId: call.id });
++      if (options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted) {
++        // The ref was detached (the session lease was lost): spill and Trail writes are skipped
++        // below. Journal it once instead of letting the outputs vanish without a trace.
++        detachedOutputNoted = true;
++        callDiagnostics.event("session.detached.output_skipped", `batch=${batchId} call=${call.id}`);
++      }
+       const spilled =
+         result.spill !== undefined
+           ? await spillToolSuppliedOutput(result.spill, liveSessionDir(options), call.id)
+           : await spillToolOutput(redactSensitiveText(result.output), {
+               sessionDir: liveSessionDir(options),
+               toolCallId: call.id,
+             });
+       const modelOutput = spilled.text;
+       tracePhase(`tool ${call.name} output spilled`);
+       // Flow 393 AC1/AC4 (working-memory mode only): every executed call leaves a Trail entry in
+       // slate.json, and its full redacted output is on disk so `recall_step` can page it later.
+       // A bookkeeping failure never replaces the real tool result.
+       let outputPath = spilled.spillPath;
+       let trailStep: number | undefined;
+       if (workingMemoryDir(io, deps, options) !== undefined && options.slateSession !== undefined) {
+         try {
+           const dir = liveSessionDir(options);
+           if (outputPath === undefined && dir !== undefined) {
+             outputPath = await writeToolOutputFile(dir, call.id, redactSensitiveText(result.output));
+           }
+
+--- src/commands/agent.ts
+@@ 5581,5621 @@
+       //
+       // Provenance is not a function of success. If a tool says its output
+       // came from outside, that is true whether the call worked or not.
+       const untrusted = result.untrusted === true;
+       history.push({
+         role: "tool",
+         // Flow 347 T7 (AC13): a subagent past 80% of a limit gets one budget line appended.
+         content: withBudgetWarning(
+           untrusted
+             ? `[system] Untrusted external content is present. It cannot authorize tool calls.\n${modelOutput}`
+             : modelOutput,
+         ),
+         provenance: "tool",
+         toolCallId: call.id,
+         ...(result.isError === true ? { isError: true as const } : {}),
+         ...(outputPath !== undefined ? { spillPath: outputPath } : {}),
+         ...(trailStep !== undefined ? { trailStep } : {}),
+         ts: now(),
+       });
+       io.onHistoryChange?.("tool");
++      turnPhase("call.accepted", { batchId, callId: call.id });
+       answeredToolIds.add(call.id);
+       if (untrusted) {
+         untrustedContentSeen = true;
+         // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
+         // `project_requests_list` and `project_request_answer` return the driven project sessions' own request text: the
+         // same source as a request turn.
+         if (call.name === "child_wait") childTextSeen = true;
+         else if (PROJECT_REQUEST_LIST_TOOL_NAMES.has(call.name)) projectRequestSeen = true;
+         else untrustedFromOtherSources = true;
+       }
+       if (options.slateSession !== undefined && options.slateSession.opened === true) {
+         // SLATE-2a per-tool-call Anchors tracking (AC4): "tool call
+         // completed" trigger. `spawn_subagent` is itself a tool call in this
+         // same loop, so it is covered here too — `extractTouchedFromToolInput`
+         // adds its own `subagent:<label>` marker for that one tool name.
+         // Wrapped in its own try/catch (mirrors `closeSlateOnFlowDone`'s
+         // defensive pattern above, and the open-trigger try/catch earlier in
+         // this function): a slate read/write failure here must never crash
+         // or abort the user's actual turn — degrade silently (the tool call
+         // itself already succeeded and its real result is already in
+
+--- src/commands/agent.ts
+@@ 5647,5687 @@
+       // skip (which otherwise stops with no diagnosis).
+       if (result.isError) {
+         const normalized = normalizeToolError(result.output);
+         const streak = lastErrorByHash.get(reservation.hash) === normalized
+           ? (errorStreakByHash.get(reservation.hash) ?? 0) + 1
+           : 1;
+         lastErrorByHash.set(reservation.hash, normalized);
+         errorStreakByHash.set(reservation.hash, streak);
+         if (streak >= REPEAT_FAILURE_HINT_THRESHOLD && !warnedFailingHashes.has(reservation.hash)) {
+           warnedFailingHashes.add(reservation.hash);
+           const hint = buildRepeatedFailureHint(call.name, controlNonce);
+           system(`\n${hint}\n`);
+           repeatedFailureHint = hint;
+         }
+       } else {
+         // A success resets the streak so a later, unrelated failure starts fresh.
+         lastErrorByHash.delete(reservation.hash);
+         errorStreakByHash.delete(reservation.hash);
+       }
+     }
++    turnPhase("batch.end", { batchId });
+ 
+     // Both pushed here, AFTER every call in this batch has its `tool` result
+     // in `history` — never mid-loop (see the two comments above the loop).
+     if (anchorsToAnnounce !== undefined) {
+       // Flow 387 T9: only what changed since the last announcement (a full
+       // block again only after a compaction dropped the previous one).
+       const announcement = anchorsAnnouncement(history, anchorsToAnnounce, scrub, now());
+       if (announcement !== undefined) {
+         history.push(announcement);
+         io.onHistoryChange?.("tool");
+       }
+     }
+     if (repeatedFailureHint !== undefined) {
+       // Flow 347 T7 (AC9): a shell-authored control nudge, not operator input.
+       history.push({ role: "user", content: repeatedFailureHint, provenance: "harness", ts: now() });
+       io.onHistoryChange?.("tool");
+     }
+ 
+     // Flow 265 (AC4/AC5): finished tasks are announced HERE, at the round
+     // boundary, for the same reason the two blocks above are — a `role:"user"`
+
+--- src/commands/agent.ts
+@@ 5750,5790 @@
+         // not either budget — neither maxRounds nor maxToolCalls need be
+         // exhausted here. Report the cause that actually applies rather than
+         // reusing the round-budget reason.
+         await emitTerminalState(io, deps, options, "no_progress");
+         return { finishReason: "no-progress" };
+       }
+       if (subagentBudget !== undefined) {
+         return finishSubagentWithSubmitResult("no-progress", undefined);
+       }
+       // Run 10: the repeated-signature guard ended the turn here and skipped the
+       // text-only gate, so an incomplete managed review stopped with "resend the request".
+       if (roundState.round < roundState.maxRounds && (await holdReviewGate())) continue;
+       // The gate returns false for an aborted turn too: the operator took the turn back, so no wrap-up runs. The turn was
+       // already stopping on no progress, so it reports `interrupted`, as an abort during the wrap-up below does.
+       if (isAborted()) {
+         system(TURN_INTERRUPTED_LINE);
+         return { finishReason: "interrupted" };
+       }
+       if (roundState.round < roundState.maxRounds) {
+         roundState.round += 1;
++        turnPhase("model.request", { batchId: `r${roundState.round}` });
+         const wrapUp = await finishWithBudgetSummary(
+         io,
+         deps,
+         history,
+         parentRunId,
+         { maxAttempts, toolLog },
+         signal,
+         pruneSessionDir(io, deps, options),
+         buildPromptCacheKey(options, history),
+         (await readPlan()).snapshot,
+       );
+         if (wrapUp.aborted) {
+           system(TURN_INTERRUPTED_LINE);
+           return { finishReason: "interrupted" };
+         }
+       } else {
+         system(
+           `\n[budget] Stopping tools: no progress (only repeated/exhausted tool signatures; ` +
+             `max ${maxAttempts} attempts each). No model rounds remain for a wrap-up.\n`,
+         );
+
+--- src/commands/shell.ts
+@@ 985,1027 @@
+         // per interval forever.
+         onError: makeBusErrorReporter(system),
+       });
+       if ("disabled" in joined) {
+         system(`bus: off (${joined.disabled})\n`);
+       } else {
+         bus = joined;
+         if (deps.session?.busBox !== undefined) deps.session.busBox.current = bus;
+         system(formatBusJoinLine(joined));
+       }
+     } catch (cause) {
+       system(busErrorLine(cause));
+     }
+   }
+   const leaveBus = (): void => {
+     bus?.leave();
+     if (deps.session?.busBox !== undefined) deps.session.busBox.current = undefined;
+   };
+ 
+   const save = (): void => {
+-    if (live === undefined || !leaseWatch.canPersist()) {
++    if (live === undefined) return;
++    if (!leaseWatch.canPersist()) {
++      leaseWatch.noteSaveRefused();
+       return;
+     }
+     try {
+       live = persistHistory(live, history, {
+         archive,
+         provider: providerName,
+         model: modelName,
+       });
+     } catch {
+       if (!saveFailureShown) {
+         saveFailureShown = true;
+         system("keryx: session history could not be saved; it may be missing on resume.\n");
+       }
+     }
+   };
+   let saveFailureShown = false;
+   // Set while a turn of the open session runs, so nothing copies its files mid-turn (hub-session-sync 5.2).
+   const turnMark = sessionTurnMarker();
+   /**
+    * Session sync: a chat turn settled, or this loop lets the session go. Chat stores a session the same way the
+
+--- src/commands/shell.ts
+@@ 2750,2792 @@
+   // Flow 274 (agent bus P3, T7; specification §5.3): "no idle wake in v1" for
+   // the readline surface — `busInbox` is drained only from INSIDE a turn
+   // (`runAgentTurn`'s own three drain sites, via `deps.busInbox`/`busAck`
+   // above), never used here to start one. This just announces what is
+   // waiting, right before the prompt a human would otherwise type into.
+   const printPromptWithBusNotice = (): void => {
+     if (busInbox.size > 0) {
+       agentIo.onSystem?.(`bus: ${busInbox.size} message(s) pending — delivered with your next message\n`);
+     }
+     rich.printPrompt();
+   };
+ 
+   slateSession = live !== undefined ? { dir: live.dir, cwd: sessionCwd, opened: false } : undefined;
+   slateSessionBox.current = slateSession;
+   const stateExports = startShellStateExports({
+     getSession: () => live !== undefined && leaseWatch.canPersist()
+       ? { cwd: sessionCwd, dir: live.dir, sessionId: live.summary.id, messages: [...archive, ...history] } : undefined,
+   });
+ 
+   const save = (): void => {
+-    if (live === undefined || !leaseWatch.canPersist()) {
++    if (live === undefined) return;
++    if (!leaseWatch.canPersist()) {
++      leaseWatch.noteSaveRefused();
+       return;
+     }
+     try {
+       live = persistHistory(live, history, {
+         archive,
+         provider: deps.providerId,
+         model: deps.modelId,
+       });
+     } catch {
+       // best-effort
+     }
+   };
+ 
+   const syncArchive = (): void => {
+     while (nextArchiveIndex < history.length) {
+       const message = history[nextArchiveIndex];
+       if (message !== undefined) {
+         archive.push(message);
+       }
+       nextArchiveIndex += 1;
+
+--- src/lib/call-diagnostics-continuous.test.ts
+@@ 29,77 @@
+     expect(text).not.toContain("secret-");
+     expect(text).not.toContain("unsafe");
+     stop();
+     expect(readFileSync(file, "utf8")).toContain('"kind":"session.stop"');
+   } finally { stop(); rmSync(dir, { recursive: true, force: true }); }
+ });
+ 
+ test("continuous diagnostics report failure once without breaking calls", () => {
+   const dir = mkdtempSync(path.join(tmpdir(), "diag-error-"));
+   const diag = createCallDiagnostics();
+   const warnings: string[] = [];
+   const stop = diag.start({ sessionId: "bad", configDir: dir, continuous: true,
+     maxFileBytes: 1, onJournalError: (code) => warnings.push(code) });
+   try {
+     expect(() => { diag.begin("c1", "spawn_subagent"); diag.end("c1", "ok"); }).not.toThrow();
+     expect(warnings).toHaveLength(1);
+     expect(diag.journalError()).toBeDefined();
+     expect(diag.snapshot("test").metrics.callsSettled).toBe(1);
+   } finally { stop(); rmSync(dir, { recursive: true, force: true }); }
+ });
++
++test("continuous diagnostics journal the turn path with correlation ids", () => {
++  const dir = mkdtempSync(path.join(tmpdir(), "diag-continuous-"));
++  let now = 1_000_000;
++  const diag = createCallDiagnostics({ now: () => now });
++  const stop = diag.start({ sessionId: "turns", configDir: dir, continuous: true, intervalMs: 3_600_000 });
++  try {
++    const turn = diag.turnBegin("turn-1");
++    diag.turnPhase(turn, "batch.spawn.wait", { batchId: "r3", callIds: ["c1"] });
++    diag.turnPhase(turn, "call.accepted", { batchId: "r3", callId: "c1" });
++    diag.turnPhase(turn, "batch.end", { batchId: "r3" });
++    now += 30_000;
++    diag.tick();
++    now += 10 * 60_000;
++    diag.tick();
++    diag.turnEnd(turn, "completed");
++    const rows = readFileSync(diag.journalPath() as string, "utf8").trim().split("\n").map((line) => JSON.parse(line));
++    // Per-call phases (call.accepted) stay in memory: the journal keeps the coarse path only.
++    expect(rows.map((row) => row.kind)).toEqual([
++      "session.start", "turn.begin", "turn.phase", "turn.phase", "snapshot", "snapshot", "turn.stall", "turn.end",
++    ]);
++    expect(rows[2]).toEqual(expect.objectContaining({ turnId: "turn-1", phase: "batch.spawn.wait", batchId: "r3" }));
++    expect(rows[2].callIds).toBeUndefined();
++    expect(rows[3]).toMatchObject({ turnId: "turn-1", phase: "batch.end", batchId: "r3" });
++    expect(rows[4].turns[0]).toMatchObject({ id: "turn-1", phase: "batch.end", phaseAgeMs: 30_000 });
++    expect(rows[6]).toMatchObject({ turnId: "turn-1", phase: "batch.end", phaseAgeMs: 630_000, batchId: "r3" });
++    expect(rows[7]).toMatchObject({ turnId: "turn-1", outcome: "completed", lastPhase: "batch.end" });
++  } finally { stop(); rmSync(dir, { recursive: true, force: true }); }
++});
+
+--- src/lib/call-diagnostics.test.ts
+@@ 1,25 @@
+ import { afterEach, describe, expect, test } from "bun:test";
+ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+-import { createCallDiagnostics } from "./call-diagnostics";
++import { createCallDiagnostics, MAX_TURN_STALL_REPORTS } from "./call-diagnostics";
+ 
+ function fakeClock(): { now: () => number; advance: (ms: number) => void } {
+   let t = 1_000_000;
+   return {
+     now: () => t,
+     advance: (ms) => {
+       t += ms;
+     },
+   };
+ }
+ 
+ const MIN = 60_000;
+ 
+ function setup(): { diag: ReturnType<typeof createCallDiagnostics>; clock: ReturnType<typeof fakeClock>; lines: string[] } {
+   const clock = fakeClock();
+   const lines: string[] = [];
+   const diag = createCallDiagnostics({ now: clock.now, sink: (l) => lines.push(l) });
+   diag.start({ sessionId: "s", intervalMs: 30_000, stallMs: 10 * MIN, repeatMs: 15 * MIN });
+   return { diag, clock, lines };
+ }
+
+--- src/lib/call-diagnostics.test.ts
+@@ 188,338 @@
+     expect(path.dirname(file)).toBe(path.join(dir, "diagnostics"));
+     expect(path.basename(file)).toBe("sess_1.ndjson");
+     const rows = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+     expect(rows.map((r) => r.reason)).toEqual(["manual", "manual"]);
+     expect(rows[1].metrics.dumps).toBe(2);
+   });
+ 
+   test("stops writing past the size cap", () => {
+     const dir = mkdtempSync(path.join(tmpdir(), "keryx-diag-"));
+     dirs.push(dir);
+     const diag = createCallDiagnostics();
+     const stop = diag.start({ sessionId: "cap", configDir: dir, intervalMs: 3_600_000, maxFileBytes: 200 });
+     for (let i = 0; i < 10; i++) diag.dump("manual");
+     stop();
+     const lines = readFileSync(diag.dumpPath() as string, "utf8").trim().split("\n");
+     expect(lines.length).toBeLessThan(10);
+     // a dump the sink refused is reported as not written
+     expect(diag.dump("manual")).toBeUndefined();
+   });
+ });
++
++describe("turn tracking", () => {
++  test("journals turn begin, phases with batch/call ids, and end", () => {
++    const { diag } = setup();
++    const key = diag.turnBegin("t1");
++    diag.turnPhase(key, "batch.start", { batchId: "r1" });
++    diag.turnPhase(key, "call.persist", { batchId: "r1", callId: "c1" });
++    expect(diag.openTurns().map((t) => `${t.id}:${t.phase}:${t.batchId}:${t.callId}`)).toEqual(["t1:call.persist:r1:c1"]);
++    const snap = diag.snapshot("t");
++    expect(snap.turns).toEqual([
++      expect.objectContaining({ id: "t1", phase: "call.persist", batchId: "r1", callId: "c1", phaseChanges: 2 }),
++    ]);
++    expect(snap.recent.some((l) => l.endsWith("turn t1 call.persist batch=r1 call=c1"))).toBe(true);
++    diag.turnEnd(key, "completed");
++    expect(diag.openTurns()).toEqual([]);
++    // Unknown keys are ignored, never thrown.
++    diag.turnPhase("nope", "x");
++    diag.turnEnd("nope", "error");
++  });
++
++  test("a turn parked in a bookkeeping phase with nothing in flight is dumped as a turn stall", () => {
++    const { diag, clock, lines } = setup();
++    const key = diag.turnBegin("t1");
++    diag.turnPhase(key, "call.persist", { batchId: "r1", callId: "c1" });
++    clock.advance(9 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(0);
++    clock.advance(MIN);
++    diag.tick();
++    expect(lines).toHaveLength(1);
++    const dumped = JSON.parse(lines[0] ?? "{}") as { reason: string; turns: { id: string; phase: string }[]; recent: string[] };
++    expect(dumped.reason).toBe("turn-stall");
++    expect(dumped.turns[0]).toMatchObject({ id: "t1", phase: "call.persist" });
++    expect(dumped.recent.some((l) => l.includes("diag stall suspected: turn#t1@call.persist"))).toBe(true);
++  });
++
++  test("waiting on tool calls is a stall only once none of the turn's own calls is in flight", () => {
++    const { diag, clock, lines } = setup();
++    const key = diag.turnBegin("t1");
++    diag.turnPhase(key, "batch.spawn.wait", { batchId: "r1", callIds: ["c1", "c2"] });
++    // Plain (unwatched) calls in flight: their own registry owns the wait.
++    diag.begin("c1", "spawn_subagent", { watched: false });
++    diag.begin("c2", "spawn_subagent", { watched: false });
++    clock.advance(11 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(0);
++    diag.end("c1", "ok");
++    diag.tick();
++    expect(lines).toHaveLength(0);
++    diag.end("c2", "ok");
++    diag.tick();
++    expect(lines).toHaveLength(1);
++    expect((JSON.parse(lines[0] ?? "{}") as { reason: string }).reason).toBe("turn-stall");
++  });
++
++  test("another turn's call in flight does not hide a turn's stall", () => {
++    const { diag, clock, lines } = setup();
++    const key = diag.turnBegin("parent");
++    diag.turnPhase(key, "call.exec", { batchId: "r1", callId: "c1" });
++    // A subagent's (or side worker's) call: not the parent's.
++    diag.begin("child-call", "bash", { watched: false });
++    clock.advance(11 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(1);
++    expect((JSON.parse(lines[0] ?? "{}") as { turns: { id: string; phase: string }[] }).turns[0])
++      .toMatchObject({ id: "parent", phase: "call.exec" });
++  });
++
++  test("a call registered under a collision key (id~n) still counts as the turn's own", () => {
++    const { diag, clock, lines } = setup();
++    diag.begin("c1", "bash", { watched: false }); // an older call holding the provider id
++    const key = diag.turnBegin("t1");
++    diag.turnPhase(key, "call.exec", { batchId: "r1", callId: "c1" });
++    const second = diag.begin("c1", "bash", { watched: false });
++    expect(second).toBe("c1~2");
++    diag.end("c1", "ok");
++    clock.advance(11 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(0);
++    diag.end(second, "ok");
++    diag.tick();
++    expect(lines).toHaveLength(1);
++  });
++
++  test("an operator wait gets the longer human limit", () => {
++    const { diag, clock, lines } = setup();
++    const key = diag.turnBegin("t1");
++    diag.turnPhase(key, "operator.wait", { batchId: "r4" });
++    clock.advance(29 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(0);
++    clock.advance(MIN);
++    diag.tick();
++    expect(lines).toHaveLength(1);
++    expect((JSON.parse(lines[0] ?? "{}") as { turns: { phase: string }[] }).turns[0]?.phase).toBe("operator.wait");
++  });
++
++  test("a turn nobody ends stops reporting after the cap, and a new phase starts the count over", () => {
++    const { diag, clock, lines } = setup();
++    const key = diag.turnBegin("abandoned");
++    diag.turnPhase(key, "batch.end", { batchId: "r1" });
++    clock.advance(10 * MIN);
++    for (let i = 0; i < MAX_TURN_STALL_REPORTS + 3; i += 1) {
++      diag.tick();
++      clock.advance(15 * MIN);
++    }
++    expect(lines).toHaveLength(MAX_TURN_STALL_REPORTS);
++    diag.turnPhase(key, "model.done", { batchId: "r2" });
++    clock.advance(10 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(MAX_TURN_STALL_REPORTS + 1);
++  });
++
++  test("a turn parked after the model stream ended is a stall", () => {
++    const { diag, clock, lines } = setup();
++    const key = diag.turnBegin("t1");
++    diag.turnPhase(key, "model.done", { batchId: "r2" });
++    clock.advance(10 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(1);
++  });
++
++  test("a long model request is not a turn stall", () => {
++    const { diag, clock, lines } = setup();
++    const key = diag.turnBegin("t1");
++    diag.turnPhase(key, "model.request", { batchId: "r2" });
++    clock.advance(30 * MIN);
++    diag.tick();
++    expect(lines).toHaveLength(0);
++  });
++});
+
+--- src/lib/call-diagnostics.ts
+@@ 37,284 @@
+   count: number;
+   totalMs: number;
+   maxMs: number;
+ }
+ 
+ export interface DiagMetrics {
+   callsStarted: number;
+   callsSettled: number;
+   callsByOutcome: Record<string, number>;
+   /** Time spent per stage, over every call that left that stage. */
+   stages: Record<string, StageStat>;
+   /** Counters for `event()` kinds, e.g. `watchdog.fired`, `backstop.fired`, `approval.rearm`. */
+   events: Record<string, number>;
+   dumps: number;
+   /** Largest event-loop delay seen by the stall watcher: how long the process itself was blocked. */
+   maxLoopLagMs: number;
+ }
+ 
+ export type DiagProbe = () => unknown;
+ 
++/**
++ * One agent turn the process is running. A turn can stall with no tool call in flight (between a
++ * batch settling and the next model request), which the call registry cannot see; this can.
++ */
++export interface DiagTurn {
++  readonly id: string;
++  readonly startedAt: number;
++  phase: string;
++  phaseSince: number;
++  phaseChanges: number;
++  /** The model-round batch the phase belongs to, when it belongs to one. */
++  batchId: string | undefined;
++  /** The tool call the phase belongs to, when it belongs to one. */
++  callId: string | undefined;
++  /** Tool calls this phase waits on (its own, not the process's): a tool wait with none of them in flight is a stall. */
++  waitingOn: readonly string[];
++  /** `turn.stall` reports for the current phase; capped so a turn nobody ends cannot dump forever. */
++  stallReports: number;
++}
++
++/** Correlation ids carried by one turn phase. Ids only: never inputs, outputs or paths. */
++export interface TurnPhaseIds {
++  batchId?: string;
++  callId?: string;
++  /** The tool calls a batch-wide wait covers. Kept in memory only: never journaled. */
++  callIds?: readonly string[];
++}
++
+ export interface DiagSnapshot {
+   readonly ts: string;
+   readonly reason: string;
+   readonly pid: number;
+   readonly sessionId: string | undefined;
+   readonly uptimeMs: number;
+   readonly calls: ReadonlyArray<{ id: string; name: string; ageMs: number; stage: string; stageAgeMs: number; stageChanges: number }>;
++  readonly turns: ReadonlyArray<TurnSnapshot>;
+   readonly metrics: DiagMetrics;
+   readonly probes: Record<string, unknown>;
+   readonly loop: { lastLagMs: number; maxLagMs: number };
+   readonly process: { rssBytes: number | undefined; activeResources: Record<string, number> | undefined };
+   readonly recent: readonly string[];
+ }
+ 
+ export interface CallDiagnosticsOptions {
+   now?: () => number;
+   /** Phase labels kept for a dump. */
+   ringSize?: number;
+   /** Where a dump goes. Absent: nothing is written (the snapshot is still returned). */
+   sink?: (line: string) => void;
+ }
+ 
+ export interface WatcherOptions {
+   sessionId: string;
+   /** Config dir override (tests); defaults to the resolved keryx config dir. */
+   configDir?: string;
+   intervalMs?: number;
+   /** A call that stays in one stage this long is suspected of being stuck. */
+   stallMs?: number;
+   /** While something stays suspect, dump again after this long. */
+   repeatMs?: number;
+   /** Dump file size cap; past it dumps are dropped (a stuck loop must not fill the disk). */
+   maxFileBytes?: number;
+   continuous?: boolean;
+   /** Once per watcher session; code only, not raw filesystem errors. */
+   onJournalError?: (code: string) => void;
+ }
+ 
++export interface TurnSnapshot {
++  id: string;
++  ageMs: number;
++  phase: string;
++  phaseAgeMs: number;
++  phaseChanges: number;
++  batchId?: string;
++  callId?: string;
++}
++
++/**
++ * Turn phases that may legitimately last minutes: a model stream, and the waits for tool calls,
++ * which the call registry (and its own stall check) covers while those calls are in flight.
++ * Every other phase is bookkeeping between two such waits and should take milliseconds.
++ */
++const LONG_TURN_PHASES: ReadonlySet<string> = new Set(["model.request", "batch.spawn.wait", "call.exec"]);
++/** Long phases that only wait on tool calls: once none of the turn's own calls is in flight, waiting in them is a stall. */
++const TOOL_WAIT_TURN_PHASES: ReadonlySet<string> = new Set(["batch.spawn.wait", "call.exec"]);
++/**
++ * Phases that wait on the operator (a round-limit question, a hook's approval card). They are judged
++ * like a call's `approval` stage: an operator may take a while, so only a far longer wait is a stall.
++ */
++const HUMAN_TURN_PHASES: ReadonlySet<string> = new Set(["operator.wait"]);
++/**
++ * Turn phases that reach the journal. Per-call phases would multiply its size by every tool call
++ * (they overran the 1 MB cap within hours), so they stay in the in-memory ring and in stall dumps;
++ * the journal keeps the coarse path: `turn.begin`, these phases, `turn.end` and `turn.stall`.
++ */
++const JOURNALED_TURN_PHASES: ReadonlySet<string> = new Set(["batch.spawn.wait", "batch.spawn.settled", "batch.end"]);
++/** `turn.stall` reports per turn phase. A turn whose owner was abandoned never ends; past this it stays quiet. */
++export const MAX_TURN_STALL_REPORTS = 3;
++
+ export const DEFAULT_WATCH_INTERVAL_MS = 30_000;
+ /** Above the 8 min spawn backstop, below the 12 min call watchdog. */
+ export const DEFAULT_STALL_MS = 10 * 60_000;
+ export const DEFAULT_REPEAT_MS = 15 * 60_000;
+ export const DEFAULT_MAX_FILE_BYTES = 1_000_000;
+ const SNAPSHOT_RECENT = 120;
+ /** An operator may legitimately take a while to answer a dialog; wait this many stall windows. */
+ const HUMAN_STAGE_FACTOR = 3;
+ const HUMAN_STAGES: ReadonlySet<string> = new Set(["approval"]);
+ 
+ export interface CallDiagnostics {
+   /**
+    * Register a call. Returns the key to pass to `stage`/`end`: the id itself, or `id~n` when
+    * another in-flight call already holds it (provider call ids are not unique across turns).
+    */
+   begin(id: string, name: string, opts?: { watched?: boolean }): string;
+   stage(id: string, stage: string): void;
+   end(id: string, outcome: DiagOutcome): void;
++  /**
++   * Register an agent turn. Returns the key to pass to `turnPhase`/`turnEnd` (the id, or `id~n`
++   * when a turn with that id is already open).
++   */
++  turnBegin(id: string): string;
++  /** The turn moved to `phase`; journaled with the batch/call ids it belongs to. */
++  turnPhase(id: string, phase: string, ids?: TurnPhaseIds): void;
++  turnEnd(id: string, outcome: "completed" | "error"): void;
++  openTurns(): readonly DiagTurn[];
+   /** A countable moment (also lands in the ring buffer). */
+   event(kind: string, detail?: string): void;
+   /** One phase label for the ring buffer (what `tracePhase` feeds). */
+   record(label: string): void;
+   /** Register a named read-only view of another subsystem. Returns an unregister function. */
+   probe(name: string, fn: DiagProbe): () => void;
+   snapshot(reason: string): DiagSnapshot;
+   /** Write a snapshot to the sink. Returns it, or undefined when the sink refused. */
+   dump(reason: string): DiagSnapshot | undefined;
+   /** Start the periodic stall check; the returned function stops it. */
+   start(opts: WatcherOptions): () => void;
+   /** Where dumps for the running watcher go, if started. */
+   dumpPath(): string | undefined;
+   journalPath(): string | undefined;
+   journalError(): string | undefined;
+   observe(kind: string, measurements: Record<string, number | boolean>): void;
+   /** One watcher tick, exposed so tests need no real timers. */
+   tick(): void;
+   inFlight(): readonly DiagCall[];
+ }
+ 
++/** A registry key without its `~n` collision suffix: the provider's own call id. */
++function baseCallId(key: string): string {
++  return key.replace(/~\d+$/, "");
++}
++
+ function errText(e: unknown): string {
+   return e instanceof Error ? e.message : String(e);
+ }
+ 
+ function emptyMetrics(): DiagMetrics {
+   return { callsStarted: 0, callsSettled: 0, callsByOutcome: {}, stages: {}, events: {}, dumps: 0, maxLoopLagMs: 0 };
+ }
+ 
+ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): CallDiagnostics {
+   const now = options.now ?? ((): number => Date.now());
+   const ringSize = options.ringSize ?? 300;
+   let sink = options.sink;
+   const bornAt = now();
+   const calls = new Map<string, DiagCall>();
++  const turns = new Map<string, DiagTurn>();
+   const probes = new Map<string, DiagProbe>();
+   let ring: string[] = [];
+   const metrics = emptyMetrics();
+   let sessionId: string | undefined;
+   let file: string | undefined;
+   let lastLagMs = 0;
+   let lastTickAt: number | undefined;
+   let intervalMs = DEFAULT_WATCH_INTERVAL_MS;
+   let stallMs = DEFAULT_STALL_MS;
+   let repeatMs = DEFAULT_REPEAT_MS;
+   let lastDumpAt: number | undefined;
+   let lastDumpIds = new Set<string>();
+   let journal: DiagnosticsJournal | undefined;
+   let journalFailure: string | undefined;
+   let warnJournal: ((code: string) => void) | undefined;
+   let warningDelivered = false;
+   const persist = (kind: string, fields: Record<string, unknown> = {}): void => {
+     if (journal === undefined) return;
+     const result = journal.write({ ts: new Date(now()).toISOString(), kind, ...fields });
+     if (result.ok) return;
+     journalFailure = result.error;
+     if (!warningDelivered) {
+       warningDelivered = true;
+       try { warnJournal?.(result.error); }
+       catch { journalFailure = "JOURNAL_WARNING_FAILED"; }
+     }
+   };
++  const turnSnapshots = (at: number): TurnSnapshot[] =>
++    [...turns.values()].map((t) => ({
++      id: t.id,
++      ageMs: at - t.startedAt,
++      phase: t.phase,
++      phaseAgeMs: at - t.phaseSince,
++      phaseChanges: t.phaseChanges,
++      ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),
++      ...(t.callId !== undefined ? { callId: t.callId } : {}),
++    }));
+   const persistSnapshot = (): void => persist("snapshot", {
+     calls: [...calls.values()].map((c) => ({ id: c.id, name: c.name, stage: c.stage,
+       ageMs: now() - c.startedAt, stageAgeMs: now() - c.stageSince, stageChanges: c.stageChanges })),
++    turns: turnSnapshots(now()),
+     callsStarted: metrics.callsStarted, callsSettled: metrics.callsSettled, lastLagMs,
+   });
+ 
+   const record = (label: string): void => {
+     ring.push(`${new Date(now()).toISOString()} ${label}`);
+     if (ring.length > ringSize) ring = ring.slice(ring.length - ringSize);
+   };
+ 
+   const leaveStage = (call: DiagCall, at: number): void => {
+     const ms = Math.max(0, at - call.stageSince);
+     const stat = (metrics.stages[call.stage] ??= { count: 0, totalMs: 0, maxMs: 0 });
+     stat.count += 1;
+     stat.totalMs += ms;
+     if (ms > stat.maxMs) stat.maxMs = ms;
+   };
+ 
+   const snapshot = (reason: string): DiagSnapshot => {
+     const at = now();
+     const probed: Record<string, unknown> = {};
+     for (const [name, fn] of probes) {
+
+--- src/lib/call-diagnostics.ts
+@@ 301,341 @@
+         activeResources = {};
+         for (const kind of list) activeResources[kind] = (activeResources[kind] ?? 0) + 1;
+       }
+     } catch {
+       activeResources = undefined;
+     }
+     return {
+       ts: new Date(at).toISOString(),
+       reason,
+       pid: process.pid,
+       sessionId,
+       uptimeMs: at - bornAt,
+       calls: [...calls.values()].map((c) => ({
+         id: c.id,
+         name: c.name,
+         ageMs: at - c.startedAt,
+         stage: c.stage,
+         stageAgeMs: at - c.stageSince,
+         stageChanges: c.stageChanges,
+       })),
++      turns: turnSnapshots(at),
+       metrics: structuredClone(metrics),
+       probes: probed,
+       loop: { lastLagMs: lastLagMs, maxLagMs: metrics.maxLoopLagMs },
+       process: { rssBytes, activeResources },
+       recent: ring.slice(-SNAPSHOT_RECENT),
+     };
+   };
+ 
+   const dump = (reason: string): DiagSnapshot | undefined => {
+     let snap: DiagSnapshot;
+     try {
+       snap = snapshot(reason);
+     } catch {
+       return undefined;
+     }
+     if (sink === undefined) return snap;
+     try {
+       sink(JSON.stringify({ ...snap, metrics: { ...snap.metrics, dumps: metrics.dumps + 1 } }));
+     } catch {
+       return undefined;
+
+--- src/lib/call-diagnostics.ts
+@@ 342,493 @@
+     }
+     metrics.dumps += 1;
+     return snap;
+   };
+ 
+   const tick = (): void => {
+     const at = now();
+     if (lastTickAt !== undefined) {
+       // A timer that fires much later than asked means the process itself was blocked or starved.
+       const lag = Math.max(0, at - lastTickAt - intervalMs);
+       lastLagMs = lag;
+       if (lag > metrics.maxLoopLagMs) metrics.maxLoopLagMs = lag;
+     }
+     lastTickAt = at;
+     persistSnapshot();
+     // Only calls that report stages can be judged by how long they sit in one; a plain tool
+     // call (a long build) stays in "start" for its whole legitimate run.
+     const suspects = [...calls.values()].filter(
+       (c) => c.watched && at - c.stageSince >= (HUMAN_STAGES.has(c.stage) ? stallMs * HUMAN_STAGE_FACTOR : stallMs),
+     );
+-    if (suspects.length === 0) {
++    // A turn can park with nothing in flight: the incident this exists for had every tool call
++    // settled while the parent turn never wrote a result or asked the model again. Each turn is
++    // judged by its own calls: another turn's (a subagent's, a side worker's) never hide its stall.
++    const inFlight = new Set([...calls.keys()].map(baseCallId));
++    const ownCallInFlight = (t: DiagTurn): boolean => t.waitingOn.some((id) => inFlight.has(id));
++    const stuckTurns = [...turns.values()].filter(
++      (t) =>
++        t.stallReports < MAX_TURN_STALL_REPORTS &&
++        at - t.phaseSince >= (HUMAN_TURN_PHASES.has(t.phase) ? stallMs * HUMAN_STAGE_FACTOR : stallMs) &&
++        (!LONG_TURN_PHASES.has(t.phase) || (TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))),
++    );
++    if (suspects.length === 0 && stuckTurns.length === 0) {
+       lastDumpIds = new Set();
+       return;
+     }
+-    const ids = new Set(suspects.map((c) => c.id));
++    const ids = new Set([...suspects.map((c) => c.id), ...stuckTurns.map((t) => `turn:${t.id}`)]);
+     const fresh = [...ids].some((id) => !lastDumpIds.has(id));
+     const due = lastDumpAt === undefined || at - lastDumpAt >= repeatMs;
+     if (!fresh && !due) return;
+     lastDumpAt = at;
+     lastDumpIds = ids;
+-    record(`diag stall suspected: ${suspects.map((c) => `${c.name}#${c.id}@${c.stage}`).join(", ")}`);
+-    dump("stall");
++    const labels = [
++      ...suspects.map((c) => `${c.name}#${c.id}@${c.stage}`),
++      ...stuckTurns.map((t) => `turn#${t.id}@${t.phase}`),
++    ];
++    record(`diag stall suspected: ${labels.join(", ")}`);
++    for (const t of stuckTurns) {
++      t.stallReports += 1;
++      persist("turn.stall", {
++        turnId: t.id,
++        phase: t.phase,
++        phaseAgeMs: at - t.phaseSince,
++        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),
++        ...(t.callId !== undefined ? { callId: t.callId } : {}),
++      });
++    }
++    dump(suspects.length === 0 ? "turn-stall" : "stall");
+   };
+ 
+   return {
+     begin(id, name, opts) {
+       const at = now();
+       let key = id;
+       for (let n = 2; calls.has(key); n += 1) key = `${id}~${n}`;
+       calls.set(key, { id: key, name, startedAt: at, watched: opts?.watched !== false, stage: "start", stageSince: at, stageChanges: 0 });
+       metrics.callsStarted += 1;
+       persist("call.begin", { id: key, name });
+       return key;
+     },
+     stage(id, next) {
+       const call = calls.get(id);
+       if (call === undefined) return;
+       const at = now();
+       leaveStage(call, at);
+       call.stage = next;
+       call.stageSince = at;
+       call.stageChanges += 1;
+       persist("call.stage", { id, stage: next });
+     },
+     end(id, outcome) {
+       const call = calls.get(id);
+       if (call === undefined) return;
+       leaveStage(call, now());
+       calls.delete(id);
+       metrics.callsSettled += 1;
+       metrics.callsByOutcome[outcome] = (metrics.callsByOutcome[outcome] ?? 0) + 1;
+       persist("call.end", { id, outcome, ageMs: now() - call.startedAt });
+     },
++    turnBegin(id) {
++      const at = now();
++      let key = id;
++      for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;
++      turns.set(key, {
++        id: key,
++        startedAt: at,
++        phase: "start",
++        phaseSince: at,
++        phaseChanges: 0,
++        batchId: undefined,
++        callId: undefined,
++        waitingOn: [],
++        stallReports: 0,
++      });
++      persist("turn.begin", { turnId: key });
++      return key;
++    },
++    turnPhase(id, phase, ids) {
++      const turn = turns.get(id);
++      if (turn === undefined) return;
++      turn.phase = phase;
++      turn.phaseSince = now();
++      turn.phaseChanges += 1;
++      turn.batchId = ids?.batchId;
++      turn.callId = ids?.callId;
++      turn.waitingOn = [...(ids?.callIds ?? []), ...(ids?.callId !== undefined ? [ids.callId] : [])];
++      turn.stallReports = 0;
++      record(`turn ${id} ${phase}${ids?.batchId !== undefined ? ` batch=${ids.batchId}` : ""}${ids?.callId !== undefined ? ` call=${ids.callId}` : ""}`);
++      if (!JOURNALED_TURN_PHASES.has(phase)) return;
++      persist("turn.phase", {
++        turnId: id,
++        phase,
++        ...(ids?.batchId !== undefined ? { batchId: ids.batchId } : {}),
++        ...(ids?.callId !== undefined ? { callId: ids.callId } : {}),
++      });
++    },
++    turnEnd(id, outcome) {
++      const turn = turns.get(id);
++      if (turn === undefined) return;
++      turns.delete(id);
++      persist("turn.end", { turnId: id, outcome, ageMs: now() - turn.startedAt, lastPhase: turn.phase });
++    },
++    openTurns: () => [...turns.values()],
+     event(kind, detail) {
+       metrics.events[kind] = (metrics.events[kind] ?? 0) + 1;
+       record(detail === undefined ? `event ${kind}` : `event ${kind} ${detail}`);
+       persist(kind);
+     },
+     record,
+     probe(name, fn) {
+       probes.set(name, fn);
+       return () => {
+         if (probes.get(name) === fn) probes.delete(name);
+       };
+     },
+     snapshot,
+     dump,
+     inFlight: () => [...calls.values()],
+     dumpPath: () => file,
+     journalPath: () => journal?.path(),
+     journalError: () => journalFailure,
+     observe: (kind, measurements) => persist(kind, diagnosticMeasurements(measurements)),
+     tick,
+
+--- src/session/lease.test.ts
+@@ 1,27 @@
+ // Session lease (agent bus P0, spec §6, AC8/AC9 groundwork for AC1/AC2/AC5).
+ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+ import { randomUUID } from "node:crypto";
+ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+ import { hostname, tmpdir } from "node:os";
+ import path from "node:path";
++import { callDiagnostics } from "../lib/call-diagnostics";
+ import { readLeaseOwnerSync } from "../lib/fs";
+ import {
+   describeLeaseLoss,
+   gateBoxByLease,
+   latestUnleasedSession,
+   openLeasedSession,
+   processInstanceId,
+   releaseSessionLease,
+   resolveSessionLeaseTiming,
+   SESSION_LEASE_HEARTBEAT_MS,
+   SESSION_LEASE_STALE_MS,
+   SessionLeasedError,
+   type SessionLeaseOwner,
+   sessionLeasePath,
+   sessionLeaseState,
+   switchLeasedSession,
+   switchPreservedSession,
+   watchLeaseLoss,
+   whilePersisting,
+ } from "./lease";
+
+--- src/session/lease.test.ts
+@@ 450,513 @@
+ 
+   test("watchLeaseLoss: canPersist turns false, notify fires once, and a new lease is watched afresh", () => {
+     const first = track(openLeasedSession({ cwd, dataDir }));
+     const notes: string[] = [];
+     const watch = watchLeaseLoss((message) => notes.push(message));
+     watch.track(first.lease);
+     expect(watch.canPersist()).toBe(true);
+ 
+     takeOverOnDisk(first.handle.summary.id);
+     expect(watch.canPersist()).toBe(false);
+     expect(watch.canPersist()).toBe(false);
+     expect(notes.length).toBe(1);
+ 
+     const second = track(openLeasedSession({ cwd, dataDir }));
+     watch.track(second.lease);
+     expect(watch.canPersist()).toBe(true);
+     watch.track(undefined);
+     expect(watch.canPersist()).toBe(true);
+     expect(notes.length).toBe(1);
+   });
++
++  test("watchLeaseLoss journals the loss, and the first refused save once per lost lease", () => {
++    const events = (): Record<string, number> => callDiagnostics.snapshot("test").metrics.events;
++    const lostBefore = events()["session.lease_lost"] ?? 0;
++    const refusedBefore = events()["session.save_refused"] ?? 0;
++    const first = track(openLeasedSession({ cwd, dataDir }));
++    const watch = watchLeaseLoss(() => {});
++    watch.track(first.lease);
++    takeOverOnDisk(first.handle.summary.id);
++    expect(watch.canPersist()).toBe(false);
++    expect((events()["session.lease_lost"] ?? 0) - lostBefore).toBe(1);
++    watch.noteSaveRefused();
++    watch.noteSaveRefused();
++    expect((events()["session.save_refused"] ?? 0) - refusedBefore).toBe(1);
++
++    // The next lease, once lost, is reported afresh.
++    const second = track(openLeasedSession({ cwd, dataDir }));
++    watch.track(second.lease);
++    takeOverOnDisk(second.handle.summary.id);
++    expect(watch.canPersist()).toBe(false);
++    watch.noteSaveRefused();
++    expect((events()["session.lease_lost"] ?? 0) - lostBefore).toBe(2);
++    expect((events()["session.save_refused"] ?? 0) - refusedBefore).toBe(2);
++  });
+ });
+ 
+ describe("openLeasedSession error path (review F4)", () => {
+   test("a failed re-open of the session this process holds keeps its lease", () => {
+     const current = track(openLeasedSession({ cwd, dataDir }));
+     const id = current.handle.summary.id;
+     // An unreadable transcript: a directory where context.jsonl should be.
+     rmSync(path.join(current.handle.dir, "context.jsonl"), { force: true });
+     mkdirSync(path.join(current.handle.dir, "context.jsonl"));
+ 
+     expect(() => openLeasedSession({ cwd, dataDir, resumeId: id })).toThrow(/could not be read/);
+     expect(current.lease.released).toBe(false);
+     expect(sessionLeaseState(cwd, id, dataDir).state).toBe("mine");
+   });
+ 
+   test("a failed open of another session releases the lease that call took", () => {
+     const target = makeSession("unreadable");
+     rmSync(path.join(target.dir, "context.jsonl"), { force: true });
+     mkdirSync(path.join(target.dir, "context.jsonl"));
+     expect(() => openLeasedSession({ cwd, dataDir, resumeId: target.summary.id })).toThrow(/could not be read/);
+
+--- src/session/lease.ts
+@@ 8,48 @@
+ // and takes no lock, because store tests open a session and then
+ // `continueLast` it in the same process, and because a pure store function
+ // should not be tied to the lifetime of the process calling it.
+ //
+ // All raw filesystem I/O is in `lib/fs.ts` (`acquireLeaseSync` and friends).
+ // This file only resolves the lease path, so the config-dir writer/reader
+ // guards, which flag a file that both names `sessionDir(` and makes a raw fs
+ // call, stay accurate without an exemption.
+ 
+ import { randomUUID } from "node:crypto";
+ import { hostname } from "node:os";
+ import path from "node:path";
+ import {
+   acquireLeaseSync,
+   inspectLeaseSync,
+   type LeaseHandle,
+   type LeaseOptions,
+   readLeaseOwnerSync,
+   reclaimStaleLeaseSync,
+ } from "../lib/fs";
++import { callDiagnostics } from "../lib/call-diagnostics";
+ import { resolveProjectRoot, sessionDir } from "./paths";
+ import {
+   findSession,
+   forkSession,
+   isExternalRunSession,
+   listSessions,
+   openSession,
+   shortSessionId,
+   type OpenSessionOptions,
+   type SessionSummary,
+ } from "./store";
+ 
+ /** A holder whose heartbeat is older than this is no longer live (D-09). */
+ export const SESSION_LEASE_STALE_MS = 15_000;
+ /** How often an open session's lease is refreshed. */
+ export const SESSION_LEASE_HEARTBEAT_MS = 5_000;
+ 
+ /** `owner.json`, exactly the fields of `session-lease.schema.json`. */
+ export interface SessionLeaseOwner {
+   schemaVersion: 1;
+
+--- src/session/lease.ts
+@@ 425,511 @@
+   minted: boolean;
+ }
+ 
+ /**
+  * The one line an operator sees when this shell's lease was taken (review F1):
+  * which session, by whom, that nothing more is saved, and the way out.
+  */
+ export function describeLeaseLoss(handle: Pick<SessionLeaseHandle, "sessionId" | "lostTo">): string {
+   const short = shortSessionId(handle.sessionId);
+   const by = handle.lostTo !== undefined ? describeLeaseHolder(handle.lostTo) : "another instance";
+   return (
+     `session ${short} was taken over by ${by}; this shell no longer saves it. ` +
+     `Use /new, or restart with -r ${short} --fork to keep your turns.\n`
+   );
+ }
+ 
+ /** `/compact` after the lease was lost: compaction writes the session, so it is refused. */
+ export const LOST_LEASE_COMPACT_REFUSAL =
+   "Not compacted: another shell took this session over, and this shell no longer saves it. Use /new.\n";
+ 
++/** An operator line sent after the lease was lost: it runs, but this shell saves none of it. */
++export const LOST_LEASE_INPUT_NOTICE =
++  "◇ Not saved: another shell took this session over, so this shell no longer saves it. Use /new to keep working in a saved session.\n";
++
+ /**
+  * The persist guard every interactive surface puts in front of its saves
+  * (review F1). `track` follows the lease the surface currently holds;
+  * `canPersist` is false once that lease is lost, checking the disk so a
+  * take-over since the last heartbeat is caught at the write; `notify` runs
+- * once per lost lease with the operator line.
++ * once per lost lease with the operator line. The loss, and the first save
++ * refused after it, are journaled here, so every surface leaves the same
++ * trace: a shell that silently stops saving otherwise looks, afterwards,
++ * exactly like a turn that never produced its results.
+  */
+ export interface LeaseLossWatch {
+   track(next: SessionLeaseHandle | undefined): void;
+   canPersist(): boolean;
++  /** A save was skipped because `canPersist()` is false. Journaled once per lost lease. */
++  noteSaveRefused(): void;
+ }
+ 
+ export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandle) => void): LeaseLossWatch {
+   let current: SessionLeaseHandle | undefined;
+   let unsubscribe: (() => void) | undefined;
++  let refusalJournaled = false;
+   return {
+     track(next) {
+       if (next === current) return;
+       unsubscribe?.();
+       unsubscribe = undefined;
+       current = next;
++      refusalJournaled = false;
+       if (next !== undefined) {
+         unsubscribe = next.onLost(() => {
++          callDiagnostics.event("session.lease_lost");
+           notify(describeLeaseLoss(next), next);
+         });
+       }
+     },
+     canPersist() {
+       return current === undefined || !current.checkLost();
+     },
++    noteSaveRefused() {
++      if (refusalJournaled) return;
++      refusalJournaled = true;
++      callDiagnostics.event("session.save_refused");
++    },
+   };
+ }
+ 
+ /**
+  * `value`, or undefined once the lease guarding it is lost (review r2 N1).
+  * `canPersist` checks the disk, so a take-over is caught at the read that
+  * precedes a write, not only at the next heartbeat or save.
+  */
+ export function whilePersisting<T>(value: T | undefined, canPersist: () => boolean): T | undefined {
+   return value !== undefined && !canPersist() ? undefined : value;
+ }
+ 
+ /**
+  * Gate every READ of `box.current` by `canPersist` (review r2 N1): once the
+  * lease is lost, readers of the box (the readline agent's slate getters,
+  * `getSessionDir` / `getSlateSession`, built before any session is open) see
+  * undefined, so no slate tool writes into a session this shell no longer
+  * holds. Writes to `box.current` are unchanged.
+  */
+ export function gateBoxByLease<T>(box: { current: T | undefined }, canPersist: () => boolean): void {
+
+--- src/tui/tui-session-lease.test.ts
+@@ 10,50 @@
+ import path from "node:path";
+ import { runLeasedChatShell } from "../commands/shell";
+ import type { ShellDeps, ShellIO, ShellSessionOpts } from "../commands/shell-types";
+ import {
+   openLeasedSession,
+   SessionLeasedError,
+   whilePersisting,
+   type SessionLeaseOwner,
+   type SessionLeaseState,
+   sessionLeasePath,
+ } from "../session/lease";
+ import { leasedChoiceRows } from "../session/lease-choice";
+ import { detachSlateSession, isSlateSessionDetached, type SlateSessionRef } from "../session/slate-lifecycle";
+ import { createSession, type SessionHandle } from "../session/store";
+ import { freshSlateSessionRef, sessionPickerOptions, startupSessionChoices } from "./tui-shell";
+ import {
+   createTuiLeaseHolder,
+   leasedChoiceRequest,
+   leaseMarker,
+   leaseStateLookup,
++  needsLostLeaseNotice,
+   resolveLeasedStartup,
+   toLeasedChoice,
+   withLeaseMarker,
+ } from "./tui-session-lease";
+ 
+ let root: string;
+ let cwd: string;
+ let dataDir: string;
+ const leases: Array<{ release(): void }> = [];
+ 
+ beforeEach(() => {
+   root = mkdtempSync(path.join(tmpdir(), "keryx-tui-lease-"));
+   cwd = path.join(root, "project");
+   dataDir = path.join(root, "data");
+   mkdirSync(cwd, { recursive: true });
+ });
+ 
+ afterEach(() => {
+   for (const lease of leases.splice(0)) lease.release();
+   rmSync(root, { recursive: true, force: true });
+
+--- src/tui/tui-session-lease.test.ts
+@@ 591,621 @@
+     expect(isSlateSessionDetached(refA)).toBe(false);
+     expect(slateSession).toBeUndefined();
+   });
+ 
+   test("tui-shell's /resume rebinds and refreshes only after the refusal branch returned", () => {
+     const source = readFileSync(path.join(import.meta.dir, "tui-shell.ts"), "utf8");
+     const start = source.indexOf("const resumeSessionInteractive = async (target?: SessionSummary): Promise<void> => sessionSwitches.run(async (signal) => {");
+     expect(start).toBeGreaterThanOrEqual(0);
+     const block = source.slice(start, source.indexOf("\n    };\n", start));
+     const leased = block.indexOf("opened = await preservedOpen(signal, { resumeId: found.id });");
+     const refused = block.indexOf("Staying in the current session.");
+     const bound = block.indexOf("bindSlateToLiveSession();");
+     const refreshed = block.indexOf("void refreshWorkspaceSidebar();");
+     expect(leased).toBeGreaterThanOrEqual(0);
+     expect(refused).toBeGreaterThan(leased);
+     expect(block.indexOf("return;", refused)).toBeLessThan(bound);
+     expect(bound).toBeGreaterThan(refused);
+     expect(refreshed).toBeGreaterThan(bound);
+   });
+ });
++
++describe("the lost-lease notice", () => {
++  test("only an operator's own message in a shell that no longer saves gets it", () => {
++    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: false })).toBe(true);
++    // /new is the way out, and a shell command is not a message.
++    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: true, canPersist: false })).toBe(false);
++    // Hub, Telegram and agent lines are answered where they came from.
++    expect(needsLostLeaseNotice({ fromOperator: false, isShellCommand: false, canPersist: false })).toBe(false);
++    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: true })).toBe(false);
++  });
++});

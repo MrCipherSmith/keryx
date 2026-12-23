@@ -1,0 +1,80 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "One major: with same-round recovery on (both agent shells and Desktop), a turn that ended on a failed model call is journaled as interrupted, against the description, and the new test cannot see it. One minor: the chat loop shows the lost-lease notice for agent messages too. The consumer cap dropped 178 of 218 consumers.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/commands/agent.ts",
+      "line": null,
+      "quote": "      coreResult.finishReason === \"interrupted\" || options.signal?.aborted === true ? \"interrupted\"\n        : coreResult.providerError !== undefined ? \"provider-error\" : \"completed\";",
+      "problem": "In the full-screen shell, the readline agent shell and Keryx Desktop, a turn that ends on a failed model call is journaled as `turn.end outcome=interrupted`, not `provider-error`. With same-round recovery on, the core returns `{ finishReason: \"interrupted\", ...providerErrorResult(...) }` for such a turn, and this expression tests `finishReason` before `providerError`. The PR body, CHANGELOG and guide all say `turn.end` tells the two apart.",
+      "impact": "Whoever reads the journal after a 401, a non-retryable provider error or Desktop's exhausted retries is told the turn was interrupted, as if the operator had stopped it. Those are the surfaces that keep a journal, so `provider-error` is reached there only by the context-overflow exit.",
+      "suggested_fix": "Test the abort signal first, then `providerError`, then `finishReason === \"interrupted\"`. Add a case with `recovery: {}` (and one with `recovery: { maxRetries: 0 }`) to the `turn.end tells a completed turn from one that ended on a failed model call` test.",
+      "evidence": "Read, not run. src/commands/agent.ts:4710 returns finishReason `interrupted` together with providerError when recovery is set; :3826 sets recovery from options for every attended, non-subagent turn. Callers that pass it: src/tui/tui-shell.ts:11960, src/commands/shell.ts:2951 and :3063, src/acp/server.ts:4647. The new test in src/commands/agent.test.ts uses `baseDeps` and passes no `recovery`, so it takes the :4835 exit and cannot see this. Refute: looked for a later correction of `endedAs` (none; it goes straight to turnEnd) and for a caller without recovery among the journaled shells (none found). Base has the same return value at agent.ts:4658 but no `turn.end` row, so the wrong label is new.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "turn-end-outcome-provider-error-as-interrupted",
+      "class_scope": {
+        "sites": [
+          "src/commands/agent.ts:4710",
+          "src/tui/tui-shell.ts:11960",
+          "src/commands/shell.ts:2951",
+          "src/commands/shell.ts:3063",
+          "src/acp/server.ts:4647"
+        ],
+        "enumeration_method": "Walked the payload's runAgentTurn consumers plus a search for `recovery:` in non-test src (search-derived: tui-shell.ts, shell.ts, acp/server.ts), and every `providerErrorResult(` call in agent.ts (2: :4710 mislabelled, :4835 correct). Subagent and unattended callers get recovery undefined at agent.ts:3826 and are not affected."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/shell.ts",
+      "line": null,
+      "quote": "if (needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: () => leaseWatch.canPersist() })) {",
+      "problem": "The chat loop passes `fromOperator: true` for every line, so an `<hc from=...>` agent message gets the \"Not saved\" notice there. The PR body says agent messages do not get it; the agent loop and the full-screen shell check `looksLikeHcMessage`.",
+      "impact": "The three call sites of one rule disagree. The cost is small: a notice meant for the operator is printed for an agent's line in a chat-mode shell that lost its lease.",
+      "suggested_fix": "Pass `fromOperator: !looksLikeHcMessage(line)`, as the agent loop does; the function is already imported in this file.",
+      "evidence": "Read: src/commands/shell.ts:1327 (chat) against :3631 (agent loop) and src/tui/tui-shell.ts:10237. Refute: `looksLikeHcMessage` is used nowhere in runShell, so no upstream filter removes such lines; chat mode has never treated them specially, on base either, which is why this is minor.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "base-diff",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "dedupe_key": "chat-loop-lost-lease-notice-agent-line"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 1,
+    "minor": 1,
+    "info": 0
+  }
+}
+```
+
+## Summary, wave 1
+
+Traced without a finding:
+- `runAgentTurn` result and history: the trace adds calls around the core and returns the same result; the `finally` still closes the slate.
+- Tool approvals inside a call: the call is registered before the approval is asked, so a plain tool's open card is not a turn stall.
+- Recovery waits: capped at 300 s (`RECOVERY_MAX_RETRY_AFTER_MS`), below the 10-minute limit, and each attempt sets a new phase.
+- Spawn batch: the condition moved into `runsSpawnBatch` is the same as on base.
+- `save()` in both readline loops: still returns without writing after a lost lease; only the journaling is new.
+- `keryx acp`: the watcher starts before serving and stops in `finally`; its timer is unref'd. A journal write failure does print one stderr line, which Desktop shows only under "Show output". The guide documents that warning, so it is not filed.
+
+Consumer coverage: the payload lists 40 of 218 consumers and dropped 178, which were not traced as a list. For the 40 I checked what each imports from the changed module. Those that run changed code are spawn-subagent-tool, trigger-dispatch, trigger-agent-task, native-runtime, goal-command, session/host, the ACP server harness and the CLI registry. The rest import types, constants or functions the diff does not change. Call sites found by search rather than from the list: tui-shell.ts, shell.ts, acp/server.ts, wiki/deep-enrich.ts.
+
+Not checked: nothing was run (read-only, exec budget 0). The saved test logs show 0 failures in the changed test files, and 3 and 1 failures in `verify-tests-to-run-s2-1.txt` and `-s3-1.txt` (process stop and cancellation tests). I did not check whether those also fail on base.
