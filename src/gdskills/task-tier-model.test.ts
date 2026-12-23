@@ -79,7 +79,10 @@ describe("AC3: a tier names a size class of the provider, not a step from the se
 
   test("the session's own model counts when a stale list leaves it out", () => {
     const session = { providerId: "acme", modelId: "acme-large-6" };
-    expect(resolve("deep", THREE, { session }).model).toBe("acme-large-6");
+    const record = resolve("deep", THREE, { session });
+    expect(record.model).toBe("acme-large-6");
+    expect(record.reason).toContain('the session\'s own "acme-large-6", which provider "acme" did not report');
+    expect(resolve("deep", THREE).reason).toContain('from the models provider "acme" reported');
   });
 
   test("an operator's tier pin places a model whose name carries no size", () => {
@@ -123,7 +126,31 @@ describe("AC3: models without a size word limit what may be claimed", () => {
     const session = { providerId: "acme", modelId: "acme-5" };
     const catalog = catalogOf("acme-5", "acme-5-pro");
     expectKept(resolve("light", catalog, { session }), "class-unknown", session);
+    expectKept(resolve("standard", catalog, { session }), "class-unknown", session);
     expect(resolve("deep", catalog, { session }).model).toBe("acme-5-pro");
+  });
+
+  test("a bare model between its variants: standard is neither the small nor the large one, and the record says why", () => {
+    const session = { providerId: "acme", modelId: "acme-5" };
+    for (const catalog of [catalogOf("acme-5", "acme-5-pro", "acme-5-mini", "acme-5-nano"), catalogOf("acme-5", "acme-5-pro", "acme-5-nano")]) {
+      expect(resolve("deep", catalog, { session }).model).toBe("acme-5-pro");
+      expect(resolve("light", catalog, { session }).model).toBe("acme-5-nano");
+      const standard = resolve("standard", catalog, { session });
+      expectKept(standard, "class-unknown", session);
+      expect(standard.placement?.unranked).toEqual(["acme-5"]);
+      expect(resolve("deep", catalog, { session }).reason).toContain("1 reported model(s) without a size word");
+    }
+  });
+
+  test("a class named middle is standard and nothing else, whatever is unplaced", () => {
+    const session = { providerId: "acme", modelId: "acme-5" };
+    const onlyMiddle = catalogOf("acme-5", "acme-medium-3");
+    expect(resolve("standard", onlyMiddle, { session }).model).toBe("acme-medium-3");
+    expectKept(resolve("deep", onlyMiddle, { session }), "class-unknown", session);
+    expectKept(resolve("light", onlyMiddle, { session }), "class-unknown", session);
+    expect(models(catalogOf("acme-5", ...THREE[0]!.models), { session })).toEqual({
+      deep: "acme-large-5", standard: "acme-medium-3", light: "acme-mini-3",
+    });
   });
 });
 
@@ -153,7 +180,10 @@ describe("AC4: nothing resolved keeps the session's model and names the reason",
     const failed = resolve("deep", [], { discoveryError: "socket closed" });
     expectKept(failed, "discovery-failed");
     expect(failed.reason).toContain("socket closed");
-    for (const tier of ["enormous", "constructor", "", undefined]) expectKept(resolve(tier, THREE), "tier-unrecognised");
+    for (const tier of ["enormous", "constructor", "", undefined]) {
+      expectKept(resolve(tier, THREE), "tier-unrecognised");
+      expect(resolve(tier, THREE).tier).toBe("standard");
+    }
     expectKept(resolve("deep", [], { host: "claude-code", claudeSubagentAliases: false }), "host-aliases-off");
   });
 });

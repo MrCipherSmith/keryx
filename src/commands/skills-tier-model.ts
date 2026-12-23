@@ -11,6 +11,7 @@ import { loadRankHints } from "../harness/routing/model-profile";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
 import { detectReviewHost } from "../review/host-profile";
+import { discoverSessionCatalogue, readCatalogueFile } from "./session-catalogue";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -38,22 +39,13 @@ export interface TaskTierModelHere {
 }
 
 /**
- * The host a worker would be dispatched from. A keryx process that carries the
- * session its host exported is a keryx shell even without the tool-call marker.
- * Claude Code is asked first: there the operator may have set the session
- * variables by hand for `keryx review tier`.
+ * The host a worker would be dispatched from. The session variables are no evidence:
+ * they name a session, and an operator may export them on any host. Every command a
+ * keryx shell runs carries its own marker; a caller inside the shell process passes `host`.
  */
 export function detectTaskTierHost(env: Env = process.env): TaskTierHost {
   const host = detectReviewHost(env);
-  if (host === "claude-code" || host === "keryx-shell") return host;
-  const session = resolveCallerSession({ env });
-  return session.providerId !== "" && session.modelId !== "" ? "keryx-shell" : "other";
-}
-
-async function discoverLive(session: SessionModelContext, configDir?: string): Promise<readonly DiscoveredProvider[]> {
-  // Loaded on demand: the review command is large and only this path needs it.
-  const { tierCatalog } = await import("./review");
-  return tierCatalog([], session, configDir);
+  return host === "claude-code" || host === "keryx-shell" ? host : "other";
 }
 
 /** Resolve `tier` for the session and host this process runs in. A failed discovery is a reason in the record, never a throw. */
@@ -77,7 +69,7 @@ export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<
   let discoveryError: string | undefined;
   if (host === "keryx-shell" && session.providerId !== "" && session.modelId !== "") {
     try {
-      catalog = await (input.discover ?? ((s) => discoverLive(s, input.configDir)))(session);
+      catalog = await (input.discover ?? ((s) => discoverSessionCatalogue(s, { env, configDir: input.configDir })))(session);
     } catch (error) {
       discoveryError = error instanceof Error ? error.message : String(error);
     }
@@ -101,9 +93,11 @@ Usage:
       [--catalog <file|->] [--json]
 
   --session-provider, --session-model   The session; KERYX_SESSION_PROVIDER/_MODEL by default.
-  --host      Where the worker is dispatched from; detected by default.
+  --host      Where the worker is dispatched from; detected by default. A session named by
+              hand outside keryx shell needs --host keryx-shell to be resolved.
   --catalog   [{"name": "<provider>", "models": ["<id>", ...]}] instead of live detection.
-              Read only for the keryx-shell host: Claude Code takes no other model names.
+              Used only for the keryx-shell host (Claude Code takes no other model names),
+              but a file that cannot be read is refused on every host.
   --json      The record as JSON.
 
 When nothing can be resolved the record keeps the session's model and names the reason.
@@ -134,7 +128,9 @@ export async function skillsTierModelCommand(args: string[], env: Env = process.
     return;
   }
   try {
-    rejectUnknownFlags(args, FLAGS, "skills tier-model", { valueFlags: [...VALUE_FLAGS], shortFlags: true });
+    // `--catalog -` is stdin; the bare dash would be judged as a short flag.
+    const judged = args.map((arg, i) => (arg === "-" && args[i - 1] === "--catalog" ? "stdin" : arg));
+    rejectUnknownFlags(judged, FLAGS, "skills tier-model", { valueFlags: [...VALUE_FLAGS], shortFlags: true });
     for (const flag of VALUE_FLAGS) {
       const given = args.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
       if (given && (optionValue(args, flag) ?? "") === "") throw new Error(`${flag} requires a value.`);
@@ -152,7 +148,7 @@ export async function skillsTierModelCommand(args: string[], env: Env = process.
     });
     // Read up front, so a file the caller got wrong is refused instead of recorded as failed discovery.
     const file = optionValue(args, "--catalog");
-    const supplied = file === undefined ? undefined : await (await import("./review")).tierCatalog(["--catalog", file], session);
+    const supplied = file === undefined ? undefined : await readCatalogueFile(file);
 
     const { record, notes } = await taskTierModelHere({
       tier,

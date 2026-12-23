@@ -95,37 +95,41 @@ function groupByRank(ranked: readonly RankedModel[]): RankedModel[][] {
  * Place the tiers on the classes (largest first, at least one).
  *
  * With no exact middle `standard` takes the larger neighbour, so ordinary work is
- * never moved down for lack of a middle class. Models without a size word limit
- * what may be claimed: a provider that reports `x`, `x-mini` and `x-nano` has a
- * largest model, and it is not `x-mini`. While such models exist, `deep` needs a
- * class whose name says large and `light` one whose name says small; `standard`
- * needs both ends. A tier without its class keeps the session's model.
+ * never moved down for lack of a middle class. That reads a tier off a class's
+ * POSITION, which holds only while every reported model is placed. A model without
+ * a size word may be the largest, the smallest or the missing middle: in `x`,
+ * `x-pro`, `x-mini`, `x-nano` the middle one is `x`, not `x-mini`. While such
+ * models exist a tier takes only a class whose own name says that size (large,
+ * middle, small); a tier without one keeps the session's model.
  */
 function placeTiers(classes: readonly RankedModel[][], unranked: readonly string[]): TaskTierPlacement {
   const largest = classes[0]!;
   const smallest = classes.at(-1)!;
-  const middle = classes[Math.floor((classes.length - 1) / 2)]!;
-  const largestKnown = unranked.length === 0 || largest[0]!.rank > 0;
-  const smallestKnown = unranked.length === 0 || smallest[0]!.rank < 0;
+  const allPlaced = unranked.length === 0;
+  const middle = allPlaced ? classes[Math.floor((classes.length - 1) / 2)] : classes.find((group) => group[0]!.rank === 0);
   const tiers: Record<ModelTier, string | null> = {
-    deep: largestKnown ? largest[0]!.modelId : null,
-    standard: largestKnown && smallestKnown ? middle[0]!.modelId : null,
-    light: smallestKnown ? smallest[0]!.modelId : null,
+    deep: allPlaced || largest[0]!.rank > 0 ? largest[0]!.modelId : null,
+    standard: middle?.[0]!.modelId ?? null,
+    light: allPlaced || smallest[0]!.rank < 0 ? smallest[0]!.modelId : null,
   };
 
-  const shape =
-    classes.length === 1
-      ? "one size class: all three tiers share it"
-      : classes.length === 2
-        ? "two size classes: deep and standard take the larger, light the smaller"
-        : classes.length === 3
-          ? "three size classes: one per tier"
-          : `${classes.length} size classes: deep takes the largest, light the smallest, standard the middle one (the larger of two)`;
-  const kept = MODEL_TIERS.filter((tier) => tiers[tier] === null);
-  const note =
-    kept.length === 0
-      ? shape
-      : `${shape}; but ${unranked.length} reported model(s) carry no size word and may be larger or smaller, so ${kept.join(" and ")} keep(s) the session's model`;
+  const count = classes.length === 1 ? "one size class" : `${["two", "three"][classes.length - 2] ?? classes.length} size classes`;
+  let note: string;
+  if (allPlaced) {
+    note =
+      classes.length === 1
+        ? `${count}: all three tiers share it`
+        : classes.length === 2
+          ? `${count}: deep and standard take the larger, light the smaller`
+          : classes.length === 3
+            ? `${count}: one per tier`
+            : `${count}: deep takes the largest, light the smallest, standard the middle one (the larger of two)`;
+  } else {
+    const kept = MODEL_TIERS.filter((tier) => tiers[tier] === null);
+    note =
+      `${count}, and ${unranked.length} reported model(s) without a size word that may belong anywhere: ` +
+      (kept.length === 0 ? "each tier takes the class named for it" : `no class is named for ${kept.join(" and ")}`);
+  }
   return { classes: classes.map((group) => group.map((m) => m.modelId)), unranked, tiers, note };
 }
 
@@ -219,7 +223,9 @@ export function resolveTaskTierModel(input: TaskTierModelInput): TaskTierModel {
     inherit: false,
     source: "discovered",
     reason_id: "size-class",
-    reason: `tier ${tier} takes "${chosen}" from the models provider "${providerId}" reported (${placement.note})`,
+    reason: reported.candidates.includes(chosen)
+      ? `tier ${tier} takes "${chosen}" from the models provider "${providerId}" reported (${placement.note})`
+      : `tier ${tier} takes the session's own "${chosen}", which provider "${providerId}" did not report (${placement.note})`,
     placement,
   };
 }

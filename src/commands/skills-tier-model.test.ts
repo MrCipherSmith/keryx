@@ -3,12 +3,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TaskTierModel } from "../gdskills/task-tier-model";
+import { setModelProfileField } from "../harness/routing/model-profile";
 import { GROUP_SUBCOMMANDS } from "../lib/group-subcommands";
 import { skillsCommand } from "./skills";
+import { discoverSessionCatalogue } from "./session-catalogue";
 import { detectTaskTierHost, skillsTierModelCommand, taskTierModelHere } from "./skills-tier-model";
 
 const SESSION = ["--session-provider", "acme", "--session-model", "acme-mini-2"];
 const ENV_SESSION = { KERYX_SESSION_PROVIDER: "acme", KERYX_SESSION_MODEL: "acme-mini-2" };
+/** What a command run by a keryx shell sees. */
+const SHELL = { KERYX_TOOL_CALL: "1", ...ENV_SESSION };
+const realFetch = globalThis.fetch;
 let dir: string;
 let logs: string[];
 let errors: string[];
@@ -28,6 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const spy of spies) spy.mockRestore();
+  globalThis.fetch = realFetch;
   process.exitCode = exitCode ?? 0;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -73,6 +79,10 @@ test("bad arguments and an unreadable catalogue are refused, not recorded", asyn
     [],
     ["--tier", "enormous"],
     ["--tier"],
+    ["--tier", "deep", "--host"],
+    ["--tier", "deep", "--session-model"],
+    ["--tier", "deep", "--catalog"],
+    ["--tier", "deep", "-x"],
     ["--tier", "deep", "--host", "elsewhere"],
     ["--tier", "deep", "--unknown"],
     ["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", path.join(dir, "missing.json")],
@@ -82,15 +92,34 @@ test("bad arguments and an unreadable catalogue are refused, not recorded", asyn
     expect(process.exitCode).toBe(1);
   }
   expect(logs).toEqual([]);
-  expect(errors.length).toBe(6);
+  expect(errors.length).toBe(10);
+  for (const flag of ["--tier", "--host", "--session-model", "--catalog"]) {
+    expect(errors.some((line) => line.includes(`${flag} requires a value`))).toBe(true);
+  }
 });
 
-test("the host is detected: Claude Code before the session variables, a named session means keryx shell", () => {
+test("`--catalog -` reads the catalogue from stdin", async () => {
+  const stdin = spyOn(Bun.stdin, "text").mockResolvedValue(JSON.stringify([{ name: "acme", models: ["acme-large-5", "acme-mini-2"] }]));
+  spies.push(stdin);
+  expect((await run(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", "-"])).model).toBe("acme-large-5");
+});
+
+test("the host comes from its own marker; session variables set by hand are no host", async () => {
   expect(detectTaskTierHost({ CLAUDECODE: "1", ...ENV_SESSION })).toBe("claude-code");
   expect(detectTaskTierHost({ KERYX_TOOL_CALL: "1" })).toBe("keryx-shell");
-  expect(detectTaskTierHost(ENV_SESSION)).toBe("keryx-shell");
-  expect(detectTaskTierHost({ CODEX_SANDBOX: "seatbelt" })).toBe("other");
+  expect(detectTaskTierHost(ENV_SESSION)).toBe("other");
+  expect(detectTaskTierHost({ CODEX_SANDBOX: "seatbelt", ...ENV_SESSION })).toBe("other");
   expect(detectTaskTierHost({})).toBe("other");
+
+  let discoveries = 0;
+  const { record } = await taskTierModelHere({
+    tier: "deep",
+    env: { CODEX_SANDBOX: "seatbelt", ...ENV_SESSION },
+    configDir: dir,
+    discover: async () => { discoveries += 1; return []; },
+  });
+  expect(record).toMatchObject({ model: "acme-mini-2", inherit: true, reason_id: "host-unknown" });
+  expect(discoveries).toBe(0);
 });
 
 test("Claude Code takes the alias without discovery, and the project setting turns it off", async () => {
@@ -111,19 +140,59 @@ test("Claude Code takes the alias without discovery, and the project setting tur
   const unreadable = await taskTierModelHere(input);
   expect(unreadable.record.model).toBe("opus");
   expect(unreadable.notes.length).toBe(1);
+
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    await skillsTierModelCommand(["--tier", "deep"], { CLAUDECODE: "1" });
+  } finally {
+    process.chdir(cwd);
+  }
+  expect(errors).toEqual([`note: ${unreadable.notes[0]}`]);
 });
 
 test("the session comes from the environment, and a discovery that throws is a reason", async () => {
-  const input = { tier: "deep" as const, env: ENV_SESSION, configDir: dir };
+  const input = { tier: "deep" as const, env: SHELL, configDir: dir };
   const found = await taskTierModelHere({ ...input, discover: async () => [{ name: "acme", models: ["acme-large-5", "acme-mini-2"] }] });
   expect(found.record).toMatchObject({ provider: "acme", model: "acme-large-5", source: "discovered" });
   const failed = await taskTierModelHere({ ...input, discover: async () => { throw new Error("socket closed"); } });
   expect(failed.record).toMatchObject({ model: "acme-mini-2", inherit: true, reason_id: "discovery-failed" });
 });
 
+test("an operator's stored tier places a model whose name carries no size", async () => {
+  const input = { tier: "deep" as const, env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-nova", "acme-mini-2"] }] };
+  expect((await taskTierModelHere(input)).record.reason_id).toBe("class-unknown");
+  await setModelProfileField("acme", "acme-nova", { field: "tier", value: "deep" }, dir);
+  expect((await taskTierModelHere(input)).record.model).toBe("acme-nova");
+});
+
+test("without a catalogue the models are discovered live", async () => {
+  globalThis.fetch = (async () => Response.json({ models: [{ name: "acme-large-5" }, { name: "acme-mini-2" }] })) as unknown as typeof fetch;
+  const { record } = await taskTierModelHere({
+    tier: "deep",
+    env: { KERYX_TOOL_CALL: "1", KERYX_SESSION_PROVIDER: "ollama", KERYX_SESSION_MODEL: "acme-mini-2" },
+    configDir: dir,
+  });
+  expect(record).toMatchObject({ provider: "ollama", model: "acme-large-5", source: "discovered" });
+});
+
+test("a local listener that accepts and never answers does not hold discovery", async () => {
+  // Settles only when its own signal aborts, so an unbounded probe would time this test out.
+  globalThis.fetch = ((_input: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new Error("timed out")));
+  })) as unknown as typeof fetch;
+  const rows = await discoverSessionCatalogue({ providerId: "deepseek", modelId: "deepseek-chat" }, { env: {}, configDir: dir, timeoutMs: 20 });
+  expect(rows.map((row) => row.name)).toContain("deepseek");
+  expect(rows.map((row) => row.name)).not.toContain("ollama");
+});
+
 test("`keryx skills` routes to it and its --help resolves nothing", async () => {
   expect(GROUP_SUBCOMMANDS.get("skills")).toContain("tier-model");
+  await skillsCommand(["tier-model", "--tier", "deep", "--host", "other", "--json"]);
+  expect((JSON.parse(logs.join("\n")) as TaskTierModel).reason_id).toBe("host-unknown");
+  logs.length = 0;
   await skillsCommand(["tier-model", "--help"]);
-  expect(logs.join("\n")).toContain("keryx skills tier-model --tier");
+  expect(process.exitCode).toBe(0);
+  expect(logs.join("\n")).toContain("Exit codes: 0 for every resolution");
   expect(logs.join("\n")).not.toContain("# skills tier-model");
 });
