@@ -1,0 +1,864 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "565",
+  "slug": "flow-operator-closure",
+  "title": "Flow operator closure and local flow packages",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T07:32:34.117Z",
+  "updatedAt": "2026-12-22T14:40:11.563Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462",
+  "acConfirmed": {
+    "AC8": {
+      "at": "2026-12-22T13:10:14.800Z",
+      "note": "Confirmed by the operator in chat on 2026-12-22 from results/T12-ac8-transcripts.md. The transcripts predate the shorter close question (T18) and fix round 2 (T19-T22); the operator was told so and chose to confirm without a rerun."
+    },
+    "AC9": {
+      "at": "2026-12-22T14:40:11.563Z",
+      "note": "Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning."
+    }
+  },
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T12 from the requirements package"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T12 from the requirements package"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T12 from the requirements package"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T12 from the requirements package"
+    },
+    {
+      "id": "T5",
+      "title": "Write failing package-storage tests (AC1, AC2)",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:41:44.920Z",
+            "outcome": "started",
+            "detail": "565-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Implement local package storage and folder-committed decision order",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:45:36.602Z",
+            "outcome": "started",
+            "detail": "565-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Write failing close/reopen/confirm tests (AC3, AC4, AC5)",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:41:45.186Z",
+            "outcome": "started",
+            "detail": "565-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Add closed status, FlowClosure, service close/reopen",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T07:51:21.487Z",
+            "outcome": "started",
+            "detail": "565-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T8"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T08:03:18.778Z",
+            "outcome": "started",
+            "detail": "565-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T8"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T08:03:19.122Z",
+            "outcome": "started",
+            "detail": "565-T10"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [
+        "T6",
+        "T10"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T08:13:53.954Z",
+            "outcome": "started",
+            "detail": "565-T11"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Verify: CI green, two reported scenarios on fixtures, review PR (AC6, AC8)",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T6",
+        "T9",
+        "T10",
+        "T11"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T13",
+      "title": "Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T09:00:48.107Z",
+            "outcome": "started",
+            "detail": "565-T13 CI run 51010177502"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Fix round 1: core, CLI, cards, triggers, issues and their tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:45:43.720Z",
+            "outcome": "started",
+            "detail": "565-T14 fix round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:45:44.336Z",
+            "outcome": "started",
+            "detail": "565-T15 fix round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T16",
+      "title": "Fix round 1: docs, shipped agent rules, local paths in dispatch files",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:45:44.941Z",
+            "outcome": "started",
+            "detail": "565-T16 fix round 1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T17",
+      "title": "Refresh the native coverage inventory after the fixes (CI macOS leg)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:07:56.320Z",
+            "outcome": "started",
+            "detail": "565-T17 local --write"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T18",
+      "title": "Shorten the flow close question: gate names in the question, details shown above it",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:51:22.304Z",
+            "outcome": "started",
+            "detail": "565-T18"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T19",
+      "title": "Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:31:29.997Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T20",
+      "title": "Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:31:30.248Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T21",
+      "title": "Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:31:30.509Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T22",
+      "title": "Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:48:32.819Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T07:32:34.117Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T07:33:30.676Z",
+      "event": "task-added",
+      "detail": "T5: Write failing package-storage tests (AC1, AC2)"
+    },
+    {
+      "at": "2026-12-22T07:33:30.956Z",
+      "event": "task-added",
+      "detail": "T6: Implement local package storage and folder-committed decision order"
+    },
+    {
+      "at": "2026-12-22T07:33:31.250Z",
+      "event": "task-added",
+      "detail": "T7: Write failing close/reopen/confirm tests (AC3, AC4, AC5)"
+    },
+    {
+      "at": "2026-12-22T07:33:31.705Z",
+      "event": "task-added",
+      "detail": "T8: Add closed status, FlowClosure, service close/reopen"
+    },
+    {
+      "at": "2026-12-22T07:33:31.996Z",
+      "event": "task-added",
+      "detail": "T9: Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)"
+    },
+    {
+      "at": "2026-12-22T07:33:32.278Z",
+      "event": "task-added",
+      "detail": "T10: CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors"
+    },
+    {
+      "at": "2026-12-22T07:33:32.602Z",
+      "event": "task-added",
+      "detail": "T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)"
+    },
+    {
+      "at": "2026-12-22T07:33:32.976Z",
+      "event": "task-added",
+      "detail": "T12: Verify: CI green, two reported scenarios on fixtures, review PR (AC6, AC8)"
+    },
+    {
+      "at": "2026-12-22T07:33:33.332Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-22T07:33:33.669Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-22T07:33:34.040Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-22T07:33:34.406Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-22T07:39:59.682Z",
+      "event": "frozen",
+      "detail": "9 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T07:40:03.271Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-22T07:41:44.920Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 565-T5"
+    },
+    {
+      "at": "2026-12-22T07:41:45.186Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 565-T7"
+    },
+    {
+      "at": "2026-12-22T07:45:26.168Z",
+      "event": "task-done",
+      "detail": "T5: Write failing package-storage tests (AC1, AC2)"
+    },
+    {
+      "at": "2026-12-22T07:45:36.602Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 565-T6"
+    },
+    {
+      "at": "2026-12-22T07:47:12.357Z",
+      "event": "task-done",
+      "detail": "T7: Write failing close/reopen/confirm tests (AC3, AC4, AC5)"
+    },
+    {
+      "at": "2026-12-22T07:51:07.137Z",
+      "event": "task-done",
+      "detail": "T6: Implement local package storage and folder-committed decision order"
+    },
+    {
+      "at": "2026-12-22T07:51:21.487Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 565-T8"
+    },
+    {
+      "at": "2026-12-22T08:02:48.924Z",
+      "event": "task-done",
+      "detail": "T8: Add closed status, FlowClosure, service close/reopen"
+    },
+    {
+      "at": "2026-12-22T08:03:18.778Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 565-T9"
+    },
+    {
+      "at": "2026-12-22T08:03:19.122Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 565-T10"
+    },
+    {
+      "at": "2026-12-22T08:13:46.117Z",
+      "event": "task-done",
+      "detail": "T10: CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors"
+    },
+    {
+      "at": "2026-12-22T08:13:53.954Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 565-T11"
+    },
+    {
+      "at": "2026-12-22T08:14:10.550Z",
+      "event": "task-done",
+      "detail": "T9: Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)"
+    },
+    {
+      "at": "2026-12-22T08:17:10.912Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (Operator explicitly designated themselves as flow owner)"
+    },
+    {
+      "at": "2026-12-22T08:19:19.166Z",
+      "event": "task-done",
+      "detail": "T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)"
+    },
+    {
+      "at": "2026-12-22T09:00:47.847Z",
+      "event": "task-added",
+      "detail": "T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test"
+    },
+    {
+      "at": "2026-12-22T09:00:48.107Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 565-T13 CI run 51010177502"
+    },
+    {
+      "at": "2026-12-22T09:05:50.702Z",
+      "event": "task-done",
+      "detail": "T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test"
+    },
+    {
+      "at": "2026-12-22T10:45:24.532Z",
+      "event": "task-added",
+      "detail": "T14: Fix round 1: core, CLI, cards, triggers, issues and their tests"
+    },
+    {
+      "at": "2026-12-22T10:45:24.811Z",
+      "event": "task-added",
+      "detail": "T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web"
+    },
+    {
+      "at": "2026-12-22T10:45:25.110Z",
+      "event": "task-added",
+      "detail": "T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files"
+    },
+    {
+      "at": "2026-12-22T10:45:25.400Z",
+      "event": "task-added",
+      "detail": "T17: Refresh the native coverage inventory after the fixes (CI macOS leg)"
+    },
+    {
+      "at": "2026-12-22T10:45:43.720Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 565-T14 fix round 1"
+    },
+    {
+      "at": "2026-12-22T10:45:44.336Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 565-T15 fix round 1"
+    },
+    {
+      "at": "2026-12-22T10:45:44.941Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 565-T16 fix round 1"
+    },
+    {
+      "at": "2026-12-22T11:05:18.947Z",
+      "event": "task-done",
+      "detail": "T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web"
+    },
+    {
+      "at": "2026-12-22T11:07:46.569Z",
+      "event": "task-done",
+      "detail": "T14: Fix round 1: core, CLI, cards, triggers, issues and their tests"
+    },
+    {
+      "at": "2026-12-22T11:07:46.813Z",
+      "event": "task-done",
+      "detail": "T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files"
+    },
+    {
+      "at": "2026-12-22T11:07:56.320Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — 565-T17 local --write"
+    },
+    {
+      "at": "2026-12-22T11:11:19.677Z",
+      "event": "task-done",
+      "detail": "T17: Refresh the native coverage inventory after the fixes (CI macOS leg)"
+    },
+    {
+      "at": "2026-12-22T11:51:22.036Z",
+      "event": "task-added",
+      "detail": "T18: Shorten the flow close question: gate names in the question, details shown above it"
+    },
+    {
+      "at": "2026-12-22T11:51:22.304Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — 565-T18"
+    },
+    {
+      "at": "2026-12-22T11:56:28.766Z",
+      "event": "task-done",
+      "detail": "T18: Shorten the flow close question: gate names in the question, details shown above it"
+    },
+    {
+      "at": "2026-12-22T12:28:55.802Z",
+      "event": "task-added",
+      "detail": "T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)"
+    },
+    {
+      "at": "2026-12-22T12:28:56.058Z",
+      "event": "task-added",
+      "detail": "T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)"
+    },
+    {
+      "at": "2026-12-22T12:28:56.322Z",
+      "event": "task-added",
+      "detail": "T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)"
+    },
+    {
+      "at": "2026-12-22T12:29:30.053Z",
+      "event": "task-added",
+      "detail": "T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)"
+    },
+    {
+      "at": "2026-12-22T12:31:29.997Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T12:31:30.248Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T12:31:30.510Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T12:39:43.554Z",
+      "event": "task-done",
+      "detail": "T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)"
+    },
+    {
+      "at": "2026-12-22T12:41:58.496Z",
+      "event": "task-done",
+      "detail": "T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)"
+    },
+    {
+      "at": "2026-12-22T12:48:32.558Z",
+      "event": "task-done",
+      "detail": "T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)"
+    },
+    {
+      "at": "2026-12-22T12:48:32.819Z",
+      "event": "task-attempt",
+      "detail": "T22: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-22T13:02:26.426Z",
+      "event": "task-done",
+      "detail": "T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)"
+    },
+    {
+      "at": "2026-12-22T13:10:14.800Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: Confirmed by the operator in chat on 2026-12-22 from results/T12-ac8-transcripts.md. The transcripts predate the shorter close question (T18) and fix round 2 (T19-T22); the operator was told so and chose to confirm without a rerun. (signed: MrCipherSmith [stated])"
+    },
+    {
+      "at": "2026-12-22T14:40:11.563Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning. (signed: MrCipherSmith [stated])"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/flow/package-storage.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/flow/package-storage.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/flow/close.test.ts src/flow/machine.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/flow/close-confirm.test.ts src/flow/confirm-floors.test.ts src/commands/flow-completion-confirm.test.ts src/commands/flow-completion-question.test.ts src/trigger/unattended.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/flow/close.test.ts src/tui/governance-flows.test.ts && (cd apps/desktop && bun test src/flows && bunx tsc --noEmit) && bun run typecheck"
+    },
+    "AC6": {
+      "kind": "judged"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/flow/closure-docs.test.ts"
+    },
+    "AC8": {
+      "kind": "judged"
+    },
+    "AC9": {
+      "kind": "judged"
+    }
+  },
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "signatures": [
+    {
+      "at": "2026-12-22T13:10:14.800Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "MrCipherSmith",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    },
+    {
+      "at": "2026-12-22T14:40:11.563Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "MrCipherSmith",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:5a1a37bf9eaa1369e0022b202b76db18c2621aca542cc76211860dbea992c462"
+    }
+  ]
+}

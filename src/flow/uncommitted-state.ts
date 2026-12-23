@@ -2,7 +2,7 @@ import path from "node:path";
 import { flowsRoot } from "./store";
 
 /**
- * `keryx flow complete` writes the closing state (flow.json, journal.md,
+ * `keryx flow complete` (and, for a closed flow, `flow close`) writes the closing state (flow.json, journal.md,
  * reviews/) into the working copy AFTER the pull request merged, and nothing
  * commits it afterwards, so a tracked flow directory commonly stays dirty against
  * HEAD. This is the one-block note that says the directory has uncommitted
@@ -90,7 +90,7 @@ function noteFor(flowId: string, dir: string, listings: Listings): string | null
   const list = `${shown.join(", ")}${more > 0 ? `, +${more} more` : ""}`;
   return (
     `flow ${flowId} has uncommitted changes in .metaproject/flows/${dir}: ${list} — ` +
-    "a common cause is the closing state `flow complete` writes after the merge; commit it (nothing gates on this)"
+    "a common cause is the closing state `flow complete` writes after the merge, or `flow close` writes; commit it (nothing gates on this)"
   );
 }
 

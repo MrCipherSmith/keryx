@@ -24,6 +24,7 @@ const statuses: HubFlow["status"][] = [
   "implemented",
   "completing",
   "done",
+  "closed",
 ];
 
 export function GlobalFlowsView() {

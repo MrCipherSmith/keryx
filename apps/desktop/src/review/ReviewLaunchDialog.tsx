@@ -9,9 +9,10 @@ import type { DeskRevision, DeskRunKey } from "../../../../src/review/desk-run-t
 import { Icon } from "../components/Icon";
 import { Dialog, Spinner } from "../components/ui";
 import { errMessage } from "../lib/format";
+import { takesWork } from "../flows/model";
 import type { FlowCard } from "../platform/commands";
 import { reportedTokenHelp } from "./ReviewRuleInfo";
-import { prFlows } from "./prWork";
+import { flowStage, prWorkFlow } from "./prWork";
 import type { ReviewBoardSnapshot, ReviewCard } from "./types";
 import "./ReviewLaunchDialog.css";
 
@@ -244,7 +245,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const card = fixedTarget?.card ?? cards.find(candidate => String(candidate.number) === number);
   const eligibleFlows = flows.filter(flow => flow.idValid);
   // The dialog has no sessions: the PR's Flow by its URL only (the session's own Flow comes in as `defaultFlow`).
-  const linked = card && prFlows(card, eligibleFlows, [])[0];
+  const linked = card && prWorkFlow(card, eligibleFlows, []);
   const flow = chosenFlow ?? defaultFlow ?? linked?.id ?? "";
   const flowValid = !flow || eligibleFlows.some(candidate => candidate.id === flow);
   const modelKeys = useMemo(() => new Set(models.map(modelKey)), [models]);
@@ -333,7 +334,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
           <select className="select-compact" value={flow} onChange={e => setChosenFlow(e.currentTarget.value)}>
             <option value="">Standalone review</option>
             {!flowValid && <option value={flow} disabled>Unavailable Flow #{flow}</option>}
-            {eligibleFlows.map(f => <option key={f.dir} value={f.id}>#{f.id} · {f.title}</option>)}
+            {eligibleFlows.map(f => <option key={f.dir} value={f.id}>#{f.id} · {f.title}{takesWork(f) ? "" : ` · ${flowStage(f)}`}</option>)}
           </select>
         </label>
       </section>

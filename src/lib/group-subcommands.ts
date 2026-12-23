@@ -122,6 +122,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "check-complete",
       "confirm",
       "recover",
+      "close",
+      "reopen",
       "block",
       "unblock",
       "check",

@@ -263,6 +263,8 @@ reviewers still owe slices. It counts every reply a reviewer left, in wave order
 slices covered in an earlier wave are not asked for again; saved `*.prev*.txt` copies are
 ignored; and a finished reply that does not list the slices it covered is shown as
 `rejected` and the reviewer is asked again. Asking twice gives the same answer.
+A reply whose status is `COMPLETE`, `COMPLETED` or `FINISHED` counts as `DONE`;
+`keryx review chunks record` refuses a status it does not know and records nothing.
 
 ### Dispatching a wave
 
@@ -922,6 +924,11 @@ alone is capped at `unverifiable`. The default mode is `annotate` — verdicts a
 recorded and **nothing is removed** — so the drop rate is a measured number before
 it costs a real finding. Every package's `scope.md` carries the stage counts:
 dropped by the pre-filter, refuted by the verifier, retained.
+
+A verdict, from the verifier or the premise judge below, names its finding by
+full id: the wave's result name and the reviewer's own id, such as
+`review-logic-w1:F-001`. A bare `F-001` is refused, because every wave numbers its
+findings from one. The refusal lists the full ids it could mean.
 
 ## Ask whether the finding is a defect at all
 

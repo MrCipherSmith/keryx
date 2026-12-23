@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { SessionInfo, SessionSubject } from "../acp/types";
 import type { FlowCard } from "../platform/commands";
 import {
-  boundSessions, FLOW_LINK_WINDOW_MS, flowPrompt, flowStage, openSubjectSession, prFlows, prSubject, prWorkIndex, resolveFlowLinks,
+  boundSessions, FLOW_LINK_WINDOW_MS, flowPrompt, flowStage, openSubjectSession, prFlows, prSubject, prWorkFlow, prWorkIndex, resolveFlowLinks,
   reviewLaunchTarget, reviewSlotState, subjectOpener, withPendingSubjects, type PendingFlowLink, type SubjectSessionDeps,
 } from "./prWork";
 import { PendingSubjects, SUBJECT_NOT_SAVED } from "../session/subjectBinding";
@@ -61,6 +61,21 @@ test("the PR's Flows are those naming its URL and those linked to a session boun
   expect(flowStage(flow("1"))).toBe("In progress");
   expect(flowStage(flow("1", { blocked: true }))).toBe("Blocked");
   expect(flowStage(flow("1", { status: "custom" }))).toBe("custom");
+});
+
+test("a closed Flow is never the one to work on, and an open Flow goes before a done one", () => {
+  const named = (id: string, status: string, day: string) => flow(id, { prUrl: url, status, updatedAt: `2026-12-${day}T00:00:00Z` });
+  const [open, done, closed] = [named("1", "in-progress", "01"), named("2", "done", "02"), named("3", "closed", "03")];
+  const newer = named("4", "ready", "04");
+  expect(prFlows({ url }, [closed, done, open, newer], []).map(f => f.id)).toEqual(["4", "1", "2", "3"]);
+  expect(prWorkFlow({ url }, [closed, done, open], [])?.id).toBe("1");
+  expect(prWorkFlow({ url }, [closed, done], [])?.id).toBe("2");
+  // The only Flow is closed: it is still listed for display, and there is none to work on.
+  expect(prFlows({ url }, [closed], []).map(f => f.id)).toEqual(["3"]);
+  expect(prWorkFlow({ url }, [closed], [])).toBeUndefined();
+  // The Flow of a bound session follows the same rule.
+  const bound = [session("a", { subject, flow: "5-work" })];
+  expect(prWorkFlow({ url }, [flow("5", { status: "closed", updatedAt: "2026-12-05T00:00:00Z" }), open], bound)?.id).toBe("1");
 });
 
 test("the review slot names the local review state only: no round number and no behind count", () => {

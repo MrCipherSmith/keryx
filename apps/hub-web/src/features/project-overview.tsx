@@ -102,7 +102,9 @@ export function ProjectOverview() {
     proposals.data?.proposals.filter(
       (proposal) => proposal.status === "pending",
     ) ?? [];
-  const working = allFlows.filter((flow) => flow.status !== "done");
+  const working = allFlows.filter(
+    (flow) => flow.status !== "done" && flow.status !== "closed",
+  );
   const orderedFlows = [...allFlows].sort(
     (a, b) =>
       (a.status === "implemented" ? -1 : 0) -

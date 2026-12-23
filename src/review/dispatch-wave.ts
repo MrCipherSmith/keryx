@@ -9,6 +9,7 @@ import { projectRootOfPackage } from "./coverage";
 import { checkDispatch } from "./dispatch-check";
 import { parseReviewResult } from "./ledger";
 import { reviewNext, type NextDispatch, type NextResult } from "./review-next";
+import { BATCH_LOOKUPS } from "./reviewer-brief";
 import { type PriorFinding, priorFindingsRound, readPriorFindings, readRoundNumber } from "./round-record";
 import type { SliceManifest } from "./slice";
 import { DRIVERS_DIR } from "./wave-drivers";
@@ -425,6 +426,7 @@ export function reviewerTask(input: { dispatch: NextDispatch; inputFile: string;
     `Review as ${dispatch.reviewer}, wave ${dispatch.wave} (${dispatch.reason}).`,
     `Read your reviewer instructions at ${input.definition ?? `your installed ${dispatch.reviewer} definition`} and the validated reviewer input at ${input.inputFile}.`,
     slices,
+    BATCH_LOOKUPS,
     ...(dispatch.needsContext?.length ? [`Answers to your earlier questions are in the input's needs_context_answers.`] : []),
     "Use only read-only tools. Severity follows `## Severity (canonical)` in .metaproject/skills/gdskills/review/review-orchestrator/SKILL.md.",
     "Start your reply with a STATUS: line and return a REVIEW_RESULT matching reviewer-finding.schema.json with the same status inside it, listing as \"slices\" only the ids you read in full.",

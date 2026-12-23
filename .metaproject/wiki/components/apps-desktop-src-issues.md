@@ -1,6 +1,6 @@
 # Module apps/desktop/src/issues
 
-Version: 0.1.0
+Version: 0.1.1
 Type: component
 Status: draft
 
@@ -16,7 +16,7 @@ The issues module is the Issues board of the Desktop app. It lists GitHub issues
 
 `IssuesView.tsx` renders `IssuesBoard` and passes it the work handler, `onWork`. `IssuesBoard.tsx` nests three components. `AccountBoard` is keyed by project folder and login, and asks for a `viewer` request to confirm the account. `VerifiedBoard` reads the saved source for this account, falling back to `DEFAULT_SOURCE`. `Collection` holds the filters, the list or lane layout, the selected row and the row actions. `useIssueCollection.ts` does the paged reads: it restarts when its key changes, drops replies from superseded reads, and passes account errors to `denied`. Inside a project window, `useLayerIssueCollection` from `github/issues.ts` holds the collection instead, and it keeps the snapshot between visits.
 
-`model.ts` has no React. It holds the source and stage labels (`SOURCES`, `STAGES`), the filter and sort logic (`visibleRows`), the lanes (`issueGroups`), the people the author and assignee filters offer (`issuePeople`), and the saved preferences. `IssueDetail.tsx` loads one issue. `IssueOriginDetail.tsx` opens an issue that a session or Flow is linked to, independent of the board's filters. `IssueWork.tsx` (`useIssueWork`) turns a work action into a session or Flow: it requests the issue's `workspace`, and when the checkout is in another project it moves the intent there through the `issues_transfer` command, or asks the person which checkout or Flow to use.
+`model.ts` has no React. It holds the source and stage labels (`SOURCES`, `STAGES`), the filter and sort logic (`visibleRows`), the lanes (`issueGroups`), the people the author and assignee filters offer (`issuePeople`), and the saved preferences. `IssueDetail.tsx` loads one issue. `IssueOriginDetail.tsx` opens an issue that a session or Flow is linked to, independent of the board's filters. `IssueWork.tsx` (`useIssueWork`) turns a work action into a session or Flow: it requests the issue's `workspace`, and when the checkout is in another project it moves the intent there through the `issues_transfer` command, or asks the person which checkout or Flow to use. Closed Flows are not offered, except to open one when the issue has no other.
 
 ## Key concepts
 

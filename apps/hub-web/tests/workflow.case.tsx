@@ -54,6 +54,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('workflow screens preserve exact Hub operations', () => {
+  it('gives a closed Flow a board lane of its own, apart from Done', async () => {
+    const flows = [{ ...flow, id: 'shipped', title: 'Shipped', status: 'done' }, { ...flow, id: 'dropped', title: 'Dropped', status: 'closed' }];
+    const answer = fixture.get.getMockImplementation()!;
+    fixture.get.mockImplementation(async (path: string) => path.endsWith('/flows') ? { flows } : answer(path));
+    await mount(<FlowsView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Board' }));
+    const lane = (title: string) => screen.getByRole('button', { name: `Open Flow: ${title}` }).closest('section');
+    expect(lane('Dropped')?.querySelector('h2')).toHaveTextContent('Closed 1');
+    expect(lane('Shipped')?.querySelector('h2')).toHaveTextContent('Done 1');
+  });
   it('creates a Flow with the selected actual spec and separate criterion lines', async () => {
     fixture.post.mockResolvedValue({ ...flow, id: 'new-flow' });
     await mount(<FlowsView />);

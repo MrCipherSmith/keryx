@@ -76,7 +76,7 @@ export const githubAdapter: TrackerAdapter = {
       // `baseRefName` IS a branch name, and that is what it is for: the
       // completion gate compares where the merge landed against the base the
       // flow recorded, and both sides of that comparison are names.
-      const view = await gh(["pr", "view", url, "--json", "isDraft,state,headRefOid,baseRefName"]);
+      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName", "--", url]);
       if (view.exitCode !== 0) {
         return { exists: false, isDraft: false, checksGreen: null, headSha: null, baseRefName: null, state: null };
       }
@@ -87,7 +87,7 @@ export const githubAdapter: TrackerAdapter = {
         state?: string;
       };
       // `gh pr checks` exits 0 when all checks pass, non-zero otherwise.
-      const checks = await gh(["pr", "checks", url]);
+      const checks = await gh(["pr", "checks", "--", url]);
       return {
         exists: true,
         isDraft: parsed.isDraft === true,
@@ -131,7 +131,7 @@ export const githubAdapter: TrackerAdapter = {
 export async function githubPrFiles(url: string): Promise<string[] | null> {
   try {
     if (!Bun.which("gh")) return null;
-    const result = await gh(["pr", "view", url, "--json", "files", "--jq", ".files[].path"]);
+    const result = await gh(["pr", "view", "--json", "files", "--jq", ".files[].path", "--", url]);
     if (result.exitCode !== 0) return null;
     return result.stdout.split("\n").map((line) => line.trim()).filter((line) => line !== "");
   } catch {
@@ -145,7 +145,7 @@ export async function githubPostReview(url: string, event: "COMMENT" | "REQUEST_
     if (!Bun.which("gh")) return { ok: false, detail: "gh is not installed" };
     const flag = event === "APPROVE" ? "--approve" : event === "REQUEST_CHANGES" ? "--request-changes" : "--comment";
     const env = githubEnv();
-    const proc = Bun.spawn(["gh", "pr", "review", url, flag, "--body-file", "-"], { stdin: new Blob([body]), stdout: "pipe", stderr: "pipe", ...(env === undefined ? {} : { env: env as Record<string, string> }) });
+    const proc = Bun.spawn(["gh", "pr", "review", flag, "--body-file", "-", "--", url], { stdin: new Blob([body]), stdout: "pipe", stderr: "pipe", ...(env === undefined ? {} : { env: env as Record<string, string> }) });
     const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     return { ok: exitCode === 0, detail: (stderr.trim() || stdout.trim() || `gh exited ${exitCode}`).split("\n")[0]! };
   } catch (error) {

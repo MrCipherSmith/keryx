@@ -4,6 +4,7 @@ import { legacyReviewRepository } from "./legacy-review-storage";
 import { legacyArtifacts } from "./legacy-artifacts";
 import { deliveryJobs } from "./delivery-jobs";
 import { fail } from "./domain";
+import { isTerminalFlowStatus } from "../flow/machine";
 import { Database } from "bun:sqlite";
 import { migrateWork, workRepository } from "./work/storage";
 import { personalTokenRepository } from "./session-sync/personal-tokens";
@@ -235,7 +236,7 @@ export function openHubStore(dataDir: string,budgets:Partial<RemoteBudgets>={}) 
   const projectDeletionBlockers = (state: HubState, projectId: string): string[] => {
     const blockers: string[] = [];
     const exists = (sql: string) => !!db.query(sql).get(projectId);
-    const openFlow = state.flows.some(flow => flow.projectId === projectId && flow.status !== "done") ||
+    const openFlow = state.flows.some(flow => flow.projectId === projectId && !isTerminalFlowStatus(flow.status)) ||
       exists("SELECT 1 FROM hub_work_records WHERE project_id=? AND json_extract(body,'$.kind')='flow' AND json_extract(body,'$.state') NOT IN ('accepted','cancelled') LIMIT 1");
     if (openFlow) blockers.push("open-flows");
     if (exists("SELECT 1 FROM remote_machine, json_each(remote_machine.body,'$.projectIds') WHERE value=? AND json_extract(remote_machine.body,'$.revoked')=0 LIMIT 1") ||

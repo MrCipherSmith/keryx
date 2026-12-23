@@ -23,7 +23,7 @@ The module separates pure extraction from reading. `extract.ts` turns the text o
 - **Intent**: one unit read from a flow (`source: "flow"`) or a requirements package (`source: "docpack"`). `statement` is `null` when the package states none.
 - **Outcome criterion**: the bullets of an `Outcome criteria` section joined with ` | `. A criterion has an instrument unless every bullet is a `not measured` line (`hasInstrument`). `NO_INSTRUMENT` is the text used for the absence: "not measured — no instrument stated".
 - **Observation and verdict**: a flow records `outcome-observed: <verdict> — <note>` in its journal. A requirements package records `- <verdict> — <note>` under `## Outcome observations`. The four verdicts are `helped`, `no-effect`, `harmed` and `inconclusive`. A malformed line is reported as a failure, but the intent is kept and counted as not observed.
-- **Status**: a flow is `closed` only when its flow status is `done`. A requirements package is always `open`.
+- **Status**: a flow is `closed` only when its flow status is `done`; a flow the operator closed with `flow close` stays `open` here. A requirements package is always `open`.
 - **Counts**: `IntentCounts` splits closed intents into `noCriterion`, `notObserved` and `observed`, and splits the observed ones by verdict.
 - **Fingerprint**: a sha256 over the sorted paths and content digests of the sources read, plus the package names. A changed fingerprint makes the index stale.
 

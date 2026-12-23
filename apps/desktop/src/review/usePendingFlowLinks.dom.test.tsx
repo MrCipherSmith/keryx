@@ -100,6 +100,18 @@ test("an offer goes away once its session has a Flow", async () => {
   expect(h.offers()).toEqual([]);
 });
 
+test("a session whose Flow is closed is offered the new package, as one without a Flow", async () => {
+  const h = harness();
+  const dropped: FlowCard = { ...flow("099-dropped"), status: "closed" };
+  const linked: SessionInfo = { sessionId: "s1", cwd: "/p", _meta: { keryx: { flow: "099-dropped" } } };
+  await h.render([dropped], true, [linked]);
+  await act(async () => h.api().expect("s1", h.api().known()));
+  await h.render([dropped, flow("101-new")], true, [linked]);
+  expect(h.offers()).toEqual(["s1 101-new"]);
+  await act(async () => h.api().accept("s1"));
+  expect(h.links).toEqual(["s1 101-new"]);
+});
+
 test("several new packages offer none, and nothing is offered before the first flow list or to a session with a Flow", async () => {
   const h = harness();
   await h.render([flow("100-old")]);

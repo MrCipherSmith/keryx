@@ -108,7 +108,7 @@ export interface IssueProjectRef {
 export interface IssueFlowRef {
   cloneId: string;
   flowDir: string;
-  status?: "initializing" | "ready" | "in-progress" | "implemented" | "completing" | "done" | "blocked";
+  status?: "initializing" | "ready" | "in-progress" | "implemented" | "completing" | "done" | "blocked" | "closed";
   baseBranch?: string;
   cwd: string;
   id: string;

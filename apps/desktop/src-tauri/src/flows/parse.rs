@@ -59,6 +59,9 @@ pub fn broken_card(dir_name: &str, error: String) -> FlowCard {
         ac_confirmed: 0,
         updated_at: None,
         completion_exceptions: false,
+        closure_kind: None,
+        closure_reason: None,
+        closed_at: None,
         error: Some(error),
     }
 }
@@ -97,6 +100,8 @@ pub fn card_from_value(v: &Value, dir_name: &str, criteria_total: Option<usize>)
         other => str_of(other),
     });
     let id = field(v, "id").unwrap_or_else(|| dir_id(dir_name));
+    // Flow 565: the closure is read only while the flow is closed.
+    let closure = if status == "closed" { v.get("closure") } else { None };
     FlowCard {
         id_valid: is_command_id(&id),
         id,
@@ -116,6 +121,9 @@ pub fn card_from_value(v: &Value, dir_name: &str, criteria_total: Option<usize>)
         ac_confirmed,
         updated_at: field(v, "updatedAt"),
         completion_exceptions: has_exceptions(v.get("signatures")) || has_exceptions(v.get("completionAttempts")),
+        closure_kind: closure.and_then(|c| field(c, "kind")),
+        closure_reason: closure.and_then(|c| field(c, "reason")),
+        closed_at: closure.and_then(|c| field(c, "closedAt")),
         error: None,
     }
 }
@@ -341,6 +349,26 @@ mod tests {
         assert!(parse_card(r#"{"id": "42"}"#, "042-x", None).unwrap().id_valid);
         assert!(!parse_card(r#"{"id": "1234567890"}"#, "1-x", None).unwrap().id_valid);
         assert!(!broken_card("abc", "x".into()).id_valid);
+    }
+
+    #[test]
+    fn a_closed_flow_carries_its_closure_and_is_not_blocked() {
+        let c = parse_card(
+            r#"{"id":"565","status":"closed","closure":{"kind":"superseded","reason":"replaced by 570","closedAt":"2026-12-22T10:00:00.000Z"}}"#,
+            "565-x",
+            None,
+        )
+        .unwrap();
+        assert_eq!(c.status, "closed");
+        assert!(!c.blocked);
+        assert_eq!(c.closure_kind.as_deref(), Some("superseded"));
+        assert_eq!(c.closure_reason.as_deref(), Some("replaced by 570"));
+        assert_eq!(c.closed_at.as_deref(), Some("2026-12-22T10:00:00.000Z"));
+        // A stale closure on a reopened flow is not shown, and a closed flow without one reads as closed with no kind.
+        let open = parse_card(r#"{"id":"1","status":"ready","closure":{"kind":"landed","reason":"x","closedAt":"t"}}"#, "001-x", None).unwrap();
+        assert!(open.closure_kind.is_none() && open.closed_at.is_none());
+        let bare = parse_card(r#"{"id":"2","status":"closed"}"#, "002-x", None).unwrap();
+        assert!(bare.closure_kind.is_none());
     }
 
     #[test]

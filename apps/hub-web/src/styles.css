@@ -803,7 +803,7 @@
 @layer components {
   .flow-list-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
   .flow-list-toolbar > :first-child { flex: 1 1 14rem; max-width: 36rem; }
-  .flow-board-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .flow-board-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
   .flow-board-grid > section { min-width: 0; padding: 8px; border: 1px solid var(--hub-border); border-radius: 8px; }
   .flow-board-grid h2 { display: flex; justify-content: space-between; gap: 4px; font-size: 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
   .flow-board-grid button { display: block; width: 100%; padding: 10px; text-align: start; background: var(--hub-surface); border: 1px solid var(--hub-border); border-radius: 6px; margin-block-end: 6px; overflow-wrap: anywhere; }

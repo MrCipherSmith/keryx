@@ -16,7 +16,7 @@ async function git(...args: string[]): Promise<void> {
   if ((await proc.exited) !== 0) throw new Error(`git ${args.join(" ")} failed`);
 }
 
-async function seedFlow(status: "done" | "in-progress", opts: { commit: boolean; dirty: boolean }): Promise<string> {
+async function seedFlow(status: "done" | "closed" | "in-progress", opts: { commit: boolean; dirty: boolean }): Promise<string> {
   await mkdir(path.join(root, ".metaproject"), { recursive: true });
   const { createFlowService } = await import("../flow/service");
   const service = createFlowService({
@@ -34,9 +34,16 @@ async function seedFlow(status: "done" | "in-progress", opts: { commit: boolean;
   const { flow, dir: created } = await service.init({ cwd: root, title: "Closed flow" });
   const dir = path.join(root, ".metaproject", "flows", path.basename(created));
   const flowJson = path.join(dir, "flow.json");
-  const raw = JSON.parse(await readFile(flowJson, "utf8")) as Record<string, unknown>;
-  raw["status"] = status;
-  await writeFile(flowJson, JSON.stringify(raw, null, 2));
+  if (status === "closed") {
+    await service.close({
+      cwd: root, id: flow.id, kind: "abandoned", reason: "fixture",
+      confirm: async () => ({ operatorWords: "yes", confirmedVia: "terminal" as const }),
+    });
+  } else {
+    const raw = JSON.parse(await readFile(flowJson, "utf8")) as Record<string, unknown>;
+    raw["status"] = status;
+    await writeFile(flowJson, JSON.stringify(raw, null, 2));
+  }
   if (opts.commit) {
     await git("add", "-A");
     await git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "seed");
@@ -71,6 +78,13 @@ test("closedFlowStateNote: a done flow with a tracked, dirty directory gets the 
   const text = await closedFlowStateNote(root, { id, status: "done" });
   expect(text).toContain(`flow ${id} has uncommitted changes`);
   expect(text).toContain("journal.md");
+});
+
+test("closedFlowStateNote: a closed flow gets the same note, and it names `flow close`", async () => {
+  const id = await seedFlow("closed", { commit: true, dirty: true });
+  const text = await closedFlowStateNote(root, { id, status: "closed" });
+  expect(text).toContain(`flow ${id} has uncommitted changes`);
+  expect(text).toContain("`flow close`");
 });
 
 test("closedFlowStateNote: a done flow that is untracked or clean gets nothing", async () => {

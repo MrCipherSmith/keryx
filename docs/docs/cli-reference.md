@@ -279,7 +279,7 @@ prints CLI usage and does **not** start it. Sessions are per-project.
 
 Set `KERYX_SHELL_STARTUP_TRACE` to a JSONL destination for opt-in startup timings.
 See [Diagnose shell startup](guides/shell-startup.md) for fields and limitations.
-The interactive shell allows at most three retries per pending model round for
+The interactive shell and a Desktop session allow at most three retries per pending model round for
 OpenAI HTTP 403 with the exact message
 `Our servers are currently overloaded. Please try again later.`, using cancellable
 backoff. Other transient errors do not reset the counter. Ordinary authorization
@@ -1262,11 +1262,14 @@ Refusals print a named message, exit non-zero and write nothing:
   The modal shows the stored report's `generated_at`, filters and
   `all_projects` above two tabs (`←/→` switches them).
 
-  **Flows** (the tab it opens on) lists the current project's flows, open ones
-  first and newest first, each with its `summary:` (expected outcome, tasks done,
+  **Flows** (the tab it opens on) lists the current project's flows: open ones
+  first, then closed, then done, each group newest first. Each has its `summary:` (expected outcome, tasks done,
   tasks still open) and `effect:` (the first bullet of `## Outcome criteria` in
-  its `description.md`, or `not stated` with the reason). `↑/↓` and `j/k` move
-  the selection. On an open flow, `c` runs the read-only completion check — the
+  its `description.md`, or `not stated` with the reason). A closed flow is
+  labelled `closed:<kind>` and adds a line with its reason, and the header counts
+  closed flows per kind as `closed (not done)`. For a closed flow the action row
+  shows only its `keryx flow reopen` command, to run in a terminal. `↑/↓` and
+  `j/k` move the selection. On an open flow, `c` runs the read-only completion check — the
   same thing as `keryx flow check-complete` — and shows the PR's merge state and
   every gate, with the command that fixes each failing one. The action row under
   the list does what its key does when clicked. Once a check passed, the PR is
@@ -2938,9 +2941,11 @@ Action kinds:
 - `{ "kind": "open-flow", "template": "<flow title>", "skipIfOpen"?: true }` —
   `keryx flow init --title "<template>"`. With `skipIfOpen`, a fire is a no-op
   when another flow's title is exactly `template` and that flow's status is
-  not `done` (an `initializing`, not-yet-`start`ed flow still counts as open).
+  neither `done` nor `closed` (an `initializing`, not-yet-`start`ed flow still
+  counts as open).
 - `{ "kind": "flow-next", "flow": "<flow id>" }` — **report-only**: records
-  `keryx flow next <flow>`'s decision into the run record. `list`/`status` show
+  `keryx flow next <flow>`'s decision into the run record. For a closed flow
+  the record says that it is closed and names `keryx flow reopen`. `list`/`status` show
   it as `flow-next(<flow>, report-only)`.
 - `{ "kind": "flow-next", "flow": "<flow id>", "dispatch": { … } }` —
   **dispatches** a keryx agent to work the flow's next task, unattended. See
@@ -3009,7 +3014,8 @@ nobody present, and records what happened.
    must be `ready`, the ready task must have no open attempt, and its attempt
    count must be under `maxAttempts`. Otherwise `dispatch-refused` with the
    cause (`flow-not-in-progress`, `flow-not-frozen`, `nothing-ready`,
-   `blocked`, `open-attempt`, `attempt-cap`), exit `0`.
+   `blocked`, `open-attempt`, `attempt-cap`), exit `0`. A `closed` flow is
+   refused as `flow-not-in-progress`.
 3. Containment: `trust` refuses (`sandbox-unavailable`, exit `0`, reason
    recorded) unless the hardened sandbox below can be built — no launcher, a
    launcher that cannot create namespaces (Linux) or apply a profile (macOS, e.g.
@@ -3043,7 +3049,14 @@ nobody present, and records what happened.
    and the health gate passed; otherwise `flow task attempt --outcome
    failed|blocked` with the reason (`blocked` when the run was stopped by
    denials or by `ask_user`). The worktree is removed; the branch stays for you
-   to review and merge.
+   to review and merge. The one exception is a flow the operator closed while
+   the run was working on it: a closed flow accepts neither fact, so nothing is
+   written to the flow, the outcome is `flow-closed`, and the attempt stays
+   open. The record says whether the work passed its checks (exit `0`) or not
+   (exit `1`), and names the branch when there is a commit on it. After
+   `keryx flow reopen`, end that attempt yourself (`flow task done`, or `flow
+   task attempt --outcome failed|blocked`); until then the next dispatch of the
+   task is refused with `open-attempt`.
 
 **The unattended sandbox (Linux, bubblewrap; macOS, Seatbelt — see below).** Every `shell_exec` of a
 dispatched run, and its health gate, run inside a profile built from allow
@@ -3098,8 +3111,9 @@ tool and the reason; nothing is ever approved on your behalf. On top of the
 mode, a text floor denies: `git push` (any form), `git merge`, `git tag`, `git
 update-ref`, `git branch -f|-D|-m|…`, `gh pr merge`, `gh release`, `gh api`
 with a mutating method or a body, `npm publish`, `bun publish`; `keryx flow
-freeze`, `flow start`, `flow ac update|reseal|confirm`, `flow implemented`,
-`flow complete`, `flow renumber`, `flow block|unblock`, `flow task
+freeze`, `flow start`, `flow ac update|reseal|confirm`, `flow base set`,
+`flow implemented`, `flow confirm`, `flow complete`, `flow recover`, `flow
+close|reopen`, `flow renumber`, `flow block|unblock`, `flow task
 add|depends|done|attempt|skip`, `keryx trigger run` (no nested dispatch); and
 any write — by `apply_patch` or by a command that names them — to
 `flow.json`, `acceptance-criteria.md`, `.metaproject/triggers.json` or
@@ -3136,7 +3150,7 @@ Every `run` that resolves to a real, declared entry (`disabled` or `ready`)
 appends one line to `.metaproject/data/trigger/runs.jsonl` — when it fired,
 what fired it (`on`, verbatim), what it did (`action`, verbatim), the outcome
 (`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`,
-`failed`, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
+`failed`, `flow-closed` for a dispatched run whose flow was closed meanwhile, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
 for every action that calls no model, `{ recorded: true, usd, tokens }` for a
 dispatched `flow-next`. A dispatch also records `dispatch: { runId, flow,
 task, attempt, branch, closing, refusal?, denials? }`. A scheduled `agent-task`
@@ -3901,6 +3915,13 @@ Per flow (`.metaproject/flows/<id>/flow.json` and its `reviews/*/manifest.json`)
   names why: no such section, only the template hint, or `description.md`
   unreadable. In `latest.json` they are `summary` and `effect`; a report stored
   before them reads `not recorded` for both.
+- **Closure and local storage.** A closed flow is never counted as done. The
+  project's list starts with `closed (not done): <n>`, split by kind, and the
+  flow has a `closure:` line with its kind, time and reason. A flow created with
+  `flow.package_storage: "local"` has the line `package storage: local
+  (folder-committed gate skipped)`, and the project counts such flows. In
+  `latest.json` they are `closure` (`kind`, `reason`, `closedAt`) and
+  `localStorage: true`; a flow without them has neither field.
 
 Per project (`.metaproject/data/trigger/runs.jsonl`):
 
@@ -3934,7 +3955,7 @@ Per flow, also from `runs.jsonl` (flow 297):
 
 - **Dispatch runs** — every unattended `flow-next` dispatch run that named
   this flow (`TriggerDispatchRecord.flow`), joined by `runId`: the trigger,
-  the time, the outcome (`ok`, `failed`, `dispatch-refused`, `budget-refused`,
+  the time, the outcome (`ok`, `failed`, `flow-closed`, `dispatch-refused`, `budget-refused`,
   or an operator's `reservation-resolved`), the cost, and every call its
   unattended approval gate denied — the tool and the reason, timed by the
   run's own `at`. Spend is summed only over these CLOSED runs, the same
@@ -4868,7 +4889,7 @@ of flow state.
 ```
 keryx flow init (--issue <url> | --title "<t>") [--slug <s>] [--base <branch>] [--owner "<name>"] [--outcome-author agent|human] [--origin <kind> --quote "<verbatim>" --source "<ref>"]
 keryx flow list
-keryx flow status <id>
+keryx flow status <id> [--json]
 keryx flow freeze <id>
 keryx flow plan <id> [--provider <p>] [--json]
 keryx flow start <id>
@@ -4891,6 +4912,10 @@ keryx flow implemented <id> --pr <url>
 keryx flow complete <id> [--comment] [--merged <commit>] [--signed-by "<name>"] [--confirm-token <token>]
 keryx flow confirm <id> [--merged]
 keryx flow recover <id> --reason "<why>"
+keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]
+    [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]
+keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"]
+    [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]
 keryx flow block <id> --reason "<why>"
 keryx flow unblock <id>
 keryx flow check
@@ -4901,15 +4926,15 @@ keryx flow schema [--out <path>]
 
 | Subcommand | Flags / args | Description |
 |---|---|---|
-| `init` | `--issue <url>` \| `--title "<t>"`, `--slug <s>`, `--base <branch>`, `--owner "<name>"`, `--outcome-author agent|human`, `--origin <kind>`, `--quote "<verbatim>"`, `--source "<ref>"` | Scaffold a flow package. Requires a title or issue URL. The new id skips every number a known remote branch already uses, and the package opts into the [folder-committed gate](#the-folder-committed-gate) (`gates.folderCommitted`). Writes four default tasks (T1 context, T2 implement, T3 test, T4 review), each marked `origin: "scaffold"` — see [the default task scaffold](#the-default-task-scaffold). `--owner` names the human accountable for the flow (see [the owner and completion signatures](#the-owner-and-completion-signatures)) — never inferred, so an omitted `--owner` leaves the flow with no owner rather than a guessed one. `--outcome-author` records who wrote the outcome criterion: `agent` when omitted, `human` only when the flag says so, never inferred; any other value is refused before the flow is created. It gates nothing (see [the outcome author](#the-outcome-author)). `--origin` records where the flow came from, with the evidence its kind needs; without it, or without the evidence, the flow is created with an `unknown` origin and the command says why (see [the origin](#the-origin)). |
+| `init` | `--issue <url>` \| `--title "<t>"`, `--slug <s>`, `--base <branch>`, `--owner "<name>"`, `--outcome-author agent|human`, `--origin <kind>`, `--quote "<verbatim>"`, `--source "<ref>"` | Scaffold a flow package. Requires a title or issue URL. The new id skips every number a known remote branch already uses, and the package opts into the [folder-committed gate](#the-folder-committed-gate) (`gates.folderCommitted: true`; with `flow.package_storage: "local"` it writes `false`, the gate is skipped, and the journal records `package storage: local`). Writes four default tasks (T1 context, T2 implement, T3 test, T4 review), each marked `origin: "scaffold"` — see [the default task scaffold](#the-default-task-scaffold). `--owner` names the human accountable for the flow (see [the owner and completion signatures](#the-owner-and-completion-signatures)) — never inferred, so an omitted `--owner` leaves the flow with no owner rather than a guessed one. `--outcome-author` records who wrote the outcome criterion: `agent` when omitted, `human` only when the flag says so, never inferred; any other value is refused before the flow is created. It gates nothing (see [the outcome author](#the-outcome-author)). `--origin` records where the flow came from, with the evidence its kind needs; without it, or without the evidence, the flow is created with an `unknown` origin and the command says why (see [the origin](#the-origin)). |
 | `origin set <id> <kind>` | `--reason "<why>"`, `--quote "<verbatim>"`, `--source "<ref>"` | Change where the flow came from: `human-request`, `agent-finding`, `agent-proposal`, or `unknown` to clear it. Refuses a missing `--reason` and any other kind. The evidence rule applies, using the quote and source already on the flow or the ones given here; without it nothing is written and the reason is printed. Writes the `origin` field and appends one `journal.md` line naming the old origin, the new one and the reason, together; setting what the flow already holds writes nothing. Works on any flow, never touches `outcomeAuthor`, gates nothing. |
 | `outcome author <id> agent\|human` | `--reason "<why>"` | Change who wrote the flow's outcome criterion. Refuses a missing or empty `--reason` and any other value. Writes the `outcomeAuthor` field and appends one `journal.md` line naming the old value (or `unknown`), the new value and the reason, together; setting the value already held writes nothing. Gates nothing. |
 | `list` | — | List all flows with status + task counts. |
-| `status <id>` | — | Print one flow: status, source, AC state, PR, outcome author (`agent`, `human` or `unknown`), origin (kind, quote, source; `origin: unknown` for a flow without one), owner, latest signature, tasks, recent history. For a `done` flow whose directory git tracks, it ends with a `note:` when that directory has uncommitted changes (a common cause is the closing state `flow complete` writes after the merge; informational; nothing gates on it, and a flow directory git does not track gets no note). The TUI's `/flows` detail tab shows the same note. |
+| `status <id>` | `--json` | Print one flow: status, the closure block of a `closed` flow (kind, reason, who and when, how it was confirmed, the PR with its state, failing gates, whether completion could start), a `storage: local` line when packages are local, source, AC state, PR, outcome author (`agent`, `human` or `unknown`), origin (kind, quote, source; `origin: unknown` for a flow without one), owner, latest signature, tasks, recent history. For a `done` or `closed` flow whose directory git tracks, it ends with a `note:` when that directory has uncommitted changes (a common cause is the closing state `flow complete` or `flow close` writes after the merge; informational; nothing gates on it, and a flow directory git does not track gets no note). The TUI's `/flows` detail tab shows the same note. `--json` prints the stored flow state instead, `closure` and `closureHistory` included. |
 | `freeze <id>` | `--yes` (or env `KERYX_NONINTERACTIVE=1`) | Record the AC checksum; transition `initializing → ready`. Also derives each criterion's verification kind from its trailing marker (see [verification kinds](#verification-kinds)) into `acKinds` and prints the distribution. A kind never refuses a freeze; a malformed marker is printed as a warning and reads `unclassified`. Criteria with no marker print `warning: no verification kind on AC1, AC2 — …`; on a terminal (not under `NODE_ENV=test` or `CI`) the command then asks `freeze without a verification kind on …? [Y/n]`; an empty answer or yes freezes, and only an explicit no cancels (the flow is left unchanged). `--yes` or `KERYX_NONINTERACTIVE=1` skips the prompt. A non-interactive run always freezes. The warning and prompt appear only when the freeze can happen (a flow in the right status with real criteria). Either way that freezes appends one `journal.md` line (the warning, or "operator froze without a verification kind on …"). |
 | `plan <id>` | `--provider <p>`, `--json` | **Needs a model credential.** Break the flow's frozen acceptance criteria into a proposed task breakdown. Exits `1` without a credential. |
 | `start <id>` | — | Transition `ready → in-progress`. |
-| `next <id>` | `--json` | The first task that is not `done` and whose declared `dependsOn` are all `done` — the resume decision, computed from the record rather than re-derived from prose. Exits `1` when work remains and nothing can start (an unsatisfiable dependency or a cycle); `keryx flow check` names which. Also reports the task's **resume state** — `never-started`, `ended` (a prior attempt reported how it finished), or `unresolved` (an attempt was opened and no end was recorded, so whether its work landed cannot be told from the record) — plus every other not-done task carrying an unresolved attempt. `--json` carries this as `resume` and `unresolved`. |
+| `next <id>` | `--json` | The first task that is not `done` and whose declared `dependsOn` are all `done` — the resume decision, computed from the record rather than re-derived from prose. Exits `1` when work remains and nothing can start (an unsatisfiable dependency or a cycle); `keryx flow check` names which. A `closed` flow hands out no task, whatever its tasks say: the command prints that the flow is closed and how to reopen it, `--json` gives `kind: "closed"` with an empty `unresolved`, and the exit code is `0`. Also reports the task's **resume state** — `never-started`, `ended` (a prior attempt reported how it finished), or `unresolved` (an attempt was opened and no end was recorded, so whether its work landed cannot be told from the record) — plus every other not-done task carrying an unresolved attempt. `--json` carries this as `resume` and `unresolved`. |
 | `task add <id>` | `--title "<t>"` (required), `--kind context\|implement\|test\|review\|docs`, `--depends T1,T2` | Append a task. `--depends` is read by `flow next` and validated by `flow check`. |
 | `task done <id> <taskId>` | `--disposition completed\|blocked\|failed\|skipped`, `--reason "<why>"` | Mark a task `done`. A `failed` or `blocked` close **records an attempt automatically** — those two dispositions are attempts by definition, and requiring a second command is why the counter read zero across seven flows. |
 | `task attempt <id> <taskId>` | `--outcome started\|failed\|blocked` (required), `--detail "<what happened>"` | Record one execution attempt explicitly. Appends to the same append-only log `task done` writes to. |
@@ -4927,16 +4952,34 @@ Every `ac` subcommand refuses an argument it does not use — an extra positiona
 | `check-complete <id>` | `--merged <commit>`, `--confirm-token <token>`, `--json` | Evaluate every gate `complete` would, through the same function, and write nothing: no status change, no `completionAttempts` entry, no signature, no lock, no spent token. Also reports whether `complete` could start from the flow's status, and the PR's merge state from the tracker: `merged`, `open`, `closed`, `not-found`, `no-pr`, or `unknown` whenever the tracker did not say (with `--merged`, `merged` means the `main-merge` gate passed). Under each failing gate it names the command that fixes it where one is known, such as `keryx flow ac confirm <id> AC2`. The merge state is reported beside the gates, not as one: the pull-request gate asks for green checks. Exits 0 when `complete` would pass, 1 when it would not, and 2 when the check could not run (an unknown id, say); with `--json` that case prints `{"error":{"message":...}}`. The `/governance` modal's `c` runs the same check. |
 | `confirm <id>` | `--merged` | Mint a completion confirmation token for a flow that requires one. Refuses unless stdin and stdout are terminals, the flow is `implemented` (or `in-progress` with `--merged`), and its criteria are frozen and unchanged. Shows what is being confirmed, asks for a random code typed back on `/dev/tty`, then prints the token once. See [the confirmation token](#the-confirmation-token). With `--merged` the token binds only `merged`, not a commit: the commit is named later, at `flow complete --merged <commit>`, so the token does not pin which commit that is. `--merged` is accepted on an `implemented` flow that records a PR too, matching `flow complete --merged` being allowed from `implemented`; the token then binds `merged`, and a PR completion with it fails as `token_target_mismatch`. |
 | `recover <id>` | `--reason "<why>"` (required) | Move a flow left in `completing` (by a process that died mid-`complete`) back to `in-progress`, recording the reason, the last event before the interruption, and whether the criteria file is intact. Refuses from any other status and while another process holds the flow's lock. `flow status` and the TUI's `/flows` view label such a flow `interrupted` and name this command. |
-| `block <id>` | `--reason "<why>"` (required) | Transition any status `→ blocked`, saving the previous status. |
+| `close <id>` | `--kind landed\|abandoned\|superseded` (required), `--reason "<why>"` (required, one line), `--pr <url>`, `--superseded-by <flow-id\|url>` (required with `superseded`, refused otherwise), `--signed-by "<name>"` (one line, no hidden characters), `--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"` | Close a flow that cannot reach `done` the normal way: the work landed another way, was dropped, or another flow replaced it. Needs a fresh operator yes: a typed answer in the controlling terminal, a host question (`--answered-by`), or the `flow_close` card in `keryx shell`; an unattended or nested run cannot confirm. The question names the failing gates, the reason and, when given, the `--superseded-by` target and the `--signed-by` name; it also carries HEAD, the PR URL and a digest of the failing gates' details and of whether completion could start, so a host answer goes stale when any of these changes. Printed above it are the details: each failing gate, whether completion could start, the PR with its state, and every task attempt nobody ended (closing leaves it open). The PR's state and the open attempts inform the operator and are not part of the question, so a change in them does not make an answer stale. Where an agent has no terminal to ask at, or a host answer does not match the current question, the refusal writes nothing and prints the details, the exact question and the three host flags, which replace any the command already had; so an agent runs the command once to learn what to ask. An unattended or autonomous run gets a plain refusal without the question, because its host answer would be refused too. A host answer closes or reopens a flow once: a source and ref already used on this flow are refused, so ask a fresh question. Refuses a flow that is already `done` or `closed`, and a flow that could complete normally, meaning the move to `completing` is allowed and every gate passes or is skipped (complete it instead). A flow that lacks only its required confirmation token is refused as well: run `keryx flow confirm <id>`, then `keryx flow complete <id> --confirm-token <token>`. A `blocked` flow whose gates pass still closes. Writes status `closed` and one `closure` record (kind, reason, who and when, how it was confirmed and the operator's words, the status it was closed from, the working tree's HEAD, every gate's outcome and whether completion could start, and the PR with its state `merged`, `open`, `closed` or `unverified`). It does not weaken a gate: `done` still means every required gate passed. `flow list` shows `[closed:<kind>]` with the reason. What a closed flow refuses is listed [below](#a-closed-flow). |
+| `reopen <id>` | `--reason "<why>"` (required, one line), `--signed-by "<name>"`, `--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"` | Undo a close. Needs the same fresh operator yes (terminal, host question, or the `flow_reopen` card), and a refusal prints the exact question to ask in the same way. A `--signed-by` name is part of the question, and a host answer already used to close or reopen this flow is refused. The flow returns to the status it was closed from; the closure record moves to the flow's `closureHistory`, with the host question that reopened it as `reopenHostQuestion` when there was one. Refuses a flow that is not `closed`. |
+| `block <id>` | `--reason "<why>"` (required) | Transition a flow `→ blocked`, saving the previous status. Refused on a flow that is `done`, `closed` or already `blocked`. |
 | `unblock <id>` | — | Restore the saved previous status. |
-| `check` | — | Consistency audit across all flows: structure, checksums, schema, duplicate ids, plus every `dependsOn` that can never be satisfied (unknown id, self-reference, cycle) and every task recorded `failed`/`blocked` with no attempt behind it. A local folder whose number the default branch (`<remote>/main`, `<remote>/master` or the `<remote>/HEAD` target) holds under a **different** folder name fails as `duplicate-id`; a clash with any other remote branch is only a **warning** (that branch may be stale), and `flow init` still skips its number. The failure message names the ref and ends with `keryx flow renumber <dir> --to <free id> --reason "<why>"`. A flow folder that is not committed (not in `HEAD`) is a **warning**, never a failure: after the normal output it prints `flow folder <dir> is not committed: commit it in the same PR as the code`, and the exit code is unchanged. Both are silent outside a git repository. `flow list` and the TUI (`/governance` flow list and detail) tag the same flows `dup id` / `not committed`. |
+| `check` | — | Consistency audit across all flows: structure, checksums, schema, duplicate ids, plus every `dependsOn` that can never be satisfied (unknown id, self-reference, cycle) and every task recorded `failed`/`blocked` with no attempt behind it. A local folder whose number the default branch (`<remote>/main`, `<remote>/master` or the `<remote>/HEAD` target) holds under a **different** folder name fails as `duplicate-id`; a clash with any other remote branch is only a **warning** (that branch may be stale), and `flow init` still skips its number. The failure message names the ref and ends with `keryx flow renumber <dir> --to <free id> --reason "<why>"`. A flow folder that is not committed (not in `HEAD`) is a **warning**, never a failure: after the normal output it prints `flow folder <dir> is not committed: commit it in the same PR as the code`, and the exit code is unchanged. With `flow.package_storage: "local"` this uncommitted-folder warning and the `not committed` tag are not emitted. Both are silent outside a git repository. `flow list` and the TUI (`/governance` flow list and detail) tag the same flows `dup id` / `not committed`. |
 | `renumber <dir>` | `--to <id>` (required), `--reason "<why>"` (required) | Repair a duplicate flow id. Refuses an id a known remote branch uses (`Flow id <id> is already used on <ref> (<dir>) and cannot be reused`). |
 | `repair-reviews` | — | Re-point review records (`manifest.json`, `scope.md`, `findings.json`, review-note links) of flows renumbered before `renumber` rewrote them, by replaying `id-map.json` against each flow's current directory. Idempotent. |
 | `schema` | `--out <path>` | Emit the flow JSON schema. |
 
 Statuses: `initializing`, `ready`, `in-progress`, `implemented`, `completing`,
-`done`, `blocked`. `task` and `ac` are command groups — the atomic verbs are
+`done`, `blocked`, `closed`. `done` and `closed` are terminal; `closed` is reached
+only through `flow close`, and only `flow reopen` leaves it (see
+[a closed flow](#a-closed-flow)). `task` and `ac` are command groups — the atomic verbs are
 `task add`, `task done`, `task attempt`, `ac confirm`, `ac update`.
+
+### A closed flow
+
+A `closed` flow takes no work until `keryx flow reopen`:
+
+- `flow task add`, `task done`, `task attempt` and `task depends`, `flow ac
+  confirm`, `ac update` and `ac reseal`, and `flow base set` refuse it, write
+  nothing and name `keryx flow reopen`. A `done` flow still accepts them.
+- `flow block` refuses it, and no other status change leaves `closed`.
+- `flow next` answers that the flow is closed, and so does a `flow-next` trigger.
+- It never stands in for new work. `flow init --issue`, Desktop's **Create Flow**
+  and an `open-flow` trigger with `skipIfOpen` do not count it. A review package
+  written without `--flow` attaches to a closed flow only when no other flow
+  matches its target.
 
 When the `security` module is enabled, `complete` adds a `security` completion
 gate. Advisory (the default) makes it informational (`pass`, never blocks);
@@ -5216,6 +5259,18 @@ when git cannot answer. It checks the committed `HEAD`, not the index, so a
 staged-but-uncommitted folder still fails. It sits after the owner gate and
 before the review gate in the gate list.
 
+A project that keeps `.metaproject/` out of git sets `flow.package_storage` to
+`"local"` in `.metaproject/tasks.config.json` (`{ "flow": { "package_storage": "local" } }`).
+The packages then live only in the working copy, there is nothing to commit, and
+the gate reports `skipped`. Anything but the exact string `local`, including a
+missing or unreadable file, reads as `committed`, so a setting that cannot be
+read never switches the gate off. When git ignores the flow folder and the
+storage is `committed`, the gate fails and its fix names both ways out: set
+`local`, or `keryx flow close`. In local mode an older package, created before it,
+passes when its `flow.json` is already in `HEAD`, is skipped when git ignores its
+folder, and fails otherwise. A package created local stays skipped even if the
+setting changes later. Agents never change this setting themselves and
+never commit a package to a side branch or force-add it.
 `flow init` and `flow renumber` also avoid clashes across branches. Flow ids
 come from a clone-local ledger, so a second clone, or a branch you have not
 fetched, can hand out a number the first one already used. The ledger now also
@@ -5845,7 +5900,7 @@ keryx issues list --login LOGIN --request '{"source":"repository","state":"open"
 
 Use `assigned`, `created`, `mentioned` or `subscribed` for the source. The `repository` source lists the issues of the project's GitHub repository instead, resolved from the current directory's GitHub.com fetch remotes with the origin repository first. Pull requests are left out. If a page holds only pull requests, Keryx reads up to three pages in one request. The request fails with a `configuration:` error when the directory has no GitHub.com remote or GitHub has Issues turned off for the repository. Pass an opaque `nextCursor` as `cursor` on the next call with the same account and filters. Use the returned issue `ref` in a `detail` or `comments` request. `project` reads a selected GitHub Project by owner and number or node ID. `move` explicitly updates the selected item’s Status after checking its current value and rereads it. Project reads and writes require matching Projects permissions.
 
-Use `origin` to resolve an existing Flow or session’s issue as the selected viewer. Use `workspace` to inspect an issue’s local checkout, session and Flow. `open-session` and `prepare-flow` resume or create the linked work in the matching checkout. A failed access check means the selected account or its permissions need attention. Reconnect the account and refresh. If the Desktop reports an incompatible CLI, choose the bundled Keryx CLI in Settings.
+Use `origin` to resolve an existing Flow or session’s issue as the selected viewer. Use `workspace` to inspect an issue’s local checkout, session and Flow. `open-session` and `prepare-flow` resume or create the linked work in the matching checkout. `prepare-flow` never uses a closed Flow: when every Flow of the issue is closed it creates a new one, in the same discussion. While a turn of that discussion is still running, it refuses with `session_leased`; wait for the turn or stop it, then try again. A failed access check means the selected account or its permissions need attention. Reconnect the account and refresh. If the Desktop reports an incompatible CLI, choose the bundled Keryx CLI in Settings.
 
 ## review
 

@@ -82,7 +82,7 @@ The input contract's `mode: "resume"` runs this, but so does every other invocat
 3. On resume:
    1. `keryx flow status <id>`; read `description.md`, `plan.md`, `context.md`, `journal.md` and the frozen `acceptance-criteria.md`.
    2. Read `flow.json` (read-only) for `tasks[].attempts.count` and `tasks[].attempts.log` of every task not `done`. **That is the attempt count. Never count attempts from your own context** — a resumed session starts at zero, the real count does not.
-   3. `keryx flow next <id> --json` names the next task (first not `done` whose `dependsOn` are all `done`). Do not derive it from prose.
+   3. `keryx flow next <id> --json` names the next task (first not `done` whose `dependsOn` are all `done`). Do not derive it from prose. `kind: "closed"` means the operator closed the flow: stop work on it, and offer `flow reopen` if it must go on.
    4. **Read its `resume` field before dispatching anything:**
       - `never-started` — dispatch normally.
       - `ended` — a retry; the attempt budget applies.
@@ -92,14 +92,14 @@ The input contract's `mode: "resume"` runs this, but so does every other invocat
    5. Record the attempt before dispatching: `keryx flow task attempt <id> <Tn> --outcome started --detail "resumed after session restart"`.
    6. If the task's persisted `attempts.count` has already reached **five**, do not re-dispatch the same approach: go to the re-planning step (Phase 4 loop, step 5) and journal the decision.
    7. Whatever the count says, run `keryx review loop --flow <id> --task <Tn>` before spending an attempt; a non-zero exit (a recurring finding, or two identical rounds) sends you straight to re-planning.
-   8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`.
+   8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`. If the work landed another way, was dropped or was replaced, offer `flow close` instead of unblocking ([completion-exceptions.md](completion-exceptions.md)).
 4. A new flow: continue at 0.1.
 
 Record attempts as they happen, not only on resume: `keryx flow task attempt <id> <Tn> --outcome started|failed|blocked [--detail "<what happened>"]`. The count lives in `flow.json`; a counter in your context resets exactly when the bound matters.
 
 ### 0.1 Route
 
-1. Reuse the `keryx flow list` output. An active flow that obviously matches the request: use it. Several could match: ask one concise question.
+1. Reuse the `keryx flow list` output. An active flow (not `done` or `closed`) that obviously matches the request: use it. Several could match: ask one concise question.
 2. No flow and a multi-step request: create one, always recording the base branch the work must land on:
 
    ```bash

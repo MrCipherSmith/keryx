@@ -11,7 +11,7 @@ import type { CompletionException } from "../flow/types";
 import { listProjects } from "../lib/project-registry";
 import { collectProjectGovernance } from "./aggregate";
 import { renderEffectLine, renderSummaryLine } from "./flow-narrative";
-import type { FlowAcceptance, FlowDispatch, GovernanceFilters, GovernanceReport, GovernanceReportRead, ProjectGovernance } from "./types";
+import type { FlowAcceptance, FlowDispatch, FlowGovernance, GovernanceFilters, GovernanceReport, GovernanceReportRead, ProjectGovernance } from "./types";
 
 export const GOVERNANCE_SCHEMA_VERSION = 1 as const;
 
@@ -163,6 +163,17 @@ export function renderAcceptanceLine(acceptance: FlowAcceptance | undefined): st
   );
 }
 
+/** Flow 565: closed flows counted per closure kind, in a stable order. */
+export function closedCountsByKind(flows: readonly FlowGovernance[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const flow of flows) {
+    if (flow.status !== "closed") continue;
+    const kind = flow.closure?.kind ?? "unknown";
+    counts[kind] = (counts[kind] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 /** Markdown rendering — the human half of the artifact pair (AC6). */
 export function renderGovernanceMarkdown(report: GovernanceReport): string {
   const lines: string[] = [
@@ -199,10 +210,22 @@ export function renderGovernanceMarkdown(report: GovernanceReport): string {
       continue;
     }
 
+    // Flow 565: a closed flow is its own group, split by kind, and is never counted as done.
+    const closedByKind = closedCountsByKind(project.flows);
+    const closedTotal = project.flows.filter((flow) => flow.status === "closed").length;
+    if (closedTotal > 0) {
+      lines.push(`closed (not done): ${closedTotal} — ${Object.entries(closedByKind).map(([kind, count]) => `${kind} ${count}`).join(", ")}`);
+    }
+    const localCount = project.flows.filter((flow) => flow.localStorage === true).length;
+    if (localCount > 0) lines.push(`flows with the folder-committed gate skipped by local package storage: ${localCount}`);
+    if (closedTotal > 0 || localCount > 0) lines.push("");
+
     for (const flow of project.flows) {
       lines.push(`### ${flow.id} — ${flow.title}`);
       lines.push("");
       lines.push(`status: ${flow.status}`);
+      if (flow.closure !== undefined) lines.push(`closure: ${flow.closure.kind} at ${flow.closure.closedAt} — ${flow.closure.reason}`);
+      if (flow.localStorage === true) lines.push("package storage: local (folder-committed gate skipped)");
       lines.push(renderSummaryLine(flow.summary));
       lines.push(renderEffectLine(flow.effect));
       lines.push(`owner: ${identityLine(flow.owner)}`);

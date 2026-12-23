@@ -1,6 +1,6 @@
 # Module apps/desktop/src/reviews
 
-Version: 0.1.0
+Version: 0.1.1
 Type: component
 Status: draft
 
@@ -27,7 +27,7 @@ Three layers, from the outside in.
 - State (`ReviewState`, `STATE_LABEL`): each state has a label. A review whose latest attempt has partial coverage is labelled "Partial coverage" (`reviewDisplayFacts`).
 - Lane (`ReviewColumn`): running, waiting, behind, published or closed. `reviewColumn` takes the first matching rule: closed or archived, then running (queued or running), then waiting (needs an answer or interrupted), then behind (`isBehind`), then published or waiting by state.
 - Freshness: `isBehind` tests a review's freshness. Only a behind freshness puts a review in the behind lane.
-- Fix findings (`FixFindingsTarget`): `fixFindingsTarget` returns a target for the viewer's own PR when the review's state, archived flag and findings allow it. `fixFindingsPrompt` builds the prompt text for the composer.
+- Fix findings (`FixFindingsTarget`): `fixFindingsTarget` returns a target for the viewer's own PR when the review's state, archived flag and findings allow it. `fixFindingsPrompt` builds the prompt text for the composer. When the PR has no Flow, or only closed ones, it asks for a new Flow.
 - Focus request (`ReviewsFocus`): another tab's request to show one PR's review in a repository (`repo`, `number`, `nonce`). `RepositoryReviews` holds it as `pending` until it is shown or reported missing.
 - Gate reason (`GitHubReason`): why Reviews has no GitHub account. `reviewsScreen` passes it to `ReviewsEmpty` as the empty reason.
 - Tab indicator (`ReviewsTabIndicator`): `attention` when a review needs the viewer, or null.

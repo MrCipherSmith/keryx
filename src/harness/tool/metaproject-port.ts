@@ -414,6 +414,12 @@ export interface FlowSummaryResult {
    * repair needs `dir`: `keryx flow renumber` refuses a bare ambiguous id.
    */
   duplicateId?: boolean;
+  /**
+   * Flow 565: why an operator closed this flow without completing it. Present
+   * only while `status` is `closed`. Read-only here: no built-in tool moves a
+   * flow to `closed` (that takes an operator's confirmation in a terminal).
+   */
+  closure?: { kind: string; reason: string; closedAt: string };
 }
 
 /** Structured result of `flowStatus` — Task Manager flows and their progress. */

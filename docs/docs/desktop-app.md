@@ -171,6 +171,9 @@ The columns of the pull request board follow the GitHub state of the pull reques
 work is shown on each card, list row and PR panel in a work row:
 
 - **Flow.** **Flow #N · stage** opens the Flow linked to the pull request.
+  When several are linked, an open one is shown before a done one, and a closed
+  one last. A closed Flow is never picked for work: a new session of the pull
+  request is not linked to it, and a review does not preselect it.
   Without one, the slot reads **Create Flow**: it opens the PR's session with
   an unsent prompt to create a Flow for this pull request. When a new Flow
   package appears within 15 minutes, the work row asks **Link Flow #N** or
@@ -239,6 +242,22 @@ changes. When the report gives you options for a finding, select the answer you
 want to include with that finding. Other questions let you keep or dismiss the
 finding and highlight the recommended action.
 
+The draft can also carry notes that keryx adds itself:
+
+- **Shortened to fit GitHub's review size limit.** A body over 60,000 characters
+  is shortened step by step until it fits. First, minor, pre-existing and scope
+  findings keep only their claim. Then blocker and major findings drop their
+  evidence but keep impact and fix. Last, minor findings are counted, not listed.
+  The full text stays in the review package. A body you edited is never
+  shortened: if it is too long, submitting is refused until you cut it.
+- **Not verified.** The pass over dependent files raised blocker or major
+  findings that the round did not check. The note names their files and lines.
+- **Accepted by Auto mode, no person confirmed it.** What Auto mode accepted for
+  you in this review; see [Permission modes](guides/permission-modes.md).
+
+If the draft is refused because it is not in English, the message quotes the
+first line that is not. Translate that line, or put a quotation in backticks.
+
 **Save locally** preserves the draft and its selected answers for the next time
 you open this review.
 Choose **Submit review** and confirm in the Desktop prompt to write to GitHub.
@@ -263,10 +282,12 @@ Publication sends the result of the round's last pass, and your answers to
 findings carry over between passes by finding id. An earlier pass cannot be
 published once a later one exists. A move of the base branch alone (same head)
 is not a move: publish as usual. If more commits arrive before you submit,
-refresh the preview. If the PR was closed, you can still save the draft
-locally. If a newer round of the same review exists, publish from the newer
-round once it finishes, or, if that round ended without a result, save this
-draft locally.
+refresh the preview. A merged PR takes a comment only, without inline comments
+when it was merged at another commit than the reviewed one. If the PR was closed
+without merging, you can still save the draft locally. If a newer round of the
+same review exists, publish from the newer round once it finishes, or, if that
+round ended without a result, save this draft locally. A review package imported
+as **Existing review** never counts as a newer round.
 
 Publishing or **Skip publication** closes the round: no further pass opens in
 it. A **new round** opens only after that and after the author answers, with a
@@ -349,9 +370,9 @@ session with an unsent prompt that names the reviewed round and commits, the
 number of open blocker, major and minor findings, and the command that reads
 them. Info findings are left out. Read and edit the prompt, then send it.
 
-- Without a linked Flow, the prompt asks the agent to create a fix Flow, and
+- Without a linked Flow, or when every linked Flow is closed, the prompt asks the agent to create a fix Flow, and
   the work row then offers **Link Flow #N**, as with **Create Flow**.
-- With a linked Flow, the prompt asks for a fix round in that Flow, and no
+- With a linked Flow that is not closed, the prompt asks for a fix round in that Flow, and no
   new Flow is linked.
 
 ### Watch PRs while Desktop is closed
@@ -628,6 +649,11 @@ The assistant chat shows its approvals in the same card, above its message box.
 A permission request that is not answered within 30 minutes is withdrawn: the
 card closes, the call is denied and the chat says why. Set
 `KERYX_ACP_PERMISSION_TIMEOUT_MS` to change the limit.
+
+When the model provider fails for a moment (an overload, a 5xx, a stream cut
+short), the session retries inside the same turn for about five minutes; you do
+not need to send "continue". **Stop** ends the wait. See
+[Interactive shell recovery](shell-recovery.md).
 
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch
@@ -972,7 +998,7 @@ follows macOS appearance and applies the palette saved for the current mode.
   when nothing waits. The **Needs you** filter in the toolbar narrows the board
   to the blocked flows or to the flows waiting for your next step;
 - one lane per status (Initializing, Ready, In progress, Implemented,
-  Completing, Done; Done is collapsed); a blocked flow stays in its lane with a
+  Completing, Done, Closed; Done and Closed are collapsed); a blocked flow stays in its lane with a
   red badge. Click the badge to see why the flow is blocked (or that the reason could not be read) and to unblock it;
 - cards show tasks done/total, confirmed criteria, owner and PR;
 - ⌘F searches by title or id; there is a board and a list view;
@@ -987,6 +1013,14 @@ stays off until the criteria are frozen). Adding a task, recording an attempt an
 are in the Tasks tab. Commands with their own gates (`complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`) are offered as "copy
 command" for a terminal.
+
+A `closed` flow sits in the Closed lane with its closure kind and is not counted
+as done. It is read-only: actions are disabled, there is no **Work on this flow**
+button, and the only copy command is `keryx flow reopen`.
+
+A flow whose `flow.json` cannot be read, or names no status, takes no state or
+task action either, because it may be closed. The panel says so; repair the file
+first.
 
 **Work on this flow** opens a new session linked to the flow and fills its
 composer with a prompt to continue it; nothing is sent until you press
