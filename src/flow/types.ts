@@ -7,6 +7,8 @@ import type { Identity } from "./identity";
 import type { AcKindError, AcKindReport, AcKindRecord } from "./ac-kinds";
 import type { FlowOrigin, OriginReading } from "./origin";
 import type { OutcomeAuthor, OutcomeAuthorReading } from "./outcome-author";
+import type { FlowDelivery } from "./delivery";
+
 export type { Identity, IdentityBasis } from "./identity";
 
 export type FlowStatus =
@@ -339,6 +341,10 @@ export type FlowState = {
    * request's head and needing to land back inside it.
    */
   baseBranch?: string | undefined;
+  /** Flow 571: how code tasks are delivered. Absent reads as `single-pr`. See `./delivery`. */
+  delivery?: FlowDelivery | undefined;
+  /** Flow 571: the flow's own branch, recorded only in `task-prs` mode. Never the base branch. */
+  branch?: string | undefined;
   merged?: { commit: string; ref: "origin/main"; at: string } | undefined;
   /**
    * The human accountable for this flow, or absent if one was never set
@@ -566,6 +572,8 @@ export type FlowInitInput = {
   slug?: string | undefined;
   /** The branch this flow is told to land on. See `FlowState.baseBranch`. */
   baseBranch?: string | undefined;
+  /** Flow 571: the raw `--delivery` value, validated by `flow init`. See `FlowState.delivery`. */
+  delivery?: string | undefined;
   /** The human accountable for this flow. See `FlowState.owner`. Never inferred. */
   owner?: string | undefined;
   /**
@@ -868,6 +876,10 @@ export interface FlowService {
   acKinds(input: { cwd: string; id: string }): Promise<{ report: AcKindReport; errors: readonly AcKindError[] }>;
   implemented(input: { cwd: string; id: string; prUrl: string; fixOf?: string | undefined }): Promise<FlowState>;
   baseSet(input: { cwd: string; id: string; base: string; reason: string }): Promise<FlowState>;
+  /** Flow 571: change the delivery mode. Refused once a task has an attempt or a code task is done. */
+  deliverySet(input: { cwd: string; id: string; delivery: string; reason: string }): Promise<FlowState>;
+  /** Flow 571: record or repair the flow branch of a `task-prs` flow. */
+  branchSet(input: { cwd: string; id: string; branch: string; reason: string }): Promise<FlowState>;
   /**
    * Set or change a flow's owner (AC1, AC2). Always requires a non-empty
    * `reason`, even for the FIRST assignment: every change — including from

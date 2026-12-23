@@ -409,6 +409,8 @@ describe("no duplicate coordinator — completeFromGate calls exactly one state-
       acReseal: notImplemented("acReseal", calls),
       implemented: notImplemented("implemented", calls),
       baseSet: notImplemented("baseSet", calls),
+      deliverySet: notImplemented("deliverySet", calls),
+      branchSet: notImplemented("branchSet", calls),
       complete: notImplemented("complete", calls),
       checkComplete: notImplemented("checkComplete", calls),
       confirmMint: notImplemented("confirmMint", calls),
