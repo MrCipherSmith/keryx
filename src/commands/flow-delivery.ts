@@ -1,7 +1,7 @@
 /** Flow 571: `flow delivery set`, `flow branch set`, `flow init --delivery` and their `flow status` lines. */
 import { optionValue } from "../lib/args";
 import { style, symbols } from "../lib/ui";
-import { FLOW_DELIVERY_MODES, readDelivery } from "../flow/delivery";
+import { FLOW_DELIVERY_MODES, readDelivery } from "../flow/service";
 import type { FlowService, FlowState } from "../flow/types";
 
 const DELIVERY_USAGE = `Usage: keryx flow delivery set <id> ${FLOW_DELIVERY_MODES.join("|")} --reason "<why>"`;

@@ -19,6 +19,7 @@ import {
   intentNoteForNewFlow,
   isTerminalFlowStatus,
   originDetailLines,
+  readDelivery,
   readOrigin,
   renderAcCheckAdvisoryNotice,
   renderAcCheckReport,
@@ -41,7 +42,6 @@ import { githubAdapter } from "../flow/tracker/github";
 import { repairMovedFlowReviewRecords } from "../review/flow-move";
 import { runCheckAc, tryAdvisoryCheckAc } from "./flow-check-ac";
 import { FLOW_DELIVERY_HELP, deliveryFlag, deliveryLines, runBranch, runDelivery } from "./flow-delivery";
-import { readDelivery } from "../flow/delivery";
 import { createCodeHealthService } from "../health/service";
 import { securityFlowGate } from "../security/guard";
 import {
