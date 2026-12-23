@@ -49,25 +49,53 @@ An overlay may add project reviewers and project context for bundled workers. It
 
 An overlay is a set of project skill packages (`.metaproject/project-skills/<module>/<name>/`) and project rules (`.metaproject/rules/project/`). A package written by hand, imported from a folder, or delivered by the Hub has the same layout and goes through the same import code, with its origin and hash recorded.
 
-### D3. The Hub is the source of truth; the manual path stays
+### D3. One owner per project: the Hub or git
 
-A team runs its own Hub instance inside its own perimeter. When a project is bound to a Hub, the accepted version there is the team's overlay. A project without a Hub keeps working from files alone. Moving a hand-made overlay into the Hub is one import of the existing folder: no conversion step.
+A team runs its own Hub instance inside its own perimeter. A project without a Hub keeps working from files alone. When a project is bound to a Hub, the binding records who owns the overlay:
 
-### D4. Local wins; changes go up as update requests
+- **Hub-owned.** The accepted revision in the Hub is the team's overlay, and sync installs it (D6). Packages that came from the Hub are kept out of git; skills that exist only locally may stay tracked.
+- **Git-owned.** The repository is the source. The Hub shows the overlay of the default branch and its history, read-only: no update requests, no install.
 
-Sync never overwrites an overlay file that was changed locally. The difference becomes an update request in the Hub. Until a person decides, that machine keeps running its local version and every other machine keeps the accepted one. A person in the Hub sees the version and the diff and accepts or rejects, as with a pull request.
+There is no mixed mode. Moving a hand-made overlay into a Hub is one import of the existing folder, with no conversion step.
 
-### D5. The Hub keeps history and shows diffs
+D4–D6 describe a Hub-owned project.
 
-Every accepted version of a document is kept, with who accepted it and from which request. A request records the digest of its base, so the diff shown is against what the author started from. The Hub shows the history of a skill.
+### D4. Local wins; an update request is an explicit act
 
-### D6. Accepted versions are installed, not only cached
+An overlay skill on a machine is in one of these states:
 
-Sync installs the accepted overlay into `project-skills` and `rules/project` through the import path of D2, in every bound checkout, whether or not git tracks `.metaproject/` there. Where git tracks it, the install is an ordinary diff that a person commits. A version that has not been accepted is never installed and never dispatched. A package travels as a unit, including files that are not Markdown (report templates, schemas).
+| State | Meaning |
+|---|---|
+| accepted | Installed from the Hub and unchanged |
+| modified | Installed from the Hub and changed locally |
+| rejected | Modified, and the request for that change was rejected |
+| orphaned | Modified, and the package no longer exists in the Hub |
+| local | Never came from the Hub |
+
+Sync never overwrites a modified skill and never touches a local one. It reports how many skills differ; it does not raise anything by itself. A person sends an update request with an explicit command, the way a push is explicit, and the Hub import no longer creates requests for overlay files on its own.
+
+A modified skill runs on its own machine, and the review report and `keryx review reviewers` mark it as not accepted. Work that the Hub creates for the team uses the accepted revision, never a machine's local changes.
+
+A rejected skill stays as it is on that machine and keeps being reported until the person sends a new request or resets it; one command restores the accepted version. A request whose base is no longer the current revision cannot be accepted and has to be sent again from the current one.
+
+### D5. The Hub keeps overlay revisions and shows diffs
+
+The overlay has a revision number. An update request is a set of file changes against one revision, across as many packages and rules as the change needs, and it is accepted whole or not at all. The existing single-document proposal stays for wiki, spec, memory and decision documents.
+
+Every accepted revision is kept, with who accepted it and from which request. The diff shown is against the revision the author started from. The Hub shows the history of the overlay and of each skill in it.
+
+### D6. Sync installs the accepted revision
+
+Sync installs the accepted revision into `project-skills` and `rules/project` through the import path of D2. It never installs anything that was not accepted. A package travels as a unit, including files that are not Markdown (report templates, schemas).
+
+- **What came from the Hub.** Each checkout keeps a list of the packages sync installed: name, revision, hash. This is what tells a Hub package from a local one and an unchanged one from a modified one.
+- **Removal.** A package absent from the accepted revision is removed when it is unchanged locally, and becomes orphaned when it is not. A rename is a removal and an addition.
+- **Compatibility.** A package states the lowest Keryx version it works with. A machine below it does not install that package and says so. After a Keryx update a machine checks the installed overlay against the current contracts and reports the result to the Hub, so a revision that a release broke is visible there.
+- **References.** A package carries its own declarations of the documents its rules cite. `resolve-context` reads `references.json` together with these per-package files, so installing or removing a package never edits the project's own file.
 
 ### D7. Building an overlay
 
-Two ways, both ending in an update request (D4):
+Two ways, both ending in an update request (D4, D5):
 
 - **By hand**, in the Hub, from a template for the role. The author fills in scope (paths, flags) and the project's decisions; the output contract comes from Keryx and is not editable.
 - **By an agent**: a person picks the project sources (rules, agent instruction files, docs) and the Hub creates managed work that a machine executes.
@@ -94,6 +122,10 @@ One explicit command may write thin entry stubs for the orchestrators into an ag
 
 A bundled skill that differs from every version Keryx installed is backed up and reported before it is replaced, the way an edited stack rule is. The message says where project additions belong.
 
+### D11. Desktop shows overlay state
+
+Keryx Desktop shows each overlay skill's state (D4) and its diff against the accepted version, and offers the two actions a machine has: send an update request, reset to accepted. Writing a skill, accepting a request and reading history stay in the Hub's web interface.
+
 ## Out of scope
 
 - Extracting bundled workers into separately released packs.
@@ -106,27 +138,29 @@ A bundled skill that differs from every version Keryx installed is backed up and
 | Phase | Change | Done when |
 |---|---|---|
 | P1 | Runtime gaps: D9 and D10; `keryx review reviewers` reports each project reviewer's origin and whether it is accepted | The shell lists and loads a project skill; an edited bundled skill survives `update` as a backup with a warning |
-| P2 | Hub history (D5): stored versions, base digest on a request, a history and diff view for `skill` and `rule` documents | Any accepted version can be opened and compared with the one before it |
-| P3 | Overlay as a unit (D2, D6): packages grouped in the Hub, non-Markdown files carried, import of an existing local overlay | A hand-made overlay with a template and a schema reaches the Hub complete in one import |
-| P4 | Delivery (D3, D4, D6): sync installs accepted versions; local changes are kept and raised as update requests; unaccepted versions are never installed | A second machine gets an accepted reviewer with no manual step and `review-orchestrator` dispatches it; a local edit shows up in the Hub as a request and is not overwritten |
+| P2 | Overlay in the Hub (D2, D5): packages as a unit with non-Markdown files, overlay revisions, the multi-file update request, history and diff views, import of an existing local overlay | A hand-made overlay with a template and a schema reaches the Hub complete in one import; any accepted revision can be opened and compared with the one before it |
+| P3 | Delivery (D3, D4, D6): ownership mode on the binding; sync installs the accepted revision and keeps the installed list; states, explicit request and reset; removal; the Keryx version requirement and the post-update check; per-package references | A second machine gets an accepted reviewer with no manual step and `review-orchestrator` dispatches it; a local edit is kept, reported, and reaches the Hub only when sent; a git-owned project is shown in the Hub and nothing is installed into it |
+| P4 | Desktop (D11) | A modified skill is visible in Desktop with its diff and can be sent or reset from there |
 | P5 | Builder (D7): role templates and editor in the Hub; agent-built overlays as managed work; the acceptance checks; staleness by source hash; the trial run on past changes | An overlay built from a project's rules arrives as a request with its trial results, and cannot be accepted while a check fails |
 | P6 | One set (D8): remove the global sync, the `claude` target and runtime exports; `doctor` reports and removes earlier installs | No Keryx command writes skill content outside `.metaproject`, and stubs appear only when asked for; a project upgraded from an older release has no leftover copies |
 | P7 | Migrate the existing external overlay onto P1–P5 and retire its setup and drift scripts | That project's reviewers come from its Hub, with no per-clone setup |
 
-P1 is independent and can ship first. P2 and P3 are Hub-only. P4 depends on P2 and P3. P5 depends on P4. P6 is independent of P2–P5 but should follow P4, so that a team has a working delivery path before the per-agent copies go.
+P1 is independent and can ship first. P2 is Hub-only. P3 depends on P2. P4 and P5 depend on P3. P6 is independent of P2–P5 but should follow P3, so that a team has a working delivery path before the per-agent copies go.
 
 ## Consequences
 
-- A team authors and reviews its overlay in one place, and a new clone gets it by syncing.
+- A team authors and reviews its overlay in one place, and a new clone gets it by syncing. A team that prefers its repository as that place chooses git ownership and uses the Hub as a viewer.
+- The Hub gains a second kind of request beside the single-document proposal, and a revision store for overlays.
 - A skill delivered by a Hub is still untrusted input: it passes the import security gate, and nothing unaccepted is installed. Acceptance is a role inside the team's own Hub.
-- Proposals stop being the only record of a change; the Hub's store grows by one version per accepted change.
-- With D8, an agent that discovers skills only from its own folders no longer lists Keryx's skills by itself or offers them as commands, unless the stubs of D8 were installed; everything else goes through the route from `index.md`. `keryx init` already installs into `.metaproject` only, so a project that never ran the per-agent install sees no change. The shadowing of a project skill by a global copy of the same name goes away.
+- With D8, an agent that discovers skills only from its own folders no longer lists Keryx's skills by itself or offers them as commands, unless the stubs of D8 were installed; everything else goes through the route from `index.md`. `keryx init` and `keryx update` already install into `.metaproject` only (`installGdskills`); the agent's own folder is written only by `keryx skills install --target`, so a project that never ran the per-agent install sees no change. The shadowing of a project skill by a global copy of the same name goes away.
 - The bundled set is untouched, so no review or implementation content changes and no bench gate applies to P1–P6. P7 changes which reviewers a real project runs and is measured on that project.
 
 ## Rejected alternatives
 
 - **Extract bundled workers into packs first.** No user benefit until a second source of packs exists, and the cost is high: routing tables, contract registrations and tests name bundled skills.
 - **Let an overlay replace a bundled worker.** Keryx could no longer vouch for the contract or the mandatory reviewer set.
+- **Raise an update request automatically for every local difference.** An experiment on one machine would become noise for the whole team.
+- **Hub and git both owning one project's overlay.** Two histories and two review paths for the same files, and a tree that sync keeps dirtying.
 - **Hub overwrites local changes on sync.** Loses work in progress and hides who changed what; the owner chose local-wins with a reviewed request.
 - **Keep per-agent sync and add the overlay to it.** Multiplies copies of content that changes often, which is the drift this ADR removes.
 - **Hub as the only path.** A project without a Hub, and a team moving to one, both need the file-based path.
