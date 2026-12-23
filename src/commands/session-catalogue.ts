@@ -67,6 +67,10 @@ export async function readCatalogueFile(file: string): Promise<readonly Discover
   return parsed as DiscoveredProvider[];
 }
 
+/**
+ * These reach the handed-over file and live detection. The `keryx acp` branch reads the shared catalogue of the server
+ * process: its environment, its config directory and its own timeouts, whatever is passed here.
+ */
 export interface DiscoverCatalogueOptions {
   readonly configDir?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;

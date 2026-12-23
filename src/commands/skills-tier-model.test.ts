@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TaskTierModel } from "../gdskills/task-tier-model";
-import { setModelProfileField } from "../harness/routing/model-profile";
+import { refreshModelProfiles, setModelProfileField } from "../harness/routing/model-profile";
 import { GROUP_SUBCOMMANDS } from "../lib/group-subcommands";
 import { skillsCommand } from "./skills";
 import { discoverSessionCatalogue } from "./session-catalogue";
@@ -166,11 +166,36 @@ test("an operator's stored tier places a model whose name carries no size", asyn
   expect((await taskTierModelHere(input)).record.model).toBe("acme-nova");
 });
 
-test("an embedding, speech or free-variant model never takes a tier, whatever size its name carries", async () => {
+test("an embedding, speech or free-variant model is not picked for a tier, whatever size its name carries", async () => {
   const reported = ["text-embedding-9-large", "acme-large-6:free", "acme-large-5", "acme-medium-3", "acme-mini-2", "acme-9-nano-tts"];
   const at = async (tier: "deep" | "standard" | "light") =>
     (await taskTierModelHere({ tier, env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: reported }] })).record.model;
   expect([await at("deep"), await at("standard"), await at("light")]).toEqual(["acme-large-5", "acme-medium-3", "acme-mini-2"]);
+
+  const only = await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["text-embedding-9-large"] }] });
+  expect(only.record).toMatchObject({ model: "acme-mini-2", inherit: true, reason_id: "no-eligible-models" });
+});
+
+test("a stored profile that says non-chat excludes a model, and an operator's tier keeps one", async () => {
+  const at = async () =>
+    (await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-5:free", "acme-large-4", "acme-mini-2"] }] })).record.model;
+  expect(await at()).toBe("acme-ultra-1");
+  await refreshModelProfiles("acme", ["acme-ultra-1"], { "acme-ultra-1": { chatCapable: false } }, { dir });
+  expect(await at()).toBe("acme-large-4");
+  await setModelProfileField("acme", "acme-large-5:free", { field: "tier", value: "deep" }, dir);
+  expect(await at()).toBe("acme-large-5:free");
+});
+
+test("a malformed id in a catalogue file is skipped, not reported as failed discovery", async () => {
+  const file = path.join(dir, "mixed.json");
+  writeFileSync(file, JSON.stringify([{ name: "acme", models: [null, 7, "acme-large-5", "acme-mini-2"] }]));
+  expect((await run(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", file])).model).toBe("acme-large-5");
+});
+
+test("the list a keryx shell hands over is read from the caller's env, before any detection", async () => {
+  globalThis.fetch = (async () => { throw new Error("detection must not run here"); }) as unknown as typeof fetch;
+  const env = { ...SHELL, KERYX_SESSION_CATALOG: catalogFile("acme-large-5", "acme-mini-2") };
+  expect((await taskTierModelHere({ tier: "deep", env, configDir: dir })).record).toMatchObject({ provider: "acme", model: "acme-large-5", source: "discovered" });
 });
 
 test("without a catalogue the models are discovered live", async () => {

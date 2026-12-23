@@ -45,6 +45,11 @@ export interface TaskTierModelInput {
   /** `modelGuidance.claudeSubagentAliases`; only an explicit `false` turns the aliases off. */
   readonly claudeSubagentAliases?: boolean | undefined;
   readonly hints?: readonly ModelRankHint[] | undefined;
+  /**
+   * Whether a reported model may be given to a worker without the operator naming it; every model may by default. A rule
+   * passed in rather than a filtered catalogue, so the record can tell "reported nothing" from "reported nothing usable".
+   */
+  readonly eligible?: ((modelId: string) => boolean) | undefined;
   /** Why the caller has no catalogue, when it tried and failed; replaces "no provider matches" in the reason. */
   readonly discoveryError?: string | undefined;
 }
@@ -53,8 +58,10 @@ export interface TaskTierModelInput {
 export interface TaskTierPlacement {
   /** Models per size class, largest class first, newest generation of a family first. */
   readonly classes: readonly (readonly string[])[];
-  /** Reported models whose names carry no size, so no class. */
+  /** Models whose names carry no size, so no class; the session's own can be among them. */
   readonly unranked: readonly string[];
+  /** Reported models set aside by the caller's `eligible` rule. */
+  readonly excluded: readonly string[];
   /** The model each tier takes; `null` where the tier keeps the session's model. */
   readonly tiers: Readonly<Record<ModelTier, string | null>>;
   /** One sentence on the placement. */
@@ -102,7 +109,7 @@ function groupByRank(ranked: readonly RankedModel[]): RankedModel[][] {
  * models exist a tier takes only a class whose own name says that size (large,
  * middle, small); a tier without one keeps the session's model.
  */
-function placeTiers(classes: readonly RankedModel[][], unranked: readonly string[]): TaskTierPlacement {
+function placeTiers(classes: readonly RankedModel[][], unranked: readonly string[], excluded: readonly string[]): TaskTierPlacement {
   const largest = classes[0]!;
   const smallest = classes.at(-1)!;
   const allPlaced = unranked.length === 0;
@@ -127,10 +134,11 @@ function placeTiers(classes: readonly RankedModel[][], unranked: readonly string
   } else {
     const kept = MODEL_TIERS.filter((tier) => tiers[tier] === null);
     note =
-      `${count}, and ${unranked.length} reported model(s) without a size word that may belong anywhere: ` +
+      `${count}, and ${unranked.length} model(s) without a size word that may belong anywhere: ` +
       (kept.length === 0 ? "each tier takes the class named for it" : `no class is named for ${kept.join(" and ")}`);
   }
-  return { classes: classes.map((group) => group.map((m) => m.modelId)), unranked, tiers, note };
+  if (excluded.length > 0) note += `; ${excluded.length} reported model(s) set aside as unfit to pick`;
+  return { classes: classes.map((group) => group.map((m) => m.modelId)), unranked, excluded, tiers, note };
 }
 
 /** Resolve a flow task's tier to the model its worker runs on. Never throws, never refuses. */
@@ -193,23 +201,25 @@ export function resolveTaskTierModel(input: TaskTierModelInput): TaskTierModel {
   if (reported.candidates.length === 0) {
     return keep("no-models", reported.fallbackReason ?? `provider "${providerId}" reported no models`);
   }
-  if (reported.ranked.length === 0) {
-    return keep(
-      "unrankable",
-      `none of the ${reported.candidates.length} model(s) provider "${providerId}" reported carries a size word, so they form no size classes`,
-    );
+  const eligible = reported.candidates.filter((id) => input.eligible?.(id) ?? true);
+  if (eligible.length === 0) {
+    return keep("no-eligible-models", `none of the ${reported.candidates.length} model(s) provider "${providerId}" reported may be picked for a task`);
+  }
+  if (!eligible.some((id) => rankModelId(id, hints) !== undefined)) {
+    return keep("unrankable", `none of the ${eligible.length} model(s) of provider "${providerId}" a task may take carries a size word, so they form no size classes`);
   }
 
   // The session's model exists on this provider even when a stale list leaves it
   // out: it can be the newest of its class, or an unsized model nothing is above.
   const { candidates, ranked } = rankDiscoveredModels(
     session,
-    [{ name: providerId, models: [...reported.candidates, modelId] }],
+    [{ name: providerId, models: [...eligible, modelId] }],
     hints,
   );
   const placement = placeTiers(
     groupByRank(ranked),
     candidates.filter((id) => rankModelId(id, hints) === undefined),
+    reported.candidates.filter((id) => !candidates.includes(id)),
   );
   const chosen = placement.tiers[tier];
   if (chosen === null) {

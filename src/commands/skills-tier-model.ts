@@ -7,7 +7,7 @@
 import { readClaudeSubagentAliasesConfig } from "../agents/service";
 import { MODEL_TIERS, parseModelTier, type DiscoveredProvider, type ModelTier, type SessionModelContext } from "../gdskills/model-tier";
 import { resolveTaskTierModel, TASK_TIER_HOSTS, type TaskTierHost, type TaskTierModel } from "../gdskills/task-tier-model";
-import { isFreeVariantModelId, isNonChatModelId, loadRankHints } from "../harness/routing/model-profile";
+import { isFreeVariantModelId, isModelDerivable, isNonChatModelId, loadModelProfiles, loadRankHints, profileKey, type ModelProfile } from "../harness/routing/model-profile";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
 import { detectReviewHost } from "../review/host-profile";
@@ -49,11 +49,22 @@ export function detectTaskTierHost(env: Env = process.env): TaskTierHost {
 }
 
 /**
- * The models a worker can be given without the operator naming them: the routing table's own rule, since a size word
- * says nothing about the kind of model (`text-embedding-3-large` is large and cannot do a task).
+ * Which of `providerId`'s models a worker can be given. A size word says nothing about the kind of model
+ * (`text-embedding-3-large` is large and cannot do a task), so the routing table's rule applies: no non-chat model, by
+ * its id or its stored profile, and no `:free` variant. A tier the operator set on a model names it, and it stays.
  */
-function dispatchable(catalog: readonly DiscoveredProvider[]): DiscoveredProvider[] {
-  return catalog.map((row) => ({ ...row, models: row.models.filter((id) => !isNonChatModelId(id) && !isFreeVariantModelId(id)) }));
+function eligibleModels(providerId: string, configDir?: string): (modelId: string) => boolean {
+  let profiles: Readonly<Record<string, ModelProfile>> = {};
+  try {
+    profiles = loadModelProfiles(configDir);
+  } catch {
+    // An unreadable store holds no pins and no profiles; the ids still decide.
+  }
+  return (modelId) => {
+    const profile = profiles[profileKey(providerId, modelId)];
+    if (profile?.strengthTier.source === "operator") return true;
+    return !isNonChatModelId(modelId) && !isFreeVariantModelId(modelId) && (profile === undefined || isModelDerivable(profile));
+  };
 }
 
 /** Resolve `tier` for the session and host this process runs in. A failed discovery is a reason in the record, never a throw. */
@@ -78,13 +89,13 @@ export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<
   if (host === "keryx-shell" && session.providerId !== "" && session.modelId !== "") {
     try {
       catalog = await (input.discover ?? ((s) => discoverSessionCatalogue(s, { env, configDir: input.configDir })))(session);
-      catalog = dispatchable(catalog);
     } catch (error) {
       discoveryError = error instanceof Error ? error.message : String(error);
     }
   }
   const hints = loadRankHints(session.providerId, input.configDir);
-  return { record: resolveTaskTierModel({ tier: input.tier, session, host, catalog, hints, discoveryError }), notes: [] };
+  const eligible = eligibleModels(session.providerId, input.configDir);
+  return { record: resolveTaskTierModel({ tier: input.tier, session, host, catalog, hints, eligible, discoveryError }), notes: [] };
 }
 
 export function printTierModelHelp(): void {
@@ -109,6 +120,8 @@ Usage:
               but a file that cannot be read is refused on every host.
   --json      The record as JSON.
 
+Embedding, image, speech and other non-chat models and :free variants take no tier, unless
+the operator set one with \`keryx routing profile set --tier\` or the session runs on it.
 When nothing can be resolved the record keeps the session's model and names the reason.
 
 Exit codes: 0 for every resolution, that one included; 1 the arguments or the --catalog
