@@ -4,14 +4,16 @@
 // question that may hold a secret never leaves, and what only the Desktop operator decides stays in Desktop. The topic
 // then says that a question waits and why, never what it asks.
 //
-// A question about a credential stays in Desktop too: its answer could be a secret typed into Telegram.
+// A clear request for a credential stays in Desktop whole. A question that asks the owner to hand something over, or
+// that only may ask for a secret, keeps its option buttons and loses the typed answer: that could be a secret typed
+// into Telegram.
 
 import { hasHiddenChars } from "../assistant/escalation";
 import type { AskUserRequest } from "../lib/ask-user-contract";
 import { asCodeBlock } from "../remote/code-block";
 import { MAX_APPROVAL_PROMPT_CHARS, MAX_BUTTON_TEXT_CHARS, MAX_KEYBOARD_ROWS, OWN_ANSWER_BUTTON_LABEL } from "../remote/protocol";
 import { redactSensitiveText } from "../security/service";
-import { asksForCredential } from "./credential-question";
+import { judgeCredential } from "./credential-question";
 
 export interface TopicQuestionCard {
   readonly text: string;
@@ -40,13 +42,14 @@ export function topicQuestion(request: AskUserRequest): TopicQuestion {
   const { question, options } = request;
   if (request.irreversible === true || request.action !== undefined) return desktop("It decides something that cannot be undone.");
   if (options.length === 0 || options.length > MAX_KEYBOARD_ROWS) return desktop("It cannot be shown here.");
-  const own = request.allowFreeform === true;
   const listed = options.map((option, index) => {
     const description = oneLine(option.description);
     return `${index + 1}. ${oneLine(option.label)}${option.recommended === true ? " (recommended)" : ""}${description === "" ? "" : ` - ${description}`}`;
   });
   const asked = [question.trim(), "", ...listed].join("\n");
-  if (asksForCredential(asked, own)) return desktop("It is about credentials.");
+  const verdict = judgeCredential(question, options.map((option) => `${option.label}\n${option.description}`).join("\n"));
+  if (verdict === "credential") return desktop("It is about credentials.");
+  const own = request.allowFreeform === true && verdict === "ordinary";
   if (hasHiddenChars(asked)) return desktop("It holds hidden characters.");
   const text = [
     asCodeBlock(asked),

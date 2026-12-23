@@ -92,7 +92,8 @@ The background service must be at least as new as Desktop. With an older one, th
 When the session asks you a question, the topic gets it with one button per option. The rules are those of an approval: only the paired account answers, the first answer counts, and the other copies close and say where it was given.
 
 - **Your own words.** A question that takes them has the button **✍ Other answer**. Press it, then reply to the message that follows within five minutes. An ordinary message in the topic does not answer the question.
-- **Some questions stay in Desktop.** The topic then says that a question waits and why, without its text: a question that the session itself marks as an action or as one that cannot be undone, is about credentials or asks you to type a key or a code, may hold a secret, holds hidden characters, or is too long (about 3,000 characters). Never send a password or a key to the topic.
+- **Some questions stay in Desktop.** The topic then says that a question waits and why, without its text: a question that the session itself marks as an action or as one that cannot be undone, clearly asks for a credential (a password, a token, a key, a code received by SMS, mail or an authenticator, the contents of a file such as `.env` or `id_rsa`), may hold a secret, holds hidden characters, or is too long (about 3,000 characters).
+- **No typed answer for some questions.** When a question asks you to hand something over (paste, enter, send, give, share, and the like, whatever the thing is), or only may ask for a secret, the topic shows its option buttons without **✍ Other answer**. A question that has no options and may not have a typed answer waits in Desktop. Never send a password or a key to the topic.
 - **The buttons expire** as approval buttons do, and a question with no limit of its own stays open in Desktop.
 
 ### What a Telegram message leads to
