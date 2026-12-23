@@ -86,6 +86,8 @@ describe("saving", () => {
     ];
     for (const text of refused) expect(checkPreference(text, "why").ok).toBe(false);
     expect(checkPreference("Fine.", "a\nb").ok).toBe(false);
+    // A no-break space is typography here; it is saved as an ordinary one.
+    expect(checkPreference("Use\u00a0bun.", "said so")).toEqual({ ok: true, value: { text: "Use bun.", why: "said so" } });
     expect(checkPreference("  Use   bun,  not npm. ", "said so")).toEqual({ ok: true, value: { text: "Use bun, not npm.", why: "said so" } });
   });
 
