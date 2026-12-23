@@ -24,7 +24,6 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
   ],
   // Flow 574 froze its criteria before its lanes wrote these tests; each lane that adds one removes it here.
   "574-2026-12-23-flow-lane-followups": [
-    "src/commands/review-start-flow.test.ts",
     "src/review/loop-task.test.ts",
   ],
 };
