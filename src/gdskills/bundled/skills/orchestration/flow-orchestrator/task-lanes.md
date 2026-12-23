@@ -90,7 +90,7 @@ keryx flow task done <id> <Tn> &&
 keryx worktree remove <name>
 ```
 
-Never `--auto`. A later commit needs its own round, with one exception: a conflict-free merge of the flow branch needs only green checks on the new head. `flow task done` refuses until the pull request is merged into the flow branch; when it cannot read the state, retry later and leave the task open. If `worktree remove` refuses, look at what it names before anything is discarded.
+Never `--auto`. If a permission check blocks the mark-ready or merge command, stop and ask the operator; do not look for another form of the command. A later commit needs its own round, with one exception: a conflict-free merge of the flow branch needs only green checks on the new head. `flow task done` refuses until the pull request is merged into the flow branch; when it cannot read the state, retry later and leave the task open. If `worktree remove` refuses, look at what it names before anything is discarded.
 
 ### Every landing moves the flow branch
 
