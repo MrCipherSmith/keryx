@@ -11,7 +11,7 @@
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
   "status": "in-progress",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T10:00:12.266Z",
+  "updatedAt": "2026-12-23T11:06:51.127Z",
   "source": {
     "type": "description",
     "ref": null
@@ -122,7 +122,7 @@
       "id": "T6",
       "title": "flow task plan: files, tier signals, override, status (AC2, AC10)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
@@ -138,7 +138,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR 1771 merged into feat/flow-task-lanes as 202abe2ed, all checks green"
     },
     {
       "id": "T7",
@@ -359,6 +361,11 @@
       "at": "2026-12-23T10:00:12.266Z",
       "event": "task-attempt",
       "detail": "T9: started (attempt 1) — 571-T9, lane session"
+    },
+    {
+      "at": "2026-12-23T11:06:51.127Z",
+      "event": "task-done",
+      "detail": "T6: flow task plan: files, tier signals, override, status (AC2, AC10)"
     }
   ],
   "acKinds": {
