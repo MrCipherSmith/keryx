@@ -43,6 +43,7 @@ import { repairMovedFlowReviewRecords } from "../review/flow-move";
 import { runCheckAc, tryAdvisoryCheckAc } from "./flow-check-ac";
 import { FLOW_DELIVERY_HELP, deliveryFlag, deliveryLines, runBranch, runDelivery } from "./flow-delivery";
 import { FLOW_TASK_LANE_HELP, runTaskLane } from "./flow-task-lane";
+import { FLOW_TASK_PLAN_HELP, runTaskPlan, taskPlanLines } from "./flow-task-plan";
 import { createCodeHealthService } from "../health/service";
 import { securityFlowGate } from "../security/guard";
 import {
@@ -782,6 +783,7 @@ async function runStatus(args: string[]): Promise<void> {
       task.status === "done",
       task.kind,
     );
+    for (const line of taskPlanLines(task)) console.log(style.dim(line));
     if (resume.kind === "unresolved") {
       unresolvedTasks.push(task.id);
     }
@@ -1143,6 +1145,9 @@ async function runTask(args: string[]): Promise<void> {
     );
     return;
   }
+  if (sub === "plan") {
+    return runTaskPlan(getService(), args.slice(1));
+  }
   if (sub === "done") {
     const id = positional(args, 1);
     const taskId = positional(args, 2);
@@ -1212,7 +1217,7 @@ async function runTask(args: string[]): Promise<void> {
     );
     return;
   }
-  throw new Error("Usage: keryx flow task <add|depends|done|lane|attempt> ...");
+  throw new Error("Usage: keryx flow task <add|plan|depends|done|lane|attempt> ...");
 }
 
 async function runOwner(args: string[]): Promise<void> {
@@ -1964,6 +1969,7 @@ function printHelp(): void {
     "keryx flow start <id>",
     "keryx flow next <id> [--json]   (first task not done whose dependsOn are all done; a closed flow answers `closed`)",
   'keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2]',
+    FLOW_TASK_PLAN_HELP,
     'keryx flow task done <id> <taskId> [--disposition completed|blocked|failed|skipped] [--reason "<why>"]',
     'keryx flow task done <id> <taskId> --result <result.json> --resolved <resolved.json> [--ac AC1,AC2] [--evidence <path|ref>,...]   (pin the task result against the resolved project context)',
     ...FLOW_TASK_LANE_HELP,

@@ -292,6 +292,28 @@ export function flowStateSchema(): Record<string, unknown> {
             required: ["branch"],
             properties: { branch: { type: "string" }, pr: { type: "string" } },
           },
+          files: {
+            type: "array",
+            items: { type: "string" },
+            description: "flow 571: the files the plan gives this task, written by `flow task plan`.",
+          },
+          tier: {
+            type: "object",
+            additionalProperties: false,
+            description: "flow 571: the tier of the worker this task needs, with the signals and rules behind it.",
+            required: ["value", "reasons"],
+            properties: {
+              value: { type: "string", enum: ["light", "standard", "deep"] },
+              reasons: { type: "array", items: { type: "string" } },
+              override: {
+                type: "object",
+                additionalProperties: false,
+                required: ["reason"],
+                properties: { reason: { type: "string" } },
+              },
+            },
+          },
+          model: { type: "object", additionalProperties: true, description: "flow 571: the model resolved for the tier." },
           runLink: {
             type: "object",
             additionalProperties: false,
