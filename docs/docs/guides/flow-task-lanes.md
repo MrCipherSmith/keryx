@@ -55,10 +55,12 @@ keryx flow delivery set <id> task-prs --reason "<why>"
 ```
 
 The flow needs a branch of its own: create it from the base and switch to it
-before `keryx flow start`, which records the checkout's branch. keryx refuses only
-the flow's recorded base (the default branch when none is recorded). Check the
-`branch:` line of `keryx flow status <id>`; if it is missing, names the default
-branch, or names a branch you did not create for this flow, record the right one:
+before `keryx flow start`, which records the checkout's branch. keryx refuses the
+flow's recorded base branch and the repository's default branch (`origin/HEAD`,
+else `main` and `master`), also when another base is recorded, and says which of
+the two it is. Check the `branch:` line of `keryx flow status <id>`; if it is
+missing, or names a branch you did not create for this flow, record the right
+one:
 
 ```bash
 keryx flow branch set <id> --branch <branch> --reason "<why>"
@@ -76,10 +78,10 @@ cannot run lanes at all.
    `keryx flow task plan`, which computes the tier and resolves the model. You see
    a table (task, files, tier, model, depends on) with the plan, and can change a
    tier; that is recorded with your reason.
-2. **Run lanes.** It asks `keryx flow next <id> --ready` what can start, and keeps
-   up to three workers running (`flow.max_task_workers` in
-   `.metaproject/tasks.config.json` changes the number). Each lane gets a worktree
-   and a branch named `<flow-branch>-<tn>`.
+2. **Run lanes.** It asks `keryx flow next <id> --ready` what can start (the
+   output also prints the worker limit), and keeps up to three workers running
+   (`flow.max_task_workers` in `.metaproject/tasks.config.json` changes the
+   number). Each lane gets a worktree and a branch named `<flow-branch>-<tn>`.
 3. **Open a pull request.** When a worker returns, its commit is pushed and a
    draft pull request into the flow branch is opened and recorded with
    `keryx flow task lane`.
