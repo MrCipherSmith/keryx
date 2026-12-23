@@ -74,6 +74,17 @@ export function flowStateSchema(): Record<string, unknown> {
         },
       },
       acChecksum: { type: ["string", "null"], description: "SHA-256 of the frozen acceptance criteria." },
+      delivery: {
+        type: "string",
+        enum: ["single-pr", "task-prs"],
+        description:
+          "flow 571: how code tasks are delivered. Absent reads as `single-pr`. Set by `flow init --delivery` or `flow delivery set`, never once a task has an attempt.",
+      },
+      branch: {
+        type: "string",
+        description:
+          "flow 571: the flow's own branch in `task-prs` mode, recorded by `flow start` or `flow branch set`. Never the base branch.",
+      },
       gates: {
         type: "object",
         additionalProperties: true,
