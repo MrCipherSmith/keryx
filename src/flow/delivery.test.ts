@@ -373,7 +373,7 @@ describe("the flow branch", () => {
       for (const { base, checkout, says } of [
         { base: ["--base", "release/2"], checkout: ["switch", "-q", "-c", "release/2"], says: "recorded base branch" },
         { base: ["--base", "origin/main"], checkout: ["switch", "-q", "main"], says: "recorded base branch" },
-        { base: [], checkout: ["switch", "-q", "main"], says: "default branch" },
+        { base: [], checkout: ["switch", "-q", "main"], says: "default branch of the repository" },
         { base: [], checkout: ["switch", "-q", "--detach"], says: "HEAD is detached" },
       ]) {
         const root = await repo();
@@ -440,6 +440,8 @@ describe("the flow branch", () => {
         const id = await ready(root, "--delivery", "task-prs", "--base", base);
         const refused = await keryx(root, "flow", "branch", "set", id, "--branch", "main", "--reason", "r");
         expect({ base, code: refused.code }).toEqual({ base, code: 1 });
+        // `main` is also the default branch, so only the reason shows that the base was resolved.
+        expect(refused.out).toContain('"main" is the recorded base branch');
       }
     },
     TIMEOUT,
@@ -477,6 +479,7 @@ describe("the flow branch", () => {
         const id = await ready(root, "--delivery", "task-prs", "--base", "origin/main");
         const refused = await keryx(root, "flow", "branch", "set", id, "--branch", "main", "--reason", "r");
         expect({ stray, code: refused.code }).toEqual({ stray, code: 1 });
+        expect(refused.out).toContain('"main" is the recorded base branch');
       }
     },
     TIMEOUT,
@@ -507,6 +510,39 @@ describe("the flow branch", () => {
       await git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
       expect((await set("trunk")).code).toBe(1);
       expect((await set("master")).code).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "with another recorded base, `flow start` and `flow branch set` still refuse the default branch",
+    async () => {
+      const root = await repo("main");
+      const id = await ready(root, "--delivery", "task-prs", "--base", "release/2");
+      const set = (branch: string) => keryx(root, "flow", "branch", "set", id, "--branch", branch, "--reason", "r");
+
+      for (const refused of [await keryx(root, "flow", "start", id), await set("main")]) {
+        expect(refused.code).toBe(1);
+        expect(refused.out).toContain('"main" is the default branch of the repository');
+        expect(refused.out).toContain("task pull requests would merge straight into it");
+        expect(refused.out).not.toContain("base branch");
+        expect(refused.out).not.toContain("keryx flow base set");
+      }
+      expect((await record(root)).status).toBe("ready");
+      expect((await record(root)).branch).toBeUndefined();
+
+      const base = await set("release/2");
+      expect(base.code).toBe(1);
+      expect(base.out).toContain('"release/2" is the recorded base branch');
+      expect(base.out).toContain("keryx flow base set");
+
+      expect((await set("feat/other")).code).toBe(0);
+      expect((await record(root)).branch).toBe("feat/other");
+
+      // With `origin/HEAD` set, it alone names the default branch.
+      await git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+      expect((await set("trunk")).out).toContain('"trunk" is the default branch of the repository');
+      expect((await set("main")).code).toBe(0);
     },
     TIMEOUT,
   );

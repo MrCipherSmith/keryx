@@ -432,6 +432,9 @@ export const CREATE_FLAGS = [
   "--pass",
 ] as const;
 
+/** What `start` accepts: the package flags without `--flow`, which only `attach` and `ingest` can bind (flow 574). */
+export const START_FLAGS: readonly string[] = CREATE_FLAGS.filter((flag) => flag !== "--flow");
+
 const BUDGET_FLAGS = ["--spent", "--ceiling", "--parallel", "--outstanding", "--reviewers", "--full"] as const;
 
 export const COMMENTS_COLLECT_FLAGS = [
@@ -1304,7 +1307,10 @@ async function tickSessionReviewStage(command: string, args: string[]): Promise<
 }
 
 async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: ReviewCommandSeams = {}): Promise<void> {
-  rejectReviewFlags(args, CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
+  if (mode === "review-flow" && flagTokens(args).some((token) => token.name === "--flow")) {
+    throw new Error("--flow does not go with `keryx review start`: a round that has just been opened has no result to link to a flow. Link it when its report is recorded: `keryx review ingest --flow <id> --review-id <id>`. Refused rather than ignored.");
+  }
+  rejectReviewFlags(args, mode === "review-flow" ? START_FLAGS : CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
   if (mode !== "review-flow" && (args.includes("--style") || flagTokens(args).some((token) => token.name === "--with-role"))) {
     throw new Error(`--style and --with-role belong to \`keryx review start\`, which records the roles a round runs; \`${mode === "ingest" ? "ingest" : "attach"}\` takes a round already run. Refused rather than ignored.`);
   }
@@ -5760,7 +5766,10 @@ prior_findings.json. --no-prior-round: round 1 without searching. --prior: use t
 (default: attended). --host: the agent host (default: detected). Both go to <package>/run-profile.json, with the
 caller token \`start\` prints; a package created before run-profile.json keeps the earlier operator-quote rules.
 
-Starts a managed review package for a flow. Also accepted: ${CREATE_FLAGS.join(" ")} (--ref is an accepted alias of --target-ref and prints one notice).
+--flow is refused here: a round is linked to a flow when its report is recorded, with
+\`keryx review ingest --flow <id> --review-id <id>\`.
+
+Starts a managed review package. Also accepted: ${START_FLAGS.join(" ")} (--ref is an accepted alias of --target-ref and prints one notice).
 ${GRAPH_TIMEOUT_HELP}`);
 }
 
