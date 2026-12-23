@@ -3,15 +3,29 @@ import { githubEnv } from "../../lib/github-env-scope";
 
 // GitHub tracker adapter backed by the `gh` CLI (spec section 10).
 
-async function gh(args: string[]): Promise<{ stdout: string; exitCode: number }> {
+/** A pull request read can run under a flow's lock, so it must not hang on a dead connection. */
+const PR_READ_TIMEOUT_MS = 20_000;
+
+/** First line of a message, printable and short: it goes into a one-line refusal. */
+function firstLine(text: string): string {
+  return (text.trim().split("\n")[0] ?? "").replace(/\p{Cc}/gu, " ").trim().slice(0, 300);
+}
+
+async function gh(args: string[], timeoutMs?: number): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   // Inside a project card the project's account (./lib/github-env-scope.ts); elsewhere this process's environment.
   const env = githubEnv();
-  const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe", ...(env === undefined ? {} : { env: env as Record<string, string> }) });
-  const [stdout, exitCode] = await Promise.all([
+  const proc = Bun.spawn(["gh", ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+    ...(env === undefined ? {} : { env: env as Record<string, string> }),
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  return { stdout, exitCode };
+  return { stdout, stderr: proc.signalCode ? `gh was stopped before it answered (${proc.signalCode})` : stderr, exitCode };
 }
 
 export const githubAdapter: TrackerAdapter = {
@@ -67,7 +81,18 @@ export const githubAdapter: TrackerAdapter = {
     headSha: string | null;
     baseRefName: string | null;
     state: string | null;
+    headRefName?: string | null;
+    error?: string;
   }> {
+    const unread = (error: string) => ({
+      exists: false,
+      isDraft: false,
+      checksGreen: null,
+      headSha: null,
+      baseRefName: null,
+      state: null,
+      error,
+    });
     try {
       // `headRefOid` is the head COMMIT of the PR branch, which is what the
       // review gate compares a round's SHA against — not `headRefName`, which is
@@ -76,18 +101,19 @@ export const githubAdapter: TrackerAdapter = {
       // `baseRefName` IS a branch name, and that is what it is for: the
       // completion gate compares where the merge landed against the base the
       // flow recorded, and both sides of that comparison are names.
-      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName", "--", url]);
+      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName,headRefName", "--", url], PR_READ_TIMEOUT_MS);
       if (view.exitCode !== 0) {
-        return { exists: false, isDraft: false, checksGreen: null, headSha: null, baseRefName: null, state: null };
+        return unread(firstLine(view.stderr) || `gh exited ${view.exitCode}`);
       }
       const parsed = JSON.parse(view.stdout) as {
         isDraft?: boolean;
         headRefOid?: string;
         baseRefName?: string;
+        headRefName?: string;
         state?: string;
       };
       // `gh pr checks` exits 0 when all checks pass, non-zero otherwise.
-      const checks = await gh(["pr", "checks", "--", url]);
+      const checks = await gh(["pr", "checks", "--", url], PR_READ_TIMEOUT_MS);
       return {
         exists: true,
         isDraft: parsed.isDraft === true,
@@ -103,9 +129,11 @@ export const githubAdapter: TrackerAdapter = {
           typeof parsed.baseRefName === "string" && parsed.baseRefName !== "" ? parsed.baseRefName : null,
         // Flow 364: `OPEN`, `MERGED` or `CLOSED`; `null` when `gh` did not say, read as unknown.
         state: typeof parsed.state === "string" && parsed.state !== "" ? parsed.state : null,
+        headRefName: typeof parsed.headRefName === "string" && parsed.headRefName !== "" ? parsed.headRefName : null,
       };
-    } catch {
-      return { exists: false, isDraft: false, checksGreen: null, headSha: null, baseRefName: null, state: null };
+    } catch (error) {
+      const why = firstLine(error instanceof Error ? error.message : String(error));
+      return unread(error instanceof SyntaxError ? `gh answered with something that is not JSON (${why})` : why);
     }
   },
 

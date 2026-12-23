@@ -13,6 +13,7 @@ import {
 } from "./machine";
 import { reviewGate } from "./review-gate";
 import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
+import { assertLaneLanded, resolveLane } from "./lane";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
 // The outcome-author vocabulary, re-exported so the CLI, the product module and the
@@ -1311,6 +1312,12 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         resultFile: projectContext?.resultFile,
         resolvedFile: projectContext?.resolvedFile,
       });
+      // Flow 571: a kept disposition keeps its recorded reason, as below.
+      const closingAs = disposition ?? task.disposition ?? "completed";
+      await assertLaneLanded(cwd, deps.tracker, flow, task, {
+        disposition: closingAs,
+        reason: reason?.trim() || (closingAs === task.disposition ? task.dispositionReason : undefined),
+      });
       task.status = "done";
       // Disposition is distinct from status (TM-01 §6). Honor an explicit
       // disposition; otherwise default a completed task to "completed".
@@ -1371,6 +1378,20 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         recordAttempt(task, task.disposition, now(), task.dispositionReason);
       }
       return save(cwd, dir, flow, "task-done", `${task.id}: ${task.title}${contextCheck.journal ? ` — ${contextCheck.journal}` : ""}`);
+      });
+    },
+
+    async taskLane({ cwd, id, taskId, branch, pr }): Promise<FlowState> {
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow task lane", flow));
+        await assertAcIntact(cwd, dir, flow);
+        const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
+        if (!task) {
+          throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
+        }
+        const lane = await resolveLane(cwd, deps.tracker, flow, task, { branch, pr });
+        task.lane = lane;
+        return save(cwd, dir, flow, "task-lane-set", `${task.id}: ${lane.branch}${lane.pr ? ` -> ${lane.pr}` : ""}`);
       });
     },
 
@@ -1572,7 +1593,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         await assertAcIntact(cwd, dir, flow);
         const started = startedTask(flow.tasks);
         if (started) {
-          const why = (started.attempts?.count ?? 0) > 0 ? "already has an attempt" : "is already done";
+          const why =
+            (started.attempts?.count ?? 0) > 0 ? "already has an attempt" : started.lane ? "already has a lane" : "is already done";
           throw new Error(
             `flow delivery set: ${started.id} of flow ${flow.id} ${why}, so the delivery mode is fixed at ${readDelivery(flow)}.`,
           );

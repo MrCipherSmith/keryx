@@ -8,6 +8,7 @@ import type { AcKindError, AcKindReport, AcKindRecord } from "./ac-kinds";
 import type { FlowOrigin, OriginReading } from "./origin";
 import type { OutcomeAuthor, OutcomeAuthorReading } from "./outcome-author";
 import type { FlowDelivery } from "./delivery";
+import type { TaskLane } from "./lane";
 
 export type { Identity, IdentityBasis } from "./identity";
 
@@ -108,6 +109,8 @@ export type FlowTask = {
    * accused of carrying one.
    */
   origin?: "scaffold" | undefined;
+  /** Flow 571: the task's own branch and pull request in a `task-prs` flow. See `./lane`. */
+  lane?: TaskLane | undefined;
 };
 
 export type FlowSource = {
@@ -479,6 +482,10 @@ export interface TrackerAdapter {
      * merged (flow 364, AC4).
      */
     state?: string | null | undefined;
+    /** The branch the pull request comes from; `undefined`/`null` means UNKNOWN (flow 571). */
+    headRefName?: string | null | undefined;
+    /** Why the pull request could not be read, when `exists` is false and the reader knows (flow 571). */
+    error?: string | undefined;
   }>;
   comment(ref: TrackerRef, body: string): Promise<boolean>;
 }
@@ -817,6 +824,8 @@ export interface FlowService {
     /** The worker's result and the resolve-context output it was dispatched with; checked for implement/test tasks. */
     projectContext?: { resultFile?: string | undefined; resolvedFile?: string | undefined } | undefined;
   }): Promise<FlowState>;
+  /** Flow 571: record a task's branch and pull request in a `task-prs` flow. Refuses a pull request it cannot read. */
+  taskLane(input: { cwd: string; id: string; taskId: string; branch: string; pr?: string | undefined }): Promise<FlowState>;
   /**
    * Record one execution attempt against a task: increments `attempts.count`
    * and appends to the append-only `attempts.log`. The counter lives in
