@@ -103,8 +103,15 @@ export interface AssistantStartInfo extends StartInfo {
   sendToProjectAnswerMs?: number;
 }
 
-/** Start the assistant chat's keryx, or attach this view to the running one. */
-export const assistantChatStart = () => invoke<AssistantStartInfo>("assistant_acp_start");
+/**
+ * Start the assistant chat's keryx, or attach this view to the running one. `background`: nobody opened the chat here, so
+ * the host only attaches to the assistant service, takes the chat from no other view, and refuses otherwise.
+ */
+export const assistantChatStart = (background = false) => invoke<AssistantStartInfo>("assistant_acp_start", { background });
+/** Whether a background start would be taken now: the assistant service listens and no other view has the chat. */
+export const assistantBackgroundAvailable = () => invoke<boolean>("assistant_background_available");
+/** This view no longer shows the chat: another one may attach on its own. */
+export const assistantChatRelease = () => invoke<void>("assistant_acp_release");
 /** Stop it (Stop, or the first half of a restart: stop, then `assistantChatStart` starts exactly one new process). */
 export const assistantChatStop = () => invoke<void>("assistant_acp_stop");
 

@@ -22,9 +22,10 @@ interface Props extends Omit<AssistantStatusProps, "visible"> {
  * (process, sessions with the sources covered, pending requests). The chat is the app's one conversation with the
  * assistant: the view that opens last drives it, and a view that comes back finds the same session. Opening the view
  * again (the rail item, the palette) takes the chat back from another window; a view left open shows "Use here".
+ * Mounted hidden (`useBackgroundAttach`), it attaches to the assistant service and shows nothing.
  */
 export function AssistantView({ load, pollMs, loadPending, onOpenSettings, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
-  const chat = useAssistantChat(chatHost, chatOptions);
+  const chat = useAssistantChat(chatHost, { ...chatOptions, visible });
   const shown = useRef(visible);
   // A request picked in the chat's `@` popup: the status panel opens its detail (`n` makes a repeat pick a change).
   const [openRequest, setOpenRequest] = useState<{ id: string; n: number } | null>(null);

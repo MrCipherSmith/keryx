@@ -22,11 +22,13 @@ import {
   cardText,
   confirmationTokens,
   DETAIL_SHOWN_MAX,
+  noDesktopRefusal,
   resolveProject,
   SEND_TO_PROJECT_DEFAULT_WAIT_MS,
   type AcpAssistantToolsInput,
   type Parsed,
   type PendingProjectRequest,
+  withProjectClient,
 } from "./assistant-tools";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import type { AcpClientCapabilities } from "./protocol";
@@ -80,8 +82,9 @@ function failure(output: string): InteractiveToolResult {
   return { output, isError: true };
 }
 
-function noCapability(tool: string, sends: boolean, nothing: string): string {
-  return sends
+function noCapability(tool: string, deps: SessionControlInput, nothing: string): string {
+  if (deps.noDesktop === true) return noDesktopRefusal(tool, nothing);
+  return deps.sendToProject !== undefined
     ? `${tool} refused: this Keryx Desktop is too old to ask or stop a project session; update Keryx Desktop; ${nothing}`
     : `${tool} refused: this client cannot reach project sessions. Keryx Desktop does, and only a client that declares ` +
         `initialize _meta.keryx.${ASSISTANT_SESSION_CONTROL_CAPABILITY} does; ${nothing}`;
@@ -151,7 +154,7 @@ function parseAsk(input: Record<string, unknown>): Parsed<AskProjectRequest> {
 }
 
 function prepareAsk(deps: SessionControlInput, projects: readonly AssistantProject[], input: Record<string, unknown>): Parsed<{ entry: AssistantProject; request: AskProjectRequest }> {
-  if (deps.askProject === undefined) return { ok: false, error: noCapability("project_session_ask", deps.sendToProject !== undefined, "nothing was asked") };
+  if (deps.askProject === undefined) return { ok: false, error: noCapability("project_session_ask", deps, "nothing was asked") };
   const parsed = parseAsk(input);
   if (!parsed.ok) return parsed;
   const resolved = resolveProject(projects, parsed.value.project, "project_session_ask", "nothing was asked");
@@ -178,7 +181,6 @@ function askResult(outcome: AcpClientRequestOutcome, entry: AssistantProject, pe
 }
 
 export function projectSessionAskTool(deps: SessionControlInput): InteractiveTool {
-  const waitMs = (deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS) + ASK_ANSWER_GRACE_MS;
   return {
     definition: {
       name: "project_session_ask",
@@ -203,10 +205,12 @@ export function projectSessionAskTool(deps: SessionControlInput): InteractiveToo
     },
     invoke: async (input, ctx) => {
       const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined);
-      const prepared = prepareAsk(deps, projects, input);
+      const live = withProjectClient(deps);
+      const prepared = prepareAsk(live, projects, input);
       if (!prepared.ok) return failure(prepared.error);
       const { entry, request } = prepared.value;
-      const ask = deps.askProject as AskProjectFn;
+      const ask = live.askProject as AskProjectFn;
+      const waitMs = (live.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS) + ASK_ANSWER_GRACE_MS;
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
       const outcome = await ask(request, signal);
@@ -251,7 +255,7 @@ function parseStop(input: Record<string, unknown>): Parsed<StopInput> {
  * only session of that project this chat sent work to. Never "whichever session the view shows when the stop runs".
  */
 function prepareStop(deps: SessionControlInput, projects: readonly AssistantProject[], input: Record<string, unknown>): Parsed<{ entry: AssistantProject; stop: ResolvedStop }> {
-  if (deps.stopProject === undefined) return { ok: false, error: noCapability("project_session_stop", deps.sendToProject !== undefined, "nothing was stopped") };
+  if (deps.stopProject === undefined) return { ok: false, error: noCapability("project_session_stop", deps, "nothing was stopped") };
   const parsed = parseStop(input);
   if (!parsed.ok) return parsed;
   const resolved = resolveProject(projects, parsed.value.project, "project_session_stop", "nothing was stopped");
@@ -324,7 +328,6 @@ function thenSendPart(answer: Record<string, unknown>, stopped: boolean): Record
 }
 
 export function projectSessionStopTool(deps: SessionControlInput, now: () => number = Date.now): InteractiveTool {
-  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
   const tokens = confirmationTokens(now);
   const projectsNow = () => deps.listProjects(() => undefined);
   return {
@@ -353,12 +356,12 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
       risk: "write",
     },
     refuseBeforeApproval: (input) => {
-      const prepared = prepareStop(deps, projectsNow(), input);
+      const prepared = prepareStop(withProjectClient(deps), projectsNow(), input);
       return prepared.ok ? undefined : failure(prepared.error);
     },
     // Owner decision 2026-12-22: stopping a session always needs the operator's card, in Desktop and Telegram.
     confirmation: async (input) => {
-      const prepared = prepareStop(deps, projectsNow(), input);
+      const prepared = prepareStop(withProjectClient(deps), projectsNow(), input);
       if (!prepared.ok) return { error: prepared.error.replace(/^project_session_stop refused: /u, "") };
       const { entry, stop } = prepared.value;
       const token = randomBytes(12).toString("hex");
@@ -384,7 +387,8 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
     },
     invoke: async (input, ctx) => {
       const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : projectsNow();
-      const prepared = prepareStop(deps, projects, input);
+      const live = withProjectClient(deps);
+      const prepared = prepareStop(live, projects, input);
       if (!prepared.ok) return failure(prepared.error);
       const { entry, stop } = prepared.value;
       // Only the exact project, session and text the operator confirmed on the card are acted on.
@@ -394,12 +398,13 @@ export function projectSessionStopTool(deps: SessionControlInput, now: () => num
       if (shown === undefined || shown !== stopKey(entry, stop) || (via !== "local" && via !== "remote")) {
         return failure("project_session_stop refused: stopping a session needs the operator's confirmation on its card, and it was not confirmed; nothing was stopped");
       }
-      const stopProject = deps.stopProject as StopProjectFn;
+      const stopProject = live.stopProject as StopProjectFn;
+      const waitMs = live.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
       const request: StopProjectRequest = { project: entry.path, projectSessionId: stop.sessionId, workOrigin: ctx?.workOrigin?.current() ?? "unknown", ...(stop.thenSend !== undefined ? { thenSend: stop.thenSend } : {}) };
       const outcome = await stopProject(request, signal);
-      return stopResult(outcome, entry, stop, timeout.aborted, waitMs, deps.repliesFollow === true);
+      return stopResult(outcome, entry, stop, timeout.aborted, waitMs, live.repliesFollow === true);
     },
   };
 }

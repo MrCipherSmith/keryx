@@ -346,7 +346,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     return () => ro.disconnect();
   }, [text]);
   useEffect(() => {
-    if (!disabled) area.current?.focus();
+    // A chat that gets ready in a hidden view (the assistant attaching in the background) takes no focus.
+    if (!disabled && !area.current?.closest("[hidden]")) area.current?.focus();
   }, [disabled]);
 
   useLayoutEffect(() => {

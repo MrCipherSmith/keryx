@@ -182,6 +182,19 @@ export interface SendToProjectRequest {
   readonly projectSessionId?: string;
 }
 
+/**
+ * The JSON-RPC error of a client that cannot say whether a request was carried out: Keryx Desktop's when a project's
+ * window closed with the text, the assistant service's when the app left before it answered.
+ */
+export const OUTCOME_UNKNOWN_CODE = -32000;
+
+/** `outcome` with an {@link OUTCOME_UNKNOWN_CODE} error read as a request that ended without an answer, for good. */
+export function unknownAsClosed(outcome: AcpClientRequestOutcome): AcpClientRequestOutcome {
+  return outcome.kind === "error" && outcome.error.code === OUTCOME_UNKNOWN_CODE
+    ? { kind: "closed", reason: "Keryx Desktop left, or closed the project, before it could say", final: true }
+    : outcome;
+}
+
 /** Where a new session's model came from: the call, the project's saved default, or the asking chat. */
 export type ModelSource = "requested" | "project-default" | "chat";
 
@@ -209,8 +222,40 @@ export function modelValueProblem(value: string): string | undefined {
  */
 export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSignal, errandId?: string) => Promise<AcpClientRequestOutcome>;
 
+/**
+ * What the tools can do through the client that opens project sessions. A client that is an app itself has the same for
+ * the whole connection; behind the assistant service it is the attached app's, and changes as apps come and go.
+ */
+export interface ProjectClient {
+  /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
+  readonly sendToProject?: SendToProjectFn;
+  /** The client refuses a text for one named session when another is shown; absent → such a send is refused here. */
+  readonly sendTargetsSession?: boolean;
+  /** The wait for the client's answer ({@link sendToProjectWaitMs}); `SEND_TO_PROJECT_DEFAULT_WAIT_MS` otherwise. */
+  readonly sendTimeoutMs?: number;
+  /**
+   * The client returns the project session's reply as a later turn (`assistant-project-replies.ts`): a send's result
+   * says so, and the model tells the operator it will report back instead of saying no result came.
+   */
+  readonly repliesFollow?: boolean;
+  /** Present only when the client switches session models; absent → `project_session_set_model` refuses. */
+  readonly setSessionModel?: SetSessionModelFn;
+  /** The client sends to projects but predates the model switch: `project_session_set_model` says the app is too old. */
+  readonly setSessionModelTooOld?: boolean;
+  /**
+   * `project_session_ask` and `project_session_stop` (`assistant-session-control.ts`): present only when the client
+   * declared `_meta.keryx.assistantSessionControl`; absent → both refuse.
+   */
+  readonly askProject?: AskProjectFn;
+  readonly stopProject?: StopProjectFn;
+  /** The chat runs in the assistant service and no app that opens project sessions is attached to it now. */
+  readonly noDesktop?: true;
+}
+
 /** The roster seam (`AcpShellRosterInput.assistant`): present only in an assistant-profile session. */
-export interface AcpAssistantToolsInput {
+export interface AcpAssistantToolsInput extends ProjectClient {
+  /** The client's part as it is now, read at each call and laid over the fields above ({@link withProjectClient}). */
+  readonly projectClient?: () => ProjectClient;
   /**
    * The projects as last recorded (the registry's entries and Desktop's list), read synchronously and without touching
    * any project path: the pre-approval refusal needs a synchronous answer and a path that does not answer must not
@@ -229,10 +274,6 @@ export interface AcpAssistantToolsInput {
    * (decision 4: the chat never opens a session on its own).
    */
   readonly addressBook?: boolean;
-  /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
-  readonly sendToProject?: SendToProjectFn;
-  /** The client refuses a text for one named session when another is shown; absent → such a send is refused here. */
-  readonly sendTargetsSession?: boolean;
   /** The one session this turn may send to, when a done card's Continue started it (`assistant/done-card.ts`). */
   readonly continueTarget?: () => ContinueTarget | undefined;
   /** What became of that send: why it reached no session, or undefined when the session took it. */
@@ -242,22 +283,11 @@ export interface AcpAssistantToolsInput {
    * none is sent, and the session starts on whatever its project's keryx starts on.
    */
   readonly newSessionModel?: () => NewSessionModel;
-  /** The wait for the client's answer ({@link sendToProjectWaitMs}); `SEND_TO_PROJECT_DEFAULT_WAIT_MS` otherwise. */
-  readonly sendTimeoutMs?: number;
   /**
    * Requests of the project sessions this chat sent to (`assistant-project-requests.ts`). Absent: `project_request_answer`
    * and `project_requests_list` refuse.
    */
   readonly projectRequests?: ProjectRequestsPort;
-  /**
-   * The client returns the project session's reply as a later turn (`assistant-project-replies.ts`): a send's result
-   * says so, and the model tells the operator it will report back instead of saying no result came.
-   */
-  readonly repliesFollow?: boolean;
-  /** Present only when the client switches session models; absent → `project_session_set_model` refuses. */
-  readonly setSessionModel?: SetSessionModelFn;
-  /** The client sends to projects but predates the model switch: `project_session_set_model` says the app is too old. */
-  readonly setSessionModelTooOld?: boolean;
   /** Test seam: the turn's tool output budget in bytes (`assistant-output-budget.ts`); the env value when absent. */
   readonly turnOutputBudgetBytes?: number;
   /** Test seam: the clock confirmation tokens expire by. */
@@ -265,18 +295,17 @@ export interface AcpAssistantToolsInput {
   /** The project sessions of the project at folder `project` this chat sent work to, by id. */
   readonly drivenSessionsOf?: (project: string) => readonly string[];
   /**
-   * `project_session_ask` and `project_session_stop` (`assistant-session-control.ts`): present only when the client
-   * declared `_meta.keryx.assistantSessionControl`; absent → both refuse.
-   */
-  readonly askProject?: AskProjectFn;
-  readonly stopProject?: StopProjectFn;
-  /**
    * The owner's preferences (`assistant-preferences.ts`, ADR-0006): present only with `KERYX_ASSISTANT_PREFERENCES=1`;
    * absent → the preference tools are not offered at all.
    */
   readonly preferences?: PreferenceDeps;
   /** The errands (`assistant-errands.ts`, ADR-0006): only with `KERYX_ASSISTANT_ERRANDS=1`; absent, no errand tool and no `errand` field. */
   readonly errands?: ChatErrands;
+}
+
+/** `deps` with the client's part as it is now. A tool reads it once per check, so one check sees one client. */
+export function withProjectClient(deps: AcpAssistantToolsInput): AcpAssistantToolsInput {
+  return deps.projectClient === undefined ? deps : { ...deps, ...deps.projectClient() };
 }
 
 /** How `project_request_answer` may answer one request: the chat itself, or only with the operator's confirmation card. */
@@ -321,6 +350,14 @@ export interface ProjectRequestsPort {
 const NO_CAPABILITY =
   "project_session_send refused: this client cannot open project sessions. Keryx Desktop forwards the text to a project's " +
   `session, and only a client that declares initialize _meta.keryx.${ASSISTANT_SEND_TO_PROJECT_CAPABILITY} does; nothing was sent`;
+
+/** The refusal of `tool` while no Keryx Desktop is attached to the background chat. */
+export function noDesktopRefusal(tool: string, nothing: string): string {
+  return (
+    `${tool} refused: no Keryx Desktop is attached, and this chat reaches project sessions only through it; ` +
+    `${nothing}. Tell the operator to open Keryx Desktop and ask again`
+  );
+}
 
 function failure(output: string): InteractiveToolResult {
   return { output, isError: true };
@@ -509,7 +546,7 @@ function sendResult(
   }
   if (outcome.kind === "closed") {
     // The client may still answer: that late answer is reported in this chat (`lateSendToProjectNote`).
-    const next = "a late answer is reported in this chat; check sessions_list before sending it again";
+    const next = `${outcome.final === true ? "" : "a late answer is reported in this chat; "}check sessions_list before sending it again`;
     return failure(
       timedOut
         ? `project_session_send failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the text reached a session is unknown; ${next}`
@@ -712,8 +749,14 @@ function newSessionKey(entry: AssistantProject, request: SendInput, errand: Erra
   return JSON.stringify([path.resolve(entry.path), request.text, request.model ?? null, errand?.id ?? null]);
 }
 
+/** No client takes the send now: the refusal, and a card whose Continue asked for it is told why. */
+function noSend(live: AcpAssistantToolsInput): InteractiveToolResult {
+  const pinned = live.continueTarget?.();
+  if (pinned !== undefined) live.continueSent?.(pinned, { why: live.noDesktop === true ? "no-desktop" : "not-taken" });
+  return failure(live.noDesktop === true ? noDesktopRefusal("project_session_send", "nothing was sent") : NO_CAPABILITY);
+}
+
 function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number = Date.now): InteractiveTool {
-  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
   const tokens = confirmationTokens(now);
   /** ADR-0005 decision 4: with the address book on, a new session opens only on the operator's card, in every mode. */
   const needsCard = (input: Record<string, unknown>): boolean => deps.addressBook === true && input["newSession"] === true;
@@ -770,18 +813,16 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       risk: "write",
     },
     refuseBeforeApproval: (input) => {
+      const live = withProjectClient(deps);
+      if (live.sendToProject === undefined) return noSend(live);
       const pinned = deps.continueTarget?.();
-      if (deps.sendToProject === undefined) {
-        if (pinned !== undefined) deps.continueSent?.(pinned, { why: "not-taken" });
-        return failure(NO_CAPABILITY);
-      }
       const prepared = prepareSend(deps.listProjects(() => undefined), input);
       if (!prepared.ok) return failure(prepared.error);
       const errand = errandOfSend(deps.errands, input);
       if (!errand.ok) return failure(errand.error);
-      const target = sendTarget(deps, prepared.value.entry, prepared.value.send, pinned);
+      const target = sendTarget(live, prepared.value.entry, prepared.value.send, pinned);
       if (target.ok) return undefined;
-      if (pinned !== undefined && deps.sendTargetsSession !== true) deps.continueSent?.(pinned, { why: "client-too-old" });
+      if (pinned !== undefined && live.sendTargetsSession !== true) deps.continueSent?.(pinned, { why: "client-too-old" });
       return failure(target.error);
     },
     confirmationApplies: needsCard,
@@ -812,15 +853,17 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       tokens.drop(token);
     },
     invoke: async (input, ctx) => {
-      const send = deps.sendToProject;
-      if (send === undefined) return failure(NO_CAPABILITY);
-      // Looked up again: the registry may have changed while the operator was deciding.
+      // Looked up again: the registry may have changed while the operator was deciding, and the app may have left.
       const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined);
+      const live = withProjectClient(deps);
+      const send = live.sendToProject;
+      if (send === undefined) return noSend(live);
+      const waitMs = live.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
       const prepared = prepareSend(projects, input);
       if (!prepared.ok) return failure(prepared.error);
       const { entry, send: request } = prepared.value;
       const pinned = deps.continueTarget?.();
-      const target = sendTarget(deps, entry, request, pinned);
+      const target = sendTarget(live, entry, request, pinned);
       if (!target.ok) return failure(target.error);
       const errand = errandOfSend(deps.errands, input);
       if (!errand.ok) return failure(errand.error);
@@ -847,7 +890,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       if (open !== undefined) {
         return failure(`project_session_send failed: session ${target.value} is not the one open in ${display(entry.path)}: session ${open} is; nothing was sent. Tell the operator which session is open`);
       }
-      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs, deps.repliesFollow === true, pick);
+      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs, live.repliesFollow === true, pick);
     },
   };
 }
@@ -1198,7 +1241,10 @@ type SetModelPlan = { readonly entry: AssistantProject; readonly sessionId: stri
  * work to: named, or the only one), and no question or permission card it waits on. `refused` is a tool result.
  */
 function planSetModel(deps: AcpAssistantToolsInput, projects: readonly AssistantProject[], input: Record<string, unknown>): { ok: true; plan: SetModelPlan } | { ok: false; refused: InteractiveToolResult } {
-  if (deps.setSessionModel === undefined) return { ok: false, refused: failure(deps.setSessionModelTooOld === true ? SET_MODEL_TOO_OLD : SET_MODEL_NO_CAPABILITY) };
+  if (deps.setSessionModel === undefined) {
+    if (deps.noDesktop === true) return { ok: false, refused: failure(noDesktopRefusal("project_session_set_model", "nothing was changed")) };
+    return { ok: false, refused: failure(deps.setSessionModelTooOld === true ? SET_MODEL_TOO_OLD : SET_MODEL_NO_CAPABILITY) };
+  }
   const parsed = parseSetModelInput(input);
   if (!parsed.ok) return { ok: false, refused: failure(parsed.error) };
   const resolved = resolveProject(projects, parsed.value.project, "project_session_set_model", "nothing was changed");
@@ -1258,7 +1304,6 @@ function setModelResult(outcome: AcpClientRequestOutcome, plan: SetModelPlan, ti
 }
 
 function projectSessionSetModelTool(deps: AcpAssistantToolsInput): InteractiveTool {
-  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
   return {
     definition: {
       name: "project_session_set_model",
@@ -1283,7 +1328,7 @@ function projectSessionSetModelTool(deps: AcpAssistantToolsInput): InteractiveTo
       risk: "write",
     },
     refuseBeforeApproval: (input) => {
-      const planned = planSetModel(deps, deps.listProjects(() => undefined), input);
+      const planned = planSetModel(withProjectClient(deps), deps.listProjects(() => undefined), input);
       return planned.ok ? undefined : planned.refused;
     },
     approvalSummary: (input) => {
@@ -1293,10 +1338,12 @@ function projectSessionSetModelTool(deps: AcpAssistantToolsInput): InteractiveTo
     invoke: async (input, ctx) => {
       // Checked again: the session may have started a turn or raised a card while the operator was deciding.
       const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined);
-      const planned = planSetModel(deps, projects, input);
+      const live = withProjectClient(deps);
+      const planned = planSetModel(live, projects, input);
       if (!planned.ok) return planned.refused;
       const { plan } = planned;
-      const setModel = deps.setSessionModel as SetSessionModelFn;
+      const setModel = live.setSessionModel as SetSessionModelFn;
+      const waitMs = live.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
       const outcome = await setModel({ project: plan.entry.path, projectSessionId: plan.sessionId, model: plan.model }, signal);

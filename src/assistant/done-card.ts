@@ -324,14 +324,15 @@ export function continueTargetOf(prompt: string | undefined): ContinueTarget | u
   return cardId === undefined || project === undefined || sessionId === undefined ? undefined : { cardId, project, sessionId };
 }
 
-/** Why a Continue reached no session: another one is open (`open`, its id), the client cannot check that, or it took nothing. */
-export type NotContinued = { readonly why: "other-session"; readonly open: string } | { readonly why: "client-too-old" | "not-taken" };
+/** Why a Continue reached no session: another one is open (`open`, its id), the client cannot check that, no Keryx Desktop is attached to the background chat, or it took nothing. */
+export type NotContinued = { readonly why: "other-session"; readonly open: string } | { readonly why: "client-too-old" | "no-desktop" | "not-taken" };
 
 function refusalWords(dir: string | undefined, card: DoneCard, refusal: NotContinued): string {
   if (refusal.why === "other-session") {
     const topic = card.message === undefined ? undefined : readSessionTopic(dir, refusal.open, card.message.chatId)?.name;
     return `${path.basename(card.project) || "the project"} has another session open: ${topic ?? `session ${refusal.open.slice(0, 8)}`}. Nothing was sent.`;
   }
+  if (refusal.why === "no-desktop") return "no Keryx Desktop is attached. Open Keryx Desktop and write to the session again.";
   return refusal.why === "client-too-old"
     ? "this Keryx Desktop cannot send to one named session. Update it, or write to the session there."
     : "it was not handed to the session.";

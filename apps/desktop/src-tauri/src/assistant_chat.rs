@@ -24,6 +24,11 @@
 //! card) are kept here and handed to the new owner in the start answer
 //! (`pendingRequests`), so a pending approval is never lost.
 //!
+//! **Attaching on its own.** While the assistant service runs the chat, a view attaches without the operator opening
+//! the Assistant view, so the chat can give work to projects (ADR-0002 slice 5). Such a *background* start takes the
+//! chat from no view, launches nothing but `assistant attach`, and is refused when no service listens
+//! ([`ChatInner::free_for_background`]).
+//!
 //! **`_keryx/assistant/send_to_project`.** The owner's client hands the agent
 //! request to [`assistant_send_to_project`] with its JSON-RPC id, and from then
 //! on the host owns it: the id is *claimed* (a second call for it, from a replay
@@ -642,6 +647,8 @@ struct ChatInner {
     awaited: HashMap<u64, Awaited>,
     /// What every view was last told.
     attention: Attention,
+    /// The process launched last is `assistant attach`, not a chat of the app's own.
+    via_service: bool,
 }
 
 /// What [`ChatInner::attach`] did with a start.
@@ -673,8 +680,25 @@ impl ChatInner {
         if let Some(owner) = self.owner.as_ref().filter(|_| start < self.owner_start) {
             return Attach::Superseded { owner: owner.clone() };
         }
-        self.owner_start = start;
+        // Never back: with no owner an older start may come late, and it must not make a newer one look still under way.
+        self.owner_start = self.owner_start.max(start);
         Attach::Owner { previous: self.owner.replace(label.to_string()).filter(|previous| previous != label) }
+    }
+
+    /// Whether view `label` may take the chat without the operator asking: no other view has it or is about to (its
+    /// start is noted, and its worker has not attached yet), and the process, when one is `running`, is the attachment
+    /// to the service and not a chat of the app's own.
+    fn free_for_background(&self, label: &str, running: bool) -> bool {
+        let coming = self.view_start.iter().any(|(view, start)| view != label && *start > self.owner_start);
+        !coming && self.owner.as_deref().map_or(true, |owner| owner == label) && (!running || self.via_service)
+    }
+
+    /// View `label` left the chat but stays open: another view may attach on its own. A chat of the app's own keeps its
+    /// owner, as nothing attaches to that one by itself.
+    fn release(&mut self, label: &str) {
+        if self.via_service && self.owner.as_deref() == Some(label) {
+            self.owner = None;
+        }
     }
 
     /// A new process runs: nothing of the last one is answered or handed over, and what it asked for is withdrawn.
@@ -1209,6 +1233,14 @@ fn assistant_args(login_env: &HashMap<String, String>, listening: impl Fn(&Path)
     args.iter().map(|a| a.to_string()).collect()
 }
 
+/// Whether an assistant service takes apps now. A socket a killed service left behind takes none.
+fn service_listens(login_env: &HashMap<String, String>) -> bool {
+    #[cfg(unix)]
+    return assistant_service_socket(login_env).is_some_and(|socket| std::os::unix::net::UnixStream::connect(socket).is_ok());
+    #[cfg(not(unix))]
+    return assistant_service_socket(login_env).is_some();
+}
+
 /// How the assistant chat's keryx is started: the app's bundled executable,
 /// never the project's or PATH's, with its directory first on PATH (like a
 /// bundled project launch), working in the assistant workspace.
@@ -1247,10 +1279,15 @@ fn assistant_launch(exe_dir: Option<&Path>, login_env: &HashMap<String, String>)
 const SINK: EventSink = EventSink { line: agent_line, error: agent_error, exited: agent_exited };
 
 /// Spawn the assistant chat's keryx; the caller installs it under [`CHANNEL`]. Not a project view: nothing is
-/// registered in `projects`, and its events go to whichever view drives the chat.
-fn launch_assistant(app: &AppHandle) -> Result<(Arc<AcpProcess>, StartInfo), String> {
+/// registered in `projects`, and its events go to whichever view drives the chat. The answer says whether it is the
+/// attachment to the service; with `attach_only` nothing else is started.
+fn launch_assistant(app: &AppHandle, attach_only: bool) -> Result<(Arc<AcpProcess>, (StartInfo, bool)), String> {
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let spec = assistant_launch(exe_dir.as_deref(), app.state::<AppState>().environment())?;
+    let via_service = spec.args == ASSISTANT_ATTACH_ARGS;
+    if attach_only && !via_service {
+        return Err(NOT_FREE.into());
+    }
     // keryx creates the workspace (owner-only, with its root pin) on the first
     // `session/new`; the process needs it as its directory before that.
     create_private_dir(&spec.workspace)
@@ -1265,7 +1302,7 @@ fn launch_assistant(app: &AppHandle) -> Result<(Arc<AcpProcess>, StartInfo), Str
         ssh_supervised: false,
     };
     let proc = bridge::spawn_with_sink(app, SINK, config, spec.workspace)?;
-    Ok((proc, StartInfo::bundled(&spec.program, &log_path)))
+    Ok((proc, (StartInfo::bundled(&spec.program, &log_path), via_service)))
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -1342,12 +1379,52 @@ fn start_answer(start: StartInfo, attached: bool, pending_requests: Vec<String>)
     AssistantStartInfo { start, attached, pending_requests, send_to_project_answer_ms: SEND_ANSWER_BOUND.as_millis() as u64 }
 }
 
-/// Start the assistant chat's keryx, or attach the calling view to the running one.
+const NOT_FREE: &str = "The assistant does not run in the background now, or its chat is open in another view.";
+
+fn chat_runs(app: &AppHandle) -> bool {
+    app.state::<AppState>().session(CHANNEL).is_some_and(|proc| !proc.is_stopped())
+}
+
+/// Whether the calling view may attach to the assistant service on its own now (a `background` start).
 #[tauri::command]
-pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<AssistantStartInfo, String> {
+pub async fn assistant_background_available(app: AppHandle, webview: Webview) -> bool {
     let label = webview.label().to_string();
-    let start = app.state::<AppState>().begin_start(CHANNEL);
-    app.state::<AssistantChat>().inner.lock().unwrap().note_start(&label, start);
+    tauri::async_runtime::spawn_blocking(move || {
+        let running = chat_runs(&app);
+        let free = app.state::<AssistantChat>().inner.lock().unwrap().free_for_background(&label, running);
+        free && service_listens(app.state::<AppState>().environment())
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// The calling view no longer shows the chat, and stays open.
+#[tauri::command]
+pub fn assistant_acp_release(webview: Webview, chat: State<'_, AssistantChat>) {
+    chat.inner.lock().unwrap().release(webview.label());
+}
+
+/// Start the assistant chat's keryx, or attach the calling view to the running one. `background`: nobody asked for it,
+/// so it only attaches to the assistant service, and only while no other view has the chat.
+#[tauri::command]
+pub async fn assistant_acp_start(app: AppHandle, webview: Webview, background: Option<bool>) -> Result<AssistantStartInfo, String> {
+    let label = webview.label().to_string();
+    let background = background == Some(true);
+    let start = {
+        let chat = app.state::<AssistantChat>();
+        let mut inner = chat.inner.lock().unwrap();
+        // Before the start is numbered: a refused one must not overtake a start the operator made.
+        if background && !inner.free_for_background(&label, chat_runs(&app)) {
+            return Err(NOT_FREE.into());
+        }
+        let start = app.state::<AppState>().begin_start(CHANNEL);
+        inner.note_start(&label, start);
+        if background {
+            // Taken in the same step as the check: of two views that attach on their own, one does.
+            inner.attach(&label, start);
+        }
+        start
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let chat = app.state::<AssistantChat>();
         // The owner is set before a launch so the first lines already reach it.
@@ -1369,11 +1446,12 @@ pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<Ass
                 return Err(START_OVERTAKEN.to_string());
             }
         }
-        let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || launch_with(&chat.inner, || launch_assistant(&app)))?;
+        let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || launch_with(&chat.inner, || launch_assistant(&app, background)))?;
         let mut inner = chat.inner.lock().unwrap();
         let answer = match launched {
             // `launch_with` moved the chat to the new process's generation before it was registered.
-            Some(info) => {
+            Some((info, via_service)) => {
+                inner.via_service = via_service;
                 inner.info = Some(info.clone());
                 start_answer(info, false, Vec::new())
             }
@@ -1797,6 +1875,78 @@ mod tests {
         // XDG_DATA_HOME places keryx's directory, as keryx's own `keryxConfigDir` does.
         on.insert("XDG_DATA_HOME".into(), "/data/xdg".into());
         assert_eq!(assistant_service_socket(&on).as_deref(), Some(Path::new("/data/xdg/keryx/assistant/service.sock")));
+    }
+
+    #[test]
+    fn assistant_background_start_takes_the_chat_from_no_view_and_leaves_the_apps_own_chat_alone() {
+        let mut inner = ChatInner::default();
+        assert!(inner.free_for_background("a", false));
+        // The app's own chat runs: nothing attaches by itself, also after its view left it.
+        inner.attach("a", 1);
+        inner.release("a");
+        assert_eq!(inner.owner.as_deref(), Some("a"));
+        assert!(!inner.free_for_background("a", true));
+        inner.view_closed("a");
+        assert!(!inner.free_for_background("b", true));
+        // Attached to the service: the view that has the chat keeps it until it leaves or closes.
+        inner.via_service = true;
+        inner.attach("a", 2);
+        assert!(inner.free_for_background("a", true));
+        assert!(!inner.free_for_background("b", true));
+        assert!(!inner.free_for_background("b", false), "the view whose attachment ended comes back itself");
+        inner.release("b");
+        assert!(!inner.free_for_background("b", true), "only the view that has it can leave it");
+        inner.release("a");
+        assert!(inner.free_for_background("b", true));
+        inner.attach("b", 3);
+        inner.view_closed("b");
+        assert!(inner.free_for_background("a", true));
+    }
+
+    /// Between the numbering of an operator's start in one view and its worker's attach, no other view attaches by itself:
+    /// its newer number would take the chat from the view the operator just opened.
+    #[test]
+    fn assistant_background_start_does_not_overtake_a_view_the_operator_is_opening() {
+        let mut inner = ChatInner::default();
+        inner.note_start("b", 1);
+        assert!(!inner.free_for_background("a", false));
+        assert!(inner.free_for_background("b", false), "its own start does not hold the view back");
+        inner.attach("b", 1);
+        inner.via_service = true;
+        inner.release("b");
+        assert!(inner.free_for_background("a", true));
+        // The window that was opening it closed first.
+        inner.note_start("b", 2);
+        assert!(!inner.free_for_background("a", true));
+        inner.view_closed("b");
+        assert!(inner.free_for_background("a", true));
+        // A late older start, after the newer one's view left, does not make that newer one look under way for ever.
+        inner.note_start("c", 3);
+        inner.note_start("d", 4);
+        inner.attach("d", 4);
+        inner.release("d");
+        inner.attach("c", 3);
+        inner.release("c");
+        assert!(inner.free_for_background("a", true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assistant_service_listens_only_with_the_switch_on_and_a_live_socket() {
+        // A short path: a Unix socket's is limited to about 100 bytes.
+        let data = tempfile::Builder::new().prefix("kx").tempdir_in("/tmp").unwrap();
+        let assistant = data.path().join("keryx").join("assistant");
+        std::fs::create_dir_all(&assistant).unwrap();
+        let mut env: HashMap<String, String> = [("XDG_DATA_HOME".to_string(), data.path().display().to_string())].into();
+        assert!(!service_listens(&env), "no socket");
+        let listener = std::os::unix::net::UnixListener::bind(assistant.join("service.sock")).unwrap();
+        assert!(service_listens(&env));
+        env.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
+        assert!(!service_listens(&env), "the switch is off");
+        env.remove("KERYX_ASSISTANT_SERVICE");
+        drop(listener);
+        assert!(assistant.join("service.sock").exists());
+        assert!(!service_listens(&env), "a socket nobody listens on");
     }
 
     #[cfg(unix)]
