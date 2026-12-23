@@ -16,7 +16,8 @@ interface Props {
 const unavailableMessages: Record<string, string> = {
   "serve-unavailable": "Start the local service in Integrations and try again.",
   "connection-lost": "The local service connection was lost. Check the service and try again.",
-  "pairing-required": "Connect a Telegram bot in Integrations first.",
+  "pairing-required": "No Telegram bot is connected. Connect one in Settings → Integrations, then share this session.",
+  "bot-not-running": "The Telegram bot is not running. Check it in Settings → Integrations.",
   "capability-unavailable": "Update Keryx and restart the local service to share this session.",
   "lease-lost": "Reopen this session before sharing it.",
   "topic-archived": "The topic was archived. Share the session again to create a new one.",
@@ -41,6 +42,11 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
     const { activeElement, body } = button.ownerDocument;
     if (activeElement === body || !activeElement?.isConnected) button.focus();
   }, [state, busy]);
+  // The bot may have been connected, or the service started, since this session's status was read.
+  const check = useRef(onControl);
+  useEffect(() => {
+    if (supported) void check.current("status").catch(() => {});
+  }, [supported]);
   const run = async (operation: "status" | "attach" | "detach", topicName?: string) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -70,7 +76,7 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
   return createPortal(<Dialog title="Telegram session" icon="telegram" overlayClassName="telegram-session-overlay" onClose={onClose}
     footer={<Button ref={closeButton} type="button" onClick={onClose}>Close</Button>}>
     {!supported ? <>
-      <p>This version of Keryx does not support sharing Desktop sessions. In the terminal, use <code>/channels</code> to connect the bot and <code>/remote-control</code> to share a shell session.</p>
+      <p>The <code>keryx</code> command this app uses cannot share Desktop sessions. Update it, then reopen this session.</p>
       <Button type="button" onClick={openIntegrations}>Open Integrations</Button>
     </> : state === "active" || state === "reconnecting" || state === "attaching" ? <>
       <p role="status">{state === "active" ? "This session is shared in Telegram." : state === "reconnecting" ? "Reconnecting to the Telegram topic…" : "Creating a Telegram topic…"}</p>
@@ -81,14 +87,16 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
       </div>
     </> : <>
       {state === "unavailable" || attachment?.reason ? <p role="status">{unavailableMessages[attachment?.reason ?? ""] ?? "Telegram is unavailable for this session."}</p> : null}
-      <form onSubmit={attach}>
+      {attachment?.reason === "pairing-required" ? <div className="settings-actions">
+        <Button variant="primary" type="button" onClick={openIntegrations}>Open Integrations</Button>
+      </div> : <form onSubmit={attach}>
         <label className="field"><span className="field-label">Topic name (optional)</span><input ref={name} type="text" maxLength={100} disabled={busy} /></label>
         <p>{SHARED_NOTICE}</p>
         <div className="settings-actions">
           <Button variant="primary" type="submit" disabled={busy}>Share in Telegram</Button>
           <Button type="button" onClick={openIntegrations}>Open Integrations</Button>
         </div>
-      </form>
+      </form>}
     </>}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
   </Dialog>, document.body);

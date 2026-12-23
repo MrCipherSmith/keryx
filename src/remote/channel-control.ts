@@ -1,4 +1,4 @@
-// Disabled until activation, rollback and compatible clients are implemented.
+// The revisioned channel actions of `keryx serve`: pairing, switching, testing and disconnecting the bot.
 import { checkDistinctBot } from "./bot-identity";
 import { createHttpBotApi } from "./bot-api-http";
 import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_ORPHAN_MS, DEFAULT_REMOTE_PERMISSION_MODE, DEFAULT_RUN_TIMEOUT_MS, REMOTE_CONFIG_SCHEMA_VERSION, type RemoteConfig } from "./config";

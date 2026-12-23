@@ -43,7 +43,7 @@ Desktop version, **Update and Relaunch Keryx** appears in the same menu.
 
 ## Use Desktop from Telegram
 
-In the Desktop Telegram preview, **Settings → Integrations → Telegram** starts
+**Settings → Integrations → Telegram** starts
 the local service and connects a bot. Share individual sessions from the
 **Telegram session** button in their header. See the
 [illustrated setup guide](guides/desktop-telegram.md) and

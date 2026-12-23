@@ -698,14 +698,19 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return { sessionId: request.sessionId, state: "unavailable", reason: "lease-lost" };
     }
     if (!telegramControlEnabled()) return unavailableTelegramSession(request.sessionId);
-    if (request.operation === "attach" && options.telegramBindingTestOnly === undefined) {
+    const current = telegramBindings.status(request.sessionId);
+    // A session that is not shared says already in its status what sharing it needs, not only once somebody tries.
+    const checks = request.operation === "attach" || (request.operation === "status" && current.state === "detached" && current.reason === undefined);
+    if (checks && options.telegramBindingTestOnly === undefined) {
       const status = await new ChannelsClient({ dir: options.shellConfigDir }).status();
       if (!status.ok) return { sessionId: request.sessionId, state: "unavailable", reason: "serve-unavailable" };
       const capability = (status.value as unknown as { capabilities?: { desktopTelegram?: unknown } }).capabilities?.desktopTelegram;
       if (capability !== 1) return unavailableTelegramSession(request.sessionId);
-      if (status.value.telegram.state !== "connected") return { sessionId: request.sessionId, state: "unavailable", reason: "pairing-required" };
+      const bot = status.value.telegram.state;
+      if (bot !== "connected") return { sessionId: request.sessionId, state: "unavailable", reason: bot === "off" ? "bot-not-running" : "pairing-required" };
       if (registry.get(request.sessionId) !== state || !registry.canPersist(request.sessionId)) return { sessionId: request.sessionId, state: "unavailable", reason: "lease-lost" };
     }
+    // Read again: the check above waited.
     if (request.operation === "status") return telegramBindings.status(request.sessionId);
     if (request.operation === "detach") return telegramBindings.detach(request.sessionId);
     return telegramBindings.attach(request.sessionId, request.topicName);

@@ -2,15 +2,9 @@
 
 Connect a bot once on your Mac, then share individual Desktop sessions with their own Telegram topics. A message from your phone and a message from Desktop use the same session, model and conversation. The Mac, the local `keryx serve` process and the Desktop session need to remain available while you work from Telegram.
 
-This guide covers the **Desktop Telegram preview**. It requires a build with the Desktop Telegram capability and a compatible local CLI and service. With Keryx 0.4.50 and Desktop 0.2.13, launch Desktop with `KERYX_DESKTOP_TELEGRAM_PREVIEW=1`. When starting `keryx serve` yourself, use the same opt-in for that process. Desktop and the service must use the same local Keryx configuration profile. The screenshots show the Desktop UI in a browser with simulated native responses. The QR code and account and forum details are examples.
+You need Keryx Desktop and a local `keryx` of the same release or newer. Nothing has to be enabled first: once a bot is connected, any local session can be shared. Desktop and the service must use the same local Keryx configuration profile. The screenshots show the Desktop UI in a browser with simulated native responses. The QR code and account and forum details are examples.
 
-For example, to start a preview app bundle from a terminal on macOS:
-
-```sh
-KERYX_DESKTOP_TELEGRAM_PREVIEW=1 /Applications/Keryx.app/Contents/MacOS/keryx-desktop
-```
-
-Adjust the path if you installed Keryx Desktop in another location.
+In earlier releases this was a preview that needed the variable `KERYX_DESKTOP_TELEGRAM_PREVIEW=1`. The variable no longer does anything. You can leave it set or remove it.
 
 This bot is not the operator assistant's bot, and each side refuses the other's. Both bots may join the same group. The assistant has a bot and topic of its own, set up in Settings → Assistant; see [Use the assistant chat in Desktop](assistant-chat.md). Settings → Integrations shows that bot's state in a card above Telegram.
 
@@ -127,7 +121,9 @@ Keryx checks that Telegram accepts the new token's polling connection before act
 
 | What you see | What to check |
 | --- | --- |
-| **Telegram pairing is unavailable** | Start a compatible listener. In the preview, check that both Desktop's CLI and the service have the preview enabled and use the same profile. An older listener cannot provide the required capability. |
+| **Telegram pairing is unavailable** | Start the local service, and check that Desktop and the service use the same profile. A service started from an older Keryx cannot do this: update Keryx and restart it. |
+| **No Telegram bot is connected** in the **Telegram session** dialog | Connect a bot in **Settings → Integrations → Telegram**, then open the dialog again. |
+| **The Telegram bot is not running** in the **Telegram session** dialog | A bot is connected, but the service does not reach Telegram through it. The bot card in **Settings → Integrations** names the cause. If Telegram did not answer when the service started, the service tries again by itself, at most a minute apart. |
 | **Unavailable** or an occupied port | Read the message under **Local service**. If the process is external, stop or restart it from its owning terminal. A second service using the same bot token can conflict with Telegram polling. |
 | The pairing is waiting for the forum | Use the confirmed Telegram account, enable Topics in the group, and give the bot **Manage Topics**. If the bot is already an administrator, send the displayed command, including the bot username when shown, then choose **Check pairing**. |
 | **Not working** on the bot card | Read the line in the card. It names the cause: Telegram does not answer, the token is no longer accepted, the bot is not in the group, **Manage Topics** or Topics are off, another program uses the same bot token, or the assistant on this machine uses the same bot. After you fix the group, the card changes within a minute. After a token conflict, stop the other program and restart the local service. If the assistant uses the bot, create a second bot and use **Change bot token**. |

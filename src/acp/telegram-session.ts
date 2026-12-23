@@ -19,7 +19,7 @@ export type TelegramSessionRequest =
   | { operation: "attach"; sessionId: string; topicName?: string };
 
 export type TelegramSessionReason =
-  | "serve-unavailable" | "connection-lost" | "pairing-required" | "capability-unavailable"
+  | "serve-unavailable" | "connection-lost" | "pairing-required" | "bot-not-running" | "capability-unavailable"
   | "lease-lost" | "topic-archived" | "operation-failed";
 
 export type TelegramSessionState =

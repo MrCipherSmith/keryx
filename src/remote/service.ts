@@ -56,8 +56,8 @@ export interface OpenRemoteServiceOptions
   onNotice?: (message: string) => void;
   surface?: Pick<RemoteSurfaceOptions, "keepaliveMs" | "ackTimeoutMs" | "approvalAckMs" | "approvalIds" | "promptIds" | "reminderMs">;
   lock?: Pick<AcquirePollLockOptions, "pid" | "isAlive"> & { disabled?: boolean };
-  /** Test-only opt-in; the production capability remains unavailable. */
-  experimentalChannelControl?: boolean;
+  /** The bot connection is one revisioned record that Desktop can manage. A loopback `keryx serve` turns it on. */
+  revisionedChannelControl?: boolean;
   /** Test seam for a candidate distinct from the injected active API. */
   candidateApi?: (token: string) => import("./types").BotApi;
   /** Test seam for post-commit failure and competing writers. */
@@ -66,6 +66,8 @@ export interface OpenRemoteServiceOptions
   afterBindingRevocation?: () => Promise<void>;
   /** Test seam for the bounded owner acknowledgement wait. */
   revocationTimeoutMs?: number;
+  /** Test seam: delays before Telegram is tried again when it did not answer at the start; the last one repeats. */
+  startRetryMs?: readonly number[];
   /** Test seams for the background check of the connected bot. */
   probe?: ChannelsOptions["probe"];
   /** Test seams for a pairing (code, expiry, poll cadence). */
@@ -74,8 +76,13 @@ export interface OpenRemoteServiceOptions
   nameTopicsByMachine?: boolean;
 }
 
-/** `notConnected`: nothing is configured yet. The channels plane is up and no notice was printed. */
-export type RemoteStartResult = { ok: true } | { ok: false; reason: string; notConnected?: true };
+/**
+ * `notConnected`: nothing is configured yet. The channels plane is up and no notice was printed.
+ * `retry`: Telegram did not answer (a machine that starts before its network does); the service tries again by itself.
+ */
+export type RemoteStartResult = { ok: true } | { ok: false; reason: string; notConnected?: true; retry?: true };
+
+const START_RETRY_MS: readonly number[] = [5_000, 15_000, 30_000, 60_000];
 
 export interface RemoteService {
   /** Hand this to `startServeListener({ remote })`. */
@@ -179,16 +186,22 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
     }
   };
 
-  const startHubNow = async (): Promise<RemoteStartResult> => {
+  const startHubNow = async (notice: (message: string) => void = options.onNotice ?? (() => undefined)): Promise<RemoteStartResult> => {
     if (hub !== undefined) {
       return { ok: true };
     }
-    let committed = options.experimentalChannelControl === true ? await migrateLegacyChannelRecord(options.dir) : { ok: true as const, value: null };
+    let committed = options.revisionedChannelControl === true ? await migrateLegacyChannelRecord(options.dir) : { ok: true as const, value: null };
     if (!committed.ok) return { ok: false, reason: committed.reason };
     if (committed.value?.state === "connected" && committed.value.bot === null) {
       let identity: Awaited<ReturnType<import("./types").BotApi["getMe"]>>;
       try { identity = await (options.api ?? createHttpBotApi({ token: committed.value.token })).getMe(); }
-      catch { return { ok: false, reason: "Could not verify the migrated Telegram bot identity." }; }
+      catch (error) {
+        const refused = isBotApiError(error) && error.kind === "rejected";
+        hubReason = refused ? "Telegram refused the saved bot token" : "Telegram did not answer";
+        notice(`remote control is off: ${hubReason}${refused ? "" : "; trying again"}`);
+        surface.detach(hubReason);
+        return { ok: false, reason: hubReason, ...(refused ? {} : { retry: true as const }) };
+      }
       const verified = await commitChannelRecord(committed.value.revision, { token: committed.value.token, bot: identity, config: committed.value.config, ...(committed.value.bindingId === undefined ? {} : { bindingId: committed.value.bindingId }) }, options.dir);
       if (!verified.ok) return { ok: false, reason: "Channel changed while verifying the migrated bot; refresh and retry." };
       committed = verified;
@@ -284,7 +297,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       notice(`remote control is off: ${reason}`);
       hubReason = reason;
       surface.detach(reason);
-      return { ok: false, reason };
+      return { ok: false, reason, ...(conflictWhileStarting === undefined ? { retry: true as const } : {}) };
     }
     if (conflictWhileStarting !== undefined) {
       await mine.stop().catch(() => undefined);
@@ -300,6 +313,24 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
     return { ok: true };
   };
 
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Without this a machine that started offline would stay without Telegram until the next restart of serve. */
+  const retryStart = (attempt: number): void => {
+    if (stopping !== undefined) return;
+    const delays = options.startRetryMs ?? START_RETRY_MS;
+    retryTimer = setTimeout(() => {
+      void exclusive(async () => {
+        if (stopping !== undefined) return;
+        if (controller.changing()) return retryStart(attempt);
+        // The first failure was reported; the ones after it say nothing new.
+        const result = await startHubNow(() => undefined);
+        if (result.ok) notice("remote control is on: Telegram answers again");
+        else if (result.retry === true) retryStart(attempt + 1);
+        else if (result.notConnected !== true) notice(`remote control is off: ${result.reason}`);
+      }).catch((error: unknown) => notice(`remote control is off: ${error instanceof Error ? error.message : String(error)}`));
+    }, delays[Math.min(attempt, delays.length - 1)]);
+  };
+
   let hubStarts = 0;
   const startHub = async (): Promise<RemoteStartResult> => {
     hubStarts += 1;
@@ -311,7 +342,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
   };
 
   const controller = new ChannelsController({
-    ...(options.experimentalChannelControl === true ? { experimentalControl: true } : {}),
+    ...(options.revisionedChannelControl === true ? { revisionedControl: true } : {}),
     ...(options.probe === undefined ? {} : { probe: options.probe }),
     host: {
       dir: options.dir,
@@ -541,6 +572,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
   });
 
   const shutdown = (reason: string): Promise<void> => {
+    clearTimeout(retryTimer);
     stopping ??= (async () => {
       surface.detach(reason);
       await surface.close();
@@ -604,7 +636,9 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       }
       surface.setChannels((route, request) => controller.handle(route, request));
       // The plane is up. Whether the hub starts depends on the files on disk, and is reported, not fatal.
-      return startHub();
+      const started = await startHub();
+      if (!started.ok && started.retry === true) retryStart(0);
+      return started;
     },
     stop,
   };
