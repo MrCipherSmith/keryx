@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { modelFailureNotice, TelegramSessionBindings } from "./telegram-session";
 import { parseTelegramSessionRequest, unavailableTelegramSession } from "./telegram-session";
 
 test("session control accepts only the closed request contract", () => {
@@ -152,4 +153,38 @@ test("without a Hub link dependency the binding's client is told there is no lin
   await manager.attach("s1");
   expect(typeof reader).toBe("function");
   expect(reader?.()).toBeUndefined();
+});
+
+test("a card with only Deny takes no Allow, whatever the service passes on; a service without these questions gets none", async () => {
+  const lease = {};
+  const claims: string[] = [];
+  let press!: (answer: { decision: "allow" | "deny"; fromId: number }) => boolean;
+  const manager = (desktopApprovals: boolean): TelegramSessionBindings => new TelegramSessionBindings({ held: () => ({ project: "/project", lease }), owns: () => true,
+    create: () => ({ start: async () => ({ ok: true, threadId: 1 }), close: async () => {}, reply: async () => true, desktopApprovals,
+      askApproval: async (_prompt, _ms, options) => { press = options.claim; return new Promise<never>(() => {}); } }),
+    onStop: () => false, onInput: async () => "accepted", generation: () => "g", incarnation: "i" });
+  const ask = (bindings: TelegramSessionBindings, denyOnly: boolean): boolean => bindings.projectApproval("s", "g", { prompt: "p", denyOnly }, {
+    timeoutMs: 1_000, outlives: true, signal: new AbortController().signal, claim: (answer) => { claims.push(answer.decision); return true; }, undelivered: () => {},
+  });
+  const current = manager(true);
+  await current.attach("s");
+  expect(ask(current, true)).toBe(true);
+  expect(press({ decision: "allow", fromId: 1 })).toBe(false);
+  expect(press({ decision: "deny", fromId: 1 })).toBe(true);
+  expect(ask(current, false)).toBe(true);
+  expect(press({ decision: "allow", fromId: 1 })).toBe(true);
+  expect(claims).toEqual(["deny", "allow"]);
+
+  const older = manager(false);
+  await older.attach("s");
+  expect(ask(older, false)).toBe(false);
+});
+
+test("a failed model call is told without its secrets, also one that the length limit would cut in two", () => {
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  expect(modelFailureNotice(`401 for ${token}`)).toBe("The turn stopped: the model call failed. 401 for [REDACTED:secret]");
+  // Cut first, the rest of the token would no longer look like one.
+  const cut = modelFailureNotice(`${"word ".repeat(37)}${token}`);
+  expect(cut).not.toContain("ghp_");
+  expect(cut.length).toBeLessThan(260);
 });

@@ -66,6 +66,14 @@ function gateText(text: string, project: string): string {
   return gated;
 }
 
+/** Whether `request` holds something that reads as a secret: it is then refused at the door. */
+export function holdsSecret(request: AssistantRequest): boolean {
+  // The registry id is keryx's own UUID, not the session's text: its digit runs must not read as a phone number.
+  const { registryId: _registryId, ...judged } = request;
+  const gated = gateText(JSON.stringify(judged), request.project);
+  return redactSensitiveText(gated) !== gated;
+}
+
 /** Put a request in the inbox. The row is `pending` until something resolves it. */
 export function submitRequest(request: AssistantRequest, dir?: string): SubmitResult {
   if (!isRequestId(request.id)) return { ok: false, reason: "invalid-id" };
@@ -77,10 +85,7 @@ export function submitRequest(request: AssistantRequest, dir?: string): SubmitRe
     return { ok: false, reason: "invalid-request" };
   }
   if (Buffer.byteLength(text, "utf8") > REQUEST_MAX_BYTES) return { ok: false, reason: "invalid-request" };
-  // The registry id is keryx's own UUID, not the session's text: its digit runs must not read as a phone number.
-  const { registryId: _registryId, ...judged } = request;
-  const gated = gateText(request.registryId === undefined ? text : JSON.stringify(judged), request.project);
-  if (redactSensitiveText(gated) !== gated) return { ok: false, reason: "secret-in-request" };
+  if (holdsSecret(request)) return { ok: false, reason: "secret-in-request" };
   try {
     return writeRequest(request, dir) ? { ok: true } : { ok: false, reason: "duplicate" };
   } catch {

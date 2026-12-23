@@ -9,7 +9,7 @@ import type { InteractiveToolResult } from "../harness/tool/builtin/interactive-
 import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import type { ConfirmedCard } from "../lib/operator-card";
 import { acpOperatorCard, CARD_CHOICE_OPTION_ID,
-  acpPermissionReasons, approvalFromPermissionResponse, permissionIsEscalated, permissionOptionsFor } from "./permission";
+  acpPermissionReasons, approvalFromPermissionResponse, permissionOptionsFor } from "./permission";
 import {
   SYSTEM_NOTE_META,
   textBlock,
@@ -28,8 +28,8 @@ export interface AcpPermissionRequest {
   /** The call being authorised, carrying the id the client was already shown (F-3). */
   readonly toolCall: AcpToolCallUpdate;
   readonly options: readonly AcpPermissionOption[];
-  /** Trusted host classification, never sent to the ACP client. */
-  readonly telegramPrompt?: string;
+  /** The child agent that asks, by name; for the question in the session's topic. Never sent to the ACP client. */
+  readonly child?: string;
   /** The gate's own view of the call, for a host-side projection of the ask. Never sent to the ACP client. */
   readonly approval?: { readonly tool: string; /** When `tool` is not one of keryx's own. */ readonly kind?: AcpToolKind; readonly input: string; readonly meta?: ApprovalMeta };
   /** Told once a card ask ended, with the request it was and where it was answered. Never sent to the ACP client. */
@@ -368,16 +368,9 @@ export function createAcpAgentIo(
     const pending = subagent ? undefined : pendingByName.get(tool)?.find((entry) => entry.input === input);
     const toolCallId = pending?.toolCallId ?? openToolCall(tool, input, false);
     const options = permissionOptionsFor(meta);
-    // The only projected execution ask is a non-escalated, read-only listing of the project root.
-    // Paths, shell commands, writes, credentials, grants and policy floors stay on Desktop.
-    const parsedInput = tryParseJson(input);
-    const routineRootListing = tool === "list_dir" && meta?.risk === "read" && meta.cause === "mode-ask" && !permissionIsEscalated(meta) &&
-      meta.card === undefined && !meta.mcpTrustAvailable && typeof parsedInput === "object" && parsedInput !== null && !Array.isArray(parsedInput) &&
-      Object.keys(parsedInput).every((key) => key === "path") && ((parsedInput as Record<string, unknown>).path === "." || (parsedInput as Record<string, unknown>).path === undefined);
     let card: ConfirmedCard | undefined;
     const response = await askPermission({
       ...(meta?.card !== undefined ? { cardAnswered: (answered: ConfirmedCard) => { card = answered; } } : {}),
-      ...(routineRootListing ? { telegramPrompt: "Allow listing the project root directory once?" } : {}),
       approval: { tool, input, ...(meta !== undefined ? { meta } : {}) },
       toolCall: {
         toolCallId,

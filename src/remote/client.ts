@@ -76,8 +76,10 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-function closeByFor(signal: AbortSignal | undefined): "shell" | "cancelled" {
-  return signal?.reason === "cancelled" ? "cancelled" : "shell";
+function closeByFor(signal: AbortSignal | undefined): Pick<PromptCloseBody, "by" | "where"> {
+  const reason: unknown = signal?.reason;
+  if (reason === "cancelled") return { by: "cancelled" };
+  return reason === "desktop" || reason === "assistant" || reason === "hub" ? { by: "shell", where: reason } : { by: "shell" };
 }
 
 export interface InboundMeta {
@@ -323,6 +325,8 @@ export class RemoteClient {
   /** How long a run started from Telegram may take; learned at registration. */
   runTimeoutMs: number | undefined;
   topicUrl: string | undefined;
+  /** Serve can ask a Desktop session's approval questions in the topic; an older one cannot. */
+  desktopApprovals = false;
   /**
    * What serve says a Telegram-started turn starts under, and how long an approval waits (flow 396).
    * Undefined when the serve that answered is older than this client: the shell then keeps today's
@@ -459,7 +463,7 @@ export class RemoteClient {
    * approval and the Telegram user who pressed, so the shell can audit it and report what became of an
    * "Always" press with {@link reportApprovalResult}. Same fail-closed rule: no press is a deny.
    */
-  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
+  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; denyOnly?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
     if (!this.connected || options.signal?.aborted === true) {
       return { decision: "deny", undelivered: true };
     }
@@ -468,6 +472,9 @@ export class RemoteClient {
       prompt,
       timeoutMs,
       ...(options.remember === undefined ? {} : { remember: options.remember }),
+      ...(options.denyOnly === true ? { denyOnly: true } : {}),
+      ...(options.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(options.inDesktop === true ? { inDesktop: true } : {}),
     };
     let approvalId: string;
     try {
@@ -634,9 +641,9 @@ export class RemoteClient {
   }
 
   /** Best effort: serve ends a prompt the shell no longer needs. A failure leaves the topic message to expire by itself. */
-  private async closePrompt(promptId: string, by: "shell" | "cancelled" = "cancelled"): Promise<void> {
+  private async closePrompt(promptId: string, close: Pick<PromptCloseBody, "by" | "where"> = { by: "cancelled" }): Promise<void> {
     try {
-      await this.post("prompt-close", { sessionId: this.options.sessionId, promptId, by });
+      await this.post("prompt-close", { sessionId: this.options.sessionId, promptId, ...close });
     } catch {
       // The prompt expires on its own.
     }
@@ -927,6 +934,7 @@ export class RemoteClient {
       this.name = result.name;
       this.threadId = result.threadId;
       const topicMatch = typeof result.topicUrl === "string" ? /^https:\/\/t\.me\/c\/[0-9]+\/([1-9][0-9]*)$/.exec(result.topicUrl) : null;
+      this.desktopApprovals = result.desktopApprovals === 1;
       this.topicUrl = topicMatch !== null && Number(topicMatch[1]) === result.threadId ? result.topicUrl : undefined;
       this.runTimeoutMs = result.runTimeoutMs;
       this.permissionMode = result.permissionMode;

@@ -470,6 +470,15 @@ export function childRequestTitle(name: string, request: ChildPermissionRequest)
   return `@${name}: ${line.length > 200 ? `${line.slice(0, 200)}…` : line}`;
 }
 
+/**
+ * What a card outside the app shows of a child's command: the command, the folder it runs in, and every other argument the
+ * vendor sent with it (a timeout, "run in the background", "without the sandbox").
+ */
+export function childCommandArgs(request: ChildPermissionRequest, worktree: string): Record<string, unknown> {
+  const input = typeof request.input === "object" && request.input !== null && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
+  return { ...input, command: request.command ?? "", cwd: request.cwd === undefined ? worktree : path.resolve(worktree, request.cwd) };
+}
+
 let requestSeq = 0;
 
 /** The gate (§2.4). `client` is the server's `session/request_permission` and its withdrawal. */

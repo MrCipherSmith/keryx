@@ -17,8 +17,10 @@ import { callerSessionEnv } from "../lib/caller-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { basename, resolve as resolvePath } from "node:path";
 import { RemoteClient } from "../remote/client";
+import { MAX_APPROVAL_TIMEOUT_MS, MIN_APPROVAL_TIMEOUT_MS } from "../remote/protocol";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
+import { topicApproval, type TopicApproval, type TopicCard } from "./topic-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards } from "./assistant-done-cards";
 import { createLimitCards, followUpStoppedNote, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
@@ -28,14 +30,14 @@ import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, relayedQuestionNotice, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
-import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions, type RegistryAnswerActor } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions, type ApprovalLegContext, type RegistryAnswerActor } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
 import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
-import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
+import { ACP_TELEGRAM_SESSION_METHOD, modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
 import {
   agentContextWindow,
   buildAgentSystemInstruction,
@@ -257,7 +259,8 @@ import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSess
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, type ChildChannelDeps } from "./child-channel";
 import { childEditPatch } from "./child-edit-patch";
-import { createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
+import { hcAgentLaunchesOf } from "../lib/command-risk";
+import { childCommandArgs, createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
 import { assistantAnswersFirst, releaseToOwner } from "../assistant/assistant-hold";
 import { readChatMode, writeChatMode } from "../assistant/chat-mode";
 import { continueTargetOf } from "../assistant/done-card";
@@ -977,6 +980,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly overLimit?: boolean;
     /** Where the turn's work began, as its own asks are held to it (`work-origin.ts`). Absent: the turn asks by the session's mode. */
     origin?: () => WorkOrigin;
+    /** Its asks go to the app and the session's own topic only: not to the assistant's inbox, not to a shared Hub session. */
+    readonly topicOnly?: true;
     /**
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
@@ -1546,15 +1551,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /**
    * A question of a managed child whose work began with a message from outside: asked the way that turn's own questions
-   * are (the app's card, the topic's notice, the assistant's Telegram topic, a shared Hub session), though no turn may be
+   * are (the app's card, the session's topic, the assistant's Telegram topic, a shared Hub session), though no turn may be
    * running any more. The first valid answer wins; past the wait it is denied and the chat and the topic are told.
+   * For work started in the app (`topicOnly`) it reaches the app and the session's topic, and nothing else.
    */
   async function askForRemoteChild(
     sessionId: string,
     params: AcpRequestPermissionRequest,
     request: ChildPermissionRequest,
     context: ChildGateContext,
-    risk: { readonly destructive: boolean; readonly credentials: boolean; readonly ownerRisk?: string },
+    risk: { readonly destructive: boolean; readonly credentials: boolean; readonly hcAgentLaunch: boolean; readonly ownerRisk?: string },
+    topicOnly = false,
   ): Promise<AcpRequestPermissionResponse | "expired" | undefined> {
     let expired = false;
     // Its edit is read off the same card as keryx's own, so it goes to the assistant's broker as one.
@@ -1564,6 +1571,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       cancelled: false,
       permissionRequestIds: new Set(),
       task: `@${context.name}, a child agent`,
+      ...(topicOnly ? { topicOnly: true as const } : {}),
       permissionWait: {
         ms: Math.max(1, context.approvalTimeoutMs),
         timedOut: (subject) => {
@@ -1582,12 +1590,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const answer = await askPermissionFor(sessionId, asking, undefined, () => !context.signal.aborted && !stopping)({
         toolCall: params.toolCall,
         options: params.options,
+        child: `@${context.name}`,
         approval: {
           tool: request.kind === "execute" ? "shell_exec" : patch !== undefined ? "apply_patch" : request.tool,
           ...(request.kind === "edit" ? { kind: "edit" as const } : {}),
-          input: JSON.stringify(patch !== undefined ? { patch } : request.kind === "execute" && request.command !== undefined ? { command: request.command } : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
+          input: JSON.stringify(patch !== undefined ? { patch } : request.kind === "execute" && request.command !== undefined ? childCommandArgs(request, context.worktree) : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
           // A child's request is its own text: only the operator answers it, whatever the assistant may answer itself.
-          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), ...(risk.ownerRisk === undefined ? {} : { ownerRisk: risk.ownerRisk }), untrustedOrigin: true, subagent: true, subagentId: context.runId },
+          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), ...(risk.hcAgentLaunch ? { hcLaunch: hcAgentLaunchesOf(request.command ?? "").join(", ") } : {}), ...(risk.ownerRisk === undefined ? {} : { ownerRisk: risk.ownerRisk }), untrustedOrigin: true, subagent: true, subagentId: context.runId },
         },
       });
       return expired ? "expired" : answer;
@@ -2710,6 +2719,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     );
   }
 
+  /** Tells the topic that a request waits in Desktop and why it has no buttons there; never what the request holds. */
+  function sayRequestWaits(sessionId: string, generation: string, why: string): void {
+    void telegramBindings.send(sessionId, generation, `A permission request waits in Keryx Desktop. ${why}`).catch(() => false);
+  }
+
+  /** The question the session's topic gets for a request, or undefined once the topic was told that it waits in Desktop. */
+  function topicCardFor(sessionId: string, generation: string, context: ApprovalLegContext | undefined, ask: Parameters<AcpPermissionAsker>[0]): TopicCard | undefined {
+    const shown: TopicApproval = context === undefined
+      ? { kind: "desktop", why: "It cannot be shown here." }
+      : topicApproval({ context, options: ask.options, child: ask.child });
+    const why = shown.kind === "desktop" ? shown.why
+      : telegramBindings.canAskApproval(sessionId, generation) ? undefined
+      : "Update the Keryx background service to answer requests here.";
+    if (why !== undefined) sayRequestWaits(sessionId, generation, why);
+    return why === undefined && shown.kind === "card" ? shown : undefined;
+  }
+
   /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
   /**
    * `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003).
@@ -2751,13 +2777,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         options: [...ask.options],
       };
       let requestId: string | undefined;
-      const currentGeneration = telegramBindings.currentGeneration(sessionId);
-      const generation = ask.telegramPrompt === undefined ? undefined : currentGeneration;
-      if (generation === undefined && currentGeneration !== undefined) void telegramBindings.send(sessionId, currentGeneration, "Waiting for the Desktop operator to review a permission request.").catch(() => false);
-      const telegramPrompt = generation === undefined ? undefined : ask.telegramPrompt;
       /** Registry on: where the answer that came through the assistant's broker was given. */
       let viaBroker: RegistryAnswerActor | undefined;
-      const assistantLeg = assistant === undefined || ask.approval === undefined ? undefined : assistant.approvalLeg({
+      const approval: ApprovalLegContext | undefined = ask.approval === undefined ? undefined : {
         sessionId,
         project: registry.get(sessionId)?.resolvedRoot ?? "",
         sessionName: cardSessionName(sessionId),
@@ -2774,15 +2796,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // A call made after outside text was read is not covered by the owner's message.
         ...(profile !== "assistant" && turn.origin?.() === "assistant" && ask.approval.meta?.untrustedOrigin !== true ? { ownerAsked: true } : {}),
         ...registryLink(() => requestId, (actor) => { viaBroker = actor; }),
-      });
-      if (telegramPrompt !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
+      };
+      const assistantLeg = assistant === undefined || approval === undefined || turn.topicOnly === true ? undefined : assistant.approvalLeg(approval);
+      const generation = telegramBindings.currentGeneration(sessionId);
+      const topicCard = generation === undefined ? undefined : topicCardFor(sessionId, generation, approval, ask);
+      if (topicCard !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
         try {
           return await raceProjectedApproval({
             desktop: async () => {
               const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); openPermissionRecord(sessionId, id, params); });
               // The record is written once the race has claimed (or refused) this outcome: `desktopSettled` below.
               // Shared with the Hub only: a client that cannot be asked latches as it does for an unshared ask.
-              if (outcome.kind === "error" && telegramPrompt === undefined) {
+              if (outcome.kind === "error" && topicCard === undefined) {
                 clientAnswersPermissions = false;
                 options.logError(`acp: ${ACP_CLIENT_METHODS.sessionRequestPermission} refused by the client (${outcome.error.code}: ${outcome.error.message}); the call is denied`);
               }
@@ -2805,13 +2830,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             desktopSettled: (outcome, used) => {
               if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
             },
-            ...(generation !== undefined && telegramPrompt !== undefined
-              ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
-              : {}),
-            // A Telegram prompt exists for the routine root listing only (`routineRootListing`, agent-io.ts), and
-            // the Hub may answer a patch or a shell command only (`exactSummary`, hub-share.ts). The assistant leg
-            // (flow 540) joins every ask of an opted-in session, so one ask can reach the session topic and the
-            // assistant topic at once; the race holds for any mix of legs, and only the first valid claim settles.
+            // The buttons expire with the request, or before it: it waits in Desktop as long as it would without a topic.
+            ...(generation === undefined || topicCard === undefined ? {} : {
+              project: (signal, claim) => {
+                const undelivered = (): void => sayRequestWaits(sessionId, generation, "It could not be shown here.");
+                const limit = turn.permissionWait?.ms ?? Number.POSITIVE_INFINITY;
+                const timeoutMs = Math.min(MAX_APPROVAL_TIMEOUT_MS, Math.max(MIN_APPROVAL_TIMEOUT_MS, limit));
+                if (!telegramBindings.projectApproval(sessionId, generation, topicCard, { timeoutMs, outlives: limit > timeoutMs, signal, claim, undelivered })) undelivered();
+              },
+            }),
+            // One ask can reach the session's topic, the assistant's topic and the Hub at once: the race holds for any
+            // mix of legs, and only the first valid claim settles.
             ...(hub?.answerable === true ? { projectHub: hub.project } : {}),
             ...(assistantLeg === undefined ? {} : { assistant: assistantLeg }),
             current: (source) => !turn.cancelled && live() && registry.canPersist(sessionId) &&
@@ -2872,7 +2901,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     };
     // While the session is shared, every pending ask is visible to the Hub; it may answer only an eligible one.
     return async (ask): Promise<AcpRequestPermissionResponse | undefined> => {
-      const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined
+      const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined || turn.topicOnly === true
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
       let own: { requestId?: string } = {};
@@ -4280,10 +4309,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         permissions: createChildPermissionGate({
           sessionId,
           ownerRisk: ownerRiskFor(sessionId),
-          keepsTime: (context) => beganOutside(context.origin ?? "session"),
+          keepsTime: (context) => beganOutside(context.origin ?? "session") || telegramBindings.currentGeneration(sessionId) !== undefined,
           ask: async (request, onSent, asked) => {
             if (!clientAnswersPermissions || stopping) return undefined;
-            if (beganOutside(asked.context.origin ?? "session")) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification);
+            const outside = beganOutside(asked.context.origin ?? "session");
+            // An attached topic hears of a child of the app's own work as well, as it does of the session's other requests.
+            if (outside || telegramBindings.currentGeneration(sessionId) !== undefined) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification, !outside);
             const outcome = await requestChildPermission(sessionId, request, onSent);
             if (outcome.kind !== "result") return undefined;
             const result = outcome.result;
@@ -5188,6 +5219,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       registry.updateHandle(sessionId, updatedHandle);
       if (shellProfile) emitSessionSyncSignal({ type: "turn-completed", handle: updatedHandle, surface: "desktop", interactive: true });
       if (!turn.cancelled && finalText.trim()) mirror(finalText, true);
+      if (!turn.cancelled && result.providerError !== undefined) mirror(modelFailureNotice(result.providerError.message), true);
       if (bound?.launch.flow) settleIssueTurn(state.handle.dir);
       const pendingIssuePreparation = bound && (launchId !== undefined || resumePreparation)
         ? !issueQuestionsToRestore(state.handle.dir).length && await issuePreparationIncomplete(state.handle.dir, bound)

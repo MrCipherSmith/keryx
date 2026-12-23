@@ -483,6 +483,12 @@ export interface ApprovalBody {
    * Chosen by the shell from its own classification of the command, never from model text.
    */
   remember?: string;
+  /** Desktop only: the prompt could not be shown whole, so it gets Deny and no Allow. Serve says it knows this with `desktopApprovals`. */
+  denyOnly?: true;
+  /** Desktop only: the request stays open in Keryx Desktop when these buttons expire, and the message says so. */
+  openInDesktop?: true;
+  /** The request is a Desktop session's: when the connection to it is lost, the request stays open in Keryx Desktop. */
+  inDesktop?: true;
 }
 
 /** The shell's report of what became of an "Always" press (flow 396): serve edits the message once. */
@@ -513,7 +519,11 @@ export interface PromptCloseBody {
   promptId: string;
   /** What the topic message says: "shell" for an answer given in the shell, otherwise "cancelled". */
   by?: "shell" | "cancelled";
+  /** With `by: "shell"`: where exactly, for a Desktop session. An older serve ignores it and says "the shell". */
+  where?: AnsweredWhere;
 }
+/** Where a Desktop session's request was answered, when it was not in its topic. */
+export type AnsweredWhere = "desktop" | "assistant" | "hub";
 
 export interface AckBody {
   sessionId: string;
@@ -554,6 +564,8 @@ export interface StateBody {
 export interface RegisterResponse {
   topicUrl?: string;
   exactOwner?: boolean;
+  /** Serve knows a Desktop session's approval questions (`denyOnly`, `openInDesktop`). Absent from an older serve, which gets none. */
+  desktopApprovals?: 1;
   schemaVersion: string;
   name: string;
   threadId: number;

@@ -486,7 +486,7 @@ describe("review round 1: late and lost own answers (F2, F3, F7)", () => {
   type ClientInternals = {
     earlyChoices: Map<string, unknown>;
     resolveChoice(promptId: string, answer: ChoiceAnswer): void;
-    closePrompt(promptId: string, by: "shell" | "cancelled"): Promise<void>;
+    closePrompt(promptId: string, close: { by: "shell" | "cancelled" }): Promise<void>;
   };
   const internals = (client: RemoteClient): ClientInternals => client as unknown as ClientInternals;
   const promptIdOf = (prompt: FakeSentMessage): string => parseChoiceCallback((prompt.inlineKeyboard ?? []).flat()[0]?.callback_data as string)?.promptId as string;
@@ -545,7 +545,7 @@ describe("review round 1: late and lost own answers (F2, F3, F7)", () => {
     await until(() => (rig.api.message(prompt.messageId)?.text ?? "").includes("Own answer"), "confirmed as an own answer");
 
     // The shell had already dropped that answer for the dock's, and now says so.
-    await internals(client).closePrompt(promptId, "shell");
+    await internals(client).closePrompt(promptId, { by: "shell" });
     await until(() => (rig.api.message(prompt.messageId)?.text ?? "").includes("your own answer was not used"), "corrected");
     expect(rig.api.message(prompt.messageId)?.text ?? "").not.toContain("Own answer (user");
   });

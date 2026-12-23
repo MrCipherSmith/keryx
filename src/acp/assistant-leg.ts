@@ -367,6 +367,42 @@ function desktopRelayOn(dir: string | undefined): boolean {
   return loaded.ok && loaded.config.relayDesktopSessions;
 }
 
+/** The row a permission request is to the assistant: its class, and what a card may show of it. */
+export function approvalRow(context: ApprovalLegContext, asker?: AssistantAsker): AssistantRequest {
+  const askerField = asker === undefined ? {} : { asker };
+  const kind = context.kind ?? toolKindFor(context.tool);
+  return {
+    id: newRequestId(),
+    sessionId: context.sessionId,
+    project: context.project,
+    class: classifyRequest({
+      tool: context.tool,
+      kind,
+      project: context.project,
+      ...(context.meta === undefined ? {} : { meta: context.meta }),
+      ...(context.tool === "shell_exec" ? { command: context.input } : {}),
+      ...(kind === "edit" ? editPathsField(context.input) : {}),
+      ...askerField,
+    }),
+    kind,
+    tool: context.tool,
+    args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
+    ...editSummaryField(context),
+    reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
+    ...(context.meta?.ownerRisk === undefined ? {} : { ownerRisk: clip(context.meta.ownerRisk, OWNER_RISK_MAX) }),
+    raisedAt: new Date().toISOString(),
+    sessionStateRef: context.stateRef,
+    ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
+    ...(context.meta?.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
+    ...(context.operatorOnly === true ? { operatorOnly: true as const } : {}),
+    ...(context.ownerAsked === true ? { ownerAsked: true as const } : {}),
+    ...sessionNameField(context.sessionName),
+    ...sessionTaskField(context.sessionTask),
+    ...askerField,
+    ...registryField(context.registryId),
+  };
+}
+
 /**
  * The seam for a session that opted in, is the assistant's own chat, or belongs to the desktop app; `undefined`
  * otherwise. Reads the flag once.
@@ -451,37 +487,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
     approvalLeg(context) {
       return (signal, claim) => {
         if (relayUnavailable()) return;
-        const kind = context.kind ?? toolKindFor(context.tool);
-        const request: AssistantRequest = {
-          id: newRequestId(),
-          sessionId: context.sessionId,
-          project: context.project,
-          class: classifyRequest({
-            tool: context.tool,
-            kind,
-            project: context.project,
-            ...(context.meta === undefined ? {} : { meta: context.meta }),
-            ...(context.tool === "shell_exec" ? { command: context.input } : {}),
-            ...(kind === "edit" ? editPathsField(context.input) : {}),
-            ...askerField,
-          }),
-          kind,
-          tool: context.tool,
-          args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
-          ...editSummaryField(context),
-          reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
-          ...(context.meta?.ownerRisk === undefined ? {} : { ownerRisk: clip(context.meta.ownerRisk, OWNER_RISK_MAX) }),
-          raisedAt: new Date().toISOString(),
-          sessionStateRef: context.stateRef,
-          ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
-          ...(context.meta?.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
-          ...(context.operatorOnly === true ? { operatorOnly: true as const } : {}),
-          ...(context.ownerAsked === true ? { ownerAsked: true as const } : {}),
-          ...sessionNameField(context.sessionName),
-          ...sessionTaskField(context.sessionTask),
-          ...askerField,
-          ...registryField(context.registryId),
-        };
+        const request = approvalRow(context, asker);
         void relay(request, signal).then((result) => {
           if (result.kind !== "answered" || signal.aborted) return;
           const { answer } = result;

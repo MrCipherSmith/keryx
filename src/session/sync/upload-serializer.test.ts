@@ -1031,6 +1031,7 @@ describe("redactSensitiveText run twice", () => {
     `API_KEY="${hexKey}"`,
     `"ZAI_API_KEY": "${hexKey}.Kq3nZt7vXb1mR9wa"`,
     `Authorization: Bearer ${opaque}`,
+    `leaked credential: ${opaque}`,
     "mail someone@example.test now",
     "call +1 (415) 555-0132 today",
     "lives at 221 Baker Street.",
