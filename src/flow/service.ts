@@ -52,6 +52,7 @@ import { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { FLOW_DELIVERY_MODES, readDelivery } from "./delivery";
 export { hasLaneToLand } from "./lane";
+export { readyDecision, type HeldTask } from "./ready";
 import { DEFAULT_TASKS } from "./default-tasks";
 import {
   checkConfirmationToken,

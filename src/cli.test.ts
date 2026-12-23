@@ -400,6 +400,8 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       // Flow 571: a task's lane.
       "  keryx flow task lane <id> <taskId> --branch <branch> [--pr <url>]   (task-prs flows: the task's own branch and its pull request into the flow branch; `task done` then waits for that merge)\n",
       '  keryx flow task lane <id> <taskId> --clear --reason "<why>"   (take off a lane recorded by mistake; journaled)\n',
+      // Flow 571: every task that can start now.
+      '  keryx flow next <id> --ready [--json]   (every task that can start now: dependencies done, no open attempt, no file shared with work in flight; a task without recorded files is listed alone)\n',
       // Flow 469: only these additions and the declared implemented-line change are allowed.
       '  keryx flow base set <id> --base <branch> --reason "<why>"\n',
       '    [--accept-gate <gate|review:condition>]... --reason "<why>" [--answered-by <host:ref>] (fresh operator approval; no blanket --force)\n',

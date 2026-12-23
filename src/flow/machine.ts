@@ -422,7 +422,7 @@ export function dependencyIssues(tasks: readonly FlowTask[]): DependencyIssue[] 
  * and everything downstream of one, is equally unable to start, and naming only
  * the back-edge would send an operator to one task out of four.
  */
-function tasksInCycles(tasks: readonly FlowTask[]): string[] {
+export function tasksInCycles(tasks: readonly FlowTask[]): string[] {
   const known = new Set(tasks.map((task) => task.id.toUpperCase()));
   const remaining = new Map(
     tasks.map((task) => [
