@@ -11,11 +11,13 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { AwaitedReply } from "../assistant/awaited-replies";
+import { AUTOMATIC_REVIEW_NOTE } from "../commands/automatic-review";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { sessionTurnWatch } from "../lib/session-turn-mark";
 import { isInjectedUserMessage, loadArchive, resolveProjectRoot } from "../session";
 import { resolveSessionLeaseTiming, sessionLeaseState } from "../session/lease";
 import { sessionDir } from "../session/paths";
+import { SESSION_TASK_MAX } from "./assistant-leg";
 import { parseProjectReply, type ProjectReply } from "./assistant-project-replies";
 
 /** How often a reply that is looked for is looked for. */
@@ -30,20 +32,44 @@ const REPLY_NO_WORDS = "its turn ended without a final message: it was stopped o
 
 const squeezed = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/** What the turn that `task` started said last, or undefined while the history has no such turn. `after`: older messages are not it. */
-export function replyInHistory(history: readonly NormalizedMessage[], task: string, after: number, taken: ReadonlySet<string>): { readonly at: string; readonly text: string } | undefined {
-  const head = task.endsWith("…") ? task.slice(0, -1).trimEnd() : task;
+/** What a send says of its text (`AwaitedReply`). */
+type SentText = Pick<AwaitedReply, "task" | "clipped">;
+
+/** What keryx itself puts behind the text of a turn (`runAgentTurn`): a hook's context, then the automatic review's note. */
+const ADDED_AFTER_TEXT = [" [hook context] ", ` ${squeezed(AUTOMATIC_REVIEW_NOTE)}`];
+
+/**
+ * Whether a turn whose message is `content` is one that `sent` started: the whole text is the same, and only one that was
+ * cut is known by its head. A record that does not say (an earlier version's) was cut when it ends as a cut one does, at
+ * the full length.
+ */
+export function startedBy(content: string, { task, clipped }: SentText): boolean {
+  if (task === undefined) return false;
+  const text = squeezed(content);
+  if (clipped ?? (task.endsWith("…") && task.length >= SESSION_TASK_MAX - 1)) return text.length > task.length && text.startsWith(task.slice(0, -1));
+  return text === task || ADDED_AFTER_TEXT.some((added) => text.startsWith(task + added));
+}
+
+/** A turn a send started: when it began, its message, and what it said last. */
+export interface AnsweredTurn {
+  readonly at: string;
+  readonly content: string;
+  readonly text: string;
+}
+
+/** The first turn that `sent` started, or undefined while the history has none. `after`: older ones are not it, nor are those in `taken`. */
+export function replyInHistory(history: readonly NormalizedMessage[], sent: SentText, after: number, taken: ReadonlySet<string>): AnsweredTurn | undefined {
   const start = history.findIndex(
-    (message) => message.role === "user" && message.source === "assistant" && message.ts !== undefined && Date.parse(message.ts) >= after && !taken.has(message.ts) && squeezed(message.content).includes(head),
+    (message) => message.role === "user" && message.source === "assistant" && message.ts !== undefined && Date.parse(message.ts) >= after && !taken.has(message.ts) && startedBy(message.content, sent),
   );
-  const at = history[start]?.ts;
-  if (at === undefined) return undefined;
+  const first = history[start];
+  if (first?.ts === undefined) return undefined;
   const rest = history.slice(start + 1);
   const next = rest.findIndex((message) => message.role === "user" && !isInjectedUserMessage(message));
   const turn = next < 0 ? rest : rest.slice(0, next);
   const lastTool = turn.reduce((last, message, index) => (message.role === "tool" || (message.toolCalls?.length ?? 0) > 0 ? index : last), -1);
   const text = turn.slice(lastTool + 1).filter((message) => message.role === "assistant").map((message) => message.content.trim()).filter((said) => said.length > 0).join("\n\n");
-  return { at, text };
+  return { at: first.ts, content: first.content, text };
 }
 
 /** Which process holds the session at `project` now, for the record of a send it just took. */
@@ -63,13 +89,16 @@ interface Watched {
   lostSince?: number;
   /** The history file as it was read last: one that did not change is not read again. */
   stamp?: string;
+  /** The turn the last look found. */
+  turn?: AnsweredTurn;
   /** The history as it is now cannot be read. */
   unreadable?: boolean;
 }
 
 export interface ReplyRecoveryOptions {
   readonly dataDir?: string | undefined;
-  readonly found: (reply: ProjectReply) => void;
+  /** `turn`: the one that answered, when there is one. */
+  readonly found: (reply: ProjectReply, turn?: AnsweredTurn) => void;
   readonly logError: (message: string) => void;
   readonly now?: () => number;
   /** How long a session must look gone when it is not known which process had it. */
@@ -79,7 +108,7 @@ export interface ReplyRecoveryOptions {
 /** The awaited replies looked for on disk. `look` is one pass over them; the caller has the clock. */
 export class ReplyRecovery {
   private readonly watched = new Map<string, Watched>();
-  /** The turns already answered, by session: the same text sent twice is two turns. */
+  /** The turns already answered in this process, by session: the same text sent twice is two turns. Older ones are in `AwaitedReply.notTurns`. */
   private readonly taken = new Map<string, Set<string>>();
   private readonly now: () => number;
 
@@ -101,9 +130,32 @@ export class ReplyRecovery {
     return this.watched.size > 0;
   }
 
+  /** The turn that answered `wait`, whose reply Desktop brought: no other send of the same text gets it. */
+  answeredElsewhere(wait: AwaitedReply): AnsweredTurn | undefined {
+    try {
+      return this.take(wait, loadArchive(wait.project, wait.projectSessionId, this.options.dataDir));
+    } catch (error) {
+      this.logFailure({ wait }, error);
+      return undefined;
+    }
+  }
+
+  /** The turns of `projectSessionId` already answered in this process that began at `since` or later. */
+  answeredSince(projectSessionId: string, since: number): readonly string[] {
+    return [...(this.taken.get(projectSessionId) ?? [])].filter((at) => Date.parse(at) >= since);
+  }
+
+  private take(wait: AwaitedReply, history: readonly NormalizedMessage[]): AnsweredTurn | undefined {
+    const taken = this.taken.get(wait.projectSessionId) ?? new Set<string>();
+    const turn = replyInHistory(history, wait, Date.parse(wait.at), new Set([...taken, ...(wait.notTurns ?? [])]));
+    if (turn !== undefined) this.taken.set(wait.projectSessionId, taken.add(turn.at));
+    return turn;
+  }
+
   look(): void {
     for (const entry of [...this.watched.values()].sort((a, b) => Date.parse(a.wait.at) - Date.parse(b.wait.at))) {
       let reply: ProjectReply | undefined;
+      delete entry.turn;
       try {
         reply = this.replyTo(entry);
       } catch (error) {
@@ -113,7 +165,7 @@ export class ReplyRecovery {
       }
       if (reply === undefined) continue;
       this.watched.delete(entry.wait.requestId);
-      this.options.found(reply);
+      this.options.found(reply, entry.turn);
     }
   }
 
@@ -144,7 +196,6 @@ export class ReplyRecovery {
     }
     const stamp = stampOf(dir);
     if (stamp !== undefined && stamp !== entry.stamp && wait.task !== undefined) {
-      const taken = this.taken.get(wait.projectSessionId) ?? new Set<string>();
       let history: NormalizedMessage[] | undefined;
       let failure: unknown;
       try {
@@ -157,9 +208,9 @@ export class ReplyRecovery {
       entry.stamp = stamp;
       entry.unreadable = history === undefined;
       if (history === undefined) this.logFailure(entry, failure);
-      const said = history === undefined ? undefined : replyInHistory(history, wait.task, Date.parse(wait.at), taken);
+      const said = history === undefined ? undefined : this.take(wait, history);
       if (said !== undefined) {
-        this.taken.set(wait.projectSessionId, taken.add(said.at));
+        entry.turn = said;
         return this.reply(entry, said.text.length > 0 ? { status: "answered", text: said.text } : { status: "cancelled", reason: REPLY_NO_WORDS });
       }
     }

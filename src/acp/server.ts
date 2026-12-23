@@ -31,7 +31,7 @@ import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, relayedQuestionNotice, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
-import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions, type ApprovalLegContext, type RegistryAnswerActor } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskClipped, sessionTaskField, stateRefOf, type AcpAssistantOptions, type ApprovalLegContext, type RegistryAnswerActor } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -228,9 +228,10 @@ import {
   ProjectReplyWaits,
   type ProjectFollowUp,
   type ProjectReply,
+  projectName,
 } from "./assistant-project-replies";
-import { ReplyRecovery, REPLY_RECOVERY_POLL_MS, sessionHolder } from "./assistant-reply-recovery";
-import { AWAITED_REPLY_TRIES_MAX, type AwaitedReply, dropAwaitedReply, keepAwaitedReply, takeAwaitedReplies, updateAwaitedReply } from "../assistant/awaited-replies";
+import { type AnsweredTurn, ReplyRecovery, REPLY_RECOVERY_POLL_MS, sessionHolder, startedBy } from "./assistant-reply-recovery";
+import { AWAITED_REPLY_TRIES_MAX, type AwaitedReply, dropAwaitedReply, excludeAnsweredTurn, keepAwaitedReply, takeAwaitedReplies, updateAwaitedReply } from "../assistant/awaited-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownAssistantProjects, listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { ADDRESS_BOOK_CHAT_WAIT_MS, type AddressBook, addressBookDue, addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects } from "../assistant/address-book";
@@ -1228,8 +1229,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: an awaited reply was not ${what}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  let awaitedDamaged = false;
+  /** Said once: the damage stays until a write replaces the file, and the file is read again and again until then. */
+  const damagedAwaited = (): void => {
+    if (awaitedDamaged) return;
+    awaitedDamaged = true;
+    options.logError("acp: awaited-replies.json in the assistant folder is damaged; replies it kept may not be told, and the next write drops what cannot be read");
+  };
   /** The replies Desktop will not bring any more, looked for in the project sessions' own files. */
-  const replyRecovery = new ReplyRecovery({ dataDir: options.dataDir, found: (reply) => settleProjectReply(reply), logError: (message) => options.logError(`acp: ${message}`) });
+  const replyRecovery = new ReplyRecovery({ dataDir: options.dataDir, found: (reply, turn) => settleProjectReply(reply, turn), logError: (message) => options.logError(`acp: ${message}`) });
   let recoveryPoll: ReturnType<typeof setInterval> | undefined;
   const recoverReply = (wait: AwaitedReply, closed?: ProjectReply): void => {
     replyRecovery.watch(wait, closed);
@@ -1390,6 +1398,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       awaitedReplies.set(wait.requestId, wait);
       if ((wait.tries ?? 0) >= AWAITED_REPLY_TRIES_MAX) {
         options.logError(`acp: session ${sessionId}: the reply of session ${wait.projectSessionId} ended the chat's process ${wait.tries} times; it is not told again`);
+        const note = `The chat was stopped ${wait.tries} times while telling you what came of the work it sent to ${projectName(wait.project)}. It will not try again: look in that session.`;
+        sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+        chatBridge?.followUpStarted(undefined, true).note(`⚠️ ${note}`);
         drivenSessions.release(wait.requestId);
         replyDone(wait.requestId);
         continue;
@@ -1401,7 +1412,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   };
   const awaitedBy = (sessionId: string, held: (chat: string) => boolean): readonly AwaitedReply[] => {
     let kept: readonly AwaitedReply[] = [];
-    onAwaited("read", () => (kept = takeAwaitedReplies(brokerDir, sessionId, held)));
+    onAwaited("read", () => (kept = takeAwaitedReplies(brokerDir, sessionId, held, damagedAwaited)));
     return kept;
   };
   /**
@@ -1508,11 +1519,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       recoverReply(awaited, { ...reply, projectSessionId: awaited.projectSessionId });
       return;
     }
-    settleProjectReply(reply);
+    settleProjectReply(reply, awaited !== undefined && projectReplies.awaits(reply.requestId) ? replyRecovery.answeredElsewhere(awaited) : undefined);
   }
 
-  /** How the turn of a send ended, from Desktop or from the session's files: taken once, whichever comes first. */
-  function settleProjectReply(reply: ProjectReply): void {
+  /** How the turn of a send ended, from Desktop or from the session's files: taken once, whichever comes first. `turn`: the one in the session's history, when it is there. */
+  function settleProjectReply(reply: ProjectReply, turn?: AnsweredTurn): void {
     replyRecovery.forget(reply.requestId);
     // A request the session raised just before its turn ended is handed over before the reply, then the watch ends.
     if (drivenPoll !== undefined) pollDriven();
@@ -1529,6 +1540,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
       return;
     }
+    // Before the chat's turn: a process that starts after this one must not give this turn to another send of the same text.
+    if (awaited !== undefined && turn !== undefined) onAwaited("updated", () => excludeAnsweredTurn(brokerDir, awaited, turn.at, (other) => startedBy(turn.content, other)));
     const card = doneCards?.ended(followUp, awaited?.card);
     if (card !== undefined && awaited !== undefined) onAwaited("updated", () => updateAwaitedReply(brokerDir, awaited.requestId, { card }));
     const dropped = projectReplies.hold(followUp);
@@ -1940,15 +1953,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
       if (awaited) {
         const holder = sessionHolder(project, projectSessionId, options.dataDir);
+        // Turns answered while Desktop took this text: another send's.
+        const notTurns = replyRecovery.answeredSince(projectSessionId, sentAt.getTime());
         const kept: AwaitedReply = {
           requestId, chatSession: sessionId, projectSessionId, project, at: sentAt.toISOString(),
-          ...(sentTask === undefined ? {} : { task: sentTask }),
+          ...(sentTask === undefined ? {} : { task: sentTask, clipped: sessionTaskClipped(request.text) }),
+          ...(notTurns.length === 0 ? {} : { notTurns }),
           ...(workOrigin === undefined ? {} : { origin: workOrigin }),
           ...(errand === undefined ? {} : { errand }),
           ...(holder === undefined ? {} : { holder }),
         };
         awaitedReplies.set(requestId, kept);
-        onAwaited("kept", () => keepAwaitedReply(brokerDir, kept));
+        onAwaited("kept", () => keepAwaitedReply(brokerDir, kept, damagedAwaited));
         drivenSessions.drive(projectSessionId, requestId, wait, sentTask);
         watchDriven();
       } else {
