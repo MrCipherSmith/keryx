@@ -5026,6 +5026,8 @@ A `closed` flow takes no work until `keryx flow reopen`:
 - `flow task add`, `task done`, `task attempt` and `task depends`, `flow ac
   confirm`, `ac update` and `ac reseal`, and `flow base set` refuse it, write
   nothing and name `keryx flow reopen`. A `done` flow still accepts them.
+  So do `flow task plan`, `flow task lane`, `flow delivery set` and
+  `flow branch set`.
 - `flow block` refuses it, and no other status change leaves `closed`.
 - `flow next` answers that the flow is closed, and so does a `flow-next` trigger.
 - It never stands in for new work. `flow init --issue`, Desktop's **Create Flow**

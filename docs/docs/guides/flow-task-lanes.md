@@ -40,8 +40,9 @@ to get the updated `flow-orchestrator`. The mode needs a GitHub remote and a
 working `gh`.
 
 In an interactive session, say it in your own message, for example *"run this
-flow with delivery task-prs"*. Or set it yourself, before the first task has an
-attempt (after that it is fixed). Either when creating the flow:
+flow with delivery task-prs"*. Or set it yourself, before any task has an attempt
+or a lane and before any `implement`, `test` or `docs` task is done (skipped ones
+do not count); after that it is fixed. Either when creating the flow:
 
 ```bash
 keryx flow init --title "<what>" --delivery task-prs
@@ -54,9 +55,10 @@ keryx flow delivery set <id> task-prs --reason "<why>"
 ```
 
 The flow needs a branch of its own: create it from the base and switch to it
-before `keryx flow start`, which records the checkout's branch. keryx refuses the
-base branch. Check the `branch:` line of `keryx flow status <id>`; if it is
-missing or names the wrong branch, record the right one:
+before `keryx flow start`, which records the checkout's branch. keryx refuses only
+the flow's recorded base (the default branch when none is recorded). Check the
+`branch:` line of `keryx flow status <id>`; if it is missing, names the default
+branch, or names a branch you did not create for this flow, record the right one:
 
 ```bash
 keryx flow branch set <id> --branch <branch> --reason "<why>"
@@ -111,9 +113,10 @@ never merges with `--auto`.
 ## Which model each task gets
 
 The tier is computed by keryx from recorded facts, not rated by a model:
-sensitive criteria and large or widely used files make a task `deep`, a small
-change that nothing depends on or that writes no code makes it `light`, the rest
-is `standard`, and a retry raises it. The exact rules are under
+sensitive criteria, many files (8 or more) or widely used files (20 or more
+dependants) make a task `deep`, a small change that nothing depends on or that
+writes no code makes it `light`, the rest is `standard`, and a retry raises it.
+The exact rules are under
 [`flow task plan`](../cli-reference.md#task-plan-files-tier-and-model).
 
 Tiers are absolute: `deep` means the largest size class of your provider even if
