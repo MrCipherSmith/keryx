@@ -55,6 +55,23 @@ The first row is an upper limit. It is decided by whether the words of the call 
 
 Recommended order: S1, then a trial of S2. S3 and S4 are not worth their own change now.
 
+## S2 trial (2026-12-23)
+
+One round, `claude-opus-5-6` for every reviewer. The trial type had Read, Bash and Write and no skill listing. Three reviewers also ran as `general-purpose` with the same task, in both waves.
+
+| Six pairs | Trial type | `general-purpose` |
+|---|---|---|
+| Context at the first turn, median | 9.9k | 53.0k |
+| Spend | 1,566k | 2,209k |
+| Turns | 44 | 50 |
+| Tool calls | 141 | 153 |
+
+- Spend was 29% lower, more than the 13% estimated at a start of 30k, because the start was far smaller than assumed.
+- `review-security-code`: the same findings. `review-testing-practices`: the trial type found everything the control did, and two more in wave 2.
+- `review-logic`: the control found the round's major in both waves, the trial type in neither. The trial runs never opened `flow-orchestrator` or `job-orchestrator`, which call the changed skill; the controls did, 5 and 7 times. A likely cause is that the trial type is not shown the list of skills; this is not proven. Other trial reviewers did find the major.
+- Before S2 can be adopted, the reviewer has to be told to look at who calls a changed skill or command, and the pairs have to be run again.
+- S1 in the same round: 33% of reviewer turns carried one call, against 80% before, with 3.3 calls per turn. The rounds differ in code and partly in model, so this is an indication, not a comparison.
+
 ## Not covered
 
 - Whether S1 changes what reviewers find. A trial has to compare findings as well as spend.

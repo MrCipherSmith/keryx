@@ -2,16 +2,16 @@
 // runs this small enough to start a review round in? Read-only. Nothing from the
 // transcript is printed but a token count.
 
-import { homedir } from "node:os";
-import path from "node:path";
-import { optionValue, rejectUnknownFlags } from "../lib/args";
+import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
-import { readSessionContext, type UnknownContextReason } from "../metrics/skill-runs/session-context";
+import { readSessionContext, type UnknownContextReason } from "../metrics/skill-runs/claude-session-context";
+import { claudeConfigDir } from "../metrics/skill-runs/claude-transcript";
 
 /**
- * The largest context a round starts in without a question. A fresh session needs
- * about 208k tokens before its first reviewer, so a lower limit would call a new
- * session large as well; the rest is room for a short exchange before the round.
+ * The largest context a round starts in without a question. When the check runs, a
+ * new session holds between about 87k tokens (its first turn) and 175k (with both
+ * skill files read), measured in one trial. The rest is room for a short exchange:
+ * a restart costs a new start of its own, so it has to save more than that.
  */
 export const DEFAULT_CONTEXT_LIMIT_TOKENS = 250_000;
 /** Bump on a removed or renamed field. */
@@ -55,6 +55,8 @@ export interface SessionContextReport {
 export interface SessionContextDeps {
   readonly cwd?: string;
   readonly configDir?: string;
+  /** For tests: the home folder behind the default configuration folder. */
+  readonly home?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -68,14 +70,18 @@ function refuse(what: string): never {
   throw new Error(`\`keryx review session-context\`: ${what}`);
 }
 
-/** A refusal never repeats a value: it may hold lines of someone else's text. */
+/**
+ * A refusal never repeats an argument: it may hold lines of someone else's text. That is why unknown flags are
+ * refused here and not by `rejectUnknownFlags`, which prints them.
+ */
 function parseArguments(args: string[]): Arguments {
-  rejectUnknownFlags(args, FLAGS, "review session-context", { valueFlags: VALUE_FLAGS });
   const seen = new Set<string>();
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] as string;
     if (!arg.startsWith("--")) refuse("takes no positional argument. See: keryx review session-context --help");
     const name = arg.split("=", 1)[0] as string;
+    if (!(FLAGS as readonly string[]).includes(name)) refuse(`unknown option. Accepted: ${FLAGS.join(", ")}.`);
+    if (name === "--json" && arg !== name) refuse("--json takes no value.");
     if (seen.has(name)) refuse(`${name} is given twice.`);
     seen.add(name);
     if (arg === name && (VALUE_FLAGS as readonly string[]).includes(name)) {
@@ -113,7 +119,7 @@ export async function sessionContextReport(
 ): Promise<SessionContextReport> {
   const env = deps.env ?? process.env;
   const reading = await readSessionContext({
-    configDir: deps.configDir ?? (env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude")),
+    configDir: deps.configDir ?? claudeConfigDir(env, deps.home),
     sessionId: env.CLAUDE_CODE_SESSION_ID,
   });
   const { limit, target } = options;

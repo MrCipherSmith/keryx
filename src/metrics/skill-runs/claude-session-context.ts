@@ -2,8 +2,7 @@
 // main transcript. Read-only: only token counts leave this module.
 
 import { open, readdir, stat } from "node:fs/promises";
-import path from "node:path";
-import { parseEntry, usageOf } from "./claude-transcript";
+import { claudeProjectsDir, mainTranscriptPath, modelTurnMessage, parseEntry, usageOf } from "./claude-transcript";
 import { contextOf } from "./pricing";
 
 export type UnknownContextReason = "no-session-id" | "invalid-session-id" | "no-transcript" | "no-usage" | "unreadable";
@@ -38,7 +37,7 @@ async function findTranscript(projectsDir: string, sessionId: string): Promise<{
   let found: { file: string; modifiedAt: number } | undefined;
   let unreadable = false;
   for (const folder of folders) {
-    const file = path.join(projectsDir, folder, `${sessionId}.jsonl`);
+    const file = mainTranscriptPath(projectsDir, folder, sessionId);
     try {
       const info = await stat(file);
       // A pipe or device in place of a transcript would block the read.
@@ -55,9 +54,9 @@ async function findTranscript(projectsDir: string, sessionId: string): Promise<{
 /** The context of the model turn a line records; nothing for any other, sidechain, synthetic or damaged line. */
 function contextOfLine(line: string): number | undefined {
   const entry = parseEntry(line);
-  if (entry === undefined || entry.type !== "assistant" || entry.isSidechain === true) return undefined;
-  const message = entry.message as Record<string, unknown> | null | undefined;
-  if (typeof message !== "object" || message === null || message.model === "<synthetic>") return undefined;
+  if (entry === undefined || entry.isSidechain === true) return undefined;
+  const message = modelTurnMessage(entry);
+  if (message === undefined) return undefined;
   const tokens = contextOf(usageOf(message.usage));
   return tokens > 0 ? tokens : undefined;
 }
@@ -94,7 +93,7 @@ export async function readSessionContext(options: SessionContextOptions): Promis
   if (sessionId === undefined || sessionId === "") return { ok: false, reason: "no-session-id" };
   // Checked before it becomes part of a path.
   if (!SESSION_ID.test(sessionId)) return { ok: false, reason: "invalid-session-id" };
-  const found = await findTranscript(path.join(options.configDir, "projects"), sessionId);
+  const found = await findTranscript(claudeProjectsDir(options.configDir), sessionId);
   if ("reason" in found) return { ok: false, reason: found.reason };
   try {
     const tokens = await lastContext(found.file, options.firstPieceBytes ?? FIRST_PIECE_BYTES);

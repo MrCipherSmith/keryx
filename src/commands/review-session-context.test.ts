@@ -1,10 +1,10 @@
 // Flow 570 T9: `keryx review session-context`, its verdicts, refusals and output.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { reviewCommand } from "./review";
+import { printReviewHelpFor, reviewCommand } from "./review";
 import { DEFAULT_CONTEXT_LIMIT_TOKENS, runReviewSessionContext, type SessionContextDeps } from "./review-session-context";
 
 const ID = "1f0e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
@@ -75,6 +75,18 @@ describe("verdicts", () => {
     await runReviewSessionContext(["--json"], { cwd: root, env: { CLAUDE_CODE_SESSION_ID: ID, CLAUDE_CONFIG_DIR: root } });
     expect(json()).toMatchObject({ verdict: "small", tokens: 42 });
   });
+
+  test("without CLAUDE_CONFIG_DIR, or with an empty one, it is .claude in the home folder", async () => {
+    session(42);
+    const home = path.join(root, "home");
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    renameSync(path.join(root, "projects"), path.join(home, ".claude", "projects"));
+    for (const extra of [{}, { CLAUDE_CONFIG_DIR: "" }]) {
+      logged = [];
+      await runReviewSessionContext(["--json"], { cwd: root, home, env: { CLAUDE_CODE_SESSION_ID: ID, ...extra } });
+      expect(json()).toMatchObject({ verdict: "small", tokens: 42 });
+    }
+  });
 });
 
 describe("output", () => {
@@ -94,9 +106,37 @@ describe("output", () => {
     expect(handoff.split("\n")).toHaveLength(1);
   });
 
+  test("a small context hands nothing off, a target or not", async () => {
+    await runReviewSessionContext(["--json", "--limit", "5", "--target", PR], session(5));
+    expect(json()).toMatchObject({ verdict: "small", handoff: null });
+  });
+
+  test("from a subfolder the prompt names the checkout root", async () => {
+    const cwd = path.join(root, "src", "deep");
+    mkdirSync(cwd, { recursive: true });
+    await runReviewSessionContext(["--json", "--limit", "1", "--target", PR], { ...session(5), cwd });
+    const handoff = json().handoff as string;
+    expect(handoff).toContain(`${path.basename(root)}"`);
+    expect(handoff).not.toContain("deep");
+  });
+
+  test("the text output names the verdict, the size and the prompt", async () => {
+    await runReviewSessionContext(["--limit", "1", "--target", PR], session(5));
+    const lines = logged.join("\n").split("\n");
+    expect(lines.slice(0, 3)).toEqual(["verdict: large", "context: 5 tokens (limit 1)", "prompt for a new session:"]);
+    expect(lines[3]).toContain(PR);
+    expect(lines).toHaveLength(4);
+  });
+
+  test("the text output says why the context is unknown", async () => {
+    await runReviewSessionContext(["--limit", "1"], { configDir: root, cwd: root, env: {} });
+    expect(logged.join("\n")).toBe("verdict: unknown (no-session-id)\ncontext: not measured (limit 1)");
+  });
+
   test("neither output carries text from the transcript", async () => {
     const deps = session(5);
     await runReviewSessionContext(["--limit", "1", "--target", PR], deps);
+    expect(logged.join("\n")).toContain("verdict: large");
     await runReviewSessionContext(["--limit", "1", "--target", PR, "--json"], deps);
     expect(logged.join("\n")).not.toContain(MARKER);
     expect(errors).toEqual([]);
@@ -119,8 +159,22 @@ describe("refusals", () => {
     }
   });
 
+  test("no argument is repeated, whichever check refuses it", async () => {
+    for (const args of [
+      ["--target", `--x\n${MARKER}`], [`--${MARKER}`], [`--${MARKER}=1`], [`--json=${MARKER}`], [MARKER], [`-${MARKER}`],
+      ["--limit", MARKER], ["--target", `a ${MARKER}`],
+    ]) {
+      errors = [];
+      logged = [];
+      process.exitCode = 0;
+      await runReviewSessionContext(args, session(5));
+      expect({ args, exit: process.exitCode, out: logged.length, errors: errors.length }).toEqual({ args, exit: 1, out: 0, errors: 1 });
+      expect(errors.join("\n")).not.toContain(MARKER);
+    }
+  });
+
   test("pull request URLs and refs are accepted", async () => {
-    for (const target of [PR, "main", "feat/x", "origin/main...HEAD", "HEAD~3", "v1.2.0", "12", "3f2a9c1"]) {
+    for (const target of [PR, "https://ghe.example.com:8443/o/r/pull/1", "main", "feat/x", "origin/main...HEAD", "HEAD~3", "v1.2.0", "12", "3f2a9c1"]) {
       process.exitCode = 0;
       await runReviewSessionContext(["--target", target], session(5));
       expect({ target, exit: process.exitCode }).toEqual({ target, exit: 0 });
@@ -142,8 +196,22 @@ describe("refusals", () => {
 });
 
 describe("registration", () => {
-  test("`keryx review session-context --help` reaches the command", async () => {
-    await reviewCommand(["session-context", "--help"]);
-    expect(logged.join("\n")).toContain("keryx review session-context [--limit <tokens>]");
+  // The group help also names the command, so each check looks for text only the command itself prints.
+  test("`keryx review session-context` reaches the command", async () => {
+    await reviewCommand(["session-context", "--limit", "0"]);
+    expect(process.exitCode).toBe(1);
+    expect(errors.join("\n")).toContain("--limit takes a positive whole number of tokens.");
+  });
+
+  test("its help is its own, from the help table and from the command", async () => {
+    printReviewHelpFor(["session-context"]);
+    const fromTable = logged.join("\n");
+    expect(fromTable).toContain("Verdicts: small");
+    expect(fromTable).not.toContain("keryx review slice");
+    for (const flag of ["--help", "-h"]) {
+      logged = [];
+      await runReviewSessionContext([flag]);
+      expect(logged.join("\n")).toBe(fromTable);
+    }
   });
 });

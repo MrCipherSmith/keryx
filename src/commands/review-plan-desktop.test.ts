@@ -11,6 +11,7 @@ import { formatRecordLine } from "../review/dispatch-usage";
 import { checkDispatch } from "../review/dispatch-check";
 import { PR_CONTEXT_FILE } from "../review/pr-context";
 import type { SliceEntry, SliceManifest } from "../review/slice";
+import { BATCH_LOOKUPS } from "../review/reviewer-brief";
 import { writeWaveDrivers } from "../review/wave-drivers";
 import { resolveReviewWave } from "../review/wave-key";
 import type { PlanDeps, ReviewPlan } from "./review-plan";
@@ -89,6 +90,7 @@ test("fix, new and second-look drivers prepare their own validated contracts and
   expect(queue.blocked).toEqual([]);
   expect(queue.routedOut).toEqual(["review-style"]);
   expect(queue.calls).toHaveLength(3);
+  for (const call of queue.calls) expect(call.task.split(BATCH_LOOKUPS)).toHaveLength(2);
   const fix = payloads.find(p => p.is_fix_round)!;
   expect(fix.skill_path).toBe(definition);
   expect(fix.review_context.git.base).toBe("3".repeat(40));

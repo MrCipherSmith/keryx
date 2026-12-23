@@ -1,10 +1,11 @@
 // Flow 570 T9: the context of the running session, read from the end of its transcript.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { readSessionContext } from "./session-context";
+import { readSessionContext } from "./claude-session-context";
 
 const ID = "1f0e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 
@@ -70,7 +71,8 @@ describe("readSessionContext", () => {
   test("a turn without usage, or with an empty one, is passed over", async () => {
     const bare = JSON.stringify({ type: "assistant", message: { model: "model-x", content: [] } });
     const zero = JSON.stringify({ type: "assistant", message: { model: "model-x", usage: {}, content: [] } });
-    transcript([turn(4000), bare, zero].join("\n"));
+    const noMessage = JSON.stringify({ type: "assistant" });
+    transcript([turn(4000), bare, zero, noMessage].join("\n"));
     expect(await read()).toEqual({ ok: true, tokens: 4110 });
   });
 
@@ -85,9 +87,15 @@ describe("readSessionContext", () => {
   });
 
   test("the transcript is found in any project folder, the newest when several hold one", async () => {
-    transcript(turn(100), "-older", new Date("2026-01-01T00:00:00Z"));
-    transcript(turn(200), "-newer", new Date("2026-02-01T00:00:00Z"));
+    const older = new Date("2026-01-01T00:00:00Z");
+    const newer = new Date("2026-02-01T00:00:00Z");
+    // Both orders, so neither the first nor the last folder listed can win by its place.
+    transcript(turn(100), "-a", older);
+    transcript(turn(200), "-b", newer);
     expect(await read()).toEqual({ ok: true, tokens: 310 });
+    transcript(turn(100), "-a", newer);
+    transcript(turn(200), "-b", older);
+    expect(await read()).toEqual({ ok: true, tokens: 210 });
   });
 
   test("no usage anywhere is unknown", async () => {
@@ -103,6 +111,7 @@ describe("readSessionContext", () => {
   test("no projects folder, or no file for the id, is no-transcript", async () => {
     expect(await read()).toEqual({ ok: false, reason: "no-transcript" });
     mkdirSync(path.join(configDir, "projects", "-empty"), { recursive: true });
+    writeFileSync(path.join(configDir, "projects", "stray-file"), "");
     expect(await read()).toEqual({ ok: false, reason: "no-transcript" });
   });
 
@@ -110,6 +119,32 @@ describe("readSessionContext", () => {
     mkdirSync(path.join(configDir, "projects", "-p", `${ID}.jsonl`), { recursive: true });
     expect(await read()).toEqual({ ok: false, reason: "unreadable" });
   });
+
+  test.skipIf(process.platform === "win32")("a pipe in place of the transcript is unreadable and does not block", async () => {
+    const dir = path.join(configDir, "projects", "-p");
+    mkdirSync(dir, { recursive: true });
+    expect(spawnSync("mkfifo", [path.join(dir, `${ID}.jsonl`)]).status).toBe(0);
+    expect(await read()).toEqual({ ok: false, reason: "unreadable" });
+  });
+
+  // Root and Windows ignore these modes.
+  const modesHold = process.platform !== "win32" && process.getuid?.() !== 0;
+  for (const [what, blocked] of [
+    ["a transcript", ["projects", "-p", `${ID}.jsonl`]],
+    ["a project folder", ["projects", "-p"]],
+    ["the projects folder", ["projects"]],
+  ] as const) {
+    test.skipIf(!modesHold)(`${what} without read permission is unreadable`, async () => {
+      transcript(turn(100), "-p");
+      const target = path.join(configDir, ...blocked);
+      chmodSync(target, 0o000);
+      try {
+        expect(await read()).toEqual({ ok: false, reason: "unreadable" });
+      } finally {
+        chmodSync(target, 0o700); // so that the cleanup can remove it
+      }
+    });
+  }
 
   test("only a UUID is accepted as the id", async () => {
     transcript(turn(100));
