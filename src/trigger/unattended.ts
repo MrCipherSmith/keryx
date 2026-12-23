@@ -48,6 +48,8 @@ export const UNATTENDED_EXCLUDED_TOOLS: readonly string[] = [
   "search_tool",
   "use_tool",
   "spawn_subagent",
+  // Flow 567: spawns a whole review wave through `spawn_subagent`, so it is a subagent path too.
+  "review_dispatch",
   "ask_user",
   // Flow 295 (AC7): creating a schedule needs an operator's confirmation, and an unattended run has none.
   "schedule_create",
@@ -74,6 +76,9 @@ export const OPERATOR_CONFIRM_TOOL_NAMES: readonly string[] = [
   "review_complete",
   "flow_confirm",
   "flow_complete_exceptions",
+  // Flow 565 (AC4): closing a flow without completing it, and undoing that, are the operator's.
+  "flow_close",
+  "flow_reopen",
   "external_apply",
   "learn_accept",
   "learn_promote",
@@ -104,6 +109,9 @@ const FORBIDDEN_FLOW_VERBS: readonly RegExp[] = [
   // out of `completing`, belong to the operator.
   /\bflow\s+confirm\b/,
   /\bflow\s+recover\b/,
+  // Flow 565 (AC4): closing a flow without completing it, and reopening it. Case-insensitive,
+  // like `touchesFlowConfirm`, so a shouted spelling is not a way around the floor.
+  /\bflow\s+(?:close|reopen)\b/i,
   // A nested dispatch would run outside this run's spend reservation.
   /\btrigger\s+run\b/,
   // Flow 295 (AC5): only an operator creates, installs or changes a schedule —

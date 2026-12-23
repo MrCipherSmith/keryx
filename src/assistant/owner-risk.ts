@@ -42,13 +42,13 @@ import {
   touchesHumanConfirmation,
   type SimpleCommandRead,
 } from "../lib/command-risk";
-import { credentialUse, expandsSecret, isCredentialPath, wordNamesCredential } from "../lib/credential-access";
-import { databaseRisk, inlineCodeOf, inlineCodeRisk, isSqlClient, losesData } from "../lib/inline-code-risk";
+import { credentialUse, expandsSecret, isCredentialPath, isSecretVariable, wordNamesCredential } from "../lib/credential-access";
+import { databaseRisk, inlineCodeOf, inlineCodeRisk, isLocalUrl, isSqlClient, losesData, withoutLocalDeletes } from "../lib/inline-code-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { extractPatchText, parsePatchTargets } from "../lib/patch-risk";
 import { redirectionsOf } from "../lib/shell-syntax";
 import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
-import { type Heredoc, heredocsOf, READ_OUTPUT, readLine } from "./owner-risk-line";
+import { type Heredoc, heredocsOf, READ_OUTPUT, readLine, withoutHeredocs } from "./owner-risk-line";
 import { dependencyRisk, managerCallOf, runnerOf, scriptsOnDisk, workspacesOf } from "./owner-risk-packages";
 import { withoutPlainReads } from "./shell-answerable";
 
@@ -255,7 +255,7 @@ const PUBLISHES: readonly (readonly [command: string, operand?: RegExp])[] = [
   ["kubectl", /^(apply|create|delete|replace|patch|scale|rollout|set|edit|drain|cordon|run|expose|annotate|label)$/], ["oc", /^(apply|create|delete|replace|patch)$/],
   ["terraform", /^(apply|destroy|import|taint|state)$/], ["tofu", /^(apply|destroy|import|state)$/], ["pulumi", /^(up|destroy|import)$/], ["cdk", /^(deploy|destroy)$/], ["sam", /^deploy$/], ["serverless", /^(deploy|remove)$/], ["sls", /^(deploy|remove)$/],
   ["vercel", /^(?!(ls|list|logs|inspect|dev|whoami|build|link|help)$)/], ["netlify", /^deploy$/], ["wrangler", /^(deploy|publish|delete)$/], ["fly", /^(deploy|launch|destroy|scale)$/], ["flyctl", /^(deploy|launch|destroy|scale)$/], ["firebase", /^deploy$/], ["gcloud", /^(deploy|delete)$/], ["eas", /^(submit|update)$/], ["fastlane"], ["railway", /^(up|deploy)$/],
-  ["semantic-release"], ["release-it"], ["np"], ["goreleaser", /^release$/], ["ansible-playbook"], ["cap"],
+  ["semantic-release"], ["release-it"], ["np"], ["gh-pages"], ["goreleaser", /^release$/], ["ansible-playbook"], ["cap"],
   ["xcrun", /^(altool|notarytool)$/],
 ];
 const DEPLOY_WORD = /(^|[^a-z])(deploy|release|publish)(?![a-z])/i;
@@ -275,11 +275,13 @@ function publishRisk(words: readonly string[]): Risk | undefined {
   if ((name === "make" || name === "just" || name === "task" || name === "mage") && operands.some((word) => DEPLOY_WORD.test(word))) return publishes;
   if (name === "aws" && operands.some((word) => /^(deploy|delete-.*|rm|mv|sync|put-.*|create-.*|update-.*|terminate-.*)$/.test(word))) return publishes;
   if (name !== "gh" && name !== "glab") return undefined;
-  const [area, action] = operands;
+  // `gh pr -R owner/repo close 5`: the repository is no part of the command.
+  const [area, action] = operandsOf(words.filter((_word, i) => !/^(-R|--repo)$/.test(words[i - 1] ?? "")));
   if (area === "release" && action !== "list" && action !== "view" && action !== "download") return publishes;
   if ((area === "pr" || area === "mr") && action === "merge") return { kind: "publish", reason: "merges a pull request" };
+  if ((area === "pr" || area === "mr" || area === "issue") && action === "close") return { kind: "publish", reason: "closes a pull request or an issue" };
   if (area === "gist" && action !== "list" && action !== "view") return publishes;
-  const changes = (area === "repo" && !["view", "list", "clone"].includes(action ?? "")) || (area === "workflow" && !["view", "list"].includes(action ?? "")) || action === "delete" || (area === "api" && words.some((word) => /^(-X.*|--method.*|-f|-F|--field.*|--raw-field.*|--input.*)$/.test(word)));
+  const changes = (area === "repo" && !["view", "list", "clone"].includes(action ?? "")) || (area === "workflow" && !["view", "list"].includes(action ?? "")) || (area !== "search" && /^([a-z]+-)?delete$/.test(action ?? "")) || (area === "api" && words.some((word) => /^(-X.*|--method.*|-f|-F|--field.*|--raw-field.*|--input.*)$/.test(word)));
   return changes ? { kind: "publish", reason: "changes something on GitHub" } : undefined;
 }
 
@@ -378,11 +380,53 @@ function fetchedInto(words: readonly string[]): string[] {
 const LOCAL_HOST = /^(?:[a-z]+:\/\/)?(?:[^@/]*@)?(?:localhost|127\.[\d.]+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|[\w.-]+\.(?:localhost|local|test))(?:[:/?#]|$)/i;
 const SENDS: Risk = { kind: "sends", reason: "sends a file to another machine" };
 
+/** Programs that send mail. A script given to osascript, Mail and Messages included, asks as code (`codeRisk`). */
+const MAILERS: ReadonlySet<string> = new Set(["mail", "mailx", "sendmail"]);
+
+/** `curl -X DELETE`, `wget --method=DELETE`: something on a server is deleted. */
+function deletesOverHttp(words: readonly string[]): boolean {
+  const name = base(words[0]);
+  if (name !== "curl" && name !== "wget") return false;
+  const method = name === "curl" ? /^(-[A-Za-z]*X|--request=)(.*)$/ : /^(--method=)(.*)$/;
+  const args = words.slice(1);
+  return args.some((word, i) => /^delete$/i.test(method.exec(word)?.[2] ?? "") || (/^delete$/i.test(word) && /^(-[A-Za-z]*X|--request|--method)$/.test(args[i - 1] ?? "")));
+}
+
+const DELETE_REQUEST: Risk = { kind: "sends", reason: "sends a DELETE request to a server" };
+/** Options of curl and wget whose value is the next word; `other` can name a host or a file of URLs. An option not here leaves its value among the URLs. */
+const FETCH_OPTIONS = {
+  curl: { short: "AbcCdDeEFHmoQrTuUwXyYz", long: /^--(request|header|data(-\w+)*|json|form(-string)?|user|user-agent|cookie(-jar)?|output|max-time|connect-timeout|retry(-delay|-max-time)?|write-out|cacert|cert|key)$/, other: /^(-[A-Za-z]*[xK]|--(proxy|preproxy|socks|config|connect-to|resolve))/ },
+  wget: { short: "OoPtTU", long: /^--(method|header|body-data|body-file|user|password|user-agent|output-document|timeout|tries)$/, other: /^(-[A-Za-z]*[ie]|--(input-file|execute|config))/ },
+} as const;
+
+/** Whether every URL that curl or wget `words` calls is written out and of this machine. */
+function callsOnlyLocal(words: readonly string[]): boolean {
+  const options = FETCH_OPTIONS[base(words[0]) === "wget" ? "wget" : "curl"];
+  const urls: string[] = [];
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word.startsWith("--url=")) urls.push(word.slice(6));
+    else if (!word.startsWith("-")) urls.push(word);
+    else if (word.startsWith("--")) {
+      if (options.other.test(word)) return false;
+      if (options.long.test(word)) i += 1;
+    } else {
+      // The first letter that takes a value has the rest of the word, or else the next one.
+      const at = [...word].findIndex((letter, j) => j > 0 && options.short.includes(letter));
+      if (options.other.test(at < 0 ? word : word.slice(0, at + 1))) return false;
+      if (at === word.length - 1) i += 1;
+    }
+  }
+  return urls.length > 0 && urls.every(isLocalUrl);
+}
+
 /** A file sent to a host that is not this machine. */
 function sendRisk(words: readonly string[], input: Input): Risk | undefined {
   const name = base(words[0]);
   const args = words.slice(1);
   const operands = operandsOf(words);
+  if (MAILERS.has(name)) return args.length > 0 && args.every((word) => ONLY_SAYS.has(word)) ? undefined : { kind: "sends", reason: "sends a mail" };
+  if (deletesOverHttp(words) && !callsOnlyLocal(words)) return DELETE_REQUEST;
   if (name === "nc" || name === "ncat" || name === "netcat") return input.file !== undefined && !short(args, "l") && !operands.some((word) => LOCAL_HOST.test(word)) ? SENDS : undefined;
   if (name !== "curl" && name !== "wget") return undefined;
   const sends = name === "wget"
@@ -397,6 +441,44 @@ function sendRisk(words: readonly string[], input: Input): Risk | undefined {
   if (!sends) return undefined;
   const hosts = [...operands.filter((word) => /^[a-z]+:\/\//i.test(word) || LOCAL_HOST.test(word)), ...optionValues(args, "--url")];
   return hosts.length > 0 && hosts.every((host) => LOCAL_HOST.test(host)) ? undefined : SENDS;
+}
+
+const PRINTS_A_FILE = /\$\(\s*(cat\s|<)|`\s*cat\s/;
+
+/** `curl -d "$(cat file)"` sends the file as `-d @file` does. Read before substitutions are folded away. */
+function substitutedSendRisks(command: string): Risk[] {
+  if (!/\b(curl|wget)\b/.test(command) || !PRINTS_A_FILE.test(command)) return [];
+  const sends = readSimpleCommands(withoutHeredocs(command)).some(({ words, expanded }) => {
+    if (base(words[0]) !== "curl" && base(words[0]) !== "wget") return false;
+    const body = words.some((word, i) => {
+      if (expanded[i] !== true || !PRINTS_A_FILE.test(word)) return false;
+      return /^(-[A-Za-z]*[dF]|--data[\w-]*|--form[\w-]*|--json|--post-data|--body-data)$/.test(words[i - 1] ?? "") || /^(-[dF]|--(data[\w-]*|form|json|post-data|body-data)=)/.test(word);
+    });
+    const hosts = words.filter((word) => /^[a-z]+:\/\//i.test(word) || LOCAL_HOST.test(word));
+    return body && !(hosts.length > 0 && hosts.every((host) => LOCAL_HOST.test(host)));
+  });
+  return sends ? [SENDS] : [];
+}
+
+const SQL_FILE: Risk = { kind: "unreadable", reason: "runs an SQL file keryx has not read" };
+
+/** `psql -f file` and `psql < file`: the statements are in a file keryx has not read. */
+function sqlFileRisk(words: readonly string[], input: Input): Risk | undefined {
+  if (base(words[0]) !== "psql") return undefined;
+  const named = words.slice(1).some((word) => /^(-[qAtXaebxw1]*f|--file(=|$))/.test(word));
+  return named || (input.file !== undefined && !HARMLESS_TARGET.test(input.file)) ? SQL_FILE : undefined;
+}
+
+/** Quoted text and comments, where a pipe is only words; an unclosed quote takes the rest, in one pass. */
+const QUOTED_OR_COMMENT = /\\[\s\S]|(?<!\S)#[^\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'[^']*(?:'|$)/g;
+
+/** `cat file | psql` is the same. Bounded: a long line stays fast. */
+const pipesFileToPsql = (text: string): boolean =>
+  /\bcat[ \t]{1,20}[^|;&<\n]{1,1000}\|\s{0,20}(?:(?:docker|docker-compose|kubectl)[ \t][^|;&\n]{0,400}[ \t])?psql\b/.test(withoutHeredocs(text).replace(QUOTED_OR_COMMENT, "_"));
+
+/** An unquoted heredoc puts `${GITHUB_TOKEN}` itself into its text. */
+function heredocSecret(raw: string, line: Line): boolean {
+  return heredocsOf(raw, line.bodies).some(({ body, quoted }) => !quoted && [...body.matchAll(/(?<!\\)\$\{?([A-Za-z_]\w*)/g)].some((match) => isSecretVariable(match[1]!)));
 }
 
 function fileRisk(words: readonly string[], folders: readonly string[], context: OwnerRiskContext): Risk | undefined {
@@ -488,7 +570,7 @@ const FROM_NETWORK: Risk = { kind: "unreadable", reason: "runs code from the net
 function textRisks(runner: string, text: string, folders: readonly string[], line: Line, depth: number): Risk[] {
   if (depth >= SCRIPT_DEPTH_MAX) return [{ kind: "unreadable", reason: UNREADABLE }];
   if (runsLines(runner)) return commandRisks(text, folders, line, depth + 1);
-  const risk = inlineCodeRisk(runner === "ts-node" ? "node" : runner, text);
+  const risk = inlineCodeRisk(runner === "ts-node" ? "node" : runner, withoutLocalDeletes(text));
   return risk === undefined ? [] : [risk];
 }
 
@@ -628,6 +710,8 @@ const CARRIED_HEADS = (word: string | undefined): boolean =>
 function perFileRisk(words: readonly string[], folders: readonly string[], line: Line, depth: number): Risk | undefined {
   const name = base(words[0]);
   if ((name === "cp" || name === "mv" || name === "install") && !has(words, "-n", "--no-clobber")) return { kind: "overwrite", reason: "can overwrite files keryx cannot name" };
+  // `xargs curl -X DELETE http://localhost/a` adds URLs that are not on the line; with `{}` it only fills the word in.
+  if (deletesOverHttp(words) && !words.some((word) => word.includes("{}"))) return DELETE_REQUEST;
   return wordsRisk(words, folders, line, depth);
 }
 
@@ -652,6 +736,7 @@ function wordsRisk(words: readonly string[], folders: readonly string[], line: L
     publishRisk(words),
     fileRisk(words, folders, line),
     sendRisk(words, input),
+    sqlFileRisk(words, input),
     database === undefined ? undefined : { kind: "delete", reason: database },
     dependencies === undefined ? undefined : { kind: "runs", reason: dependencies },
     codeRisk(words, folders, line, depth, input),
@@ -678,17 +763,27 @@ function splitByEnv(rawWords: readonly string[]): string | undefined {
   return [rawWords[option]!.replace(/^(-[A-Za-z]*S|--split-string=?)/, ""), ...rawWords.slice(option + 1)].join(" ");
 }
 
+/** The command line `exec -l -c 'cmd args'` is given as one word. */
+function splitByExec(rawWords: readonly string[]): string | undefined {
+  if (base(rawWords[0]) !== "exec") return undefined;
+  const at = rawWords.findIndex((word, i) => i > 0 && !word.startsWith("-"));
+  return at > 1 && rawWords.slice(1, at).every((word) => /^-[cl]+$/.test(word)) && /\s/.test(rawWords[at]!) ? rawWords.slice(at).join(" ") : undefined;
+}
+
 function simpleRisks(read: SimpleCommandRead, folders: readonly string[], line: Line, depth: number): Risk[] {
   const { words, rawWords, raw } = read;
   const found: (Risk | undefined)[] = [];
-  const split = splitByEnv(rawWords);
+  const split = splitByEnv(rawWords) ?? splitByExec(rawWords);
   const credentials = split === undefined ? credentialUse(words, rawWords) : undefined;
   if (credentials !== undefined || expandsSecret(raw)) found.push({ kind: "credentials", reason: credentials ?? "uses a variable that holds a secret" });
+  if (heredocSecret(raw, line)) found.push({ kind: "credentials", reason: "uses a variable that holds a secret" });
   for (const { operator, target } of redirectionsOf(raw)) {
     if (operator.startsWith("<<")) continue;
     if (wordNamesCredential(target)) found.push({ kind: "credentials", reason: "touches credentials" });
     else if (operator !== "<" && operator !== "<&") found.push(writeRisk(target, folders, line, operator.includes(">>")));
   }
+  // `command -v mail` only says where the program is.
+  if (rawWords[0] === "command" && /^-[vV]$/.test(rawWords[1] ?? "")) return found.filter((risk) => risk !== undefined);
   if (rawWords.length > 1 && RUN_ASSIGNMENT.test(rawWords[0] ?? "")) found.push({ kind: "unreadable", reason: "changes which program a command runs" });
   const inner = read.inner ?? split;
   if (inner !== undefined) {
@@ -735,7 +830,7 @@ function shellBodyRisks(words: readonly string[], folders: readonly string[], li
 
 function commandRisks(command: string, from: readonly string[], line: Line, depth: number): Risk[] {
   const { variants, inner } = readLine(command, line.bodies);
-  const found = variants.flatMap((variant) => variantRisks(variant, from, line, depth));
+  const found = [...substitutedSendRisks(command), ...variants.flatMap((variant) => variantRisks(variant, from, line, depth))];
   if (inner.length > 0 && depth >= SCRIPT_DEPTH_MAX) return [...found, { kind: "unreadable", reason: UNREADABLE }];
   return [...found, ...inner.flatMap((one) => commandRisks(one, from, line, depth + 1))];
 }
@@ -764,6 +859,7 @@ function variantRisks(text: string, from: readonly string[], line: Line, depth: 
   // What one command of a pipe hands to the next: SQL to a database client, anything to a network one.
   const said = reads.flatMap((read) => (["echo", "printf"].includes(base(read.words[0])) ? [read.words.slice(1).join(" ")] : base(read.words[0]) === "cat" ? inputOf(read, line).texts : []));
   if (reads.some(({ words }) => words.some(isSqlClient)) && said.some(losesData)) found.push({ kind: "delete", reason: "deletes data from a database" });
+  if (pipesFileToPsql(text)) found.push(SQL_FILE);
   const listened = /\|\s*(nc|ncat|netcat)\s/.test(text) ? reads.filter(({ words }) => /^(nc|ncat|netcat)$/.test(base(words[0]))) : [];
   for (const { words } of listened) found.push(...[sendRisk(words, { texts: [], file: "-" })].filter((risk) => risk !== undefined));
   return found;

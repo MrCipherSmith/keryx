@@ -1,0 +1,313 @@
+[
+ {
+  "id": "review-degradation-w3:DEG-W3-001",
+  "severity": "minor",
+  "file": "src/commands/flow.ts",
+  "problem": "`closedFlowStateNote` (flow.ts, unchanged context in the slice) returns null for every status but `done`, and is the only caller of `uncommittedFlowStateNote` on the `flow status` path (printClosedFlowStateNote at the end of runStatus). The change adds a second terminal status, `closed`, whose `flow close` rewrites flow.json (service.ts close → save), but neither the helper nor `runClose` was extended: `runClose` prints only the failing gates and the undo hint. In a committed-storage project where the package is tracked, the closure stays uncommitted with no note, while a `done` flow in the same state gets one. The helper's name now also reads as 'the note for a closed flow' and returns null for exactly that status.",
+  "impact": "Minor: other clones and the PR keep seeing the flow as in-progress until someone notices the dirty flow.json by hand. Local-storage projects are unaffected (the folder is untracked, so the note is null anyway).",
+  "suggested_fix": "Treat `closed` like `done` in closedFlowStateNote (or rename it to finalFlowStateNote and accept both), and print it from runClose/runReopen the way completionStateNote is printed after a passed completion.",
+  "evidence": "Read slice-04 flow.ts hunks @@636,715 (closedFlowStateNote, completionStateNote) and @@1677,1758 (runClose/runReopen print no state note); head flow.ts:785 `await printClosedFlowStateNote(process.cwd(), flow)` is the only status-path caller; src/flow/uncommitted-state.ts:124-136 returns a note for any tracked dirty flow dir, so the status filter is the only gate; service.ts:1607-1614 writes status `closed` + closure via save(). Refute: searched the spec package for 'uncommitted'/'commit the closure' — no statement that a closed flow should stay silent; base had no `closed`, so this is a new terminal state not wired into the existing final-state helper (debt), not a change to an existing input.",
+  "reviewer": "review-degradation"
+ },
+ {
+  "id": "review-degradation-w4:F-001",
+  "severity": "major",
+  "file": "src/session/issues/issues-launch.ts",
+  "problem": "An issue whose only Flow is `closed` now reports work stage `none`. Desktop draws `none` as \"Create Flow\" (IssueWorkRow.tsx:15,23) or \"Prepare Flow\" (IssueOriginDetail.tsx:76-78, GitHubItemModal.tsx:297-299), and those buttons send `prepare-flow`. But issueWorkspace's prepare-flow still picks `linked ?? bound.launch.flow ?? result.flows[0] ?? ports.init(...)` (issues-launch.ts:108). findIssueFlows (flow/issue-source.ts:20-52) does not filter out closed packages, and the new test confirms the closed flow is still listed. So the closed package is result.flows[0], and the session is bound to it again. If init were reached, service.init (service.ts:861-826 region, `existing[0]`) would also return the existing closed flow. hydrate then marks the launch `prepared`, because status != initializing, while issueWorkspaceStages maps a launched `closed` status back to `none`. The button stays \"Create Flow\" and never creates a flow. On base (`workspace?.launch?.flow?.status ?? matches.find(f => f.flow.status !== \"done\")?.flow.status ?? matches[0]?.flow.status`, base issues-launch.ts:149), an issue with a dropped flow read `active` and the row offered Open Flow, so the label matched what the action did.",
+  "impact": "This is the scenario the PR exists for: an issue whose flow was abandoned or superseded and then closed. A Desktop user who presses Create Flow or Prepare Flow gets a preparation session bound to a closed, read-only package, and no new flow appears. The issue row keeps offering the same button forever, so the only way out is the CLI `flow init --issue <url> --new`. The result is wrong and the user is stuck.",
+  "suggested_fix": "Make the stage and the action agree. Either (a) in issueWorkspace prepare-flow, leave `closed` packages out of the `result.flows[0]` fallback and the `bound.launch.flow` reuse, and call init with separateIssueFlow when every match is closed (service.init otherwise returns the closed one as `existing`). Or (b) give a closed-only issue its own stage (for example `closed`, with Open Flow / Reopen) instead of `none`. Extend the flow 565 test in issues-launch.test.ts to run `prepare-flow` after the status edit and assert either a new flowDir or the new stage. The current test stops at `stage() === \"none\"` and so cannot see this.",
+  "class_scope": {
+   "sites": [
+    "src/session/issues/issues-launch.ts:149-154",
+    "src/session/issues/issues-launch.ts:108",
+    "apps/desktop/src/issues/IssueWorkRow.tsx:23",
+    "apps/desktop/src/issues/IssueOriginDetail.tsx:78",
+    "apps/desktop/src/github/GitHubItemModal.tsx:299"
+   ],
+   "enumeration_method": "search-derived: the graph listed apps/desktop/src/issues/model.ts and apps/desktop/src/platform/issues.ts as consumers of issues-contract.ts. I then ran `keryx ctx rg` for `stage === \"none\"|prepare-flow` over apps/desktop/src/issues, apps/desktop/src/github and platform/issues.ts. Every non-test site that turns stage `none` into a prepare-flow action is listed. Display-only sites (IssuesBoard.tsx:339, IssueDetail.tsx:123, GitHubPanel.tsx:461) show the stage label and are left out."
+  },
+  "evidence": "consumer-trace, read-only: issues-launch.ts:149-154 (head stage mapping) vs base `git show ea35d7ebf:src/session/issues/issues-launch.ts` line 149 (quoted above); IssueWorkRow.tsx:14-23 (`stage === \"none\" ? \"Create Flow\"` -> onAction(\"prepare-flow\")); IssueOriginDetail.tsx:76-78 and GitHubItemModal.tsx:297-299 (Prepare Flow when stage none); issues-launch.ts:89 (result.flows = findIssueFlows, unfiltered), :95-97 (a single match passes, so flow_choice_required is not raised), :108 (ref = linked ?? bound.launch.flow ?? result.flows[0] ?? init); issue-source.ts:44-47 (no status filter); hydrate issues-launch.ts:45,57,62 (closed -> stage prepared); issues-launch.test.ts flow-565 test asserts the closed flow is still in `flows`. Refute: read prepareAvailable (issue-flow-package.ts:6-12): it checks only the manifest and the skill, with no status guard. Read hydrate: it checks only id and source, with no closed guard. service.init issue reuse returns `existing[0]` with no status check. No guard found. The PR body does not mention the issue board.",
+  "reviewer": "review-degradation"
+ },
+ {
+  "id": "review-frontend-w2:F-001",
+  "severity": "minor",
+  "file": "src/acp/shell-views-ops.ts",
+  "line": 64,
+  "problem": "Closed rows get status closed:<kind> but detail omits the closure reason that the TUI renderer (src/tui/governance-flows.ts:107) adds; the body also omits closedSummaryLine.",
+  "impact": "Shell-profile operators cannot see why a flow was closed; the two governance surfaces disagree.",
+  "suggested_fix": "Append `closed <kind>: <reason>` to detail when flow.status === 'closed' && flow.closure !== undefined; optionally add closedSummaryLine(entries.flows) to the body.",
+  "reviewer": "review-frontend"
+ },
+ {
+  "id": "review-frontend-w4:F-002",
+  "severity": "minor",
+  "file": "src/tui/governance-flows.ts",
+  "problem": "The closed-flow action line tells the operator to run `keryx flow reopen <id>` without --reason; parseReopenReason (src/flow/closure.ts) throws 'flow reopen requires --reason' when it is absent.",
+  "impact": "The TUI's only reopen guidance names a command that is always refused. The test checks only toContain('keryx flow reopen 050'), so it does not catch this.",
+  "suggested_fix": "Render `keryx flow reopen ${flow.id} --reason \"<why>\"`, as templates.ts and completion-exceptions.md do, and assert the --reason part in governance-flows.test.ts.",
+  "evidence": "slice-05 lines 3005 (formatActionLine) and 73-78 (parseReopenReason); test at slice-05 line 2836.",
+  "reviewer": "review-frontend"
+ },
+ {
+  "id": "review-highload-w3:F-001",
+  "severity": "minor",
+  "file": "src/commands/operator-confirm-flow-close.ts",
+  "problem": "Concurrency A6 (TOCTOU), the operator-yes binding. buildCard reads the closure and shows `Closed as <kind>: <reason>` and `Comes back as: <fromStatus>`. ReopenPrepared keeps only { id, reason }. In apply, the confirm callback ignores the question the service builds under the lock (reopenQuestion over the current closure) and compares nothing with what was shown. The service then reopens whatever closure is current at that moment (service.ts:1621-1638). flow_close guards against exactly this with shownGates plus 'Gates changed; ask again.'. flow_reopen has no equivalent guard.",
+  "impact": "Trigger: a second session on the same checkout runs `flow reopen` and then `flow close` (CLI or card) on the same flow while this card is open. Closing with a different kind, or from a different status, is enough. The operator's yes then reopens closure B while the card showed closure A. The flow returns to B's fromStatus, not the 'Comes back as' value on the card, and the reopen is recorded as confirmed via shell-card or desktop-card against a closure the operator never saw. No data is lost: B moves to closureHistory. The approval record is wrong, though, and the restored status can differ from what was approved.",
+  "suggested_fix": "Bind the reopen card the same way the close card is bound. Store the shown closure's identity in ReopenPrepared ({ closedAt, kind, fromStatus, fromPreviousStatus }). In apply's confirm, re-read the flow (or receive the closure from the service) and throw 'Closure changed; ask again.' when it differs. A simpler alternative: compare the question argument passed to confirm with a reopenQuestion that buildCard built and stored in prepared.",
+  "class_scope": {
+   "sites": [
+    "src/commands/operator-confirm-flow-close.ts flowReopenSpec.apply (unbound)",
+    "src/commands/operator-confirm-flow-close.ts flowCloseSpec.apply (bound via shownGates)"
+   ],
+   "enumeration_method": "Every OperatorConfirmSpec this PR adds to operatorConfirmSpecs() (slice-04 line 919: flowCloseSpec, flowReopenSpec), checked for whether apply compares state with what buildCard showed. One of the two does not."
+  },
+  "evidence": "slice-04 lines 818-848 (flowReopenSpec: prepared = { id, reason }; apply confirm = async () => cardAnswer(confirmation)) against lines 791-799 (flow_close re-compares shownGates under the lock). src/flow/service.ts:1620-1638: reopen reads flow.closure inside mutate and restores reopenStatus(closure), with no expected-closure input.",
+  "reviewer": "review-highload"
+ },
+ {
+  "id": "review-highload-w4:F-001",
+  "severity": "minor",
+  "file": "src/flow/service.ts",
+  "line": 962,
+  "problem": "Idempotency G (cross-worktree id invariant). In `init()`, for a flow without an issue source, the id is written to the clone-wide allocation ledger only after the package exists: writeFlow (961), then recordAllocation (963). This PR adds a fallible step between the two: appendJournal (962), which runs only in local mode. If that append throws (ENOSPC, EACCES, EIO), init rejects after a complete, valid flow.json is on disk, and the ledger never records the number. In `local` mode the ledger is the only cross-worktree reservation. The packages are git-ignored, so `remoteFlowNumbers` never sees them, and each worktree's `.metaproject/flows/` holds only its own folders.",
+  "impact": "Trigger: two worktrees of one clone with flow.package_storage: local, plus one appendJournal failure in worktree A's `flow init`. A then holds a usable flow N. The scope lock is released, and `flow init` in worktree B computes nextFlowId from reservedIds (no N), remoteFlowNumbers (no N) and B's own folders (no N), so B also allocates N. This breaks the documented constraint that a number handed out is never reused across a clone's worktrees (memory constraints/flow-ids-allocated-per-clone.md). It needs an I/O failure, so it is minor. Before this PR, nothing that could fail sat between writeFlow and recordAllocation.",
+  "suggested_fix": "Keep the ledger write right after the package becomes valid. Either move the local-mode line ahead of writeFlow by passing it into the journal render (renderJournal(createdAt, { packageStorage: 'local' }), written by the writeFileAtomic at 960), or swap the order so `if (!source) await recordAllocation(scope, allocation)` runs before the appendJournal. The issue-sourced path already records before mkdir (889), which is the safer shape.",
+  "evidence": "slice-05 lines 911-913 (diff of service.ts init): `await writeFlow(...)`; `+ if (packageLocal) await appendJournal(...)`; `if (!source) await recordAllocation(scope, allocation);`. Current file src/flow/service.ts:889, 961-963. The ledger is the only cross-worktree id source in local mode: init passes `reservedIds(scope)` and `remoteFlowNumbers(cwd)` to nextFlowId (slice-05 lines 832-835), and the local-storage design keeps flow folders out of git (src/flow/package-storage.ts header).",
+  "reviewer": "review-highload"
+ },
+ {
+  "id": "review-logic-w4:F-001",
+  "severity": "minor",
+  "file": "src/commands/operator-confirm-flow-close.ts",
+  "line": 139,
+  "problem": "flow_close apply throws on drift; operatorConfirmTool.invoke (operator-confirm-tools.ts:256) wraps it as 'failed after the operator's yes ... do not call flow_close again until its cause is fixed: the same card fails the same way', contradicting 'ask again'. The exceptions card it is modelled on returns isError instead of throwing.",
+  "impact": "An agent obeying the wrapper does not re-ask; the flow stays open although a fresh card would succeed.",
+  "suggested_fix": "Catch the drift inside apply and return {output: 'Gates changed since the card was shown; nothing was closed. Call flow_close again to show a fresh card.', isError: true}; update the four drift tests to assert isError and calls.closed === 0.",
+  "evidence": "src/commands/operator-confirm-flow-close.ts:125-142; src/commands/operator-confirm-tools.ts:250-258; src/commands/operator-confirm-flow-exceptions.ts:37-41",
+  "reviewer": "review-logic"
+ },
+ {
+  "id": "review-performance-w3:F-001",
+  "severity": "minor",
+  "file": "src/commands/operator-confirm-flow-close.ts",
+  "problem": "The flow_close card's apply passes a confirm callback that calls flows.checkComplete (load + evaluateCompletionGates) and workingTreeHead again. service.close calls that callback under the flow lock immediately after it has already run completionCheck and workingTreeHead itself (service.ts:1571,1576). So each card apply makes two full gate evaluations under the lock (three with buildCard), versus one on the CLI path.",
+  "impact": "Once per operator card apply. The flow lock is held about twice as long, including a second tracker prStatus network call and git spawns, and other flow mutations on that flow wait meanwhile. It is not on a hot path, hence minor.",
+  "suggested_fix": "Have service.close pass its own computed check and head to confirm (e.g. confirm(question, { check, head })). The card compares shownGates(check, head) against prepared.shown without a second evaluation, and the comparison then binds to exactly the snapshot the closure records.",
+  "evidence": "operator-confirm-flow-close.ts apply: `confirm: async () => { const [check, treeHead] = await Promise.all([flows.checkComplete(...), workingTreeHead(ctx.projectRoot)]); ... }`. service.ts close: `const check = await completionCheck(input.cwd, dir, flow, undefined, undefined);` then `workingTreeHead(input.cwd)` then `await input.confirm(question)`, all inside mutate(). evaluateCompletionGates reads the tracker, review records and reports (service.ts:500-589).",
+  "reviewer": "review-performance"
+ },
+ {
+  "id": "review-pr-contract-w2b:PC-W3-002",
+  "severity": "minor",
+  "file": "src/commands/flow.ts",
+  "line": 1713,
+  "problem": "runClose passes signerIdentityArgs(cwd, optionValue(args, '--signed-by')) into closure.closedBy; help flow.ts:1963-1964, cli-reference.md:4885, complete-setup-and-agent-workflows.md:666 and .metaproject/modules/tasks.md:27 omit --signed-by.",
+  "reviewer": "review-pr-contract"
+ },
+ {
+  "id": "review-regression-w1b:RR-W2-001",
+  "severity": "major",
+  "file": "src/commands/trigger.ts",
+  "line": 335,
+  "problem": "`findEquivalentOpenFlow` counts any flow whose title equals the template and whose `status !== \"done\"` as already open. The change adds the terminal `FlowStatus` value `closed` (src/flow/types.ts) and `FlowService.close()` (src/flow/service.ts), and `service.list()` returns closed flows (it now also attaches `closure`). A closed flow is therefore matched here. Trigger: an operator runs `keryx flow close <id> --kind abandoned|landed|superseded` on a flow that an `open-flow` trigger with `skipIfOpen: true` created. Every later fire of that trigger takes the `skipped` branch, records `outcome: no-op`, and logs `flow <id> (..., status: closed) is already open for template ...`. No new flow is opened until someone reopens the closed one or renames it.",
+  "class_scope": {
+   "sites": [
+    "src/commands/trigger.ts:335"
+   ],
+   "enumeration_method": "`keryx ctx rg '\"done\"'` and `keryx ctx rg 'flow\\.status|\\.status ===|\\.status !=='` over every blast-radius entry that reads a flow status (hub/domain, hub/store, hub/server, hub/work/domain, review/managed, flow/store, flow/review-gate, tui/inspector-sources, commands/flow-check-ac, review/pr-context, sac/fwk-service, commands/goal-command, desktop review/prWork, commands/trigger, trigger-dispatch, trigger-agent-task, harness metaproject-tools, mcp/tools, tui-shell, commands/shell, harness run, native-runtime, desktop App.tsx). There were three 'not done means open' predicates. src/hub/store.ts:238 is unreachable: nothing in src/hub sets the hub `FlowStatus` to `closed`, and this change touches only that type in contracts.ts. apps/desktop/src/App.tsx:672 is already filed in wave 1. trigger-dispatch.ts:676 requires `in-progress`, so it already refuses closed flows. That leaves one breaking site."
+  },
+  "evidence": "src/commands/trigger.ts:331-336 (findEquivalentOpenFlow), 412-418 (runOpenFlow skipIfOpen branch), 449-456 (no-op record); src/flow/service.ts list() includes closed flows with `closure`; src/flow/types.ts FlowStatus `closed` doc comment.",
+  "reviewer": "review-regression"
+ },
+ {
+  "id": "review-security-code-w3:F-001",
+  "severity": "minor",
+  "file": "src/flow/closure.ts",
+  "line": 102,
+  "problem": "closeQuestion omits supersededBy, yet service.close records it (service.ts:1602) in a closure marked confirmed via terminal or host-question; the host channel's verbatim check therefore does not bind it, while the flow_close card does show it.",
+  "impact": "A superseded-by pointer the operator never saw is recorded as operator-confirmed. No gate or status effect; reopen undoes it.",
+  "suggested_fix": "Append `Superseded by: <X>.` to closeQuestion when present, update the spec template and the QUESTION fixtures in src/flow/close-confirm.test.ts.",
+  "evidence": "src/flow/closure.ts:102-118 closeQuestion fields: id, kind, failing gates, transition, reason, head, pr. src/flow/service.ts:1602 records supersededBy. src/commands/operator-confirm-flow-close.ts buildCard lines include `Superseded by:`.",
+  "reviewer": "review-security-code"
+ },
+ {
+  "id": "review-security-code-w4:F-001",
+  "severity": "minor",
+  "file": "src/flow/closure.ts",
+  "problem": "parseCloseArguments validates --pr only as non-empty single-line text without hidden characters. A value beginning with '-' is accepted and passed through readClosurePr to tracker.prStatus(url), which runs gh([\"pr\",\"view\",url,\"--json\",...]) and gh([\"pr\",\"checks\",url]) with no '--' terminator, so gh parses it as an option (e.g. -Rowner/other selects another repo's current-branch PR; --web opens a browser).",
+  "impact": "The closure's pr.state can describe a different PR than the string recorded as pr.url, corrupting the audit record governance reads. Not exploitable today: terminal close is operator-only and the flow_close card shows 'PR: <value>' before the operator confirms; apply (and so readClosurePr) runs only after that yes.",
+  "suggested_fix": "Refuse a --pr starting with '-' (or require an http(s) PR URL) in parseCloseArguments, and add '--' before the positional in the GitHub adapter's gh pr view / gh pr checks calls (also covers the pre-existing flow implemented --pr path at src/flow/service.ts:1523).",
+  "evidence": "src/flow/closure.ts parseCloseArguments: `const pr = ... singleLine(verb, \"--pr\", input.pr)`; readClosurePr: `const status = await tracker.prStatus(url);`; src/flow/tracker/github.ts:79 `gh([\"pr\", \"view\", url, \"--json\", \"isDraft,state,headRefOid,baseRefName\"])`, :90 `gh([\"pr\", \"checks\", url])`; src/commands/operator-confirm-flow-close.ts apply calls flows.close only after the card confirmation and the card lines include `PR: ${args.pr}`.",
+  "reviewer": "review-security-code"
+ },
+ {
+  "id": "review-testing-practices-w3:F-001",
+  "severity": "minor",
+  "file": "src/acp/shell-views-ops.ts",
+  "line": 67,
+  "problem": "The closed-row gates added to the ACP /governance view (no Check/Complete actions; status label closed:<kind> via flowStatusLabel at :63) are unpinned. The only /governance test (src/acp/shell-command-views.test.ts:640) runs on project() (line 44), which has no flow packages, and asserts only on the report row rows[0].",
+  "impact": "Removing the closed branch would offer 'Complete' on a closed flow, and reverting the label would show bare 'closed', and the suite would stay green (prediction; mutants M01/M02 listed, not run).",
+  "suggested_fix": "Add a shell-command-views.test.ts case with a governance report holding done, closed (abandoned, with a reason) and in-progress flows. Assert the closed row's status is 'closed:abandoned' and its actions are [], and that the in-progress row keeps Check and Complete (positive control).",
+  "evidence": "`keryx ctx rg -n \"flows|flow\\.json\" src/acp/shell-command-views.test.ts` finds no flow fixture; shell-command-views.test.ts:640-653 asserts only rows[0]; flowStatusLabel is unit-tested at src/tui/governance-flows.test.ts:170 but not through the ACP view.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w4:F-001",
+  "severity": "minor",
+  "file": "src/flow/close.test.ts",
+  "problem": "The test 'status shows the closure block' cannot tell whether printClosure ran. Every substring it asserts (closed, superseded, folded into 566, terminal, /tasks/, /transition/i) is also printed by the 'Recent history' line. That line is the `closed` history event whose detail service.ts builds as `${kind} via ${confirmedVia}: ${reason} (from ${fromStatus}; failing gates: …; transition: …)`. The fixture's reason `folded into 566` also contains the supersededBy value `566`, and the test never asserts the `superseded by:` line anyway.",
+  "impact": "printClosure in src/commands/flow.ts (the closure block: kind/from/before-that, by, confirmed, superseded by, PR, head, transition, failing gates, Undo hint) can be removed or broken and this AC5 test stays green. The assertions take their values from the history detail, not from the block the test names.",
+  "suggested_fix": "Assert lines that only printClosure emits: `closed:  superseded`, `before that in-progress`, `superseded by: 566` (with a reason that does not contain 566), `confirmed:  terminal; operator: yes`, a `failing gates:` line followed by `tasks:`, and `Undo with: keryx flow reopen`. Alternatively, assert on the block between `status:` and `Tasks (` only.",
+  "evidence": "Producer of the overlapping text: src/flow/service.ts:1611-1614 (`const detail = `${closure.kind} via ${closure.confirmedVia}: ${closure.reason} ` + `(from ${fromStatus}; failing gates: ${failingGatesText(closure.gates)}; transition: ${closure.transition.detail})`; return save(..., \"closed\", detail)`). runStatus prints `flow.history.slice(-5)` with details at src/commands/flow.ts:779-784.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w4:F-002",
+  "severity": "minor",
+  "file": "src/flow/close-confirm.test.ts",
+  "problem": "flowCloseSpec.buildCard has its own copies of the service's refusals. The test that claims to cover 'the same refusals as the verb' never builds the inputs that separate them. (a) No fixture passes status `done` or `closed` to flowCloseSpec: cardService(status) defaults to in-progress, and only the reopen tests pass `closed`. (b) There is no blocked/transition-not-allowed fixture whose gates all pass, so the `check.transition.allowed &&` conjunct is unpinned. (c) The `passing` fixture has only `pass` gates, so the `|| gate.status === \"skipped\"` disjunct is unpinned.",
+  "impact": "Deleting the card's done/closed refusal, dropping `check.transition.allowed &&`, or dropping the `skipped` disjunct leaves the card suite green. The service tests pin the service's copy of each refusal, not the card's.",
+  "suggested_fix": "Add card cases: cardService(CHECK, CHECK, 'done') and 'closed' expect a refusal matching /already \"(done|closed)\"/. Add a CHECK with transition.allowed false and all gates pass, and expect a card (no refusal). Add a passing fixture where one gate is `skipped`, and expect the /flow complete/ refusal.",
+  "evidence": "src/commands/operator-confirm-flow-close.ts: `if (flow.status === \"done\" || flow.status === \"closed\") {` and `if (check.transition.allowed && check.gates.every((gate) => gate.status === \"pass\" || gate.status === \"skipped\")) {`. Search: `keryx ctx rg -n 'status: \"done\"|status: \"closed\"|\"done\"\\)|\"closed\"\\)' src/flow/close-confirm.test.ts` finds only the reopen fixtures (lines 136, 239, 250, 262). `keryx ctx rg flowCloseSpec --glob *.test.ts` finds no other test file.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w4:F-003",
+  "severity": "minor",
+  "file": "src/flow/close.test.ts",
+  "problem": "fakeTracker's prStatus returns no `state`, so every closure.pr in the suite comes from readClosurePr's `default: return unverified`. The MERGED/OPEN/CLOSED mapping, the `detect() === false` path and the `!status.exists` path are never driven. The test 'a tracker that cannot answer leaves the PR unverified' asserts the same `{state: 'unverified'}` that the healthy-tracker blocked fixture already yields, so it only shows that close did not throw. AC3 names `pr.state: unverified` 'without a tracker'; no fixture removes the tracker or makes detect() return false.",
+  "impact": "A wrong state mapping in readClosurePr goes unnoticed: for example, MERGED recorded as unverified, or OPEN as merged. The closure record is what the operator and the Desktop see as the PR state of a landed flow.",
+  "suggested_fix": "Add close cases with fakeTracker({ prStatus: async () => ({ ..., exists: true, state: 'MERGED' }) }) and the same for 'OPEN' and 'CLOSED', expecting state merged/open/closed. Add one with detect: async () => false and one with exists: false, both expecting unverified. Keep the offline case.",
+  "evidence": "src/flow/closure.ts:143-156 (`if (!tracker || !(await tracker.detect())) return unverified; … if (!status.exists) return unverified; switch (status.state?.toUpperCase()) { case \"MERGED\": … default: return unverified; }`). `keryx ctx rg -l readClosurePr src` finds only service.ts and closure.ts, and no test file.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w4:F-004",
+  "severity": "minor",
+  "file": "src/flow/close-confirm.test.ts",
+  "problem": "Every host-question refusal test calls confirmOperatorAction with `{ env: {} }` and no `isTerminal`/`readAnswer` seam, and asserts a bare rejection. If the host branch is not taken, noOperatorTerminal falls back to `process.stdin.isTTY && process.stdout.isTTY`. In CI that is false, so the terminal path throws its own refusal and the test passes anyway. The gate this leaves unpinned: `HOST_FLAGS.some((flag) => hasFlag(args, flag))`, which the code comment says makes 'a half-given host answer … refused, never asked at the terminal instead'. Narrowing it to `--answered-by` only is invisible to the suite. This goes beyond the known 'slice(7) comment and bare toThrow' item: the defect is the missing seam, and it covers every test in this describe block.",
+  "impact": "The rule that a half-given host answer is never re-asked at the terminal has no test that can fail. On a developer's interactive terminal the same mutant would call ttyAnswer and block on /dev/tty, so the test is also environment-dependent.",
+  "suggested_fix": "In the host-question describe, pass `{ env: {}, isTerminal: true, readAnswer: async () => { asked++; return 'yes'; } }`. Assert `asked === 0` and match the refusal text: /--answered-by must be/ for the half-given case, /verbatim/ for the wrong-question cases, /plain yes/ for the non-yes answers.",
+  "evidence": "src/commands/flow-completion-confirm.ts: `if (HOST_FLAGS.some((flag) => hasFlag(args, flag))) {` and noOperatorTerminal's `!(seams.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))`. In the slice-04 diff, every host-question test in close-confirm.test.ts passes `{ env: {} }` or `{ env }`.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w4:F-005",
+  "severity": "minor",
+  "file": "src/flow/close.test.ts",
+  "problem": "The only CLI tests of the new verbs are refusals, and they assert just `process.exitCode === 1`, which any thrown error sets: the no-TTY refusal from confirmOperatorAction included. They never capture `err`. No test drives runClose or runReopen to success, so the CLI wiring is untested: `--pr`, `--superseded-by`, `--signed-by`, `label: \"flow close\"`/`\"flow reopen\"`, the `confirm` callback, and the success output (`failing gates at closing`, `Undo with`). The host-question flags would make a deterministic success test possible.",
+  "impact": "A typo in the CLI option names (for example `--superseded-by`), or wiring the wrong label, leaves every test green. All close.test success paths call the service directly and bypass src/commands/flow.ts runClose and runReopen.",
+  "suggested_fix": "Add one CLI success test per verb. Compute the expected question with service.checkComplete plus closeQuestion (or reopenQuestion) and workingTreeHead. Run `flow close <id> --kind superseded --reason r --superseded-by 566 --answered-by codex:q1 --question-text <q> --answer-text yes` and assert `closure.supersededBy === '566'`, `confirmedVia: 'host-question'`, and the 'Undo with' line. In the refusal loop, assert `err` matches the argument refusal text, not just the exit code.",
+  "evidence": "In the slice-04 diff, the CLI refusal loop in close.test.ts runs `await capture(args); expect(process.exitCode).toBe(1);`. runClose in src/commands/flow.ts passes `confirm: (question) => confirmOperatorAction({ question, args, cwd, label: \"flow close\" })`. No test file calls flowCommand with 'close' or 'reopen' except this refusal loop.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w4:F-006",
+  "severity": "minor",
+  "file": "src/flow/close.test.ts",
+  "problem": "The test is named 'reason cut at 60 characters', but its assertions (`contains LONG.slice(0,57)`, `not contains LONG.slice(0,80)`) accept any CLOSURE_REASON_WIDTH from 58 to 80. The `reason.length <= CLOSURE_REASON_WIDTH` whole-reason branch is never asserted for a short reason in `flow list`.",
+  "impact": "The width constant and the ellipsis are not pinned: changing 60 to 80, or dropping the `…`, keeps the suite green.",
+  "suggested_fix": "Assert `out` contains `${LONG.slice(0, 59)}…` and not `LONG.slice(0, 60)`. Add a closed flow whose reason has 60 characters or fewer, and assert it is shown whole with no `…`.",
+  "evidence": "src/commands/flow.ts: `return reason.length <= CLOSURE_REASON_WIDTH ? reason : `${reason.slice(0, CLOSURE_REASON_WIDTH - 1)}…`;` with `const CLOSURE_REASON_WIDTH = 60;`.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w4:F-007",
+  "severity": "minor",
+  "file": "src/flow/close-confirm.test.ts",
+  "problem": "The flow_close drift tests vary head, the failing set, a failing detail and the transition, but never `treeHead`. That field comes from `workingTreeHead(ctx.projectRoot)`, which is not injectable: the card test runs real git against `/tmp`, an unowned shared directory. The transition drift fixture changes `allowed` and `detail` together, so comparing on `allowed` alone would survive.",
+  "impact": "The rule that 'HEAD is read twice over' (the working tree's HEAD, which the closure records) has no test that can fail. The card suite also depends on what `/tmp` is on the host machine, which tdd-workflow.mdc disallows (owned, hermetic data).",
+  "suggested_fix": "Make workingTreeHead a seam of flowCloseSpec, next to `service`. Add a drift case where only treeHead changes between buildCard and apply. Split the transition drift into a detail-only change. Use a mkdtemp directory for projectRoot.",
+  "evidence": "src/commands/operator-confirm-flow-close.ts: `const treeHead = await workingTreeHead(ctx.projectRoot);` in buildCard, and `workingTreeHead(ctx.projectRoot),` inside apply's confirm. In the slice-04 diff, close-confirm.test.ts's `drift` table has 4 rows, none of which changes treeHead.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w5:F-001",
+  "severity": "minor",
+  "file": "src/flow/schema.ts",
+  "problem": "The new flowClosure schema has a required list and sub-objects closed to extra keys (pr, transition), and `flow check` validates every raw flow.json against flowStateSchema (service.ts:2152-2163). No test validates a flow written by close() or reopen() against the schema, or runs service.check on it. schema.test.ts validates only the on-disk corpus, and the corpus has no closed package.",
+  "impact": "If close() and the schema drift, CI stays green, then every closed flow fails `flow check` in user projects, and schema.test turns red only once a closed package is committed here.",
+  "suggested_fix": "In close.test.ts, after a blocked close, a host-question close and a close/reopen/close cycle, assert validateAgainstSchemaObject(flowStateSchema(), raw flow.json).valid and that service.check reports no `schema` issue.",
+  "evidence": "Searching close.test.ts and close-confirm.test.ts for `check(|validateAgainst|schema` gives 0 hits. schema.test.ts:20-34 validates the corpus only. service.ts:2156 validates in `flow check`.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w5:F-002",
+  "severity": "minor",
+  "file": "src/governance/report.ts",
+  "problem": "Nothing pins renderGovernanceMarkdown's closed group line, its per-flow closure line, or its `package storage: local` line, nor aggregate.ts's closure and localStorage projection. report.test.ts has no closed or folderCommitted:false fixture.",
+  "impact": "The report artifact could drop the closure or call a committed package local (a skipped gate read as passed) with no failing test.",
+  "suggested_fix": "Add report.test.ts fixtures: one closed with a closure, one with gates.folderCommitted false, and one done as the control. Assert the aggregate fields and the three markdown lines, and assert their absence on the control.",
+  "evidence": "`keryx ctx rg 'closed|closure|localStorage'` over src/governance tests matches only flow-300 reservation text. The TUI test covers closedCountsByKind only through closedSummaryLine.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w5:F-003",
+  "severity": "minor",
+  "file": "src/harness/tool/metaproject-operations.ts",
+  "problem": "The flow_status adapter's closure pass-through (metaproject-adapter.ts:1282) and formatFlowStatus's ` closed <kind>: <reason>` suffix have no test. The flowStatus tests build only in-progress and done rows, and no test references formatFlowStatus.",
+  "impact": "The hand-written map drops a field unless it is named, as its own comment warns. An agent could stop seeing why a flow was closed, and CI would stay green.",
+  "suggested_fix": "Add a closed row with a closure to the metaproject-adapter.test.ts fake. Assert that flowStatus carries exactly {kind, reason, closedAt}, and that formatFlowStatus prints `[closed]` and `closed landed: shipped` with no suffix on a done row.",
+  "evidence": "Searching `formatFlowStatus|flowStatus\\(` in src/**/*.test.ts gives 0 files. metaproject-adapter.test.ts:388-428 has no closed row.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-architecture-w2:F-002",
+  "severity": "minor",
+  "file": "src/acp/shell-views-ops.ts",
+  "line": 67,
+  "problem": "machine.ts encodes terminal statuses (TRANSITIONS.done/closed = [], private canBlockFrom) but exports no predicate; the PR adds six inline done||closed checks while src/commands/trigger.ts:335 (known), src/hub/store.ts:238 and src/session/state-snapshot.ts:44 still treat only done as terminal.",
+  "suggested_fix": "Export isTerminalFlowStatus(status) from src/flow/machine.ts, use it in canBlockFrom and at every enumerated site; fix hub/store.ts:238 and state-snapshot.ts:44 with it.",
+  "class_scope": {
+   "sites": [
+    "src/acp/shell-views-ops.ts:67",
+    "src/flow/service.ts:1566",
+    "src/commands/operator-confirm-flow-close.ts:94",
+    "src/tui/governance-inspector.ts:295",
+    "src/tui/governance-flows.ts:26",
+    "src/session/issues/issues-launch.ts:152",
+    "src/commands/trigger.ts:335",
+    "src/hub/store.ts:238",
+    "src/session/state-snapshot.ts:44"
+   ],
+   "enumeration_method": "keryx ctx rg for inline done||closed comparisons (6 hits) plus keryx ctx rg --all 'status [!=]== \"done\"' over src excluding tests, each flow-status hit read; literal-done sites excluded; Desktop sites deferred to w1 F-001."
+  }
+ },
+ {
+  "id": "review-architecture-w3:F-001",
+  "severity": "minor",
+  "file": "src/commands/operator-confirm-flow-close.ts",
+  "line": 98,
+  "problem": "The passes-its-gates rule (transition.allowed && every gate pass|skipped) and the reopen guard (status !== closed || !closure) are written out twice, in src/flow/service.ts:1572/1622 and in the card's buildCard at operator-confirm-flow-close.ts:98/171, refusal text included. The other close helpers (parseCloseArguments, closeQuestion, failingGatesText) are already shared from src/flow/closure.ts; the refusal predicates are not. If the rule changes, the card can show a close that apply refuses, or skip a refusal.",
+  "suggested_fix": "Export closeRefusal(flow, check) and reopenRefusal(flow) from src/flow/closure.ts (through the service facade). The service throws on a non-undefined result and buildCard returns { refusal }. Use w2 F-002's isTerminalFlowStatus for the terminal half.",
+  "class_scope": {
+   "sites": [
+    "src/flow/service.ts:1566",
+    "src/flow/service.ts:1572",
+    "src/flow/service.ts:1622",
+    "src/commands/operator-confirm-flow-close.ts:94",
+    "src/commands/operator-confirm-flow-close.ts:98",
+    "src/commands/operator-confirm-flow-close.ts:171"
+   ],
+   "enumeration_method": "keryx ctx rg -n --all for the passes-gates predicate, the 'passes its gates' text and the 'already \"${' refusal over src/flow and src/commands (2 non-test copies each), plus a side-by-side read of service.ts:1618-1640 against the card's reopen buildCard. Argument refusals are already shared via parseCloseArguments/parseReopenReason. Desktop Rust is out of slice."
+  }
+ },
+ {
+  "id": "review-logic-w5:F-001",
+  "severity": "minor",
+  "file": "src/flow/service.ts",
+  "problem": "Refusal 3 of `flow close` never fires for a confirmation-token flow, or for a direct-merged in-progress flow, that is ready to complete. `close()` runs `completionCheck(input.cwd, dir, flow, undefined, undefined)`, passing no confirm token and no merged commit.\n  - For a flow with `gates.confirmation: true`, `confirmationGate` (service.ts:2640-2650) always returns `fail` when the token is undefined. So \"all gates pass or are skipped\" can never be true, and a flow whose other gates all pass is closed rather than sent to `flow confirm` + `flow complete`.\n  - The governance modal already treats this case specially (`closeOffer`, governance-flows.ts: \"Without a token the confirmation gate always fails here; every OTHER gate decides\"). `close()` has no such exception.\n  - The same applies to an `in-progress` flow merged directly: `completionAdmitted` is false without `mergedCommit`, so it is always closable.",
+  "impact": "The intent is that a flow which can complete normally is completed, not closed (AC3; templates: \"A flow that passes its gates is completed, not closed\"). For these flows the check cannot tell them apart from flows that truly fail. The operator still confirms, so nothing is written without consent, but the pointer to `flow complete` is lost exactly where it applies. The spec text (step 3) follows the literal check, so this is a gap in intent, not in the spec's letter.",
+  "suggested_fix": "In refusal 3, ignore the `confirmation` gate when `flow.gates?.confirmation === true`, as `closeOffer` does. The refusal then reads `flow <id> passes its gates; run keryx flow confirm <id>, then keryx flow complete <id> --confirm-token <token>`. Optionally accept `--merged <sha>` on close, or note the direct-merge case in the question."
+ },
+ {
+  "id": "review-logic-w5:F-002",
+  "severity": "minor",
+  "file": "src/flow/service.ts",
+  "problem": "`flow reopen` validates the host-question record and then throws it away; the reopen leaves no operator words, host question or identity on the record. `confirmedHostQuestion(\"flow reopen\", answer)` is called only for its refusal, and its return value is dropped. The reopen writes only a history detail `as <status> via <channel>: <reason>`. `answer.operatorWords`, the host-question record (source/ref/questionText/answerText/time) and any identity are stored nowhere. `close()` stores all of these in `closure`.",
+  "impact": "Reopening undoes an operator-confirmed closure, and its own confirmation cannot be audited later. For a host-question reopen there is no way to see which question was answered or what the operator said. This differs from the wave-4 note (the reopen card is not bound to the closure, and closedBy is unknown on cards): that note is about the card's binding, while this one is about the service writing no confirmation record on any channel.",
+  "suggested_fix": "Append the confirmation to the history event or the journal (operator words, plus the host question when present). Or store a `reopenedBy`/`reopen` sub-record on the closure entry as it moves into `closureHistory`, e.g. `flow.closureHistory = [...prev, { ...closure, reopened: { at, reason, confirmedVia, operatorWords, hostQuestion } }]`."
+ }
+]

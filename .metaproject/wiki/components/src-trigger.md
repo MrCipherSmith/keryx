@@ -1,6 +1,6 @@
 # Module src/trigger
 
-Version: 1.0.0
+Version: 1.0.1
 Type: component
 Status: accepted
 
@@ -34,7 +34,7 @@ The design keeps unattended runs away from anything an agent could edit. A commi
 - **Dispatch** (`TriggerDispatch`): the provider, model, `permissionMode`, token rates, `ceilingUsd`, `maxSeconds`, `maxAttempts` and `network`. A `flow-next` dispatch must give `rates` and `ceilingUsd`, and its `permissionMode` is `ask` or `trust` (`FLOW_DISPATCH_PERMISSION_MODES`). A cost that cannot be priced is refused at load. An `agent-task` may also use `auto` (`UNATTENDED_PERMISSION_MODES`). In an unattended run `ask` means deny. On an `agent-task`, `ceilingUsd` is informational: an over-ceiling run is reported and never stopped.
 - **Grants** (`AgentTaskGrants`): the network mode (`AGENT_TASK_NETWORK_MODES`: `off`, `full` or `allowlist`), the granted tool ids, and the repositories those tools may touch.
 - **Confirmed runner** (`ConfirmedRunner`): the `install` block the operator confirmed. `installSchedule` takes it (`schedules.ts:416`), so the timer is installed from the same invocation the operator saw.
-- **Run record** (`TriggerRunRecord`): one fired run. Its `outcome` is one of `TRIGGER_RUN_OUTCOME_KINDS`: `ok`, `no-op`, `lock-refused`, `failed`, `budget-refused`, `dispatch-refused`, `reserved` or `reservation-resolved`. A `reserved` record that no later record closes keeps counting against the ceilings until an operator resolves it.
+- **Run record** (`TriggerRunRecord`): one fired run. Its `outcome` is one of `TRIGGER_RUN_OUTCOME_KINDS`: `ok`, `no-op`, `lock-refused`, `failed`, `budget-refused`, `dispatch-refused`, `reserved`, `reservation-resolved`, `skipped-no-work`, `gate-unreachable`, `gate-failed` or `flow-closed`. `flow-closed` means the operator closed the flow while a dispatched run was working on it: nothing was written to the flow, and the attempt stays open. A `reserved` record that no later record closes keeps counting against the ceilings until an operator resolves it.
 - **Granted tool** (`GrantedToolSpec`): a catalogue entry for one `gh` operation. Its program and argv are fixed in code, and its parameters are typed.
 
 These objects connect in one direction. A validated `TriggerEntry` is what the install step turns into a timer. The run record is what a later fire writes against that entry's name.

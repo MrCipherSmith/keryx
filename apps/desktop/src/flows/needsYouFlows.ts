@@ -1,15 +1,15 @@
 import type { FlowCard } from "../platform/commands";
-import { byUpdatedDesc, criteriaCountOf, stateActions } from "./model";
+import { byUpdatedDesc, criteriaCountOf, isTerminal, stateActions } from "./model";
 
 /** Why a flow waits for the user: it is blocked, or the one step keryx cannot take for it is the user's (a primary state action). */
 export type FlowNeed = "blocked" | "next";
 
 /**
- * What a flow waits on the user for, or null. A done flow and one that could not be read wait for nothing; a blocked
+ * What a flow waits on the user for, or null. A done or closed flow and one that could not be read wait for nothing; a blocked
  * flow waits for an unblock; any other flow waits when `stateActions` marks one of its buttons primary (freeze or start).
  */
 export function flowNeed(card: FlowCard): FlowNeed | null {
-  if (card.error || card.status === "done") return null;
+  if (card.error || isTerminal(card)) return null;
   if (card.blocked || card.status === "blocked") return "blocked";
   return stateActions(card, criteriaCountOf(card)).some(action => action.primary) ? "next" : null;
 }

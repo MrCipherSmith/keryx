@@ -49,6 +49,23 @@ for (const kind of ["unavailable", "rate_limit", "overloaded"] as const) {
   });
 }
 
+test("maxRetries ends a lasting outage with the provider's error; the shell's default keeps probing", async () => {
+  const f = fixture([temporary(), temporary(), temporary(), temporary(), ok], { maxRounds: 1 });
+  const result = await f.run({ recovery: { ...f.recovery, maxRetries: 2 } });
+  expect(f.requests).toHaveLength(3);
+  expect(f.delays).toHaveLength(2);
+  expect(result.finishReason).toBe("interrupted");
+  expect(result.providerError?.message).toContain("temporary provider outage");
+  expect(f.system.join("")).toContain("Gave up after 2 retries");
+});
+
+test("a stream that always ends empty stops at maxRetries too", async () => {
+  const f = fixture([], { maxRounds: 1 });
+  const result = await f.run({ recovery: { ...f.recovery, maxRetries: 3 } });
+  expect(f.requests).toHaveLength(4);
+  expect(result.providerError?.message).toContain("without model_end");
+});
+
 test("long outage keeps probing beyond a short retry batch with a capped frequency", async () => {
   const f = fixture([...Array.from({ length: 18 }, () => temporary()), ok], { maxRounds: 1 });
   await f.run();
@@ -272,7 +289,9 @@ for (const failures of [1, 3, 4]) {
     if (failures === 4) {
       expect(result.finishReason).toBe("interrupted");
       expect(f.system.join("")).toContain("retry limit");
-      expect(f.history).toHaveLength(1);
+      // The question, and the note that keeps the next turn from answering it again: a failed call ended this turn.
+      expect(f.history.map((m) => m.provenance)).toEqual([f.history[0]?.provenance, "harness"]);
+      expect(f.history[1]?.content).toContain("got no reply");
     } else expect(f.history.at(-1)?.content).toBe("Recovered answer.");
   });
 }
@@ -311,7 +330,9 @@ for (const failures of [1, 4]) {
     if (failures === 4) {
       expect(result.finishReason).toBe("interrupted");
       expect(f.system.join("")).toContain("retry limit");
-      expect(f.history).toHaveLength(1);
+      // The question, and the note that keeps the next turn from answering it again: a failed call ended this turn.
+      expect(f.history.map((m) => m.provenance)).toEqual([f.history[0]?.provenance, "harness"]);
+      expect(f.history[1]?.content).toContain("got no reply");
     } else {
       expect(f.history.at(-1)?.content).toBe("Recovered native.");
     }

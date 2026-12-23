@@ -4,6 +4,7 @@
 // and the full request, Allow is never offered for what was not shown, a question names the option
 // Allow selects, and the model is held to the row's remaining time.
 
+import { BotApiError } from "../remote/types";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -270,6 +271,54 @@ describe("a question offers one button per option (owner decision 2026-12-18)", 
     expect(rendered.verbs).toEqual(["deny", "other", "opt"]);
     expect(buttons(rendered).at(-1)).toEqual(["✏️ Other answer", "ast:other:q1"]);
     expect(rendered.text).toContain("Own answer allowed: yes");
+  });
+
+  test("a question that asks for something to be handed over offers no typed answer, whatever the row says", () => {
+    const rendered = renderEscalation(askRow([{ id: "a", label: "A", recommended: false }], {}, { question: "Paste the value here", allowFreeform: true }), { reason: "suggest-only" });
+    expect(rendered.verbs).toEqual(["deny", "opt"]);
+    expect(rendered.text).toContain("Own answer allowed: no");
+  });
+
+  test("the line about a credential question waits out a rate limit, and a refusal ends it", async () => {
+    const secret = (id: string) => askRow([{ id: "a", label: "A", recommended: false }], { id }, { question: "What is the database password?" });
+    expect(submitRequest(secret("limited"), dir)).toEqual({ ok: true });
+    let at = deps().now?.() ?? Date.now();
+    const clock = () => ({ ...deps(), now: () => at });
+    api.rateLimitNext("sendMessage", 60, 1);
+    for (let tick = 0; tick < 10; tick += 1) {
+      await escalatePending(clock());
+      at += 1_000;
+    }
+    expect(api.callCount("sendMessage")).toBe(1);
+    at += 60_000;
+    await escalatePending(clock());
+    await escalatePending(clock());
+    expect(api.callCount("sendMessage")).toBe(2);
+
+    expect(submitRequest(secret("refused"), dir)).toEqual({ ok: true });
+    api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 400 Bad Request"), 100);
+    for (let tick = 0; tick < 10; tick += 1) {
+      await escalatePending(clock());
+      at += 60_000;
+    }
+    expect(api.callCount("sendMessage")).toBe(3);
+  });
+
+  test("a question about a credential gets one line without its text and no card; an ordinary one beside it is posted", async () => {
+    const options = [{ id: "a", label: "A", description: "", recommended: false }];
+    const ask = { kind: "ask" as const, tool: "_keryx/ask_user", class: "question-clarify" as const };
+    submitRequest(request("secret", { ...ask, args: { question: "What is the database password?", options, allowFreeform: true } }), dir);
+    submitRequest(request("plain", { ...ask, args: { question: "Which branch strategy?", options, allowFreeform: true } }), dir);
+    const report = await escalatePending(deps());
+    expect(report.sent).toEqual(["plain"]);
+    const notice = api.sent.filter((message) => message.text.includes("about credentials"));
+    expect(notice.map((message) => message.text)).toEqual(["A question in app is about credentials, answer it in Keryx Desktop."]);
+    expect(notice[0]?.inlineKeyboard).toBeUndefined();
+    expect(api.sent).toHaveLength(2);
+    expect(requestStatus("secret", dir)).toMatchObject({ status: "pending" });
+    expect(readEscalation("secret", dir)).toBeUndefined();
+    await escalatePending(deps());
+    expect(api.sent).toHaveLength(2);
   });
 
   test("a floor-class question still offers its option buttons: a named option is the operator's explicit choice", () => {

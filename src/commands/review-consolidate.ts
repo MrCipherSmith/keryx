@@ -9,6 +9,7 @@ import { placePathWithinSync, resolveProjectRoot } from "../lib/contained-path";
 import { isNotFound, writeFileAtomic, writeFileAtomicIfAbsent } from "../lib/fs";
 import { shellWord } from "../lib/shell-quote";
 import { mergeDuplicates } from "../review/dedupe";
+import { rawFindingKey } from "../review/finding-key";
 import { followUpsOf, type RawFile } from "../review/ledger";
 import { assertPackageWriteAuthorized } from "../review/package-write-auth";
 import { REVIEW_FINDING_CONFIDENCES, REVIEW_FINDING_SEVERITIES, type StructuredReviewFinding } from "../review/types";
@@ -141,7 +142,7 @@ export function consolidateRaws(raws: readonly RawFile[]): Consolidated {
       const finding = record(value);
       if (finding === undefined) return;
       const fid = str(finding.id) ?? `F-${String(at + 1).padStart(3, "0")}`;
-      const origin = `${stem}:${fid}`;
+      const origin = rawFindingKey(stem, fid);
       let id = origin;
       for (let n = 2; usedIds.has(id); n += 1) id = `${origin}~${n}`;
       usedIds.add(id);

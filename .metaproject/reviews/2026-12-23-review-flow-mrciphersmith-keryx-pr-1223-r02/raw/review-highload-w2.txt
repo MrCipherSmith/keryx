@@ -1,0 +1,91 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "The shared diagnostics instance and the lease journaling hold up under parallel turns and a takeover by another process. Two minor points concern the usefulness of the evidence: shared journal retention in keryx acp, and a rare false stall report. One info note covers a line queued before the lease was lost.",
+  "slices": [
+    {
+      "id": "slice-02",
+      "status": "DONE",
+      "coverage": "All source and test files read in full; native-command-coverage.json only sampled, as the brief asks."
+    }
+  ],
+  "findings": [
+    {
+      "reviewer": "review-highload",
+      "line": null,
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "id": "F-101",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "quote": "    turns: turnSnapshots(now()),",
+      "problem": "Every 30 s snapshot row now also carries one entry per open turn, and `keryx acp` puts all its sessions (up to 8 held) and their subagents into one journal. The size limit is still 1 MB plus one `.1` copy per process. Rows written once, such as `session.lease_lost`, `session.save_refused` and `turn.begin`, share that space with the periodic rows and are rotated out with them.",
+      "impact": "With two Desktop sessions each running 8 parallel subagents, snapshots alone are estimated at about 0.9 MB per hour, so the journal keeps roughly 1 to 2 hours. A lost lease that happened earlier is no longer in the file when the operator looks, although that row is the evidence this change adds.",
+      "suggested_fix": "Keep the once-only rows out of the periodic churn. Either write the turn list only when it changed since the last snapshot, or repeat lost-lease session ids in each snapshot, or scale the cap / number of rotated copies for the ACP process.",
+      "evidence": "src/lib/diagnostics-journal.ts: cap 1_000_000, `renameSync(file, `${file}.1`)` replaces the only older copy. src/commands/acp.ts `startAcpDiagnostics` passes no `maxFileBytes`; MAX_HELD_SESSIONS = 8 (src/acp/server.ts:492); DEFAULT_REVIEW_PARALLEL = 10. Sizes computed from sample rows, not measured in a run: 171 B per turn, 127 B per call in flight; 18 turns + 34 calls = 7.6 KB per snapshot x 120 per hour = 0.91 MB/h (0.54 MB/h without the turn list). One idle turn is only 0.04 MB/h. The settled decision covers per-call phases in the journal, not snapshot growth or the shared ACP file.",
+      "confidence": "medium",
+      "dedupe_key": "diagnostics-journal-shared-cap-rotation"
+    },
+    {
+      "reviewer": "review-highload",
+      "line": null,
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "id": "F-102",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "quote": "      if (wait === \"long\" || (wait === \"tools\" && ownCallInFlight(t))) return false;",
+      "problem": "A tool-wait phase is aged from the moment the wait began, not from the moment its last own call settled. Once a call that ran 10 minutes or longer ends, the turn counts as stalled immediately, with no grace time, until the next phase is set.",
+      "impact": "An `ask_user` answered after 10 minutes or more ends its call, then the turn awaits `rememberAskUserAnswer` (disk I/O) while still in `call.exec`. A watcher tick in that window writes a false `turn.stall` row and a dump. The window is milliseconds in a 30 s cycle, so it is rare; the cost is a misleading report, and the turn itself is unaffected.",
+      "suggested_fix": "Record on the turn when its last own call ended (in `end`, via `call.turnId`) and age a tool wait from the later of that time and `phaseSince`.",
+      "evidence": "src/commands/agent.ts: `await rememberAskUserAnswer(...)` runs after `executeCall` returned and before `turnPhase(\"call.result\", ...)`; it reaches `rememberAnswer` -> `writeAnswer` in src/session/ask-answer-notes.ts when a live, opened slate session exists. The zero grace is visible in call-diagnostics.test.ts, 'waiting on tool calls is a stall only once none of the turn's own calls is in flight': `diag.end(\"c2\")` followed at once by `diag.tick()` gives one dump. For the parallel batch I found no comparable await between the last settle and `batch.spawn.settled`.",
+      "confidence": "medium",
+      "dedupe_key": "turn-stall-tool-wait-age-from-phase-start"
+    },
+    {
+      "reviewer": "review-highload",
+      "line": null,
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "id": "F-103",
+      "severity": "info",
+      "publication": "question",
+      "file": "src/tui/tui-shell.ts",
+      "quote": "      // The main queue is handing back a line that was typed, and answered, while main was busy.",
+      "problem": "The comment assumes a queued line was already answered with the 'Not saved' notice. That is not so when the line was queued first and the lease was lost afterwards, before the queue drained. The readline Shell's `heldQueue` has the same order of events.",
+      "impact": "Such a line runs unsaved without its own notice. The operator still gets the general lease-loss message, printed after they typed the line, so nothing is hidden and no change is required.",
+      "suggested_fix": "Optional: remember at enqueue time whether the notice was shown, and show it on drain when it was not.",
+      "evidence": "`needsLostLeaseNotice` returns false for any `fromQueue` line (src/session/lease.ts); the drain passes `true` unconditionally (`runLine: (line, origin, source) => runLine(line, origin, source, false, line, true)`). The PR body states that a queued line gets no notice when it runs, and `sessionLease.onLost` prints the loss message.",
+      "confidence": "medium",
+      "dedupe_key": "lost-lease-notice-queued-before-loss"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 2,
+    "info": 1
+  }
+}
+```
+
+## High-Load Review (wave 2)
+Scope: f36105b..841f07f4b, diff mode, slice-02 (read as full files or `git diff`). Load profile: not provided. Triggers used: many turns and subagents on one `callDiagnostics` instance, one journal file per process, a lease taken by another process.
+
+Resources: F-101 (minor). Concurrency & Races: F-102 (minor), F-103 (info). Other groups: none detected.
+
+Verified clean, by reading (no command or test was run by me):
+- src/lib/call-diagnostics.ts registries: `begin` and `turnBegin` pick a free key (`id~n`) with no await between check and insert. Phase, stage and end calls on unknown keys are ignored.
+- Per-turn state is bounded: 20 recent labels, 3 stall reports per phase. The shared ring is bounded at 300.
+- Cross-turn hiding: `ownCallInFlight` compares the owning turn id as well as the call id, so equal provider ids in two turns do not mask a stall.
+- src/lib/diagnostics-journal.ts (unchanged): one `writeSync` per row, and each process writes its own file, so rotation has no second writer.
+- src/session/lease.ts `markLost`: guarded by `lost || released` and synchronous, so heartbeat and `checkLost` cannot both journal the loss. Journal write failures come back as a result and do not throw into the lease path.
+- `watchLeaseLoss`: the refusal flag resets only when a different lease is tracked, giving one `session.save_refused` per lost lease in both shells.
+- src/tui/tui-shell.ts: the notice check can detect the loss itself and run the `onLost` handler synchronously. The handler cancels the turn, detaches the slate and clears the save timer, as it did when a save or heartbeat found the loss.
+- output/hub-remote-sessions/native-command-coverage.json: with digests masked, every changed line is a `sha256` (162) or `receiptDigest` (540) value; no other line changed.
+
+Not checked: journal growth was calculated from sample row sizes, not measured. The false stall in F-102 was derived from code and an existing test, not reproduced in a live turn. I did not verify that the digests are correct.
+

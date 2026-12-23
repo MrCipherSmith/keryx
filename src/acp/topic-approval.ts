@@ -15,7 +15,7 @@ import { shownRequest, wantText } from "../assistant/escalation";
 import { callStaysInDesktop, type DesktopOnlyKind } from "../assistant/owner-risk";
 import type { RequestClass } from "../assistant/types";
 import { MAX_APPROVAL_PROMPT_CHARS } from "../remote/protocol";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { approvalRow, type ApprovalLegContext } from "./assistant-leg";
 import type { AcpPermissionOption } from "./protocol";
 
@@ -107,5 +107,5 @@ export function topicApproval({ context, options, child }: TopicApprovalInput): 
 
 /** Serve redacts what it posts. A text that would change there is not the text this side judged, so it stays in Desktop. */
 function card(prompt: string, denyOnly: boolean): TopicApproval {
-  return redactSensitiveText(prompt) === prompt ? { kind: "card", prompt, denyOnly } : desktop("It may hold a secret.");
+  return redactSensitiveLines(prompt) === prompt ? { kind: "card", prompt, denyOnly } : desktop("It may hold a secret.");
 }

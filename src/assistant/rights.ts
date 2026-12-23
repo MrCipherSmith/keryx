@@ -177,6 +177,15 @@ function writtenRight(rights: Rights, cls: RequestClass, project?: string): Righ
   return override ?? rights.classes[cls] ?? rights.default;
 }
 
+/**
+ * True when the file names `cls` as `suggest-only`, for `project` or for all. The file's `default` does not count: every
+ * writer puts it there, so it says no more than having no file.
+ */
+export function namedSuggestOnly(rights: Rights, cls: RequestClass, project?: string): boolean {
+  const override = project === undefined ? undefined : rights.projects[project]?.[cls];
+  return (override ?? rights.classes[cls]) === "suggest-only";
+}
+
 /** True only when the operator opened `answer` for a class that is allowed to open. A floor class never is. */
 export function grantedAnswer(rights: Rights, cls: RequestClass, project?: string): boolean {
   if (isFloorClass(cls) || !(REQUEST_CLASSES as readonly string[]).includes(cls)) return false;

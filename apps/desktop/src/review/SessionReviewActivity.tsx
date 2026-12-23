@@ -16,6 +16,7 @@ import { ReviewTranscript } from "./ReviewTranscript";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
 import { localVerdict, ReviewOutcome, SavedReviewFacts } from "./ReviewOutcome";
 import { attemptRoundLabel, type ReviewAttemptSummary } from "../../../../src/review/review-entity";
+import { passOf } from "../../../../src/review/update-round";
 import { readRunStatus } from "./runPolling";
 import { recentSessionReviewLinks, reviewCardGroup } from "./reviewPlacement";
 import { runActive } from "./useReviewRuns";
@@ -27,9 +28,9 @@ import "./SessionReviewActivity.css";
 const PASSIVE_FOLLOW = () => () => {};
 
 /**
- * Where a session card's attempt is published. It carries no "Update review" of its own: the card adds one for the
- * session's current round when the app can start the next round (`onUpdateReview`), whose runner reads the pull
- * request's other attempts and refuses when a later round exists.
+ * Where a session card's attempt is published. It carries no «Catch up round» of its own: the card adds one for the
+ * session's current round when the app can catch it up (`onCatchUp`), whose runner reads the pull request's other
+ * attempts and refuses as `keryx review catch-up` does.
  */
 export function sessionReviewPublication(cwd: string, key: SessionReviewLink["key"]) {
   return { cwd, target: key, url: `https://github.com/${key.repo}/pull/${key.number}` };
@@ -41,9 +42,15 @@ export function sessionReviewPublication(cwd: string, key: SessionReviewLink["ke
  */
 export type ContinueReviewTurn = (link: SessionReviewLink, note: string, deadline?: number) => boolean | Promise<boolean>;
 
-/** The compact line of a round's card: round, verdict and finding counts, the parts a collapsed card keeps. */
+const shortSha = (sha: string) => sha.slice(0, 7);
+
+/**
+ * The compact line of a round's card: round, verdict and finding counts, the parts a collapsed card keeps. A later pass
+ * of the round (flow 566) adds its pass number and head: «Round N · pass M · <head>».
+ */
 export function compactSummary(run: DeskRun, round = run.round ?? 1): string {
   const parts = [`Round ${round}`];
+  if (passOf(run) > 1) parts.push(`pass ${passOf(run)}`, shortSha(run.headSha));
   if (run.result?.verdict) parts.push(`verdict ${run.result.verdict}`);
   const findings = run.result?.findingsKnown === false ? undefined : run.result?.findings;
   if (findings) {
@@ -114,10 +121,25 @@ function useRemembered<K extends "expanded" | "open" | "guidance" | "run">(memor
 }
 
 /**
- * Starts the next round of `link`'s Review on `revision`, the pull request's current range, after the attempt `id`:
- * "Update review" in a publish dialog whose pull request moved past the reviewed commit.
+ * A round action of `link`'s Review after the attempt `id`, on `revision`, the pull request's current range (undefined:
+ * the runner reads it). «Catch up to <sha>»: a new pass of the same, unpublished round, a continuation turn in the
+ * round's session (flow 566, R7). «New round»: the next round once the author answered the published one (R4).
  */
-export type UpdateReviewRound = (link: SessionReviewLink, revision: DeskRevision, id: string) => Promise<unknown>;
+export type ReviewRoundAction = (link: SessionReviewLink, revision: DeskRevision | undefined, id: string) => Promise<unknown>;
+
+/**
+ * The last pass of `run`'s round among `runs` (flow 566): the attempt a card that follows the round shows. `run` itself
+ * when no later pass exists; imported and withdrawn attempts never stand for a pass.
+ */
+export function roundLastPass(runs: readonly DeskRun[], run: DeskRun): DeskRun {
+  if (run.round === undefined) return run;
+  const later = runs.filter(item => item.source !== "existing" && item.decision?.action !== "delete" && item.decision?.action !== "archive" &&
+    item.round === run.round && (run.reviewId === undefined || item.reviewId === run.reviewId) && passOf(item) > passOf(run));
+  return later.sort((a, b) => passOf(b) - passOf(a) || b.createdAt.localeCompare(a.createdAt))[0] ?? run;
+}
+
+/** The pull request's current range and state, as a plain status read verifies it. */
+interface PullRequestNow { baseSha: string; headSha: string; open: boolean }
 
 /** Reports whether a round's card belongs pinned above the composer (running or waiting) or in the timeline. */
 export type ReviewActiveChange = (id: string, active: boolean) => void;
@@ -141,7 +163,7 @@ function currentReviewLink(all: readonly SessionReviewLink[], link: SessionRevie
  * The review cards of a session: one card per round (link), compact until expanded. `onActiveChange` tells the caller
  * where each card belongs: pinned above the composer while its round runs or waits, in the timeline once it finished.
  */
-export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onDiagnose, onUpdateReview, onStopSession, onRestartReview, runCommand = reviewRun, publishCommand }: {
+export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onDiagnose, onCatchUp, onNewRound, onStopSession, onRestartReview, runCommand = reviewRun, publishCommand }: {
   cwd: string; links: readonly SessionReviewLink[]; visible: boolean;
   /** Stop on a running session round's card and in its dialog. */
   onStopSession?: StopSessionReview | undefined;
@@ -159,8 +181,13 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
   /** Runs `keryx review doctor --pr <this pull request>` in a terminal tab. */
   onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
-  /** Offered in the current round's publish dialog once the pull request moved past the reviewed commit. */
-  onUpdateReview?: UpdateReviewRound | undefined;
+  /**
+   * «Catch up to <sha>» on the current round's card and in its publish dialog, once the pull request moved past the
+   * round's last pass before publication.
+   */
+  onCatchUp?: ReviewRoundAction | undefined;
+  /** «New round» on the current round's card once the round was published and the author pushed a new head. */
+  onNewRound?: ReviewRoundAction | undefined;
   /** The review_run command; injected by tests. */
   runCommand?: typeof reviewRun | undefined;
   /** The publication command; injected by tests. */
@@ -173,7 +200,7 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
       onContinueTurn={onContinueTurn} onStopSession={onStopSession} onRestartReview={onRestartReview} />
       : <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
       current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
-      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose} onUpdateReview={onUpdateReview} publishCommand={publishCommand}
+      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose} onCatchUp={onCatchUp} onNewRound={onNewRound} publishCommand={publishCommand}
       onStopSession={onStopSession} onRestartReview={onRestartReview} />).reverse()}
   </section>;
 }
@@ -253,7 +280,7 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
   </article>;
 }
 
-function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onDiagnose, onUpdateReview, publishCommand, onStopSession, onRestartReview }: {
+function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onDiagnose, onCatchUp, onNewRound, publishCommand, onStopSession, onRestartReview }: {
   cwd: string; link: SessionReviewLink; visible: boolean; current: boolean; canContinue: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
   onStopSession?: StopSessionReview | undefined;
@@ -261,7 +288,8 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   memory?: ReviewCardMemory | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
   onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
-  onUpdateReview?: UpdateReviewRound | undefined;
+  onCatchUp?: ReviewRoundAction | undefined;
+  onNewRound?: ReviewRoundAction | undefined;
   publishCommand?: typeof reviewPublish | undefined;
   reviewRun: typeof import("../platform/reviewRuns").reviewRun;
 }) {
@@ -280,16 +308,26 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   const writing = useRef(false);
   const generation = useRef(0);
   const publishedState = useRef<string>();
-  useEffect(() => () => { generation.current++; }, [cwd, link]);
+  // The attempt the card reads: the link's own, until the round it belongs to gets a later pass (flow 566, R7). Only
+  // the session's current card follows its round; an earlier card stays on the attempt it stands for.
+  const followed = useRef(link.id);
+  const [pullRequest, setPullRequest] = useState<PullRequestNow | null>(null);
+  const roundActions = current && (!!onCatchUp || !!onNewRound);
+  useEffect(() => {
+    followed.current = link.id;
+    return () => { generation.current++; };
+  }, [cwd, link]);
   useEffect(() => { if (!visible) setOpen(false); }, [visible]);
   const refresh = useCallback(async (automatic = false) => {
     if (inFlight.current || writing.current) return;
     const current = generation.current;
     inFlight.current = true;
     try {
-      const snapshot = await readRunStatus(reviewRun, cwd, link.key, { kind: "status", activityId: link.id }, automatic);
+      const snapshot = await readRunStatus(reviewRun, cwd, link.key, { kind: "status", activityId: followed.current }, automatic);
       if (!snapshot || current !== generation.current) return;
-      const found = snapshot.runs.find(item => item.id === link.id);
+      const own = snapshot.runs.find(item => item.id === followed.current) ?? snapshot.runs.find(item => item.id === link.id);
+      const found = own && roundActions ? roundLastPass(snapshot.runs, own) : own;
+      if (found) followed.current = found.id;
       setRun(found ?? null);
       if (!found) setHistory(undefined);
       if (found?.source === "session" && publishedState.current !== found.state) {
@@ -298,6 +336,12 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       }
       setError(found ? "" : "This review attempt is no longer available.");
       if (!found) setOpen(false);
+      // A finished pass may be behind the pull request: one plain read says where its head is now.
+      if (found && roundActions && !runActive(found) && found.result?.reviewed) {
+        const now = await readRunStatus(reviewRun, cwd, link.key, { kind: "status" }, automatic);
+        if (current !== generation.current) return;
+        if (now?.review) setPullRequest({ baseSha: now.review.baseSha, headSha: now.review.headSha, open: now.review.open });
+      }
     } catch (failure) {
       if (current !== generation.current) return;
       const message = errMessage(failure);
@@ -308,7 +352,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       }
       setError(message);
     } finally { inFlight.current = false; }
-  }, [cwd, link, reviewRun]);
+  }, [cwd, link, reviewRun, roundActions]);
   // The round in review.json outlives what the run store says of its attempt: a report registered half way settles the
   // attempt while the session goes on reviewing. Until the round itself is finished the card stays live and pinned.
   const joined = link.joinedRound;
@@ -350,7 +394,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     setError("");
     try {
       const result = await reviewRun(cwd, link.key, action);
-      const latest = result.runs.find(item => item.id === link.id);
+      const latest = result.runs.find(item => item.id === followed.current);
       if (action.kind === "answer" && (!latest || pendingManualQuestions(latest).some(item => item.id === action.questionId))) {
         throw new Error("Could not confirm the reply. Refresh review status before retrying.");
       }
@@ -423,7 +467,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     const snapshot = await reviewRun(cwd, link.key, action);
     if (action.kind === "decide") {
       generation.current++;
-      const attempt = snapshot.runs.find(item => item.id === link.id);
+      const attempt = snapshot.runs.find(item => item.id === followed.current);
       setRun(attempt ?? null);
       if (!attempt) setOpen(false);
       publishSessionReview(cwd, link.key, snapshot);
@@ -431,11 +475,32 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     return snapshot;
   }, [cwd, link, reviewRun]);
 
-  // Only the session's latest round of the pull request can be followed by another: an earlier one already was.
-  const updateReview = onUpdateReview && current ? (reviewed: DeskRun, revision: DeskRevision) => {
-    setOpen(false);
+  /**
+   * «Catch up to <sha>» and «New round» (flow 566): only the session's latest round of the pull request has them, an
+   * earlier one was already followed. A catch-up of a session round is a continuation turn in that session (R7); the
+   * card then keeps reading until the new pass of the same round shows.
+   */
+  const roundAction = useCallback(async (handler: ReviewRoundAction, reviewed: DeskRun, revision: DeskRevision | undefined) => {
+    if (writing.current) return;
+    writing.current = true;
+    const token = generation.current;
+    setWorking(true);
     setError("");
-    void onUpdateReview(link, revision, reviewed.id).catch(failure => setError(errMessage(failure)));
+    try {
+      await handler(link, revision, reviewed.id);
+      setFollowUntil(Date.now() + 120_000);
+    } catch (failure) {
+      if (token === generation.current) setError(errMessage(failure));
+    } finally {
+      writing.current = false;
+      setWorking(false);
+    }
+    void refresh();
+  }, [link, refresh]);
+  const catchUpFromDialog = onCatchUp && current ? (reviewed: DeskRun, currentHead: string) => {
+    setOpen(false);
+    // The dialog read the head; the card's read gives its base when it saw the same head, otherwise the runner reads both.
+    void roundAction(onCatchUp, reviewed, pullRequest?.headSha === currentHead ? { baseSha: pullRequest.baseSha, headSha: currentHead } : undefined);
   } : undefined;
   const prefix = `Review #${link.key.number}`;
   const stillReviewing = !!run && roundRunning && !runActive(run);
@@ -452,6 +517,13 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   const canStop = !!onStopSession && !!run && run.source === "session" && !!link.sessionId && (stillReviewing || canStopSessionRun(run));
   const canRestart = !!onRestartReview && current && !abandoned && !!run && !stillReviewing && canRestartSessionRun(run, !!link.joinedInterrupted);
   const sessionLabel = needsPublication ? "Review publication" : terminal ? "View review result" : "Review details";
+  // The round is closed by publication or its skip (R3, D-C1); a head past its last pass asks for a pass before that
+  // (R1) and for a new round after it (R4: a new head is the author's answer). A base-only move is neither (R2).
+  const roundClosed = run?.publication === "published" || run?.publication === "skipped";
+  const headMoved = !!run && !!pullRequest && pullRequest.open && pullRequest.headSha !== run.headSha;
+  const reviewedPass = !!run && terminal && !stillReviewing && !!run.result?.reviewed && run.source !== "existing";
+  const canCatchUp = !!onCatchUp && current && reviewedPass && headMoved && !roundClosed;
+  const canNewRound = !!onNewRound && current && reviewedPass && headMoved && roundClosed;
   const events = history?.events ?? run?.coordinatorActivity ?? [];
   const before = history ? history.before : run?.coordinatorActivityBefore;
   async function loadEarlier() {
@@ -461,9 +533,9 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const snapshot = await reviewRun(cwd, link.key, { kind: "status", activityId: link.id, activityBefore: before });
+      const snapshot = await reviewRun(cwd, link.key, { kind: "status", activityId: followed.current, activityBefore: before });
       if (current !== generation.current) return;
-      const page = snapshot.runs.find(item => item.id === link.id);
+      const page = snapshot.runs.find(item => item.id === followed.current);
       if (!page?.coordinatorActivity || (page.coordinatorActivityBefore !== undefined && page.coordinatorActivityBefore >= before)) {
         throw new Error("The review activity could not be loaded.");
       }
@@ -520,6 +592,17 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         <span>Choose whether to publish on GitHub.</span>
         <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Review publication</Button>
       </div>}
+      {run && pullRequest && (canCatchUp || canNewRound) && <div className="review-publish-actions">
+        {canCatchUp ? <>
+          <span>The pull request moved to <code title={pullRequest.headSha}>{shortSha(pullRequest.headSha)}</code> after this pass.</span>
+          <Button size="sm" type="button" variant="primary" disabled={working}
+            onClick={() => void roundAction(onCatchUp!, run, { baseSha: pullRequest.baseSha, headSha: pullRequest.headSha })}>Catch up to <code>{shortSha(pullRequest.headSha)}</code></Button>
+        </> : <>
+          <span>The author pushed <code title={pullRequest.headSha}>{shortSha(pullRequest.headSha)}</code> after the round was {run.publication}.</span>
+          <Button size="sm" type="button" disabled={working}
+            onClick={() => void roundAction(onNewRound!, run, { baseSha: pullRequest.baseSha, headSha: pullRequest.headSha })}>New round</Button>
+        </>}
+      </div>}
       {run && !needsPublication && (sessionPaused || canRestart) && <div className="review-publish-actions">
         <span>{sessionPaused ? "This round is paused." : "This round is not running."}</span>
         {sessionPaused && <Button size="sm" type="button" disabled={working} onClick={() => void continueReview(guidance)}>Continue review</Button>}
@@ -567,9 +650,9 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     </article>
     {questions.map(question => <ReviewQuestion key={question.id} question={question} working={working}
       legend={question.reviewer ?? "Review coordinator"}
-      onAnswer={answer => void mutate({ kind: "answer", id: link.id, questionId: question.id, answer })} />)}
+      onAnswer={answer => void mutate({ kind: "answer", id: run?.id ?? link.id, questionId: question.id, answer })} />)}
     {visible && open && run && <ReviewRunDialog run={run} card={{ number: link.key.number, ...link.revision }}
-      publication={{ ...sessionReviewPublication(cwd, link.key), ...(publishCommand && { publishCommand }), ...(updateReview && { onUpdateReview: updateReview }) }}
+      publication={{ ...sessionReviewPublication(cwd, link.key), ...(publishCommand && { publishCommand }), ...(catchUpFromDialog && { onCatchUp: catchUpFromDialog }) }}
       working={working} activity={{ follow: PASSIVE_FOLLOW, loaded: run.id, error }}
       error={error} onClose={() => setOpen(false)} onRefresh={() => void refresh()}
       loadAttempt={async id => {
@@ -595,7 +678,7 @@ function ReviewFacts({ run, link, onOpenInReviews, onDiagnose }: {
   return <div className="session-review-facts">
     <dl>
       <dt>Pull request</dt><dd>{link.key.repo} #{link.key.number}</dd>
-      <dt>Attempt</dt><dd><code title={run.id}>{run.id.slice(0, 8)}</code>{run.round ? ` · round ${run.round}` : ""}</dd>
+      <dt>Attempt</dt><dd><code title={run.id}>{run.id.slice(0, 8)}</code>{run.round ? ` · round ${run.round}` : ""}{passOf(run) > 1 ? ` · pass ${passOf(run)}` : ""}</dd>
       <dt>Range</dt><dd><code>{run.baseSha.slice(0, 7)}</code> → <code>{run.headSha.slice(0, 7)}</code></dd>
       {run.phase && <><dt>Stage</dt><dd>{run.phase}</dd></>}
       {started && <><dt>Started</dt><dd>{absoluteTime(started)}</dd></>}

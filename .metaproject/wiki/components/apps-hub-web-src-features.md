@@ -1,6 +1,6 @@
 # Module apps/hub-web/src/features
 
-Version: 0.1.0
+Version: 0.1.1
 Type: component
 Status: draft
 
@@ -18,7 +18,7 @@ The top-level feature views of the Hub web app: the workflow screens (projects, 
 
 ## Key concepts
 
-A project is the unit the workflow screens are organised around; flows, documents, proposals and revisions are requested under `/projects/{id}`. A flow has a title, a specification document, acceptance criteria and a status (`initializing`, `ready`, `in-progress`, `implemented`, `completing` or `done`), and the flow list groups cards by status lane. A proposal is an edit to a document with status `pending`, `accepted` or `rejected`; only a human principal can accept or reject it. A revision is a code snapshot, marked either as a snapshot or as a `review-bundle`; a flow is submitted for review against one revision. Delivery publishes a revision to a remote branch.
+A project is the unit the workflow screens are organised around; flows, documents, proposals and revisions are requested under `/projects/{id}`. A flow has a title, a specification document, acceptance criteria and a status (`initializing`, `ready`, `in-progress`, `implemented`, `completing`, `done` or `closed`), and the flow list groups cards by status lane. A proposal is an edit to a document with status `pending`, `accepted` or `rejected`; only a human principal can accept or reject it. A revision is a code snapshot, marked either as a snapshot or as a `review-bundle`; a flow is submitted for review against one revision. Delivery publishes a revision to a remote branch.
 
 ## Main flows
 

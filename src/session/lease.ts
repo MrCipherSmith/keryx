@@ -25,15 +25,20 @@ import {
   readLeaseOwnerSync,
   reclaimStaleLeaseSync,
 } from "../lib/fs";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { resolveProjectRoot, sessionDir } from "./paths";
+import type { NormalizedMessage } from "../harness/provider/types";
 import {
+  createBranchSession,
   findSession,
   forkSession,
   isExternalRunSession,
   listSessions,
   openSession,
+  persistHistory,
   shortSessionId,
   type OpenSessionOptions,
+  type SessionHandle,
   type SessionSummary,
 } from "./store";
 
@@ -292,6 +297,8 @@ function wrapHandle(
     if (lost || released) return;
     lost = true;
     lostTo = readLeaseOwnerSync<SessionLeaseOwner>(lockPath);
+    // Journaled where the loss is found: once per lease, whichever surface holds it and however many listen.
+    callDiagnostics.event("session.lease_lost", undefined, { sessionId });
     stopHeartbeat();
     if (heldByThisProcess.get(lockPath) === handle) heldByThisProcess.delete(lockPath);
     const listeners = [...lostListeners];
@@ -433,7 +440,94 @@ export function describeLeaseLoss(handle: Pick<SessionLeaseHandle, "sessionId" |
   const by = handle.lostTo !== undefined ? describeLeaseHolder(handle.lostTo) : "another instance";
   return (
     `session ${short} was taken over by ${by}; this shell no longer saves it. ` +
-    `Use /new, or restart with -r ${short} --fork to keep your turns.\n`
+    `Use /new, or restart with -r ${short} --fork to go on from what was saved.\n`
+  );
+}
+
+/** The abort reason of a turn stopped because its session's lease was lost. */
+export const SESSION_LEASE_LOST_REASON = "session lease lost";
+
+/** What a surface holds of a conversation when a save of it is refused. */
+export interface UnsavedConversation {
+  /** The session as last saved; its summary says how much of the archive that was. */
+  readonly source: SessionHandle;
+  readonly context: readonly NormalizedMessage[];
+  readonly archive: readonly NormalizedMessage[];
+  readonly provider?: string | undefined;
+  readonly model?: string | undefined;
+}
+
+/** Where messages go that the lost session can no longer take: a new session of the same project, leased here. */
+export interface LostSessionCopy {
+  /**
+   * Write the conversation to the copy, creating it when there is something the lost session does not have.
+   * Returns the operator line naming the copy once, when it is created. Never throws.
+   */
+  save(unsaved: UnsavedConversation): string | undefined;
+  /** False once a copy could not be created or written: messages are not kept. */
+  readonly keeps: boolean;
+  /** Give the copy's lease back, unless `next` is that lease (the surface switched to the copy). */
+  release(next?: SessionLeaseHandle): void;
+}
+
+export function createLostSessionCopy(opts: { dataDir?: string | undefined } = {}): LostSessionCopy {
+  let copy: { handle: SessionHandle; lease: SessionLeaseHandle } | undefined;
+  let keeps = true;
+  let creationFailed = false;
+  const create = (unsaved: UnsavedConversation): { handle: SessionHandle; lease: SessionLeaseHandle } => {
+    const { summary } = unsaved.source;
+    const dataDir = opts.dataDir;
+    const handle = createBranchSession(summary, unsaved.archive, {
+      cwd: summary.projectPath,
+      title: `${summary.title} (unsaved turns)`,
+      ...(dataDir !== undefined ? { dataDir } : {}),
+    });
+    return { handle, lease: leaseSession(summary.projectPath, handle.summary, dataDir, resolveTiming(), false).handle };
+  };
+  return {
+    save(unsaved) {
+      if (creationFailed) return undefined;
+      const first = copy === undefined;
+      // Everything was saved before the loss: a second session would only repeat the first.
+      if (first && unsaved.archive.length <= unsaved.source.summary.archiveMessageCount) return undefined;
+      try {
+        copy ??= create(unsaved);
+        if (copy.lease.released || copy.lease.checkLost()) {
+          keeps = false;
+          return undefined;
+        }
+        copy.handle = persistHistory(copy.handle, unsaved.context, {
+          archive: unsaved.archive,
+          ...(unsaved.provider !== undefined ? { provider: unsaved.provider } : {}),
+          ...(unsaved.model !== undefined ? { model: unsaved.model } : {}),
+        });
+        keeps = true;
+      } catch {
+        keeps = false;
+        // One attempt: retrying at every save could leave a trail of empty sessions.
+        if (copy === undefined) creationFailed = true;
+        return undefined;
+      }
+      if (!first) return undefined;
+      callDiagnostics.event("session.unsaved_copied", undefined, { sessionId: unsaved.source.summary.id });
+      return describeLostSessionCopy(copy.handle.summary.id);
+    },
+    get keeps() {
+      return keeps;
+    },
+    release(next) {
+      if (copy !== undefined && copy.lease !== next) releaseSessionLease(copy.lease);
+      copy = undefined;
+    },
+  };
+}
+
+/** The one line that names the copy, printed when it is created. */
+export function describeLostSessionCopy(sessionId: string): string {
+  const short = shortSessionId(sessionId);
+  return (
+    `◇ Messages the other shell does not have are kept in a new session ${short}, and what you send here is saved there too. ` +
+    `To continue it after leaving this shell: keryx shell -r ${short}\n`
   );
 }
 
@@ -441,36 +535,90 @@ export function describeLeaseLoss(handle: Pick<SessionLeaseHandle, "sessionId" |
 export const LOST_LEASE_COMPACT_REFUSAL =
   "Not compacted: another shell took this session over, and this shell no longer saves it. Use /new.\n";
 
+/** An operator line sent after the lease was lost, when no copy keeps it either: it runs, but nothing of it is saved. */
+export const LOST_LEASE_INPUT_NOTICE =
+  "◇ Not saved: another shell took this session over, so this shell no longer saves it. Use /new to keep working in a saved session.\n";
+
+/**
+ * Whether a line sent to a shell that lost its session lease gets {@link LOST_LEASE_INPUT_NOTICE}: only
+ * an operator's own message, once. A shell command (`/new` is the way out) is not a message; a line from
+ * another source (hub, Telegram) or another agent is answered where it came from; a queued line was
+ * answered when it was typed.
+ */
+export function needsLostLeaseNotice(line: {
+  readonly fromOperator: boolean;
+  readonly isShellCommand: boolean;
+  readonly fromQueue?: boolean;
+  /** Whether what it says is saved: in the session, or in the copy of a lost one. */
+  readonly canPersist: () => boolean;
+}): boolean {
+  return line.fromOperator && !line.isShellCommand && line.fromQueue !== true && !line.canPersist();
+}
+
+/**
+ * Journal a save skipped because the session's lease is lost, named by its session. The one emitter of
+ * `session.save_refused`: a shell calls it once per lost lease (through {@link LeaseLossWatch}), the ACP
+ * server once per turn it refuses.
+ */
+export function journalSaveRefused(sessionId: string | undefined): void {
+  callDiagnostics.event("session.save_refused", undefined, sessionId === undefined ? {} : { sessionId });
+}
+
 /**
  * The persist guard every interactive surface puts in front of its saves
  * (review F1). `track` follows the lease the surface currently holds;
  * `canPersist` is false once that lease is lost, checking the disk so a
  * take-over since the last heartbeat is caught at the write; `notify` runs
- * once per lost lease with the operator line.
+ * once per lost lease with the operator line. The first save refused after
+ * the loss is journaled here (the loss itself by the lease), so both shells
+ * leave the same trace: a shell that silently stops saving otherwise looks,
+ * afterwards, exactly like a turn that never produced its results.
  */
 export interface LeaseLossWatch {
   track(next: SessionLeaseHandle | undefined): void;
   canPersist(): boolean;
+  /**
+   * A save was skipped because `canPersist()` is false: journaled once per lost lease, and the conversation is
+   * written to the {@link LostSessionCopy} instead. Returns the line to show the operator, when there is one.
+   */
+  saveRefused(unsaved?: UnsavedConversation): string | undefined;
+  /** Whether a message sent now is kept: in the session, or in the copy of a lost one. */
+  keepsMessages(): boolean;
 }
 
-export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandle) => void): LeaseLossWatch {
+export function watchLeaseLoss(
+  notify: (message: string, lost: SessionLeaseHandle) => void,
+  opts: { dataDir?: string | undefined } = {},
+): LeaseLossWatch {
+  const canPersist = (): boolean => current === undefined || !current.checkLost();
+  let copy = createLostSessionCopy(opts);
   let current: SessionLeaseHandle | undefined;
   let unsubscribe: (() => void) | undefined;
+  let refusalJournaled = false;
   return {
     track(next) {
       if (next === current) return;
       unsubscribe?.();
       unsubscribe = undefined;
       current = next;
+      refusalJournaled = false;
+      copy.release(next);
+      copy = createLostSessionCopy(opts);
       if (next !== undefined) {
         unsubscribe = next.onLost(() => {
           notify(describeLeaseLoss(next), next);
         });
       }
     },
-    canPersist() {
-      return current === undefined || !current.checkLost();
+    canPersist,
+    saveRefused(unsaved) {
+      if (!refusalJournaled) {
+        refusalJournaled = true;
+        journalSaveRefused(current?.sessionId);
+      }
+      return unsaved === undefined ? undefined : copy.save(unsaved);
     },
+    keepsMessages: () => canPersist() || copy.keeps,
   };
 }
 

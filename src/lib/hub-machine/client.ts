@@ -99,7 +99,8 @@ export class MachineConnection {
             this.handshakeTimer = timeout;
             const fail = () => {
                 clearTimeout(timeout);
-                if (generation !== this.generation)
+                // Once per socket: a late close event must not end the connection that replaced this one.
+                if (generation !== this.generation || this.socket !== ws)
                     return;
                 this.handshakeReject = undefined;
                 this.transportAbort.abort();
@@ -121,7 +122,7 @@ export class MachineConnection {
                         refusal = new MachineError(`hub-refused-${early.value.payload.code}`);
                 }
                 chain = chain.then(async () => {
-                    if (generation !== this.generation)
+                    if (generation !== this.generation || this.socket !== ws)
                         return;
                     const parsed = parseMachineFrame(typeof event.data === 'string' ? event.data : new Uint8Array(), 'hub-to-machine');
                     if (!parsed.ok) {
@@ -143,7 +144,17 @@ export class MachineConnection {
                                 ws.close(1008, 'heartbeat-timeout');
                                 return;
                             }
-                            this.sendFrame({ v: 2, type: 'heartbeat', messageId: randomUUID(), epoch: this.epoch, payload: { daemonId: this.options.daemonId } });
+                            // An error thrown out of a timer ends the whole `keryx serve` process and leaves its daemon lock behind.
+                            if (!this.connected) {
+                                fail();
+                                return;
+                            }
+                            try {
+                                this.sendFrame({ v: 2, type: 'heartbeat', messageId: randomUUID(), epoch: this.epoch, payload: { daemonId: this.options.daemonId } });
+                            }
+                            catch {
+                                // The send buffer is full. Skip this beat: the acknowledgement deadline above closes a link that stays stuck.
+                            }
                         }, LIMITS.heartbeatMs);
                         resolve();
                         return;

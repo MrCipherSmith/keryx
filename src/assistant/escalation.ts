@@ -47,6 +47,8 @@
 // request. A send that fails on the network, a 5xx or a 429 says nothing about the request: the row stays
 // `pending` and is tried again on a later tick, after Telegram's `retry_after` or a doubling backoff, at most
 // `MAX_SEND_ATTEMPTS` times and within `SEND_RETRY_WINDOW_MS` of the first failure; only then is it `undelivered`.
+// A row that ends `undelivered` queues one note for the topic (chat-mailbox.ts, which tries again): the chat says nothing
+// of a request whose card the owner was to get, so without the note they would hear nothing.
 // The count, the next try and the suggestion already made are kept in `inbox/<id>.send.json`, so a restart
 // neither resets the cap nor asks the model again.
 // A request already past its deadline is not posted at all (its session stopped waiting): it is
@@ -69,6 +71,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { type CredentialVerdict, judgeCredential } from "../acp/credential-question";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { CARD_CHOICE_LABEL_MAX } from "../lib/operator-card";
 import { escapeHtml } from "../remote/format-html";
@@ -76,6 +79,7 @@ import { copyTextButton, isBotApiError, type BotApi, type InlineButtonStyle, typ
 import { redactSensitiveText } from "../security/service";
 import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest } from "./broker";
+import { queueMirror } from "./chat-mailbox";
 import { type EditBody, patchArgs, renderEditBody, renderPathsBody, summarizeEdit } from "./diff-summary";
 import { shortenFolders } from "./digest";
 import { dropOrphaned, isOrphaned } from "./stale";
@@ -164,6 +168,78 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
     });
   }
   return { question, options: parsed, allowFreeform: allowFreeform === true, truncated: request.args.truncated === true };
+}
+
+/** What `judgeCredential` says of an ask row's question and options. */
+export function credentialVerdictOf(args: AskRowArgs): CredentialVerdict {
+  return judgeCredential(args.question, args.options.map((option) => `${option.label}\n${option.description}`).join("\n"));
+}
+
+/**
+ * The ask row as Telegram may answer it: a typed answer only where it cannot be a secret. Keryx Desktop reads the row
+ * with `askArgsOf`, and takes what the question takes.
+ */
+export function telegramAskArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "args">): AskRowArgs | undefined {
+  const args = askArgsOf(request);
+  return args === undefined ? undefined : { ...args, allowFreeform: args.allowFreeform && credentialVerdictOf(args) === "ordinary" };
+}
+
+/** A question that clearly asks for a credential gets no Telegram card: it waits in Keryx Desktop. */
+function waitsInDesktop(request: AssistantRequest): boolean {
+  const args = askArgsOf(request);
+  return args !== undefined && credentialVerdictOf(args) === "credential";
+}
+
+/**
+ * Tell the topic, once for each row, that a credential question waits: the project, never the question. The mark is
+ * written first, so a restart does not send it again. A transient failure takes it back and is tried again as a card's
+ * post is (`SendRetryState`); a refusal, or the cap, keeps it and leaves the line to the mirror's queue, which waits
+ * for Telegram and drops it once the question is closed.
+ */
+async function tellCredentialQuestionWaits(row: AssistantRequest, deps: EscalationDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const text = `A question in ${projectTitle(row)} is about credentials, answer it in Keryx Desktop.`;
+  const mark = path.join(assistantInboxDir(deps.dir), `${row.id}.notice.json`);
+  if (existsSync(mark)) return;
+  const retry = readSendRetry(row.id, deps.dir);
+  if (retry !== undefined && retry.nextAt > now()) return;
+  try {
+    ensureAssistantDir(deps.dir, INBOX_DIRNAME);
+    writeOwnerOnlyFileAtomic(mark, "{}\n");
+    await sendToTopics(
+      { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
+      { text },
+      isAssistantChatRequest(row) ? undefined : row.sessionId,
+    );
+    clearSendRetry(row.id, deps.dir);
+  } catch (error) {
+    deps.onEvent?.("send-failed", `${row.id}: ${describeError(error)}`);
+    const attempts = (retry?.attempts ?? 0) + 1;
+    const firstFailedAt = retry?.firstFailedAt ?? now();
+    const transient = !(isBotApiError(error) && error.kind === "rejected");
+    if (transient && attempts < MAX_SEND_ATTEMPTS && now() - firstFailedAt < SEND_RETRY_WINDOW_MS) {
+      try {
+        writeSendRetry(row.id, { attempts, firstFailedAt, nextAt: sendRetryAt(error, attempts, now()), reason: "credential-notice", model: null }, deps.dir);
+        unlinkSync(mark);
+        return;
+      } catch {
+        // Without a kept count the cap could not hold: it is not tried again.
+      }
+    }
+    clearSendRetry(row.id, deps.dir);
+    // With no mark on disk the next poll comes here again, and would queue the line each time.
+    const status = requestStatus(row.id, deps.dir);
+    if (existsSync(mark) && status.ok && status.status === "pending") queueRequestNote(row, text, deps, now());
+  }
+}
+
+/** Leave `text`, a line about `row`, to the mirror's queue: posted when Telegram takes it, dropped when the request is closed first. */
+function queueRequestNote(row: AssistantRequest, text: string, deps: EscalationDeps, now: number): void {
+  try {
+    queueMirror(deps.dir, "note", text, now, undefined, row.registryId === undefined ? {} : { requestId: row.registryId });
+  } catch {
+    deps.onEvent?.("note-failed", row.id);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -838,7 +914,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const hiddenChars = requestHasHiddenChars(request);
   const shownText = (text: string): string => markHidden(redactSensitiveText(isAskRow(request) ? plainSpaces(text) : text));
   const full = shownText(raw);
-  const askArgs = askArgsOf(request);
+  const askArgs = telegramAskArgsOf(request);
   // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).
   const cutBySession = askArgs?.truncated === true;
   const askBody = askArgs === undefined ? undefined : renderAskBody(askArgs, shownText);
@@ -1007,6 +1083,8 @@ export interface EscalationDeps {
   onEvent?: TelegramEventSink;
   /** The `approvalCard` switch (switches.ts): Approve / Reject / Ask, and what an edit changes. */
   approvalCard?: boolean;
+  /** Whether the assistant answers `row` first, so its card waits (assistant-hold.ts). `deadlineMs`: how long its session waits. */
+  heldForAssistant?: (row: AssistantRequest, deadlineMs: number, now: number) => boolean;
   /** Test seam: the home folder a card shows as `~`. */
   home?: string;
 }
@@ -1070,6 +1148,12 @@ function describeError(error: unknown): string {
   return isBotApiError(error) ? `${error.kind}${error.status === undefined ? "" : ` ${error.status}`}` : "error";
 }
 
+/** What the topic is told of a request whose card did not get there: where it waits, and nothing of what it asks. */
+function undeliveredNote(request: AssistantRequest): string {
+  const whose = isAssistantChatRequest(request) ? "of the assistant chat" : `in ${projectTitle(request)}`;
+  return `A request ${whose} waits in Keryx Desktop. Its card could not be delivered here.`;
+}
+
 /** Post every pending row that has not been posted. Sequential, oldest first; never throws for one row. */
 export async function escalatePending(deps: EscalationDeps): Promise<EscalationReport> {
   const report: EscalationReport = { sent: [], failed: [], expired: [], retrying: [], alreadyPosted: 0 };
@@ -1085,6 +1169,9 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       event("journal-failed", id);
     }
   };
+
+  /** `row` was closed `undelivered` by this call, so this runs once for it, also over a restart. */
+  const tellUndelivered = (row: AssistantRequest): void => queueRequestNote(row, undeliveredNote(row), deps, now());
 
   for (const row of listPending(deps.dir)) {
     if (deps.isStopped?.() === true) break;
@@ -1116,9 +1203,15 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       expire("deadline passed before the request was posted");
       continue;
     }
+    // Not posted as a card and not closed: the session's own card in Keryx Desktop answers it.
+    if (waitsInDesktop(row)) {
+      await tellCredentialQuestionWaits(row, deps);
+      continue;
+    }
 
     // A post that failed transiently waits for its next try, and keeps the suggestion it was made with.
     const retry = readSendRetry(row.id, deps.dir);
+    if (retry === undefined && deps.heldForAssistant?.(row, deadlineMs, now()) === true) continue;
     if (retry !== undefined && retry.nextAt > now()) {
       report.retrying.push(row.id);
       continue;
@@ -1186,6 +1279,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       if (closed.ok) {
         journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: `send failed (${describeError(error)}${attempts > 1 ? `, after ${attempts} attempts` : ""})` }, deps.dir));
         report.failed.push(row.id);
+        tellUndelivered(row);
       }
       continue;
     }
@@ -1221,6 +1315,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       if (closed.ok) {
         journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: "the escalation record could not be written" }, deps.dir));
         report.failed.push(row.id);
+        tellUndelivered(row);
       } else {
         // Somebody else closed the row first (the session settled it, or a press landed): theirs stands.
         event("record-failed-already-closed", `${row.id}: ${closed.reason}`);

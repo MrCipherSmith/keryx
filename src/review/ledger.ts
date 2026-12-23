@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DISPLAY_ID_FORM, displayIdHasHash } from "./display-id";
+import { rawFindingKey } from "./finding-key";
 import { coverageErrors, skipLine, type ReviewMode, type ReviewerSkip } from "./coverage";
 import { coverageGateErrors } from "./coverage-complete";
 import { dispatchErrors } from "./dispatch";
@@ -7,6 +8,7 @@ import { layersUsedFrom } from "./layers-usage";
 import { INGEST_SCREENED_FILE, type IngestScreened, packageCoverageErrors, researchErrors } from "./research";
 import { describeUnusableResult, holdsResultList, lenientReviewResult } from "./result-parse";
 import { needsContextQuestions, readSliceIds, scopeFingerprint, sliceReadingNotes, type RetryState } from "./retry-plan";
+import { reviewerStatus } from "./reviewer-status";
 import { type SliceManifest, packWavesByKind, waveBytesOf } from "./slice";
 import { ALWAYS_ROLE, DEEP_ROLES, ROLES_RUN_WITHOUT_SLICES, isRoutedManifest } from "./slice-routing";
 import { hasSliceRoleRouting, requiredSlices, sliceGraph, summarizeWaves } from "./waves";
@@ -527,7 +529,7 @@ export function buildLedger(input: LedgerInputs): LedgerResult {
     const result = raw.result!;
     const open = needsContextQuestions(result.needs_context).length > 0;
     const stamped = (result as { scopeFingerprint?: unknown }).scopeFingerprint;
-    if (!FINISHED.has(String(result.status ?? "").toUpperCase()) || open || (typeof stamped === "string" && stamped !== fingerprintNow)) continue;
+    if (!FINISHED.has(reviewerStatus(result.status)) || open || (typeof stamped === "string" && stamped !== fingerprintNow)) continue;
     const mine = dispositionsBy.get(result.reviewer!) ?? new Map<string, string>();
     for (const [id, disposition] of priorDispositionsOf(result)) mine.set(id, disposition);
     dispositionsBy.set(result.reviewer!, mine);
@@ -576,7 +578,7 @@ export function buildLedger(input: LedgerInputs): LedgerResult {
       continue;
     }
     const result = latest.result!;
-    const status = String(result.status ?? "").toUpperCase();
+    const status = reviewerStatus(result.status);
     const asked = needsContextQuestions(result.needs_context);
     const unreadable = unreadableInputClaim(result);
     const finished = FINISHED.has(status) && asked.length === 0 && unreadable === undefined;
@@ -690,7 +692,7 @@ export function buildLedger(input: LedgerInputs): LedgerResult {
       const fid = finding && typeof finding.id === "string" ? finding.id : undefined;
       if (fid === undefined) continue;
       if (displayIdHasHash(fid)) gaps.push({ reviewer, detail: `${raw.name}: finding id "${fid}" holds "#"; ingest refuses it`, next: `have ${reviewer} re-emit its result with ids that hold no "#" (${DISPLAY_ID_FORM})` });
-      const id = `${raw.name.replace(/^raw\//, "").replace(/\.txt$/, "")}:${fid}`;
+      const id = rawFindingKey(raw.name.replace(/^raw\//, "").replace(/\.txt$/, ""), fid);
       derived.add(id);
       const base = { id, source: raw.name, question: `Is ${reviewer} finding ${fid} (${String(finding.problem ?? finding.title ?? "").slice(0, 100)}) real, and where is it reported?` };
       const given = input.dispositions.find((d) => d.id === id);

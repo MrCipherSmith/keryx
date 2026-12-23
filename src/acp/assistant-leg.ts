@@ -221,6 +221,8 @@ export interface ApprovalLegContext {
   meta?: ApprovalMeta;
   /** The call belongs to work that began with a message from outside: only the operator answers it. */
   operatorOnly?: true;
+  /** The call belongs to work the owner asked the assistant for with their own Telegram message. */
+  ownerAsked?: true;
   reason: string;
   stateRef: string;
   /** Registry on (ADR-0001): the record of the session's own request for this call; the row is linked to it. */
@@ -292,7 +294,12 @@ function sessionNameField(title: string | undefined): { sessionName?: string } {
 const OWNER_RISK_MAX = 300;
 
 /** Longest task text a card carries, in characters. */
-const SESSION_TASK_MAX = 280;
+export const SESSION_TASK_MAX = 280;
+
+const taskLine = (task: string | undefined): string => redactSensitiveText(task ?? "").replace(/\s+/g, " ").trim();
+
+/** Whether `sessionTaskField` cuts `task`: the field alone cannot tell, since a text may end with an ellipsis of its own. */
+export const sessionTaskClipped = (task: string): boolean => taskLine(task).length > SESSION_TASK_MAX;
 
 /**
  * The turn's prompt as a short "working on" line: redacted, whitespace collapsed, clipped with an ellipsis.
@@ -300,7 +307,7 @@ const SESSION_TASK_MAX = 280;
  */
 /** The `sessionTask` a row raised in a turn started by `task` carries (exported: the assistant chat matches it). */
 export function sessionTaskField(task: string | undefined): { sessionTask?: string } {
-  const text = redactSensitiveText(task ?? "").replace(/\s+/g, " ").trim();
+  const text = taskLine(task);
   if (text.length === 0) return {};
   return { sessionTask: text.length > SESSION_TASK_MAX ? `${text.slice(0, SESSION_TASK_MAX - 1).trimEnd()}…` : text };
 }
@@ -393,6 +400,7 @@ export function approvalRow(context: ApprovalLegContext, asker?: AssistantAsker)
     ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
     ...(context.meta?.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
     ...(context.operatorOnly === true ? { operatorOnly: true as const } : {}),
+    ...(context.ownerAsked === true ? { ownerAsked: true as const } : {}),
     ...sessionNameField(context.sessionName),
     ...sessionTaskField(context.sessionTask),
     ...askerField,

@@ -145,7 +145,8 @@ describe("held turns: release drains the queue (specification §5.2 step 5, AC4)
       "setText: (text) => { input.value = text; },",
       "focus: () => input.focus(),",
       "say: (text) => io.onSystem?.(text),",
-      "runLine: (line, origin, source) => runLine(line, origin, source),",
+      // `true`: a drained line was already answered when it was typed ("Not saved" is said once).
+      "runLine: (line, origin, source) => runLine(line, origin, source, false, line, true),",
       "onDetachedFailure: (error) => { const reason = error instanceof Error ? error.message : String(error); io.onSystem?.(`◇ a slash command failed: ${terminalSafe(reason).text}\\n`); },",
     ]) {
       expect(loopBody).toContain(field);

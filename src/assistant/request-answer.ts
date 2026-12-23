@@ -51,9 +51,9 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { effectiveClass } from "./answer-provider";
 import { resolveRequest, requestStatus } from "./broker";
-import { askArgsOf, fullRequestText, isAskRow, markHidden, plainSpaces, matchAskText, requestHasHiddenChars, requestSummary, type AskRowArgs, type AskRowOption } from "./escalation";
+import { askArgsOf, credentialVerdictOf, fullRequestText, isAskRow, markHidden, plainSpaces, matchAskText, requestHasHiddenChars, requestSummary, type AskRowArgs, type AskRowOption } from "./escalation";
 import { journalAssistantAnswer, journalOperatorAnswer } from "./journal";
-import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
+import { effectiveRight, loadRights, namedSuggestOnly, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
 import { readRequest } from "./store";
 import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
@@ -183,6 +183,8 @@ export function assistantMayAnswer(
   shell?: ShellContext,
   byCapability: boolean = capabilityApprovalEnabled(),
 ): MayAnswer {
+  const asked = askArgsOf(request);
+  if (asked !== undefined && credentialVerdictOf(asked) === "credential") return { ok: false, reason: "it asks for a credential; the operator answers it in Keryx Desktop" };
   if (isAssistantChatRequest(request)) return { ok: false, reason: "it is the assistant chat's own request; only the operator answers it" };
   if (request.ownerRisk !== undefined) return { ok: false, reason: `it ${request.ownerRisk}; only the operator answers it` };
   if (request.operatorOnly === true) return { ok: false, reason: "only the operator answers it: the work began with a message from Telegram or a Team Hub, or the session refused the assistant's answer to it once" };
@@ -207,7 +209,9 @@ export function assistantMayAnswer(
   } else if (request.tool === "shell_exec" || cls === "project-shell") {
     const command = commandOfRequest(request);
     if (command === undefined) return { ok: false, reason: "the command cannot be read; the operator answers it" };
-    const verdict = shellAnswerable(command, shell ?? projectShellContext(request.project));
+    // Work the owner asked for: the judgement above is the rule, as it is in a session in Trust. For the rest, only commands
+    // keryx knows to be ordinary work.
+    const verdict = request.ownerAsked === true ? ({ ok: true } as const) : shellAnswerable(command, shell ?? projectShellContext(request.project));
     if (!verdict.ok) return { ok: false, reason: `${verdict.reason}; the operator answers it` };
   }
   if (cls === "read-only-tool") {
@@ -232,6 +236,9 @@ export function assistantMayAnswer(
   if (!loaded.ok) return { ok: false, reason: `the rights file cannot be used (${loaded.reason}); the operator answers it` };
   if (effectiveRight(loaded.rights, cls, request.project) === "never") {
     return { ok: false, reason: `the rights file says the assistant never answers ${cls} requests` };
+  }
+  if (request.ownerAsked === true && !isAskRow(request) && namedSuggestOnly(loaded.rights, cls, request.project)) {
+    return { ok: false, reason: `the rights file keeps ${cls} requests for the operator (suggest-only)` };
   }
   const cut = requestCut(request);
   return cut === undefined ? { ok: true } : { ok: true, denyOnly: cut };
@@ -306,6 +313,30 @@ export function resolveOption(args: AskRowArgs, raw: string): OptionMatch {
     return refused(`there is no option ${wanted}`);
   }
   return refused(`"${wanted}" is not an option id, label or number`);
+}
+
+/** Whether the chat may send `request`'s question words of its own: only where they cannot be a secret. */
+export function chatTakesText(request: AssistantRequest): boolean {
+  const args = askArgsOf(request);
+  return args !== undefined && args.allowFreeform && credentialVerdictOf(args) === "ordinary";
+}
+
+/**
+ * Why `input` may not come through the assistant chat, on its own or relayed: what is typed there goes through Telegram
+ * and the model. Never quotes what was given.
+ */
+function chatRefusal(request: AssistantRequest, input: AnswerInput): string | undefined {
+  const args = askArgsOf(request);
+  if (args === undefined || input.verb === "deny") return undefined;
+  const verdict = credentialVerdictOf(args);
+  if (verdict === "ordinary") return undefined;
+  if (verdict === "credential") return "it is about credentials, so only the operator answers it, in Keryx Desktop; here it can only be denied";
+  if (input.verb !== "answer") return undefined;
+  const named =
+    input.option !== undefined
+      ? input.text === undefined && resolveOption(args, input.option).ok
+      : input.textIsOwn !== true && matchAskText({ ...args, allowFreeform: false }, input.text ?? "").kind === "option";
+  return named ? undefined : "this question takes no typed answer from the chat: name one of its options with `option`, or the operator types the answer in Keryx Desktop";
 }
 
 /** `input` as the answer the session leg reads, or why it is not one for `request`; `option` names the option chosen. */
@@ -403,6 +434,8 @@ export function checkAnswer(
   if (isOrphaned(request, deps.isAlive ?? processIsAlive)) return { ok: false, reason: "no longer waiting: the session that asked is gone" };
   const may = by === "assistant" ? assistantMayAnswer(request, (deps.rights ?? (() => loadRights(deps.dir)))(), deps.dir) : undefined;
   if (may !== undefined && !may.ok) return may;
+  const refusal = by === "operator" ? undefined : chatRefusal(request, input);
+  if (refusal !== undefined) return { ok: false, reason: refusal };
   const answered = answerOf(request, input);
   if (!answered.ok) return answered;
   if (may !== undefined) {

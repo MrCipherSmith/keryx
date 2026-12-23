@@ -1091,3 +1091,32 @@ test("completion exceptions: failed attempt never becomes passed due to accepted
   expect(markdown).toContain(`reason: ${completionException.reason}`);
   expect(markdown).not.toContain("passed with exceptions");
 });
+
+test("flow 565: a closed flow and a local package are named in the aggregate and the markdown, and nowhere on a done one", async () => {
+  const closure = { kind: "abandoned", reason: "vendor left", closedAt: "2026-12-22T10:00:00.000Z" };
+  // A record as `flow close` writes it: the report keeps three of its fields, never the operator's words or the gates.
+  const recorded: NonNullable<FlowState["closure"]> = {
+    kind: "abandoned", reason: closure.reason, closedAt: closure.closedAt,
+    closedBy: { value: "fixture@example.invalid", basis: "derived", source: "git config user.email" }, confirmedVia: "terminal", operatorWords: "yes",
+    fromStatus: "blocked", fromPreviousStatus: "in-progress", head: null,
+    gates: [{ name: "tasks", status: "fail", detail: "T1 is not done" }], transition: { allowed: false, detail: "blocked" },
+  };
+  await writeFlowFixture("001-2026-01-01-closed", { status: "closed", closure: recorded });
+  await writeFlowFixture("002-2026-01-01-local", { gates: { folderCommitted: false } });
+  await writeFlowFixture("003-2026-01-01-done", { gates: { folderCommitted: true } });
+  const report = await buildGovernanceReport({ cwd: ROOT, filters: {}, allProjects: false, now: () => new Date() });
+  const byId = Object.fromEntries(report.projects[0]!.flows.map((flow) => [flow.id, flow]));
+  expect(byId["001"]?.closure).toEqual(closure);
+  expect(byId["002"]?.localStorage).toBe(true);
+  for (const id of ["002", "003"]) expect(byId[id]?.closure).toBeUndefined();
+  for (const id of ["001", "003"]) expect(byId[id]?.localStorage).toBeUndefined();
+
+  const markdown = renderGovernanceMarkdown(report);
+  expect(markdown).toContain("closed (not done): 1 — abandoned 1");
+  expect(markdown).toContain("flows with the folder-committed gate skipped by local package storage: 1");
+  const section = (id: string) => markdown.split("\n### ").find((part) => part.startsWith(`${id} `)) ?? "";
+  expect(section("001")).toContain("closure: abandoned at 2026-12-22T10:00:00.000Z — vendor left");
+  expect(section("002")).toContain("package storage: local (folder-committed gate skipped)");
+  expect(section("003")).toContain("status: done");
+  expect(section("003")).not.toMatch(/closure: abandoned|package storage/);
+});

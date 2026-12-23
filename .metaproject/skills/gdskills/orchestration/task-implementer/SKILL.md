@@ -12,7 +12,7 @@ triggers:
   - "Implement issue task"
 metadata:
   author: "MrCipherSmith"
-  version: "1.3.1"
+  version: "1.4.0"
   category: "orchestration"
   agent_worthy: true
   compatible_harnesses: "claude,cursor,codex,zed,opencode"
@@ -157,7 +157,7 @@ If `test_case_specs` is absent:
 
 ### Phase 2: RESEARCH
 
-Deep-read the target files and surrounding module to understand patterns.
+Deep-read the target files and surrounding module to understand patterns. Send every read and search whose arguments you already know in one message: the `must_read` files together, then target files, tests and neighbors together. Wait for a result only when the next call needs it.
 
 **2.0 Read job context (if available):**
 

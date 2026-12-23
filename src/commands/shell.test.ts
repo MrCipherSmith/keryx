@@ -893,8 +893,10 @@ test("shellCommand wires web_search into the agent TUI tool set", async () => {
     "ask_user",
     // Flow 456: operator-confirmed cards. The operator answers; nothing else can.
     "external_apply",
+    "flow_close",
     "flow_complete_exceptions",
     "flow_confirm",
+    "flow_reopen",
     "flow_status",
     "get_cwd",
     "graph_affected",
@@ -923,6 +925,8 @@ test("shellCommand wires web_search into the agent TUI tool set", async () => {
     "review_complete",
     "review_confirm_plan",
     "review_decide_premise",
+    // Flow 567: the whole review wave in one call, through spawn_subagent.
+    "review_dispatch",
     "review_override_reviewers",
     "review_publish",
     "review_waive_coverage",

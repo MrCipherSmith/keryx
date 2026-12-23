@@ -1,0 +1,59 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-architecture",
+  "summary": "The TUI lease holder delegates to the shared watch correctly. One major finding: the lost-lease notice rule sits in the TUI module and the readline Shell never applies it.",
+  "findings": [
+    {
+      "id": "F-004",
+      "severity": "major",
+      "file": "src/tui/tui-session-lease.ts",
+      "line": null,
+      "quote": "  return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+      "problem": "The \"Not saved\" rule applies to any interactive Shell but sits in the TUI module and is wired only into the full-screen Shell. The notice text is in src/session/lease.ts beside the shared watch, yet neither readline loop in src/commands/shell.ts uses the text or the rule, although both hold a `leaseWatch` and this change edits both for `noteSaveRefused`.",
+      "impact": "Trigger: in the readline Shell, another shell takes the session over, then the operator sends a message. The turn runs, `save()` returns without writing, and no \"Not saved\" notice appears; the operator has only the one line printed when the lease was lost. The CHANGELOG and the Shell guide promise the notice for a message sent after the loss and do not limit it to the full-screen Shell.",
+      "suggested_fix": "Move `needsLostLeaseNotice` next to `LOST_LEASE_INPUT_NOTICE` in src/session/lease.ts and call it from both readline loops where an operator line is accepted, after slash-command routing. If the notice is meant for the full-screen Shell only, say so in the CHANGELOG and docs/docs/guides/shell-startup.md.",
+      "evidence": "grep for `LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice` over src, tests excluded: definitions in src/session/lease.ts:446 and src/tui/tui-session-lease.ts:31, one use in src/tui/tui-shell.ts:10235-10240, none in src/commands/shell.ts. The readline agent loop passes `operatorLine` to `runAgentTurn` at src/commands/shell.ts:2942; its watch (2515) prints `describeLeaseLoss` once. Read from code; not executed.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "lost-lease-notice-missing-in-readline",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/tui/tui-shell.ts:10235 (wired)",
+          "src/commands/shell.ts:908 (chat loop, not wired)",
+          "src/commands/shell.ts:2515 (agent loop, not wired)"
+        ],
+        "enumeration_method": "grep over src for `watchLeaseLoss(` and `createTuiLeaseHolder(` outside tests to list the Shell surfaces holding a lease watch, then grep for `needsLostLeaseNotice|LOST_LEASE_INPUT_NOTICE` to see which use the notice"
+      }
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 1,
+    "minor": 0,
+    "info": 0
+  },
+  "slices": [
+    "slice-02"
+  ]
+}
+```
+
+## Architecture Review, wave 2 (slice-02)
+
+Stack: generic TypeScript, terminal UI. Blocker 0, major 1, minor 0, info 0.
+
+- **F-004 (major)**: the "Not saved" notice is wired only into the full-screen Shell; the readline Shell shows none after a lost lease.
+
+Verified clean:
+- `createTuiLeaseHolder().noteSaveRefused` in src/tui/tui-session-lease.ts delegates to `watchLeaseLoss` and keeps no second copy of the rule.
+- output/hub-remote-sessions/native-command-coverage.json: every changed row is a source `sha256` or a `receiptDigest`. The hashes were not recomputed.
+
+Outside this lens, not filed: in src/tui/tui-session-lease.ts the new function was inserted between the doc comment of `leaseMarker` ("The row marker for a session's lease state") and `leaseMarker` itself, so that comment is now detached.
+
+Routing audit: graph_used yes (package graph), wiki_used no (not relevant), ctx_used yes, raw_rg_used yes (plain grep for exhaustive lists). No tests were run.

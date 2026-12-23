@@ -7,10 +7,11 @@
 // developer's own `auth.json`.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FakeProvider } from "../harness/provider/fake-provider";
+import { createCallDiagnostics } from "../lib/call-diagnostics";
 import { acpModelChoice } from "../acp/models";
 import { OllamaProvider } from "../harness/provider/ollama/ollama-provider";
 import type { ProviderPort } from "../harness/provider/types";
@@ -31,6 +32,7 @@ import {
   shellGrantRefresh,
   shellModelSource,
   type ResolveAcpProviderDeps,
+  startAcpDiagnostics,
 } from "./acp";
 import type { DetectedProvider } from "./select";
 import { resolveTuiStartup } from "./shell";
@@ -636,5 +638,42 @@ describe("the profile-dependent options acpCommand hands the server (review r2 F
     writeFileSync(file, "{ not json");
     expect(() => rememberModelFor("assistant", { assistantDir: dir })(acpModelChoice("openai", "gpt-x"))).toThrow();
     expect(readFileSync(file, "utf8")).toBe("{ not json");
+  });
+});
+
+describe("startAcpDiagnostics", () => {
+  test("starting removes an earlier process's journal older than 14 days and keeps a recent one", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "acp-diag-"));
+    const journals = path.join(dir, "diagnostics");
+    mkdirSync(journals);
+    const stale = path.join(journals, "acp-0b0d7ec0-1111-4222-8333-444455556666.events.ndjson");
+    const recent = path.join(journals, "acp-0b0d7ec0-1111-4222-8333-444455557777.events.ndjson");
+    for (const file of [stale, recent]) writeFileSync(file, "{}\n");
+    const past = new Date(Date.now() - 15 * 24 * 60 * 60_000);
+    utimesSync(stale, past, past);
+    const stop = startAcpDiagnostics({ diagnostics: createCallDiagnostics(), configDir: dir, sessionId: "acp-test" });
+    try {
+      expect(readdirSync(journals).sort()).toEqual([path.basename(recent), "acp-test.events.ndjson"].sort());
+    } finally {
+      stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a Desktop process journals its turns like keryx shell", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "acp-diag-"));
+    const diagnostics = createCallDiagnostics();
+    const stop = startAcpDiagnostics({ diagnostics, configDir: dir, sessionId: "acp-test" });
+    try {
+      const turn = diagnostics.turnBegin("turn-desktop");
+      diagnostics.turnPhase(turn, "batch.spawn.wait", { batchId: "r1" });
+      diagnostics.turnEnd(turn, "completed");
+      const file = diagnostics.journalPath() as string;
+      const kinds = readFileSync(file, "utf8").split("\n").filter((line) => line !== "").map((line) => (JSON.parse(line) as { kind: string }).kind);
+      expect(kinds).toEqual(["session.start", "turn.begin", "turn.phase", "turn.end"]);
+    } finally {
+      stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,0 +1,458 @@
+STATUS: DONE
+
+```json keryx:verifications
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "4 findings, 4 executed: 4 confirmed",
+  "verifications": [
+    {
+      "finding": "review-logic-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts` (real runAgentTurn, scripted provider, process-wide callDiagnostics journaling to a temp dir) -> 1 pass, 3 fail. turn.end read from the journal is outcome=completed lastPhase=stop-hook for a normal turn, a turn aborted during a parallel spawn batch, a turn aborted during the model stream and a turn ended by a provider error; the three failing assertions are that each of the last three differs from normal. Control (passes): a throw out of the core journals outcome=error lastPhase=start. Budget, no-progress and hook-block returns were not run. Only the turn.end row is identical: the aborted batch also lacks its batch.end row."
+    },
+    {
+      "finding": "review-logic-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts` -> 3 pass, 2 fail. Real runAgentRepl, session lease taken over while five parallel spawns run: session.lease_lost=1, session.detached.output_skipped=0, no tool-output file, and the following turn journals no such row either. Real runAgentTurn with detach plus abort during the batch: 0 rows. Controls (pass): detach without abort -> 1 row; lease lost during one sequential call in runAgentRepl -> 1 row; no loss -> tool-output files written. The full-screen Shell was not run; its onLost listener (src/tui/tui-shell.ts:8452-8461) was read and also cancels the turn and detaches the ref."
+    },
+    {
+      "finding": "review-logic-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f003.test.ts` -> 0 pass, 1 fail. Path driven: desktopReviewerQuestion -> createSpawnSubagentTool askReviewerContext -> child runAgentTurn requestReviewerContext, with a real pending Desktop question. While it waits the child turn is in phase model.done and the parent call at stage reviewer-question. With Date.now moved forward, turn.stall rows are 0 at 9 min, 1 at 10.5 min (phase=model.done, phaseAgeMs=630008), 2 at 26 min, 3 at 42 min and still 3 at 74 min; the turn finished normally once answered. Each of those dumps also names the parent call at reviewer-question, a stall check the finding says predates this PR. The watcher was started by the test; src/commands/shell.ts:4390 starts it in the shell (read, not run)."
+    },
+    {
+      "finding": "review-logic-w1:F-004",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run in this pass (real runShell and runAgentRepl, lease taken over after turn 1, two more messages sent) -> 0 pass, 2 fail on the \"Not saved\" assertion; in each loop model calls=3, second and third turns not saved, takeover lines=1, \"Not saved\" lines=0. Outside tests and definitions the notice is used only in src/tui/tui-shell.ts. CHANGELOG.md:25 and docs/docs/guides/shell-startup.md:76-78 state the notice without limiting it to the full-screen Shell. Same result as research-evidence/verifier-pass-1.txt."
+    }
+  ],
+  "stats": {
+    "confirmed": 4,
+    "refuted": 0,
+    "unverifiable": 0,
+    "not_checked": 0
+  }
+}
+```
+
+# Verification Report
+
+## Method mix
+- execution: 4
+- site-check: 0 (sites were read as supporting evidence)
+- reasoning (capped to unverifiable): 0
+- not checked: 0
+
+## Refuted
+None.
+
+## Confirmed
+- [review-logic-w1:F-001] f001.test.ts: normal, interrupted and provider-error turns journal the same outcome and lastPhase.
+- [review-logic-w1:F-002] f002.test.ts: a lease lost during a parallel batch in the real readline Shell journals no output_skipped row.
+- [review-logic-w1:F-003] f003.test.ts: a reviewer child waiting for the Desktop operator is a turn.stall at 10.5 min in model.done, at most three times.
+- [review-logic-w1:F-004] lost-lease.test.ts: neither readline loop prints the notice.
+
+## Unverifiable
+None.
+
+## Limits
+- F-001: budget, no-progress and hook-block returns were not run.
+- F-002: the full-screen Shell was read, not run.
+- F-003: time was moved by replacing Date.now and calling tick(); the watcher was started by the test, not by a keryx shell process.
+- F-004: the loss was detected with checkLost() before the next message, standing in for the heartbeat.
+
+Routing audit: graph_used no (sites were named), wiki_used no (not relevant), ctx_used no (keryx is not on PATH), raw_rg_used yes (plain grep, for that reason).
+
+# Commands and output
+
+All run from the project root at 023b59009b. A failing test means the defect reproduced.
+
+### F-001
+
+$ bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts
+
+```text
+bun test v1.4.5 (a7733435c)
+
+../../../../../../tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts:
+[normal] finishReason=undefined providerError=undefined thrown=undefined
+  journal: session.start | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+[interrupted-batch] finishReason=undefined providerError=undefined thrown=undefined
+  journal: session.start | turn.begin | turn.phase batch.spawn.wait r1 | call.begin a1 | call.stage invoke a1 | call.begin a2 | call.stage invoke a2 | call.end ok a1 | call.end ok a2 | turn.phase batch.spawn.settled r1 | turn.end completed lastPhase=stop-hook | session.stop
+12 | const normal = () => run("normal", scripted([[{ kind: "text_delta", text: "done" }, { kind: "model_end" }]]));
+13 | test("interrupted during a parallel spawn batch is distinguishable from normal", async () => {
+14 |   const ac = new AbortController();
+15 |   const tool = spawnTool(async (i: any) => { await Bun.sleep(5); if (i.task === "a2") ac.abort("operator"); return { output: "r", isError: false }; });
+16 |   const n = await normal(), x = await run("interrupted-batch", scripted([spawns("a1", "a2")]), [tool], { signal: ac.signal });
+17 |   expect(x.end).not.toEqual(n.end);
+                         ^
+error: expect(received).not.toEqual(expected)
+
+Expected: not {
+  "lastPhase": "stop-hook",
+  "outcome": "completed",
+}
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts:17:21)
+(fail) interrupted during a parallel spawn batch is distinguishable from normal [44.08ms]
+[normal] finishReason=undefined providerError=undefined thrown=undefined
+  journal: session.start | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+[interrupted-stream] finishReason=undefined providerError=undefined thrown=undefined
+  journal: session.start | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+17 |   expect(x.end).not.toEqual(n.end);
+18 | });
+19 | test("interrupted during the model stream is distinguishable from normal", async () => {
+20 |   const ac = new AbortController();
+21 |   const n = await normal(), x = await run("interrupted-stream", scripted([[{ kind: "text_delta", text: "a" }, { kind: "text_delta", text: "b" }, { kind: "model_end" }]], () => ac.abort("operator")), [], { signal: ac.signal });
+22 |   expect(x.end).not.toEqual(n.end);
+                         ^
+error: expect(received).not.toEqual(expected)
+
+Expected: not {
+  "lastPhase": "stop-hook",
+  "outcome": "completed",
+}
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts:22:21)
+(fail) interrupted during the model stream is distinguishable from normal [2.31ms]
+[normal] finishReason=undefined providerError=undefined thrown=undefined
+  journal: session.start | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+[provider-error] finishReason=undefined providerError={"message":"bad key","kind":"auth"} thrown=undefined
+  journal: session.start | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+21 |   const n = await normal(), x = await run("interrupted-stream", scripted([[{ kind: "text_delta", text: "a" }, { kind: "text_delta", text: "b" }, { kind: "model_end" }]], () => ac.abort("operator")), [], { signal: ac.signal });
+22 |   expect(x.end).not.toEqual(n.end);
+23 | });
+24 | test("provider error is distinguishable from normal", async () => {
+25 |   const n = await normal(), x = await run("provider-error", scripted([[{ kind: "provider_error", error: { kind: "auth", code: "auth", message: "bad key", retryable: false } }]]));
+26 |   expect(x.end).not.toEqual(n.end);
+                         ^
+error: expect(received).not.toEqual(expected)
+
+Expected: not {
+  "lastPhase": "stop-hook",
+  "outcome": "completed",
+}
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts:26:21)
+(fail) provider error is distinguishable from normal [3.01ms]
+[throw] finishReason=undefined providerError=undefined thrown=Error: idSeq boom
+  journal: session.start | turn.begin | turn.end error lastPhase=start | session.stop
+control end {
+  outcome: "error",
+  lastPhase: "start",
+}
+
+ 1 pass
+ 3 fail
+ 5 expect() calls
+Ran 4 tests across 1 file. [255.00ms]
+```
+
+### F-002
+
+$ bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts
+
+```text
+bun test v1.4.5 (a7733435c)
+
+../../../../../../tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts:
+[detach only] output_skipped=1 tool answers=3 tool-output files=0
+  session.start | turn.begin | turn.phase batch.spawn.wait r1 | call.begin b1 | call.stage invoke b1 | call.begin b2 | call.stage invoke b2 | call.begin b3 | call.stage invoke b3 | call.end ok b1 | call.end ok b2 | call.end ok b3 | turn.phase batch.spawn.settled r1 | session.detached.output_skipped | turn.phase batch.end r1 | turn.end completed lastPhase=stop-hook | session.stop
+[detach+abort] output_skipped=0 tool answers=3 tool-output files=0
+  session.start | turn.begin | turn.phase batch.spawn.wait r1 | call.begin b1 | call.stage invoke b1 | call.begin b2 | call.stage invoke b2 | call.begin b3 | call.stage invoke b3 | call.end ok b1 | call.end ok b2 | call.end ok b3 | turn.phase batch.spawn.settled r1 | turn.end completed lastPhase=stop-hook | session.stop
+23 |   const rows = await journal(() => runAgentTurn({ write: () => {}, requestApproval: async () => true, permissionMode: () => "trust" } as any, deps(scripted([spawns("b1", "b2", "b3")]), [tool]), history, "spawn", { slateSession: ref, signal: ac.signal } as any));
+24 |   console.log(`[${name}] output_skipped=${skipped(rows)} tool answers=${history.filter((m) => m.role === "tool").length} tool-output files=${files()}\n  ${brief(rows).join(" | ")}`);
+25 |   return rows;
+26 | }
+27 | test("control: detach alone during the batch is journaled", async () => { expect(skipped(await direct("detach only", false))).toBe(1); });
+28 | test("detach + abort during the batch is journaled", async () => { expect(skipped(await direct("detach+abort", true))).toBe(1); });
+                                                                                                                            ^
+error: expect(received).toBe(expected)
+
+Expected: 1
+Received: 0
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts:28:120)
+(fail) detach + abort during the batch is journaled [105.36ms]
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+[repl no loss] output_skipped=0 lease_lost=0 tool-output files=3
+  session.start | turn.begin | turn.phase batch.spawn.wait r1 | call.begin n1 | call.stage before-mutation n1 | call.begin n2 | call.stage before-mutation n2 | call.begin n3 | call.stage before-mutation n3 | call.stage invoke n1 | call.stage invoke n2 | call.stage invoke n3 | call.end ok n1 | call.end ok n2 | call.end ok n3 | turn.phase batch.spawn.settled r1 | turn.phase batch.end r1 | turn.end completed lastPhase=stop-hook | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+keryx: saving session history and memory…
+keryx: PRESERVATION FAILED; session was not confirmed saved. Inspect session storage before resuming.
+keryx: session ownership released.
+[repl sequential] output_skipped=1 lease_lost=1 tool-output files=0
+  session.start | turn.begin | call.begin s1 | call.stage before-mutation s1 | call.stage invoke s1 | session.lease_lost | call.end ok s1 | session.detached.output_skipped | session.save_refused | turn.phase batch.end r1 | turn.end completed lastPhase=stop-hook | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+keryx: saving session history and memory…
+keryx: PRESERVATION FAILED; session was not confirmed saved. Inspect session storage before resuming.
+keryx: session ownership released.
+[repl five parallel] output_skipped=0 lease_lost=1 tool-output files=0
+  session.start | turn.begin | turn.phase batch.spawn.wait r1 | call.begin p1 | call.stage before-mutation p1 | call.begin p2 | call.stage before-mutation p2 | call.begin p3 | call.stage before-mutation p3 | call.begin p4 | call.stage before-mutation p4 | call.begin p5 | call.stage before-mutation p5 | call.stage invoke p1 | call.stage invoke p2 | call.stage invoke p3 | call.stage invoke p4 | call.stage invoke p5 | call.end ok p1 | call.end ok p2 | session.lease_lost | call.end ok p3 | call.end ok p4 | call.end ok p5 | turn.phase batch.spawn.settled r1 | session.save_refused | turn.end completed lastPhase=stop-hook | turn.begin | turn.end completed lastPhase=stop-hook | session.stop
+43 |   console.log(`[${name}] output_skipped=${skipped(rows)} lease_lost=${rows.filter((r) => r.kind === "session.lease_lost").length} tool-output files=${files()}\n  ${brief(rows).join(" | ")}`);
+44 |   return rows;
+45 | }
+46 | test("repl control: no loss writes the tool outputs", async () => { expect(skipped(await repl("repl no loss", ["n1", "n2", "n3"], undefined))).toBe(0); expect(files()).toBeGreaterThan(0); });
+47 | test("repl control: loss during ONE sequential call is journaled", async () => { expect(skipped(await repl("repl sequential", ["s1"], "s1"))).toBe(1); });
+48 | test("repl: loss during a parallel batch of five is journaled", async () => { expect(skipped(await repl("repl five parallel", ["p1", "p2", "p3", "p4", "p5"], "p3"))).toBe(1); });
+                                                                                                                                                                           ^
+error: expect(received).toBe(expected)
+
+Expected: 1
+Received: 0
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts:48:167)
+(fail) repl: loss during a parallel batch of five is journaled [183.91ms]
+
+ 3 pass
+ 2 fail
+ 6 expect() calls
+Ran 5 tests across 1 file. [1330.00ms]
+```
+
+### F-003
+
+$ bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f003.test.ts
+
+```text
+bun test v1.4.5 (a7733435c)
+
+../../../../../../tmp/claude-0/s/552446662250/scratchpad/verifier-3/f003.test.ts:
+while the operator is asked: turns=call.exec,model.done calls=delegate@reviewer-question
+turn.stall rows by wait: 9min:0 10.5min:1 26min:2 42min:3 58min:3 74min:3
+rows: [{"phase":"model.done","phaseAgeMs":630008,"batchId":"r1"},{"phase":"model.done","phaseAgeMs":1560008,"batchId":"r1"},{"phase":"model.done","phaseAgeMs":2520009,"batchId":"r1"}]
+dumps: [["stall[spawn_subagent#delegate@reviewer-question, turn#turn-543e07519d3d@model.done]","stall[spawn_subagent#delegate@reviewer-question, turn#turn-543e07519d3d@model.done]","stall[spawn_subagent#delegate@reviewer-question, turn#turn-543e07519d3d@model.done]","stall[spawn_subagent#delegate@reviewer-question]","stall[spawn_subagent#delegate@reviewer-question]"]]
+after the answer the turn finished: {}
+45 |     const dumps = readdirSync(configDir, { recursive: true }).map(String).filter((f) => f.endsWith("v3.ndjson")).map((f) => readFileSync(path.join(configDir, f), "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((d) => `${d.reason}[${d.recent.filter((r: string) => r.includes("stall suspected")).at(-1)?.split("suspected: ")[1]}]`));
+46 |     console.log("turn.stall rows by wait: " + seen.join(" ") + "\nrows: " + JSON.stringify(stalls().map((r) => ({ phase: r.phase, phaseAgeMs: r.phaseAgeMs, batchId: r.batchId }))) + "\ndumps: " + JSON.stringify(dumps));
+47 |     const n = stalls().length;
+48 |     store.atomic(() => store.answerQuestion(key as any, id, q.id, "320px")); const result = await pending;
+49 |     console.log("after the answer the turn finished:", JSON.stringify(result)?.slice(0, 150));
+50 |     expect(seen[0]).toBe("9min:0"); expect(seen[1]).toBe("10.5min:0"); expect(n).toBeLessThanOrEqual(3);
+                                                         ^
+error: expect(received).toBe(expected)
+
+Expected: "10.5min:0"
+Received: "10.5min:1"
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-3/f003.test.ts:50:53)
+(fail) a reviewer child waiting 10+ min for the operator is not a turn.stall [503.15ms]
+
+ 0 pass
+ 1 fail
+ 5 expect() calls
+Ran 1 test across 1 file. [729.00ms]
+```
+
+### F-004 (result lines)
+
+$ bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts
+
+```text
+--- model calls=3 first saved=true second saved=false third saved=false takeover-lines=1 notSaved-lines=0
+Expected to contain: "Not saved"
+(fail) runShell (chat) [36.24ms]
+--- model calls=3 first saved=true second saved=false third saved=false takeover-lines=1 notSaved-lines=0
+Expected to contain: "Not saved"
+(fail) runAgentRepl (agent) [62.96ms]
+ 0 pass
+ 2 fail
+```
+
+### F-004 sites
+
+$ grep -rn 'LOST_LEASE_INPUT_NOTICE\|needsLostLeaseNotice' src --include=*.ts
+
+```text
+src/tui/tui-shell.ts:482:import { LOST_LEASE_COMPACT_REFUSAL, LOST_LEASE_INPUT_NOTICE, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
+src/tui/tui-shell.ts:490:  needsLostLeaseNotice,
+src/tui/tui-shell.ts:10235:      if (needsLostLeaseNotice({
+src/tui/tui-shell.ts:10240:        io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
+src/tui/tui-session-lease.ts:31:export function needsLostLeaseNotice(line: {
+src/tui/tui-session-lease.test.ts:30:  needsLostLeaseNotice,
+src/tui/tui-session-lease.test.ts:614:    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: false })).toBe(true);
+src/tui/tui-session-lease.test.ts:616:    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: true, canPersist: false })).toBe(false);
+src/tui/tui-session-lease.test.ts:618:    expect(needsLostLeaseNotice({ fromOperator: false, isShellCommand: false, canPersist: false })).toBe(false);
+src/tui/tui-session-lease.test.ts:619:    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: true })).toBe(false);
+src/session/lease.ts:446:export const LOST_LEASE_INPUT_NOTICE =
+```
+
+# Test sources
+
+### common.ts
+
+```ts
+import { mkdtempSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { callDiagnostics } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/lib/call-diagnostics";
+export const W = "/tmp/claude-0/s/552446662250/scratchpad/verifier-3";
+export const caps = { streaming: true, toolCalls: true, parallelToolCalls: true, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false };
+export const scripted = (scripts: any[][], hook?: (n: number) => void) => { let n = 0; return {
+  describe: () => ({ capabilities: caps, descriptor: { providerId: "scripted" } }),
+  stream: async function* (_r: any, o: any) { const s = scripts[n++] ?? [{ kind: "text_delta", text: "end" }, { kind: "model_end" }]; hook?.(n); let i = 0; for (const e of s) yield { sequence: i++, attemptId: o.attemptId, ...e }; },
+} as any; };
+export const spawns = (...ids: string[]) => [...ids.flatMap((id) => [{ kind: "tool_call_start", toolCallId: id, toolName: "spawn_subagent" }, { kind: "tool_call_end", toolCallId: id, input: JSON.stringify({ task: id }) }]), { kind: "model_end" }];
+export const spawnTool = (invoke: any) => ({ definition: { name: "spawn_subagent", description: "s", inputSchema: { type: "object", properties: { task: { type: "string" } }, required: ["task"] }, risk: "delegate" }, invoke }) as any;
+export const deps = (provider: any, tools: any[] = []) => { let i = 0; return { provider, providerId: "scripted", modelId: "m", tools, systemInstruction: "sys", idSeq: () => `id-${i++}` } as any; };
+/** Runs fn with the process-wide callDiagnostics journaling to a temp dir; returns the journal rows. */
+export async function journal(fn: () => Promise<unknown>): Promise<any[]> {
+  const configDir = mkdtempSync(path.join(W, "cfg-"));
+  const stop = callDiagnostics.start({ sessionId: "v3", configDir, continuous: true, intervalMs: 3_600_000 });
+  const file = callDiagnostics.journalPath() as string;
+  try { await fn(); } finally { stop(); }
+  return readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+}
+export const brief = (rows: any[]) => rows.filter((r) => r.kind !== "snapshot").map((r) => [r.kind, r.phase ?? r.outcome ?? r.stage ?? "", r.lastPhase ? "lastPhase=" + r.lastPhase : "", r.id ?? r.batchId ?? ""].filter(Boolean).join(" "));
+```
+
+### f001.test.ts
+
+```ts
+import { expect, test } from "bun:test";
+import { runAgentTurn } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/commands/agent";
+import { brief, deps, journal, scripted, spawns, spawnTool } from "./common";
+const io: any = { write: () => {}, requestApproval: async () => true, permissionMode: () => "trust" };
+const end = (rows: any[]) => { const r = rows.filter((x) => x.kind === "turn.end").at(-1); return { outcome: r.outcome, lastPhase: r.lastPhase }; };
+async function run(name: string, provider: any, tools: any[] = [], opts: any = {}, extra: any = {}) {
+  let result: any, thrown: any;
+  const rows = await journal(async () => { try { result = await runAgentTurn(io, { ...deps(provider, tools), ...extra }, [], "do it", opts); } catch (e) { thrown = e; } });
+  console.log(`[${name}] finishReason=${result?.finishReason} providerError=${JSON.stringify(result?.providerError)?.slice(0, 90)} thrown=${thrown}\n  journal: ${brief(rows).join(" | ")}`);
+  return { end: end(rows), result, thrown };
+}
+const normal = () => run("normal", scripted([[{ kind: "text_delta", text: "done" }, { kind: "model_end" }]]));
+test("interrupted during a parallel spawn batch is distinguishable from normal", async () => {
+  const ac = new AbortController();
+  const tool = spawnTool(async (i: any) => { await Bun.sleep(5); if (i.task === "a2") ac.abort("operator"); return { output: "r", isError: false }; });
+  const n = await normal(), x = await run("interrupted-batch", scripted([spawns("a1", "a2")]), [tool], { signal: ac.signal });
+  expect(x.end).not.toEqual(n.end);
+});
+test("interrupted during the model stream is distinguishable from normal", async () => {
+  const ac = new AbortController();
+  const n = await normal(), x = await run("interrupted-stream", scripted([[{ kind: "text_delta", text: "a" }, { kind: "text_delta", text: "b" }, { kind: "model_end" }]], () => ac.abort("operator")), [], { signal: ac.signal });
+  expect(x.end).not.toEqual(n.end);
+});
+test("provider error is distinguishable from normal", async () => {
+  const n = await normal(), x = await run("provider-error", scripted([[{ kind: "provider_error", error: { kind: "auth", code: "auth", message: "bad key", retryable: false } }]]));
+  expect(x.end).not.toEqual(n.end);
+});
+test("control: a throw out of the core keeps the real phase", async () => {
+  const x = await run("throw", scripted([spawns("t1")]), [spawnTool(async () => ({ output: "r", isError: false }))], {}, { idSeq: () => { throw new Error("idSeq boom"); } });
+  console.log("control end", x.end); expect(x.thrown).toBeDefined(); expect(x.end.outcome).toBe("error");
+});
+```
+
+### f002.test.ts
+
+```ts
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
+import path from "node:path";
+import { runAgentTurn } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/commands/agent";
+import { runAgentRepl } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/commands/shell";
+import { detachSlateSession } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/session/slate-lifecycle";
+import { acquireLeaseSync } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/lib/fs";
+import { SESSION_LEASE_STALE_MS } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/session/lease";
+import { brief, deps, journal, scripted, spawns, spawnTool, W } from "./common";
+const BIG = "x".repeat(200) + "\n"; const big = (id: string) => ({ output: `report:${id}\n` + BIG.repeat(2000), isError: false });
+const skipped = (rows: any[]) => rows.filter((r) => r.kind === "session.detached.output_skipped").length;
+let root: string; const saved = process.env.KERYX_DATA_DIR; const holders: any[] = [];
+beforeEach(() => { root = mkdtempSync(path.join(W, "run-")); mkdirSync(path.join(root, "p")); process.env.KERYX_DATA_DIR = path.join(root, "data"); });
+afterEach(() => { for (const h of holders.splice(0)) h.release(); if (saved === undefined) delete process.env.KERYX_DATA_DIR; else process.env.KERYX_DATA_DIR = saved; rmSync(root, { recursive: true, force: true }); process.exitCode = 0; });
+const files = () => readdirSync(root, { recursive: true }).map(String).filter((f) => f.includes("tool-output/")).length;
+
+// Direct: the shell listener's two steps (abort + detach) while the batch runs.
+async function direct(name: string, abort: boolean) {
+  const ac = new AbortController(); const dir = path.join(root, "p"); const ref: any = { dir, cwd: dir, opened: true }; const history: any[] = [];
+  const tool = spawnTool(async (i: any) => { await Bun.sleep(5); if (i.task === "b2") { if (abort) ac.abort("session lease lost"); detachSlateSession(ref); } return big(i.task); });
+  const rows = await journal(() => runAgentTurn({ write: () => {}, requestApproval: async () => true, permissionMode: () => "trust" } as any, deps(scripted([spawns("b1", "b2", "b3")]), [tool]), history, "spawn", { slateSession: ref, signal: ac.signal } as any));
+  console.log(`[${name}] output_skipped=${skipped(rows)} tool answers=${history.filter((m) => m.role === "tool").length} tool-output files=${files()}\n  ${brief(rows).join(" | ")}`);
+  return rows;
+}
+test("control: detach alone during the batch is journaled", async () => { expect(skipped(await direct("detach only", false))).toBe(1); });
+test("detach + abort during the batch is journaled", async () => { expect(skipped(await direct("detach+abort", true))).toBe(1); });
+
+// Production readline Shell: a real lease take-over while the spawns run.
+function takeOver(lease: any) {
+  rmSync(lease.lockPath, { recursive: true, force: true }); const at = new Date().toISOString();
+  const r: any = acquireLeaseSync(lease.lockPath, { schemaVersion: 1, token: randomUUID(), pid: process.pid, host: hostname(), instanceId: randomUUID(), name: null, acquiredAt: at, heartbeatAt: at } as any, { staleMs: SESSION_LEASE_STALE_MS });
+  if (!r.ok) throw new Error("fixture"); holders.push(r.handle); lease.checkLost();
+}
+async function repl(name: string, ids: string[], loseAt: string | undefined) {
+  const cwd = path.join(root, "p"), leaseBox: any = {}, out: string[] = [];
+  const tool = spawnTool(async (i: any) => { await Bun.sleep(5); if (i.task === loseAt) takeOver(leaseBox.current); return big(i.task); });
+  const port: any = { describeContext: async () => ({ root: cwd, graphNodes: 0, graphEdges: 0, hasWikiIndex: false }), memorySearch: async (q: any) => ({ query: q.query, hits: [] }) };
+  async function* lines() { yield "spawn reviewers"; yield "and afterwards?"; }
+  const rows = await journal(() => runAgentRepl(lines(), { printPrompt: () => {}, safeBoundary: undefined, write: (s: string) => { out.push(s); } } as any,
+    { ...deps(scripted([spawns(...ids)]), [tool]), idSeq: () => randomUUID(), clock: () => new Date().toISOString() } as any, port, { cwd, leaseBox } as any, "trust" as any, undefined, undefined, path.join(root, "config")));
+  console.log(`[${name}] output_skipped=${skipped(rows)} lease_lost=${rows.filter((r) => r.kind === "session.lease_lost").length} tool-output files=${files()}\n  ${brief(rows).join(" | ")}`);
+  return rows;
+}
+test("repl control: no loss writes the tool outputs", async () => { expect(skipped(await repl("repl no loss", ["n1", "n2", "n3"], undefined))).toBe(0); expect(files()).toBeGreaterThan(0); });
+test("repl control: loss during ONE sequential call is journaled", async () => { expect(skipped(await repl("repl sequential", ["s1"], "s1"))).toBe(1); });
+test("repl: loss during a parallel batch of five is journaled", async () => { expect(skipped(await repl("repl five parallel", ["p1", "p2", "p3", "p4", "p5"], "p3"))).toBe(1); });
+```
+
+### f003.test.ts
+
+```ts
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { runAgentTurn } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/commands/agent";
+import { callDiagnostics } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/lib/call-diagnostics";
+import { createSpawnSubagentTool } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/harness/tool/builtin/spawn-subagent-tool";
+import { DeskRunStore } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/review/desk-run-store";
+import { desktopReviewerQuestion } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/review/desk-reviewer-question";
+import { writeActiveReview } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/review/active-review";
+import { scripted, W } from "./common";
+const MIN = 60_000;
+// Same Desktop fixture as spawn-subagent-tool.test.ts "manual reviewer waits without spending a request...".
+test("a reviewer child waiting 10+ min for the operator is not a turn.stall", async () => {
+  const data = mkdtempSync(path.join(W, "desk-")), prior = process.env.KERYX_DATA_DIR, realNow = Date.now;
+  process.env.KERYX_DATA_DIR = data;
+  const store = new DeskRunStore(), ac = new AbortController(); let pending: any, stop: any;
+  try {
+    const key = { repo: "fixture/repo", repositoryId: "repo-id", viewer: "operator", number: 5 };
+    const id = store.request(data, key as any, { baseSha: "a".repeat(40), headSha: "b".repeat(40) })!;
+    const attempt = store.byId(id)!; attempt.run.state = "running"; store.save(attempt);
+    const dir = store.directory(id), cwd = path.join(dir, "checkout"), pkg = ".metaproject/reviews/test-round";
+    mkdirSync(path.join(dir, "run"), { recursive: true }); mkdirSync(path.join(cwd, pkg, "raw"), { recursive: true });
+    const save = pkg + "/raw/review-layout-w1.txt";
+    writeFileSync(path.join(cwd, pkg, "manifest.json"), JSON.stringify({ status: "draft" }));
+    writeFileSync(path.join(cwd, pkg, "desktop-dispatch.json"), JSON.stringify({ calls: [{ label: "review-layout", save_result_to: save }] }));
+    expect(await writeActiveReview(cwd, { id: "test-round", dir: pkg })).toBe(true);
+    const ask = desktopReviewerQuestion(cwd, { KERYX_DESK_REVIEW_SHELL: "1", KERYX_DESK_OPERATOR_RUN: id, KERYX_AUTONOMOUS_ANSWERS_FILE: path.join(dir, "run/answers.ndjson") } as any)!;
+    expect(ask).toBeDefined();
+    const report = (status: string) => JSON.stringify({ status, reviewer: "review-layout", summary: "s", needs_context: status === "DONE" ? [] : ["What was the measured width?"], findings: [] });
+    const say = (text: string) => [{ kind: "text_delta", text }, { kind: "model_end" }];
+    const child = scripted([say(report("NEEDS_CONTEXT")), say(report("DONE"))]);
+    const tool = createSpawnSubagentTool({ cwd, askReviewerContext: ask, onReviewerActivity: () => {}, makeProvider: () => child, getParentModel: () => ({ providerId: "ollama", modelId: "test" }), getDetectedProviders: () => [{ name: "ollama" }] } as any);
+    const parent = scripted([[{ kind: "tool_call_start", toolCallId: "delegate", toolName: "spawn_subagent" }, { kind: "tool_call_end", toolCallId: "delegate", input: JSON.stringify({ task: "Inspect", save_result_to: save }) }, { kind: "model_end" }], say("Review finished")]);
+    const configDir = path.join(data, "cfg"); mkdirSync(configDir, { mode: 0o700 });
+    stop = callDiagnostics.start({ sessionId: "v3", configDir, continuous: true, intervalMs: 3_600_000 });
+    const file = callDiagnostics.journalPath()!; let seq = 0;
+    pending = runAgentTurn({ write: () => {}, permissionMode: () => "trust" } as any, { cwd, unattended: true, provider: parent, providerId: "ollama", modelId: "test", tools: [tool], systemInstruction: "sys", idSeq: () => "c" + ++seq } as any, [], "Run the reviewer", { signal: ac.signal });
+    let q: any; for (let i = 0; i < 200 && !q; i++) { await Bun.sleep(20); q = store.pendingQuestions(id)[0]; }
+    expect(q).toBeDefined();
+    console.log("while the operator is asked: turns=" + callDiagnostics.openTurns().map((t) => t.phase).join(",") + " calls=" + callDiagnostics.inFlight().map((c) => `${c.id}@${c.stage}`).join(","));
+    const stalls = () => readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.kind === "turn.stall");
+    const seen: string[] = [];
+    for (const m of [9, 10.5, 26, 42, 58, 74]) { Date.now = () => realNow() + m * MIN; callDiagnostics.tick(); seen.push(`${m}min:${stalls().length}`); }
+    Date.now = realNow;
+    const dumps = readdirSync(configDir, { recursive: true }).map(String).filter((f) => f.endsWith("v3.ndjson")).map((f) => readFileSync(path.join(configDir, f), "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((d) => `${d.reason}[${d.recent.filter((r: string) => r.includes("stall suspected")).at(-1)?.split("suspected: ")[1]}]`));
+    console.log("turn.stall rows by wait: " + seen.join(" ") + "\nrows: " + JSON.stringify(stalls().map((r) => ({ phase: r.phase, phaseAgeMs: r.phaseAgeMs, batchId: r.batchId }))) + "\ndumps: " + JSON.stringify(dumps));
+    const n = stalls().length;
+    store.atomic(() => store.answerQuestion(key as any, id, q.id, "320px")); const result = await pending;
+    console.log("after the answer the turn finished:", JSON.stringify(result)?.slice(0, 150));
+    expect(seen[0]).toBe("9min:0"); expect(seen[1]).toBe("10.5min:0"); expect(n).toBeLessThanOrEqual(3);
+  } finally { Date.now = realNow; ac.abort(); await pending; stop?.(); store.close(); if (prior === undefined) delete process.env.KERYX_DATA_DIR; else process.env.KERYX_DATA_DIR = prior; rmSync(data, { recursive: true, force: true }); }
+}, 30_000);
+```
+

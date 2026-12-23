@@ -1,0 +1,187 @@
+{
+  "round": "r03",
+  "head": "f21e595f9",
+  "findings": [
+    {
+      "id": "review-architecture-w2:F-001",
+      "severity": "minor",
+      "file": "docs/requirements/keryx-flow-operator-closure/specification.md",
+      "problem": "The specification says the shared part is `confirmOperatorAction` and that both exception functions (`confirmCompletionExceptions`, `completionHostAnswer`) move onto it. The code is built differently: `confirmOperatorAction` serves only `flow close` and `flow reopen`, and the shared parts are one level lower, `terminalOperatorAnswer` and `flowHostAnswer`. This round edited this bullet (it added `details`) and changed the header to say that everything outside «Исходные данные» is implemented behaviour, so the bullet now states a call structure that does not exist.",
+      "impact": "Someone changing the confirmation path from the specification would edit `confirmOperatorAction` and expect `flow complete --accept-gate` to follow. It would not. The code itself behaves correctly.",
+      "evidence": "src/commands/flow-completion-confirm.ts: confirmCompletionExceptions calls completionHostAnswer or terminalOperatorAnswer; confirmOperatorAction calls flowHostAnswer or terminalOperatorAnswer. src/commands/review-operator.ts: completionHostAnswer calls flowHostAnswer. A search for confirmOperatorAction in src finds its only production callers at src/commands/flow.ts:1717 and :1739 (close and reopen).",
+      "quote": "Обе функции исключений переходят на неё, и их поведение не меняется",
+      "suggested_fix": "Name the real shared parts in the bullet: `terminalOperatorAnswer` (terminal) and `flowHostAnswer` (host question) are used by both `confirmOperatorAction` and the exception functions. No code change is needed. The comment on `confirmOperatorAction` (\"the shared path exception completion also uses\") could be corrected the same way."
+    },
+    {
+      "id": "review-architecture-w2:F-002",
+      "severity": "minor",
+      "file": "docs/requirements/keryx-flow-operator-closure/specification.md",
+      "problem": "This round added `--signed-by` to the `flow reopen` synopsis in the specification but not to the `flow close` synopsis, although both commands accept it and the CLI reference, the workflow guide and the CLI help list it for both.",
+      "impact": "The specification, now marked implemented, reads as if only a reopen can name its signer. A reader has to check the code to learn that `closedBy` can be stated.",
+      "evidence": "A search for signed-by in docs/requirements/keryx-flow-operator-closure has one hit, the reopen synopsis (specification.md:155). src/commands/flow.ts:1716 reads --signed-by for close and :1738 for reopen; the help lists it at :1968 and :1970.",
+      "quote": "[--pr <url>] [--superseded-by <flow-id|url>]",
+      "suggested_fix": "Add `[--signed-by \"<name>\"]` to the `keryx flow close` synopsis in specification.md."
+    },
+    {
+      "id": "review-degradation-w2:F-001",
+      "severity": "minor",
+      "file": "docs/docs/cli-reference.md",
+      "problem": "The fix added: 'An older package created before local mode is skipped only when git ignores its folder; if the folder is tracked or not ignored, the gate still fails.' That is wrong for a committed package. folderCommittedGate passes as soon as the folder's flow.json is in HEAD, before it looks at local mode or at git ignore. Only a folder that is neither in HEAD nor ignored fails.",
+      "impact": "Someone who switches a project to `flow.package_storage: \"local\"` after committing its packages reads that those flows can no longer pass the gate. They may untrack the packages or close flows that would complete normally.",
+      "evidence": "base-diff, read not run: the sentence is absent on base and added in the slice-03 cli-reference.md hunk. src/flow/service.ts:2555 returns pass when committed.has(dir), ahead of the local/ignored branches at 2558-2577. Refute: specification.md 'Порядок проверок' step 4 also says flow.json in HEAD gives pass, so the code is as designed. modules.md, architecture.md and the workflow guide say only when the package is skipped and do not claim that a tracked one fails.",
+      "quote": "skipped only when git ignores its folder; if the folder is tracked or not ignored,",
+      "suggested_fix": "Replace the sentence with: 'An older package created before local mode passes when its folder is already in HEAD, and is skipped when git ignores the folder; otherwise the gate still fails.'"
+    },
+    {
+      "id": "review-degradation-w2:F-002",
+      "severity": "minor",
+      "file": "docs/docs/complete-setup-and-agent-workflows.md",
+      "problem": "The new text says `flow init --issue` reuses an open flow of the issue. The code reuses any flow whose status is not `closed`, so a `done` flow is returned as the existing one too, and two such flows make the command refuse. The row does not mention `--new`, the flag that creates separate work.",
+      "impact": "A reader whose issue already has a `done` flow expects a new flow and gets the finished one back. The guide does not tell them that `--new` is the way out.",
+      "evidence": "base-diff, read not run: on base the row was only 'Create a managed flow from an issue.' src/flow/service.ts:878 filters findIssueFlows by status !== \"closed\" only, and 879-883 refuse on several or return the existing one. src/flow/issue-source.ts:20-52 applies no status filter. src/commands/flow.ts:434 maps --new to separateIssueFlow. Refute: looked for a filter on done in both functions, found none.",
+      "quote": "An open flow of the same issue is reused; flows that are all `closed` do not count, so a new one is created.",
+      "suggested_fix": "Say: 'A flow of the same issue that is not `closed`, a `done` one included, is reused; add `--new` to create separate work. Flows that are all `closed` do not count, so a new one is created.'"
+    },
+    {
+      "id": "review-logic-w1:F-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/565-2026-12-22-flow-operator-closure/fix-r1/core.json",
+      "problem": "The entry `review-logic-w5:F-001+F-002` has no finding text of its own. It gives a one-line gist of each finding and refers to the r02 package for the rest. That package is not committed: the file exists on disk but not in f21e595f9. Every other entry in the three fix-r1 files carries its own problem text.",
+      "impact": "Anyone reading the flow from another clone or from the PR cannot see the evidence or suggested fix for two of the findings T14 was told to fix, so they cannot check those two fixes against the original text.",
+      "evidence": "`git show f21e595f9:.metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02/raw/review-logic-w5.txt` fails with 'exists on disk, but not in f21e595f9'. `git log f21e595f9 -- <r02 package>` prints nothing. A search of the flow folder for `1721-r02` finds only this reference (core.json:301).",
+      "quote": "\"problem\": \"See the full text in .metaproject/reviews/2026-12-22-review-flow-mrciphersmith-keryx-pr-1721-r02/raw/review-logic-w5.txt",
+      "suggested_fix": "Copy both findings from r02/raw/review-logic-w5.txt into core.json as two separate entries with their own ids, or commit the r02 package with the flow."
+    },
+    {
+      "id": "review-logic-w3:F-001",
+      "severity": "info",
+      "file": "docs/docs/architecture.md",
+      "line": 602,
+      "problem": "architecture.md:601-603 and modules.md:723-724 say that a package created local is skipped \"with `flow.package_storage: \"local\"`\". The code skips a package with `gates.folderCommitted: false` whatever the setting is now; the setting matters only for packages with the flag `true`. The specification states this correctly (gate order, step 2).",
+      "impact": "A reader may expect that switching the project back to `committed` makes the gate apply to packages created while it was local. It does not.",
+      "evidence": "src/flow/service.ts:2545-2548 returns `skipped` for `folderCommitted === false` before `readPackageStorage` is called at :2559. specification.md:59 lists the same order.",
+      "quote": "a package created local is skipped, and an older one only when git ignores its",
+      "suggested_fix": "Optional: say that a package created in local mode stays skipped even if the setting changes later, and that the setting plus git-ignore decides only for older packages."
+    },
+    {
+      "id": "review-pr-contract-w1:PC-W1-001",
+      "severity": "minor",
+      "file": "docs/docs/cli-reference.md",
+      "problem": "This round changed how `closed` flows are treated in several places, but the documents that describe those places still give the old rule. (1) cli-reference.md:2932-2934: `skipIfOpen` skips when the matching flow's status is 'not `done`'; src/commands/trigger.ts:335 now uses `!isTerminalFlowStatus(flow.status)`. (2) cli-reference.md:4903 (`status` row): the uncommitted `note:` is printed 'For a `done` flow'; closedFlowStateNote (src/commands/flow.ts:633) now returns it for `closed` too, and `flow close` prints it as well. (3) cli-reference.md:4937: '`flow task add`, `task done` and `task attempt` refuse it'; service.ts also refuses `task depends`. (4) wiki src-flow.md:45: init 'reuses an existing flow for the same issue if there is one', and wiki src-session-issues.md:37: prepare-flow uses 'the linked Flow, the first Flow found'; both now leave closed flows out.",
+      "impact": "A reader of the trigger reference concludes that a closed flow still suppresses a `skipIfOpen` trigger, which is the defect this round fixed. Agents reading the wiki expect a closed issue flow to be reused.",
+      "evidence": "PR body: 'show `closed` separately from `done`' and 'Also updated: CLI reference, workflow guide, CHANGELOG'. Diff f0bcbdb2d..f21e595f9: trigger.ts findEquivalentOpenFlow; flow.ts closedFlowStateNote and runClose; service.ts closedTaskRefusal(\"depends\") and the init filter `flow.status !== \"closed\"`; issues-launch.ts `live`. The quoted document lines were read at head. specification.md 1.4.0 already states the new rules for tasks, init, Create Flow and triggers.",
+      "quote": "  when another flow's title is exactly `template` and that flow's status is\n  not `done` (an `initializing`, not-yet-`start`ed flow still counts as open).",
+      "suggested_fix": "Say 'not `done` or `closed`' in the skipIfOpen entry, 'a `done` or `closed` flow' and '`flow complete` or `flow close`' in the status row, add `task depends` to the refusal list, and exclude closed flows in the two wiki sentences."
+    },
+    {
+      "id": "review-pr-contract-w1:PC-W1-002",
+      "severity": "minor",
+      "file": "docs/docs/complete-setup-and-agent-workflows.md",
+      "problem": "The documents define when `flow close` refuses as 'the transition is allowed and every gate passes' (guide) and 'the move to `completing` is allowed and every gate passes or is skipped' (cli-reference `close` row). This round added another refusal in closeRefusal (src/flow/closure.ts): a flow whose only failing gate is a required `confirmation` is refused too. Neither document mentions it. The CLI help (src/commands/flow.ts:1969, 'refused when it passes its gates') and the flow_close tool description (src/commands/operator-confirm-flow-close.ts:92) also omit it, and both still omit the blocked-flow exception that the two documents gained for prior finding review-pr-contract-w2:PC-W3-001.",
+      "impact": "An operator of a flow created with `--require-confirmation` reads that a failing gate makes `flow close` available, and is refused. The refusal text names the right commands, so the cost is a wrong expectation.",
+      "evidence": "closure.ts closeRefusal: `if (check.confirmationRequired && failing.every((gate) => gate.name === \"confirmation\"))` returns 'passes every gate but its confirmation'. close.test.ts:403 covers it. specification.md refusal 3 documents it; cli-reference.md:4925 and the guide at 680-681 do not. The PR body's 'It refuses a flow that can complete normally' is correct.",
+      "quote": "flow that could complete normally (the transition is allowed and every gate passes)",
+      "suggested_fix": "Add to both documents: a flow that lacks only its confirmation token is refused as well; run `flow confirm`, then `flow complete --confirm-token`. In the help line and the tool description say 'refused when it could complete normally'."
+    },
+    {
+      "id": "review-pr-contract-w1:PC-W1-003",
+      "severity": "info",
+      "file": ".metaproject/flows/565-2026-12-22-flow-operator-closure/results/T12-ac8-transcripts.md",
+      "problem": "The PR body lists as still open 'AC8 (an agent run on the two reported scenarios)'. This round adds the transcripts of those runs, so what remains is the reading by a person and the confirmation. The runs used 5604bcf45; T18 (44e0d2002) then changed the close question and the agent instructions in completion-exceptions.md and flow/complete ('Elsewhere run it once yourself'), so the transcripts do not show an agent following the text now shipped.",
+      "impact": "A reader of the body looks for a run that already exists; a reader of the transcripts may take them as evidence for the head's wording.",
+      "evidence": "Payload pr.body: 'Criteria still open: ... AC8 (an agent run on the two reported scenarios)'. Header of T12-ac8-transcripts.md. The stat of commit 44e0d2002 lists complete.md and both completion-exceptions.md copies, and that commit follows ea59db4bd (transcripts). flow.json has `acConfirmed: {}`, so the body's 'No criterion is confirmed in the flow yet' is still true.",
+      "quote": "- Date: 2026-12-22. Code under test: 5604bcf45.",
+      "suggested_fix": "Update the Verification section: link the transcripts, name the commit they ran on, and say that T18 changed the instructions afterwards. Whether to rerun is the operator's decision."
+    },
+    {
+      "id": "review-pr-contract-w2:PC-001",
+      "severity": "minor",
+      "file": ".metaproject/wiki/components/apps-hub-web-src-features.md",
+      "problem": "Two documents outside the diff still list the flow lanes without `closed`. The hub-web features page gives the status set as `initializing` to `completing` or `done`, while this round adds a seventh status and lane: `const flowStatuses: HubFlow['status'][] = ['initializing', 'ready', 'in-progress', 'implemented', 'completing', 'done', 'closed'];` (apps/hub-web/src/features/workflow.tsx). The Desktop board page, docs/requirements/keryx-desktop-client/flows-board.md:37-38, says 'Lanes in `FlowStatus` order: Initializing, Ready, In progress, Implemented, Completing, Done. Done is collapsed by default', while LANES in apps/desktop/src/flows/model.ts ends with Closed, also collapsed. The round corrected the sibling pages (docs/docs/desktop-app.md and the apps-desktop-src-flows wiki page) but not these two.",
+      "impact": "A reader or agent who takes the lane list from the wiki or the board design page works from an incomplete status set and can omit `closed` again, which is the kind of defect this round fixed.",
+      "evidence": "keryx ctx rg over docs, .metaproject/wiki and README.md for the lane and status lists. docs/requirements/hub-react-frontend/parity.md:23 also lists six lanes, but it declares itself a baseline inventory of commit 9a5f78023, so it is not counted. The Desktop lane itself predates this round; the hub-web lane is new in it.",
+      "quote": "acceptance criteria and a status (`initializing`, `ready`, `in-progress`, `implemented`, `completing` or `done`), and the flow list groups cards by status lane.",
+      "suggested_fix": "Add `closed` to the status list in the hub-web features wiki page, and Closed (collapsed) to section 3 of flows-board.md."
+    },
+    {
+      "id": "review-pr-contract-w2:PC-002",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/flows/actions.rs",
+      "problem": "The PR body does not cover two user-visible changes of the fix round. Its Consumers line reads 'CLI list, status and `--json`, governance and its TUI, issues/hub contracts, harness tools, and Desktop (TS and Rust) show `closed` separately from `done`. Desktop is read-only for closed cards.' (1) It does not name hub-web, though the diff adds a Closed lane, a filter entry and English and Russian labels there (`statusClosed: \"Closed\"` in apps/hub-web/src/i18n/workflow.en.ts). (2) It limits the Desktop refusal to closed cards, while the diff now also refuses every action when the status cannot be read. docs/docs/desktop-app.md:953-955 likewise describes the read-only state only for a `closed` flow.",
+      "impact": "A reviewer or release-note author who relies on the body misses a changed web application and a new Desktop refusal; a user who meets the new message finds nothing about it in the Desktop guide.",
+      "evidence": "PR body (review_context.pr.body) against slice-02: refuse_if_closed in actions.rs, workflow.tsx, global-flows.tsx, workflow.en.ts, workflow.ru.ts. keryx ctx rg for 'could not be read|unreadable' in docs/docs/desktop-app.md finds no sentence about refused flow actions.",
+      "quote": "None => Err(\"The action was not run: the flow's status could not be read from its flow.json.\".to_string()),",
+      "suggested_fix": "Name hub-web and the unreadable-status refusal in the Consumers paragraph of the PR body, and add one sentence on the refusal to the Flows board section of docs/docs/desktop-app.md. The behaviour itself is settled by the operator and needs no change."
+    },
+    {
+      "id": "review-pr-contract-w3:PC-W3-001",
+      "severity": "minor",
+      "file": "docs/docs/guides/desktop-issues.md",
+      "problem": "The Desktop issues guide was not touched, and it describes the choice of an issue's Flow without `closed`. It says 'If several packages match, choose the intended directory' (line 26) and 'Without a Flow, the slot reads **Create Flow**' (line 17). After this round a closed Flow is not a candidate: IssueWork.tsx builds `const live = workspace.flows.filter(f => f.status !== \"closed\")` and asks only when more than one candidate remains. An issue whose Flows are all closed also reads **Create Flow**, and pressing it creates a new package. The new tests in this slice pin the first and last points: 'two open Flows ask which one; a closed one is neither counted nor listed' and 'an issue with only closed Flows goes straight to a new one' (IssueWork.dom.test.tsx). The workflow guide got the matching sentence for `flow init --issue`; this guide did not.",
+      "impact": "A Desktop user with one closed and one open package expects to be asked and is not. A user whose only Flow was closed sees Create Flow and finds no explanation that the closed package still exists and that `keryx flow reopen` brings it back.",
+      "evidence": "PR body: 'issues/hub contracts, harness tools, and Desktop (TS and Rust) show `closed` separately from `done`'. Read at head: desktop-issues.md:17 and :26; IssueWorkRow.tsx:15 (`stage === \"none\" ? \"Create Flow\"`). Read in the round's diff: IssueWork.tsx (live, candidates) and issues-launch.ts issueWorkspaceStages, which leaves a closed Flow out of the stage. git diff --stat ea35d7ebf..HEAD -- docs/docs/guides is empty. Found with keryx ctx rg --all -i 'packages match|Flows match|existing (package|Flow)|issue URL|same (GitHub )?issue|Without a Flow' over docs/docs and README.md. Same class as the already reported stale closed-flow passages in cli-reference.md and the wiki; this file is not among their sites.",
+      "quote": "If several packages match, choose the intended directory.",
+      "suggested_fix": "In desktop-issues.md say that closed Flows are not offered when several packages match, and that an issue whose Flows are all closed reads Create Flow and gets a new one; name `keryx flow reopen` as the way back to the closed one."
+    },
+    {
+      "id": "review-pr-contract-w4:PC-W4-001",
+      "severity": "minor",
+      "file": "src/commands/flow-completion-confirm.ts",
+      "problem": "PR body, Confirmation: '`confirmOperatorAction` is shared with the exception-completion path, and that path's behaviour is unchanged.' The first half is not what the code does. confirmCompletionExceptions calls completionHostAnswer (which calls flowHostAnswer) and terminalOperatorAnswer; it never calls confirmOperatorAction. The only production callers of confirmOperatorAction are runClose and runReopen in src/commands/flow.ts. This is the PR-body copy of the statement already reported for specification.md.",
+      "impact": "A reader of the PR expects a change to confirmOperatorAction (in this round: `details`, the printed ask guide, the hidden-character check on the host path) to reach `flow complete --accept-gate` too. It does not.",
+      "evidence": "keryx ctx rg --all 'confirmOperatorAction|terminalOperatorAnswer|flowHostAnswer|completionHostAnswer' src: production calls are flow-completion-confirm.ts:89,91 (exceptions), :137,:142 (confirmOperatorAction), review-operator.ts:604, flow.ts:1717,1739. The second half of the claim holds: completionHostAnswer passes no `guide`, so its refusal text is the old one.",
+      "quote": "    return completionHostAnswer(args, selected, id, cwd, env, context);",
+      "suggested_fix": "In the PR body say that close/reopen and exception completion share the lower-level helpers terminalOperatorAnswer and flowHostAnswer. Fix it together with the specification.md sentence."
+    },
+    {
+      "id": "review-pr-contract-w4:PC-W4-002",
+      "severity": "minor",
+      "file": "docs/docs/limitations.md",
+      "problem": "The public limitations section 'A host question is a weaker proof than a card' says the host-question path exists for four review acts, 'for these four acts only'. PR body: 'Only the operator confirms, through the terminal, a host question, or the new `flow_close`/`flow_reopen` cards.' This round also prints the host question as the way on in every no-terminal refusal of close and reopen: askGuide in src/commands/flow-completion-confirm.ts gives `--answered-by <host>:<ref> --answer-text ... --question-text ...`. The section names neither verb. The gap began with `flow complete --answered-by` (#1136); this PR adds two more verbs to it.",
+      "impact": "This section is where a reader learns that keryx cannot verify a host answer. Someone checking how far a recorded operator yes can be trusted concludes that flow closures are outside this limit, although a `closure` with confirmedVia host-question is only what the agent reported.",
+      "evidence": "limitations.md:253-262 read at head; slice-04 askGuide and flowHostAnswer (confirmedVia: \"host-question\"); the history of the string 'Exception completion requires' in review-operator.ts starts at b80f431b4 (#1136), which first added the flow complete host path.",
+      "quote": "Section 6b of TM-04 reverses that, for these four acts only.",
+      "suggested_fix": "Name `flow close`, `flow reopen` and `flow complete --accept-gate` in this section as verbs that also accept a host question, with the same caveat, and drop 'only'."
+    },
+    {
+      "id": "review-pr-contract-w4:PC-W4-003",
+      "severity": "minor",
+      "file": "docs/docs/guides/assistant-chat.md",
+      "problem": "PR body announces 'the new `flow_close`/`flow_reopen` cards'. The assistant guide lists 'every operator card' available in that chat and does not name them, although the chat builds its cards from operatorConfirmSpecs(), which includes both. The same list is copied into two source comments.",
+      "impact": "A user of the assistant chat reads the list as complete and does not learn that a flow can be closed or reopened there by card.",
+      "evidence": "src/acp/assistant-project-scope.ts:149 `const specs = input.specs ?? operatorConfirmSpecs();`; src/commands/assistant.ts:316 builds the card names from the same list.",
+      "quote": "every operator card (`review_*`, `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`)",
+      "suggested_fix": "Add `flow_close` and `flow_reopen` to the list in the guide and in the two comments."
+    },
+    {
+      "id": "review-pr-contract-w5:PC-W5-001",
+      "severity": "minor",
+      "file": "docs/docs/cli-reference.md",
+      "problem": "The PR body says the closure record holds 'a gate and transition snapshot'. The CLI reference `close` row lists the contents of the record as '... the working tree's HEAD, the failing gates, and the PR with its state ...', and modules.md:688 says 'recording why and the failing gates'. The code stores every gate, passed and skipped ones included, plus the transition: `gates: check.gates, transition: { allowed: check.transition.allowed, detail: check.transition.detail }` (src/flow/service.ts, close). The same CLI row says the question 'carries a digest of their details', meaning the failing gates; closeContext in src/flow/closure.ts also hashes `input.transition.detail`, so a changed transition alone makes a host answer stale.",
+      "impact": "`flow status --json` prints the stored closure. A reader who follows the reference and treats each entry of `closure.gates` as failing miscounts, and does not learn that the transition is recorded. An agent whose host answer is refused after only the transition changed finds no reason for it in the reference.",
+      "evidence": "PR body: 'It writes a `closure` record: kind, reason, identity, channel, operator words, `fromStatus`/`fromPreviousStatus`, HEAD, PR state, and a gate and transition snapshot.' close.test.ts compares `flow.closure?.gates` with all of `check.gates`, and its digest test changes only the transition and expects a new digest. specification.md:88-89 and :133 and wiki src-flow.md:33 ('gate snapshot') are correct.",
+      "quote": "the working tree's HEAD, the failing gates, and the PR with its state `merged`, `open`, `closed` or `unverified`)",
+      "suggested_fix": "In the CLI reference say 'every gate's outcome and whether completion could start' in place of 'the failing gates', and 'a digest of their details and of the transition'. In modules.md:688 say 'recording why and a snapshot of the gates'."
+    },
+    {
+      "id": "review-pr-contract-w6:PC-W6-001",
+      "severity": "minor",
+      "file": "docs/docs/cli-reference.md",
+      "problem": "The PR body says 'governance and its TUI ... show `closed` separately from `done`' and 'Also updated: CLI reference'. The two governance passages of the CLI reference were not updated. The modal passage gives the order as 'open ones first and newest first' and names only the summary and effect of each flow. The code lists open, then closed, then done (`[...open.sort(newestFirst), ...closed.sort(newestFirst), ...done.sort(newestFirst)]`, src/tui/governance-flows.ts), labels a closed row `closed:<kind>`, adds its reason, and shows a `keryx flow reopen` hint in place of check and complete. The `## governance` section, which lists what the report holds per flow, does not mention the 'closed (not done)' count, the `closure:` line, the `package storage: local` line, or the `closure` and `localStorage` fields of latest.json, all of which report.test.ts now pins.",
+      "impact": "A reader of the reference does not learn that closed flows are counted apart from done ones in the report, what the new lines and JSON fields mean, or why `c` does nothing on a closed row.",
+      "evidence": "Compared docs/docs/cli-reference.md (the `/governance` modal passage and the whole `## governance` section) with src/tui/governance-flows.ts (flowEntriesFrom, closureLine, formatActionLine), src/governance/report.ts:213-228 and src/governance/aggregate.ts:87. Neither passage mentions a closed flow. The rendering was added earlier in this PR (bce869e9d); this round pins it with tests and changes the hint.",
+      "quote": "  **Flows** (the tab it opens on) lists the current project's flows, open ones\n  first and newest first, each with its `summary:` (expected outcome, tasks done,",
+      "suggested_fix": "In the modal passage, say that closed flows form their own group between open and done, with kind and reason, and offer only the reopen command. In `## governance`, add one bullet for the closure and local-storage lines and their latest.json fields."
+    },
+    {
+      "id": "review-security-code-w2:F-002",
+      "severity": "info",
+      "file": "docs/docs/cli-reference.md",
+      "problem": "Two texts changed in this slice are incomplete. The CLI reference lists the task verbs that refuse a closed flow without `task depends`, which refuses it too. The specification's flow close usage omits --signed-by, although its flow reopen usage has it.",
+      "impact": "Documentation only. The code is stricter than the CLI reference says.",
+      "evidence": "src/flow/service.ts:1187, 1229, 1275, 1355 call closedTaskRefusal for add, depends, done and attempt. In docs/requirements/keryx-flow-operator-closure/specification.md a search for signed-by finds only the flow reopen usage (line 155).",
+      "quote": "closed flow, and `flow task add`, `task done` and `task attempt` refuse it and point",
+      "suggested_fix": "Add `task depends` to the sentence, and `[--signed-by \"<name>\"]` to the flow close usage in the specification."
+    }
+  ]
+}

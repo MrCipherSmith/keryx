@@ -5,11 +5,13 @@
 // gives every lease back.
 
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NormalizedEvent, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { createSession, loadContext, persistHistory } from "../session";
 import { openLeasedSession, processInstanceId, sessionLeasePath } from "../session/lease";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { ACP_PROTOCOL_VERSION } from "./protocol";
 import { harness } from "./server-harness.test-helpers";
 
@@ -129,14 +131,46 @@ test("a lease taken over mid-session stops the persist and tells the client", as
     await initialize(h);
     const newId = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
     const sessionId = String((await h.waitFor((f) => f.id === newId)).result?.["sessionId"]);
+    const events = (): Record<string, number> => callDiagnostics.snapshot("test").metrics.events;
+    const before = { lost: events()["session.lease_lost"] ?? 0, refused: events()["session.save_refused"] ?? 0 };
     holdByAnotherInstance(h, sessionId);
 
     const promptId = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "new question" }] });
     const reply = await h.waitFor((f) => f.id === promptId);
     expect(reply.error?.data?.["reason"]).toBe("session-lease-lost");
+    // The diagnostics journal says so too: the loss once, and the turn that was not saved.
+    expect((events()["session.lease_lost"] ?? 0) - before.lost).toBe(1);
+    expect((events()["session.save_refused"] ?? 0) - before.refused).toBe(1);
     expect(reply.error?.message).toContain("was taken over by");
     expect(loadContext(h.projectDir, sessionId, dataDirOf(h)).map((m) => m.content)).not.toContain("new question");
   } finally {
     await h.end();
+  }
+});
+
+test("a session opened from disk reports its lost lease once, by name, even when it is loaded again", async () => {
+  const h = harness({ provider });
+  const configDir = mkdtempSync(path.join(tmpdir(), "acp-lease-journal-"));
+  const stop = callDiagnostics.start({ sessionId: "acp-lease", configDir, continuous: true, intervalMs: 3_600_000 });
+  try {
+    await initialize(h);
+    const sessionId = storedSession(h);
+    for (let i = 0; i < 2; i += 1) {
+      const loadId = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });
+      expect((await h.waitFor((f) => f.id === loadId)).error).toBeUndefined();
+    }
+    holdByAnotherInstance(h, sessionId);
+    const promptId = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "new question" }] });
+    expect((await h.waitFor((f) => f.id === promptId)).error?.data?.["reason"]).toBe("session-lease-lost");
+    const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").split("\n").filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as { kind: string; sessionId?: string });
+    const named = (kind: string): (string | undefined)[] => rows.filter((row) => row.kind === kind).map((row) => row.sessionId);
+    expect(named("session.lease_lost")).toEqual([sessionId]);
+    expect(named("session.save_refused")).toEqual([sessionId]);
+    expect(named("turn.begin")).toEqual([sessionId]);
+  } finally {
+    stop();
+    await h.end();
+    rmSync(configDir, { recursive: true, force: true });
   }
 });

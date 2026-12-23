@@ -64,6 +64,9 @@ function takeHeredocs(command: string, bodies: Map<string, Heredoc>): string {
   return kept.join("\n");
 }
 
+/** `command` without its heredoc bodies. */
+export const withoutHeredocs = (command: string): string => takeHeredocs(command, new Map());
+
 /** The heredoc bodies simple command `raw` reads. */
 export function heredocsOf(raw: string, bodies: ReadonlyMap<string, Heredoc>): Heredoc[] {
   return redirectionsOf(raw).flatMap(({ operator, target }) => {

@@ -481,7 +481,7 @@ have no own-answer button.
 - Press `✍ Other answer` and keryx posts a message that asks you to reply to it. Reply
   to **that message** (Telegram's Reply, not a new line) with your text. The text is
   returned to the agent as your own answer, not as an option. The question message
-  is edited to `Own answer (user <id>, <time>)`: it records who answered and when, not
+  is edited to `Own answer (you, <time>)`: it records who answered and when, not
   the text (the shell's transcript and the journal show the text, redacted). The
   reply must come from the same person who was asked. If the dock answered in the
   same moment, the shell drops your text and the message is corrected to say so.
@@ -513,8 +513,8 @@ turn was stopped.
 **Approval answers are confirmed by the shell.** When you press Allow or Deny,
 `serve` writes the answer to the shell's stream and waits 5 seconds for the shell
 to post `approval-ack`. The ack says whether the answer was applied to a question the
-shell was still waiting on. With an applied ack, the message ends "Allowed by user N at ..." or
-"Denied by user N at ..." and the short reply is "Approval granted." or "Approval
+shell was still waiting on. With an applied ack, the message ends "Allowed by you at ..." or
+"Denied by you at ..." (the person's first name when several people may answer) and the short reply is "Approval granted." or "Approval
 denied.". If the shell had no question waiting for that id (it timed out, or the
 session reconnected), the ack says so and the message ends "Not applied at <time>: the
 shell was no longer waiting for this question, so the Allow from user N changed

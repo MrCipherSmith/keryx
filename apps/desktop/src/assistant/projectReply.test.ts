@@ -48,6 +48,17 @@ test("a turn that ended on a tool call gives the last thing the session said", (
   expect(watchedTurnOutcome(watch, conv(done))).toEqual({ sessionId: SID, status: "answered", text: "Checking the PRs." });
 });
 
+test("a model call that failed half way and was made again reports the full answer alone, as answered", () => {
+  const { state, watch } = start();
+  const note = (text: string) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text }, _meta: { keryx: { system: true } } });
+  const done = run([
+    ...sent(), say("Looking."), tool("t1"), say("3 op"),
+    note("\n[interrupted output] Incomplete model output discarded; retry starts from the last completed round.\n"),
+    note("\n[recovering] Retrying in 2 s.\n"), say("3 open: #12, #14, #15."), ended,
+  ], state);
+  expect(watchedTurnOutcome(watch, conv(done))).toEqual({ sessionId: SID, status: "answered", text: "3 open: #12, #14, #15." });
+});
+
 test("the next turn starting ends the watched one, even while that next turn runs", () => {
   const { state, watch } = start();
   const next = run([...sent(), say("Done."), ended, { t: "userSent", sessionId: SID, sendId: 2, text: "and now?" }, { t: "busy", sessionId: SID, busy: true, at: 2 }], state);

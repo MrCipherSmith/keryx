@@ -7,11 +7,12 @@ import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import { absoluteTime, errMessage, relativeTime } from "../lib/format";
 import type { FlowCard, openExternal } from "../platform/commands";
-import type { reviewRun } from "../platform/reviewRuns";
+import { reviewRun as defaultReviewRun, type reviewRun } from "../platform/reviewRuns";
 import { openReviewLink, ReviewBrowserLink } from "../review/ReviewBrowserLink";
 import { PanelResizer } from "../review/PanelResizer";
 import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
-import type { reviewPublish } from "../review/ReviewPublishDialog";
+import { ReviewPublishDialog, type reviewPublish } from "../review/ReviewPublishDialog";
+import { prFlows } from "../review/prWork";
 import type { ReviewCard } from "../review/types";
 import { SavedReviewFacts } from "../review/ReviewOutcome";
 import { attemptPrRound, unavailableReviewModelMessage, unavailableReviewModels } from "../review/reviewTurn";
@@ -20,7 +21,7 @@ import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import { RestartReviewDialog } from "../review/RestartReviewDialog";
 import { canContinueSessionReview, canRestartSessionReview } from "../review/sessionReviewControl";
 import type { RunObserver } from "../review/useReviewRuns";
-import { fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewDisplayFacts, reviewedCommit, roundLabel, reviewTitle, SOURCE_LABEL } from "./model";
+import { fixFindingsPrompt, type FixFindingsFlow, fixFindingsTarget, freshnessLabel, isBehind, publicationLabel, reviewDisplayFacts, reviewedCommit, passModeLabel, reviewNextAction, roundLabel, roundPasses, reviewTitle, SOURCE_LABEL } from "./model";
 
 const ATTEMPT_STATE: Record<DeskRunState, string> = {
   queued: "Queued", running: "Running", cancelling: "Stopping", completed: "Completed", partial: "Partial",
@@ -59,15 +60,29 @@ function Rounds({ rounds, interruptedId, currentRange, onOpenOriginSession }: At
   const known = useMemo(() => new Set(rounds.flatMap(round => round.attempts.map(attempt => attempt.id))), [rounds]);
   return <section className="review-rounds" aria-label="Rounds">
     <h3>Rounds</h3>
-    <ol>{rounds.map(round => <li key={round.number} className="review-round">
+    <ol>{rounds.map(round => {
+      // A round holds one pass per head it reviewed before publication (flow 566): the round reads as its last pass.
+      const passes = roundPasses(round.attempts);
+      const last = passes.at(-1);
+      const head = last?.headSha ?? round.headSha;
+      return <li key={round.number} className="review-round">
       <div className="review-round-head">
-        <strong>Round {round.prRound ?? round.number}</strong>
-        <span className="mono" title={`${round.baseSha} → ${round.headSha}`}>{short(round.baseSha)} → {short(round.headSha)}</span>
+        <strong>Round {round.prRound ?? round.number}{passes.length > 1 && last ? ` · pass ${last.pass}` : ""}</strong>
+        <span className="mono" title={`${round.baseSha} → ${head}`}>{short(round.baseSha)} → {short(head)}</span>
         <span>{round.attempts.length === 1 ? "1 attempt" : `${round.attempts.length} attempts`}</span>
       </div>
+      {passes.length > 1 && <ol className="review-round-passes" aria-label={`Passes of round ${round.prRound ?? round.number}`}>{passes.map(pass =>
+        <li key={pass.pass}>
+          <strong>Pass {pass.pass}</strong>
+          <span className="mono" title={`${pass.baseSha} → ${pass.headSha}`}>{short(pass.baseSha)} → {short(pass.headSha)}</span>
+          {pass.passMode && <span className="review-pass-mode">{passModeLabel(pass.passMode)}</span>}
+          {pass.launchMode && <span title="Launch mode">{pass.launchMode === "auto" ? "Auto" : "Manual"}</span>}
+          <span>{pass.coverage ? `Coverage ${pass.coverage}` : "Coverage unconfirmed"}</span>
+        </li>)}</ol>}
       <ul>{round.attempts.map(attempt => <Attempt interrupted={attempt.id === interruptedId} key={attempt.id} attempt={attempt} scope={scope} known={known}
         currentRange={currentRange} onOpenOriginSession={onOpenOriginSession} />)}</ul>
-    </li>)}</ol>
+    </li>;
+    })}</ol>
   </section>;
 }
 
@@ -157,7 +172,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       if (mounted.current) setResuming(false);
     }
   }
-  const flow = card ? flows?.find(item => item.prUrl?.replace(/\/$/, "").toLowerCase() === card.url.toLowerCase()) : undefined;
+  const flow = useMemo(() => card && flows ? prFlows(card, flows, [])[0] : undefined, [card, flows]);
   const { attempt: current, findings, state } = reviewDisplayFacts(review);
   const missingModels = unavailableReviewModels(current?.pendingModels ?? [], reviewModels);
   const publication = publicationLabel(review);
@@ -198,6 +213,44 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
     {facts}
   </section> : null;
   const fix = onFixFindings ? fixFindingsTarget(review, target.viewer) : null;
+  // The primary action for the pull request's current head (flow 566): catch the round up, publish it, wait for the
+  // author, or open a new round. It names a run-store attempt of the latest round; a review.json round id is not one.
+  const next = reviewNextAction(review);
+  const nextAttempt = review.rounds[0]?.attempts.find(attempt => /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(attempt.id));
+  const [nextWorking, setNextWorking] = useState(false);
+  const [publishing, setPublishing] = useState<string | null>(null);
+  async function roundStep(kind: "catch-up" | "new-round") {
+    if (!card || nextWorking) return;
+    setNextWorking(true);
+    setResumeError("");
+    try {
+      const run = runCommand ?? defaultReviewRun;
+      await (kind === "catch-up"
+        ? run(cwd, subject, { kind: "catch-up", ...(nextAttempt && { id: nextAttempt.id }), baseSha: card.baseSha, headSha: card.headSha })
+        : run(cwd, subject, { kind: "advance", id: nextAttempt!.id, baseSha: card.baseSha, headSha: card.headSha }));
+    } catch (cause) {
+      if (mounted.current) setResumeError(errMessage(cause));
+    } finally {
+      if (mounted.current) setNextWorking(false);
+      onRefresh();
+    }
+  }
+  const nextStep = card && next && <div className="review-next-step review-action-row" role="group" aria-label="Next step">
+    {next === "catch-up" && <>
+      <span>The pull request moved to <code title={card.headSha}>{short(card.headSha)}</code>; the round is not published yet.</span>
+      <Button type="button" variant="primary" disabled={nextWorking} onClick={() => void roundStep("catch-up")}>Catch up round</Button>
+    </>}
+    {next === "publish" && nextAttempt && <>
+      <span>The round reviews the current head.</span>
+      <Button type="button" variant="primary" aria-haspopup="dialog" onClick={() => setPublishing(nextAttempt.id)}>Publish</Button>
+    </>}
+    {next === "awaiting-author" && <span role="status"><strong>Awaiting author</strong> · The round was {review.publication}; a new round opens after the author pushes or requests a review again.</span>}
+    {next === "new-round" && <>
+      <span>The author pushed <code title={card.headSha}>{short(card.headSha)}</code> after the round was {review.publication}.</span>
+      <Button type="button" variant="primary" disabled={nextWorking || !nextAttempt} title={nextAttempt ? undefined : "Refresh the Review to start a new round."}
+        onClick={() => void roundStep("new-round")}>New round</Button>
+    </>}
+  </div>;
   return <aside ref={panel} id={panelId} className="side-panel review-detail-panel review-panel" style={{ width }} aria-label={`Review of pull request #${review.number}`}
     onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !(event.target as Element).closest('[role="dialog"]')) {
@@ -231,6 +284,9 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       </div>
     </header>
     <div className="sheet-body review-detail-body">
+      {nextStep}
+      {publishing && <ReviewPublishDialog cwd={cwd} target={subject} id={publishing} command={publishCommand} onAccessLost={onAccessLost}
+        onDecision={onRefresh} onClose={() => setPublishing(null)} />}
       {resumeError && <Banner role="alert" tone="warn" as="p">{resumeError}</Banner>}
       {review.state !== "interrupted" && (canContinue || restartAttempt) && <Banner tone="warn" role="status">
         <span><strong>Action required</strong> · {canContinue

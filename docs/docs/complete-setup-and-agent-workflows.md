@@ -644,12 +644,12 @@ entries.
 
 | Command | Description |
 |---|---|
-| `keryx flow init --issue <url>` | Create a managed flow from an issue. |
+| `keryx flow init --issue <url>` | Create a managed flow from an issue. A flow of the same issue that is not `closed`, a `done` one included, is reused; add `--new` to create separate work. Closed flows do not count, so when all of them are closed a new one is created. |
 | `keryx flow init --title "<title>"` | Create a local managed flow. |
 | `keryx flow init --title "<title>" --origin human-request --quote "<verbatim>" --source "<ref>"` | Create a flow and record where it came from (see Origin below). |
 | `keryx flow origin set <id> <kind> --reason "<reason>"` | Set or change where the flow came from; journaled. |
 | `keryx flow list` | List flows and status. |
-| `keryx flow status <id>` | Show one flow, including its origin. |
+| `keryx flow status <id> [--json]` | Show one flow, including its origin, a closed flow's closure and `storage: local`; `--json` prints the stored state. |
 | `keryx flow freeze <id>` | Freeze acceptance criteria and mark ready. |
 | `keryx flow start <id>` | Start implementation. |
 | `keryx flow task add <id> --title "<title>" --kind <kind>` | Add an atomic flow task. |
@@ -663,12 +663,43 @@ entries.
 | `keryx flow complete <id> [--comment] [--signed-by "<name>"] [--confirm-token <token>]` | Run completion gates and finish; appends a completion signature. |
 | `keryx flow confirm <id>` | In a terminal: mint the confirmation token a flow created with `--require-confirmation` needs to complete. In `keryx shell` the agent calls the `flow_confirm` tool and the operator answers it as a card. |
 | `keryx flow recover <id> --reason "<reason>"` | Return a flow left in `completing` by an interrupted run to `in-progress`. |
+| `keryx flow close <id> --kind landed\|abandoned\|superseded --reason "<reason>" [--pr <url>] [--superseded-by <flow-id\|url>] [--signed-by "<name>"]` | Close a flow that cannot reach `done` the normal way. The operator confirms (terminal, host question, or the `flow_close` card in `keryx shell`); the flow becomes `closed`, which is never `done`, and the closure is recorded. |
+| `keryx flow reopen <id> --reason "<reason>" [--signed-by "<name>"]` | Undo a close after the operator confirms; the flow returns to the status it was closed from. |
 | `keryx flow block <id> --reason "<reason>"` | Block a flow. |
 | `keryx flow unblock <id>` | Restore the previous status. |
 | `keryx flow check` | Audit all flow packages. |
 | `keryx governance report [--flow <id>] [--owner <name>]` | Read-only report of spend, confirmations, signatures and gate outcomes across flows. |
 
 Task kinds: `context`, `implement`, `test`, `review`, and `docs`.
+#### Closing a flow, and local packages
+A flow whose work landed another way, was dropped, or was replaced by another flow
+is closed, not completed: `flow close --kind landed|abandoned|superseded`. Only the
+operator's yes closes it. An agent outside `keryx shell` runs the command once: it
+writes nothing and prints the failing gates, the PR's state, the attempts still open
+and the exact question to ask you. Your answer works once: closing or reopening the
+flow again takes a new question. An unattended run is refused and gets no question.
+The status is `closed`, shown as `[closed:<kind>]` with its
+reason, and no gate is weakened: `done` still means every required gate passed. A
+flow that could complete normally (the transition is allowed and every gate passes)
+is completed instead, and so is one that lacks only its confirmation token: run
+`flow confirm`, then `flow complete --confirm-token`. A blocked flow whose gates pass
+can still be closed.
+
+Until `flow reopen` undoes the close, a closed flow takes no work. `flow next` says it
+is closed, and `flow task add|done|attempt|depends`, `flow ac confirm|update|reseal` and
+`flow base set` refuse it; a `done` flow still accepts them. An unattended run whose
+flow is closed meanwhile ends as `flow-closed` and leaves its attempt open: reopen the
+flow and end that attempt before the task is dispatched again. A review written without
+`--flow` attaches to a closed flow only when no other flow matches. Older
+keryx builds do not know `closed`: they read a closed package as active and allow
+`flow block` on it, so update every machine that works on the project.
+
+A project that keeps `.metaproject/` out of git sets `flow.package_storage` to
+`"local"` in `.metaproject/tasks.config.json`. The flow packages then live only in the
+working copy. New packages skip the `folder-committed` gate, and an older one skips it
+only when git ignores its folder (it passes when it is already committed). Agents never change this
+setting, never commit a package to a side branch, never edit `flow.json` and never
+`git add -f` a package; they suggest `local` to the operator instead.
 
 #### Origin
 

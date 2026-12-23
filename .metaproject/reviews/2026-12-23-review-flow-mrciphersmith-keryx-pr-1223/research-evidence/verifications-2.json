@@ -1,0 +1,31 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "3 findings, 3 executed, 3 confirmed",
+  "verifications": [
+    {
+      "finding": "review-highload-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f001.ts` (scratch script; real GeminiProvider and OllamaProvider/OpenAiCompatEngine with stubbed fetch, real runAgentTurn, createCallDiagnostics with injected clock). With no id on the wire, independent requests yield the same ids: gemini `spawn_subagent#0` twice, compat `call_idx:0` twice, even for different tools. Two concurrent real runAgentTurn registered `probe_tool#0` and `probe_tool#0~2` (gemini), `call_idx:0` and `call_idx:0~2` (compat): the adapter id reaches begin unchanged. Turn A in batch.spawn.wait with its own calls ended: control with a different id for B reports A at 10 min; with the colliding id A is reported at 40 min when B's call ends at 40 min, and NEVER in 60 min while B's call hangs. Limits: only when the server omits the call id (an id sent by the server is passed through and did not collide); responses were stubbed, not live; A's park was set through the diagnostics API, not produced by the agent loop."
+    },
+    {
+      "finding": "review-highload-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test ./f002.test.ts` (scratch test; real startAcpDiagnostics journal and ACP server harness, two sessions with overlapping prompts, the lease of one taken over) -> 0 pass, 1 fail on the assertion that the journal contains either session id. Rows: `{\"ts\":...,\"kind\":\"session.lease_lost\"}` and `{\"ts\":...,\"kind\":\"session.save_refused\"}` with no other field; turn.begin/turn.end carry only a random turnId; session.start carries the process id `acp-<uuid>`. The client reply did name the session, the journal did not. The two other sites in class_scope (session/load onLost, session.detached.output_skipped) were not exercised."
+    },
+    {
+      "finding": "review-highload-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f003.ts` (scratch script; process-wide callDiagnostics with its default ring, other turn run through the real runAgentTurn with one plain tool call per round). Measured 13 labels per round. Labels of the parked turn left in the dump: 6/6 after 8 rounds elsewhere, 0/6 after 9 or more. After 10 rounds elsewhere and 10 min, tick() wrote a turn-stall dump whose turns[] still holds the parked turn (phase call.persist, batch r1, call cP, phaseChanges 3) and whose only recent label naming it is the watcher's own `diag stall suspected` line. Not measured: eviction from the full 300-label ring (snapshot exposes only 120), and how many rounds a live model completes in 10 minutes. The parked turn's phases were set through the diagnostics API."
+    }
+  ],
+  "stats": {
+    "confirmed": 3,
+    "refuted": 0,
+    "unverifiable": 0,
+    "not_checked": 0
+  }
+}

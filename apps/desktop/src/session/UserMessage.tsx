@@ -15,9 +15,11 @@ const NO_IMAGES: readonly string[] = [];
 /** The one wording for "this replayed message cannot be resent": the button title is this alone, the note adds the reason. */
 const CANNOT_RESEND = "Cannot resend";
 
-export const UserMessage = memo(function UserMessage({ message: text, context, onEdit, editBlocked, failed, itemId, source }: {
+export const UserMessage = memo(function UserMessage({ message: text, context, onEdit, editBlocked, failed, unanswered, itemId, source }: {
   message: string;
   failed?: boolean;
+  /** Nothing answered it (`unansweredIds`): the row says so and offers to send it again. */
+  unanswered?: boolean;
   source?: MessageSource | undefined;
   /** The transcript item this row shows: an edit names it, so only its "not sent" flag clears. */
   itemId?: number;
@@ -92,6 +94,15 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
       ) : null}
       {unavailable ? <div id={noteId} className="user-msg-note" role="note">{CANNOT_RESEND}: the saved history does not keep the original attachments. Send a new message with fresh attachments.</div> : null}
       {failed && draft === null ? <div id={failedId} className="user-msg-note is-failed" role="alert">{onEdit && !unavailable ? "Not sent — edit to retry" : "Not sent"}</div> : null}
+      {unanswered && !failed && draft === null ? (
+        <div className="user-msg-note is-unanswered">
+          <span>No reply</span>
+          {/* A review request is bound to the round it started: it is started again from the review, not resent. */}
+          {/* Nor is a message that came from Telegram, Team Hub or the assistant: sent from here it would count as typed here. */}
+          {onEdit && !unavailable && !review && !source && !origin && (text.trim() || hasContext)
+            ? <Button type="button" size="sm" onClick={() => onEdit(text, context, itemId)}>Retry</Button> : null}
+        </div>
+      ) : null}
     </div>
   );
 });

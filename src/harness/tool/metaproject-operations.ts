@@ -623,7 +623,9 @@ export function formatFlowStatus(result: FlowStatusResult): InteractiveToolResul
     (f) =>
       `  - ${f.id}${f.duplicateId === true ? " ✗ duplicate id" : ""}` +
       `${f.slug !== undefined ? ` (${f.slug})` : ""} [${f.status}] ${f.title} ` +
-      `(${f.tasksDone}/${f.tasksTotal} tasks)`,
+      `(${f.tasksDone}/${f.tasksTotal} tasks)` +
+      // Flow 565: a closed flow reads as closed, never as done, and says why.
+      `${f.closure !== undefined ? ` closed ${f.closure.kind}: ${f.closure.reason}` : ""}`,
   );
   const output = [`Flows (${result.flows.length}):`, ...lines];
   const duplicated = result.flows.filter((f) => f.duplicateId === true);

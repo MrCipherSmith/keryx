@@ -11,6 +11,7 @@ import {
   passFindingsNotInRound,
   renderMissingSection,
   sameSite,
+  unrecordedPassNote,
   upsertMissingSection,
 } from "./chunk-findings";
 import { type ChunkFinding, type ChunkPass, ensureChunkPlan, recordChunk } from "./chunks";
@@ -195,5 +196,19 @@ describe("chunks merge prints what the pass found", () => {
     expect(text).toContain("(in round)");
     expect(text).not.toContain("not in round");
     expect(JSON.parse(await merge("--json")).notInRound).toEqual([]);
+  });
+});
+
+describe("the publication's note", () => {
+  test("names a major finding's site and leaves minor ones out", () => {
+    const note = unrecordedPassNote([finding(), finding({ file: "src/minor.ts", severity: "medium" })]);
+    expect(note).toContain("raised 1 serious finding(s)");
+    expect(note).toContain("`src/workspace/store/workspace-routing-store.ts:218` (major)");
+    expect(note).not.toContain("src/minor.ts");
+  });
+
+  test("is empty with nothing serious missing", () => {
+    expect(unrecordedPassNote([])).toBe("");
+    expect(unrecordedPassNote([finding({ severity: "low" })])).toBe("");
   });
 });

@@ -13,7 +13,7 @@ triggers:
   - "flow orchestration"
 metadata:
   author: "MrCipherSmith"
-  version: "1.5.0"
+  version: "1.6.0"
   category: "orchestration"
   compatible_harnesses: "cursor,codex,zed,opencode,claude"
 license: "MIT"
@@ -64,7 +64,7 @@ Flow Orchestrator Progress:
 - [ ] 1  sourced from a finding: `review-premise` before freeze
 - [ ] 1  `keryx flow freeze <id> --yes`, `keryx flow start <id>`; publish T1…Tn to the plan
 - [ ] 2  once: worktree path resolved and branch checked; JEV edit guard checked
-- [ ] 2  per task: resolve-context → attempt `started` → dispatch (Worker brief) → read STATUS → validate → boundary commit → `flow task done`
+- [ ] 2  per task: session size → resolve-context → attempt `started` → dispatch (Worker brief) → read STATUS → validate → boundary commit → `flow task done`
 - [ ] 3  focused tests, `code-verifier`, `keryx health run`; first-green question; budget check; `review-orchestrator` inline; fix rounds; skill learning
 - [ ] 4  completion question (A/B/C), or the typed input of a dispatched run; A: PR review/fix loop, merge, `keryx flow implemented`
 - [ ] 5  `keryx flow ac confirm` per criterion, `keryx flow check-complete`, `keryx flow complete`
@@ -78,11 +78,11 @@ Flow Orchestrator Progress:
 The input contract's `mode: "resume"` runs this, but so does every other invocation: a restarted session remembers nothing; the flow package does.
 
 1. Run `keryx flow list`. A flow in `in-progress`, `implemented`, `completing` or `blocked` is interrupted.
-2. If one exists, ask once, with the numbers: "Found an in-flight flow `<id>` '<title>' (status `<status>`, tasks `<done>/<total>`). Resume it, or start a new flow?" Never guess.
+2. The prompt names the flow to resume: that is the answer, go to 3. Otherwise, if one exists, ask once, with the numbers: "Found an in-flight flow `<id>` '<title>' (status `<status>`, tasks `<done>/<total>`). Resume it, or start a new flow?" Never guess.
 3. On resume:
    1. `keryx flow status <id>`; read `description.md`, `plan.md`, `context.md`, `journal.md` and the frozen `acceptance-criteria.md`.
    2. Read `flow.json` (read-only) for `tasks[].attempts.count` and `tasks[].attempts.log` of every task not `done`. **That is the attempt count. Never count attempts from your own context** — a resumed session starts at zero, the real count does not.
-   3. `keryx flow next <id> --json` names the next task (first not `done` whose `dependsOn` are all `done`). Do not derive it from prose.
+   3. `keryx flow next <id> --json` names the next task (first not `done` whose `dependsOn` are all `done`). Do not derive it from prose. `kind: "closed"` means the operator closed the flow: stop work on it, and offer `flow reopen` if it must go on.
    4. **Read its `resume` field before dispatching anything:**
       - `never-started` — dispatch normally.
       - `ended` — a retry; the attempt budget applies.
@@ -92,14 +92,14 @@ The input contract's `mode: "resume"` runs this, but so does every other invocat
    5. Record the attempt before dispatching: `keryx flow task attempt <id> <Tn> --outcome started --detail "resumed after session restart"`.
    6. If the task's persisted `attempts.count` has already reached **five**, do not re-dispatch the same approach: go to the re-planning step (Phase 4 loop, step 5) and journal the decision.
    7. Whatever the count says, run `keryx review loop --flow <id> --task <Tn>` before spending an attempt; a non-zero exit (a recurring finding, or two identical rounds) sends you straight to re-planning.
-   8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`.
+   8. A `blocked` flow: read the reason in `journal.md`, resolve or escalate it, then `keryx flow unblock <id>`. If the work landed another way, was dropped or was replaced, offer `flow close` instead of unblocking ([completion-exceptions.md](completion-exceptions.md)).
 4. A new flow: continue at 0.1.
 
 Record attempts as they happen, not only on resume: `keryx flow task attempt <id> <Tn> --outcome started|failed|blocked [--detail "<what happened>"]`. The count lives in `flow.json`; a counter in your context resets exactly when the bound matters.
 
 ### 0.1 Route
 
-1. Reuse the `keryx flow list` output. An active flow that obviously matches the request: use it. Several could match: ask one concise question.
+1. Reuse the `keryx flow list` output. An active flow (not `done` or `closed`) that obviously matches the request: use it. Several could match: ask one concise question.
 2. No flow and a multi-step request: create one, always recording the base branch the work must land on:
 
    ```bash
@@ -180,6 +180,8 @@ Use existing gdskills as workers; do not duplicate their internal workflows, and
 - **Edit guard.** Before the first `task-implementer` dispatch of the run, when `review.jev.edit_guard` is on (`.metaproject/tasks.config.json`), confirm the guard is active — `keryx review jev-edit-guard status`, else `keryx review jev-edit-guard install` — and say why in one line.
 
 ### Per dispatch
+
+**A small session, first.** In Claude Code (other hosts skip this), before recording a task's first attempt and before every review round, fix rounds included, once no subagent is running and accepted work is committed: in `<worktree_path>` run `keryx review session-context --flow <id> --json`. `small`, `unknown` or a failed command: go on silently. `large`: do not ask in a dispatched or unattended run, or when another skill runs this one inline (a new session would stop that caller); go on and name it in the completion report. Otherwise one question with the question tool: go on with the flow in a new session (recommended; name `tokens` and `limit`) or here. Never start a session without that yes. New session: first end `journal.md` with the next step and every operator answer it does not hold yet, then start it with the host's session tool and the prompt `handoff`, and stop with one line; without such a tool print the prompt for after `/clear` or a new session, and stop. Here: go on, and do not ask again in this session.
 
 1. **Resolve project context.** Before every `test`, `implement` and fix dispatch, run `keryx skills resolve-context --for test|implement --files <the task's target files, comma-joined> --task-type <type> --task-text '<the task's title and description>' --out .metaproject/flows/<dir>/resolved/<Tn>.<for>.json` (a fix dispatch re-resolves on the new head) and pass that path as `resolved_context_file`: a `context_refs` entry plus the constraint below. Single-quote the text (a `'` inside becomes `'\''`): double quotes let the shell run a backtick or `$(...)` from the description. `--task-text` (`task_text` in the harness and MCP) is what lets a `references.json` keyword match; without it only globs promote.
 2. **Record the attempt:** `keryx flow task attempt <id> <Tn> --outcome started --detail "<dispatch_id>"`.
@@ -280,7 +282,7 @@ Before accepting implementation:
 2. Run `code-verifier`.
 3. Run `keryx health run` when Code Health is enabled.
 4. **First-green gate, once per flow.** The first time every implement/test task is `done` and steps 1–3 pass, ask the operator one question (question tool, options) before any review round: `issue AC met — open the PR with the standard review`, or `harden first` with each extra matrix cell or failure path you would add as its own option. Journal the answer; picked hardening becomes `keryx flow task add` tasks (plus `keryx flow ac update` when it adds criteria) before review. A dispatched run has no operator: it takes the standard review and journals that the dispatch answered the gate.
-5. Check the bounds, then run `review-orchestrator` with relevant domains — in this session,
+5. Check the session size (Phase 2, "A small session, first") and the bounds, then run `review-orchestrator` with relevant domains — in this session,
    never handed whole to one subagent: one without a dispatch tool returns `STATUS: BLOCKED`.
    ```bash
    keryx review budget --spent <usd-so-far> --full --outstanding <subagents still running, 0 if none>
@@ -370,9 +372,7 @@ Released work whose remaining refusal is known: read [completion-exceptions.md](
 
 ## Completion Report
 
-- flow id and final status;
-- selected completion outcome;
-- PR URL when a PR was created;
+- flow id, final status, selected completion outcome, and the PR URL when a PR was created;
 - tasks completed;
 - acceptance-criteria evidence summary;
 - verification/review results, applied skill updates;

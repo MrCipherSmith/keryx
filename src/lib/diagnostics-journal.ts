@@ -1,5 +1,5 @@
 /** Bounded synchronous evidence, with no in-memory write queue. */
-import { lstatSync, renameSync } from "node:fs";
+import { lstatSync, readdirSync, renameSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { appendPrivateRecord, ensureKeryxSubdir, keryxConfigDir } from "./config-dir";
 
@@ -39,6 +39,40 @@ export function createDiagnosticsJournal(opts: {
       }
     },
   };
+}
+
+/** How long the diagnostics of a finished `keryx acp` process are kept. */
+export const ACP_DIAGNOSTICS_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+/** What one `keryx acp` process writes: its journal, the rotated copy and its stall dumps. */
+const ACP_DIAGNOSTICS_FILE = /^acp-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.events\.ndjson(?:\.1)?|\.ndjson)$/;
+
+/**
+ * Remove the diagnostics files of `keryx acp` processes last written more than
+ * {@link ACP_DIAGNOSTICS_MAX_AGE_MS} ago: each process starts its own, so nothing else bounds their number.
+ * A running process writes a snapshot every 30 seconds, so its journal is never that old. Only regular files
+ * with exactly those names are touched. Best-effort: never throws. Returns how many were removed.
+ */
+export function pruneAcpDiagnostics(opts: { configDir?: string | undefined; now?: number } = {}): number {
+  const oldest = (opts.now ?? Date.now()) - ACP_DIAGNOSTICS_MAX_AGE_MS;
+  let removed = 0;
+  try {
+    const dir = path.join(keryxConfigDir(opts.configDir), "diagnostics");
+    for (const name of readdirSync(dir)) {
+      if (!ACP_DIAGNOSTICS_FILE.test(name)) continue;
+      try {
+        const file = path.join(dir, name);
+        const info = lstatSync(file);
+        if (!info.isFile() || info.mtimeMs >= oldest) continue;
+        unlinkSync(file);
+        removed += 1;
+      } catch {
+        // Gone already (another process prunes too) or not removable: the next start tries again.
+      }
+    }
+  } catch {
+    // No diagnostics directory yet.
+  }
+  return removed;
 }
 
 /** Only numeric/boolean measurements, never UI text or error messages. */

@@ -1,0 +1,2228 @@
+{
+  "v": 1,
+  "round": 1,
+  "source": "none",
+  "sourcesTried": [
+    {
+      "source": "local-package",
+      "result": "none",
+      "detail": "no package for this target in this checkout"
+    },
+    {
+      "source": "git-history",
+      "result": "none",
+      "detail": "no committed package for this target in the last 200 package commits of the local branches and f36105b7c638a86c3d909422f54a66810c935964 (180 days)"
+    },
+    {
+      "source": "github-block",
+      "result": "none",
+      "detail": "no keryx round block in our own comments"
+    },
+    {
+      "source": "github-comments",
+      "result": "none",
+      "detail": "no comments from others"
+    },
+    {
+      "source": "flow",
+      "result": "not-consulted",
+      "detail": "the package is not bound to a flow"
+    }
+  ],
+  "previous": null,
+  "mode": "first",
+  "range": {
+    "base": "f36105b7c638a86c3d909422f54a66810c935964",
+    "head": "023b59009b1a70abf8a03848355cd87f4487bd40"
+  },
+  "fixHunks": [],
+  "newHunks": [
+    {
+      "file": "CHANGELOG.md",
+      "startLine": 24,
+      "endLine": 25
+    },
+    {
+      "file": "docs/docs/guides/shell-startup.md",
+      "startLine": 53,
+      "endLine": 57
+    },
+    {
+      "file": "docs/docs/guides/shell-startup.md",
+      "startLine": 63,
+      "endLine": 79
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 21,
+      "endLine": 21
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 70,
+      "endLine": 70
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 111,
+      "endLine": 111
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 155,
+      "endLine": 155
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 205,
+      "endLine": 205
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 263,
+      "endLine": 263
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 313,
+      "endLine": 313
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 366,
+      "endLine": 366
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 415,
+      "endLine": 415
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 470,
+      "endLine": 470
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 521,
+      "endLine": 521
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 576,
+      "endLine": 576
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 620,
+      "endLine": 620
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 669,
+      "endLine": 669
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 717,
+      "endLine": 717
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 766,
+      "endLine": 766
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 810,
+      "endLine": 810
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 859,
+      "endLine": 859
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 903,
+      "endLine": 903
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 951,
+      "endLine": 951
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1006,
+      "endLine": 1006
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1050,
+      "endLine": 1050
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1096,
+      "endLine": 1096
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1152,
+      "endLine": 1152
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1207,
+      "endLine": 1207
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1254,
+      "endLine": 1254
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1312,
+      "endLine": 1312
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1361,
+      "endLine": 1361
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1407,
+      "endLine": 1407
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1455,
+      "endLine": 1455
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1508,
+      "endLine": 1508
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1562,
+      "endLine": 1562
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1606,
+      "endLine": 1606
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1655,
+      "endLine": 1655
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1704,
+      "endLine": 1704
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1748,
+      "endLine": 1748
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1796,
+      "endLine": 1796
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1845,
+      "endLine": 1845
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1900,
+      "endLine": 1900
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 1954,
+      "endLine": 1954
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2009,
+      "endLine": 2009
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2053,
+      "endLine": 2053
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2107,
+      "endLine": 2107
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2156,
+      "endLine": 2156
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2207,
+      "endLine": 2207
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2264,
+      "endLine": 2264
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2314,
+      "endLine": 2314
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2369,
+      "endLine": 2369
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2434,
+      "endLine": 2434
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2485,
+      "endLine": 2485
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2536,
+      "endLine": 2536
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2575,
+      "endLine": 2575
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2614,
+      "endLine": 2614
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2656,
+      "endLine": 2656
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2709,
+      "endLine": 2709
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2766,
+      "endLine": 2766
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2815,
+      "endLine": 2815
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2876,
+      "endLine": 2876
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2934,
+      "endLine": 2934
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 2989,
+      "endLine": 2989
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3038,
+      "endLine": 3038
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3090,
+      "endLine": 3090
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3148,
+      "endLine": 3148
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3207,
+      "endLine": 3207
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3256,
+      "endLine": 3256
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3310,
+      "endLine": 3310
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3360,
+      "endLine": 3360
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3406,
+      "endLine": 3406
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3453,
+      "endLine": 3453
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3508,
+      "endLine": 3508
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3573,
+      "endLine": 3573
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3617,
+      "endLine": 3617
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3668,
+      "endLine": 3668
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3722,
+      "endLine": 3722
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3770,
+      "endLine": 3770
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3819,
+      "endLine": 3819
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3871,
+      "endLine": 3871
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3924,
+      "endLine": 3924
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 3973,
+      "endLine": 3973
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 4026,
+      "endLine": 4026
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 4078,
+      "endLine": 4078
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13202,
+      "endLine": 13202
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13210,
+      "endLine": 13210
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13218,
+      "endLine": 13218
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13226,
+      "endLine": 13226
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13234,
+      "endLine": 13234
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13242,
+      "endLine": 13242
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13250,
+      "endLine": 13250
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13258,
+      "endLine": 13258
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13266,
+      "endLine": 13266
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13274,
+      "endLine": 13274
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13282,
+      "endLine": 13282
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13290,
+      "endLine": 13290
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13298,
+      "endLine": 13298
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13306,
+      "endLine": 13306
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13314,
+      "endLine": 13314
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13322,
+      "endLine": 13322
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13330,
+      "endLine": 13330
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13338,
+      "endLine": 13338
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13346,
+      "endLine": 13346
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13354,
+      "endLine": 13354
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13362,
+      "endLine": 13362
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13370,
+      "endLine": 13370
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13378,
+      "endLine": 13378
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13386,
+      "endLine": 13386
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13394,
+      "endLine": 13394
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13402,
+      "endLine": 13402
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13410,
+      "endLine": 13410
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13418,
+      "endLine": 13418
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13426,
+      "endLine": 13426
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13434,
+      "endLine": 13434
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13442,
+      "endLine": 13442
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13450,
+      "endLine": 13450
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13458,
+      "endLine": 13458
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13466,
+      "endLine": 13466
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13474,
+      "endLine": 13474
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13482,
+      "endLine": 13482
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13490,
+      "endLine": 13490
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13498,
+      "endLine": 13498
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13506,
+      "endLine": 13506
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13514,
+      "endLine": 13514
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13522,
+      "endLine": 13522
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13530,
+      "endLine": 13530
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13538,
+      "endLine": 13538
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13546,
+      "endLine": 13546
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13554,
+      "endLine": 13554
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13562,
+      "endLine": 13562
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13570,
+      "endLine": 13570
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13578,
+      "endLine": 13578
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13586,
+      "endLine": 13586
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13594,
+      "endLine": 13594
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13602,
+      "endLine": 13602
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13610,
+      "endLine": 13610
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13618,
+      "endLine": 13618
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13626,
+      "endLine": 13626
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13634,
+      "endLine": 13634
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13642,
+      "endLine": 13642
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13650,
+      "endLine": 13650
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13658,
+      "endLine": 13658
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13666,
+      "endLine": 13666
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13674,
+      "endLine": 13674
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13682,
+      "endLine": 13682
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13690,
+      "endLine": 13690
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13698,
+      "endLine": 13698
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13706,
+      "endLine": 13706
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13714,
+      "endLine": 13714
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13722,
+      "endLine": 13722
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13730,
+      "endLine": 13730
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13738,
+      "endLine": 13738
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13746,
+      "endLine": 13746
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13754,
+      "endLine": 13754
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13762,
+      "endLine": 13762
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13770,
+      "endLine": 13770
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13778,
+      "endLine": 13778
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13786,
+      "endLine": 13786
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13794,
+      "endLine": 13794
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13802,
+      "endLine": 13802
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13810,
+      "endLine": 13810
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13818,
+      "endLine": 13818
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13826,
+      "endLine": 13826
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13834,
+      "endLine": 13834
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13842,
+      "endLine": 13842
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13850,
+      "endLine": 13850
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13858,
+      "endLine": 13858
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13866,
+      "endLine": 13866
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13874,
+      "endLine": 13874
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13882,
+      "endLine": 13882
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13890,
+      "endLine": 13890
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13898,
+      "endLine": 13898
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13906,
+      "endLine": 13906
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13914,
+      "endLine": 13914
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13922,
+      "endLine": 13922
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13930,
+      "endLine": 13930
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13938,
+      "endLine": 13938
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13946,
+      "endLine": 13946
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13954,
+      "endLine": 13954
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13962,
+      "endLine": 13962
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13970,
+      "endLine": 13970
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13978,
+      "endLine": 13978
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13986,
+      "endLine": 13986
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 13994,
+      "endLine": 13994
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14002,
+      "endLine": 14002
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14010,
+      "endLine": 14010
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14018,
+      "endLine": 14018
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14026,
+      "endLine": 14026
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14034,
+      "endLine": 14034
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14042,
+      "endLine": 14042
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14050,
+      "endLine": 14050
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14058,
+      "endLine": 14058
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14066,
+      "endLine": 14066
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14074,
+      "endLine": 14074
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14082,
+      "endLine": 14082
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14090,
+      "endLine": 14090
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14098,
+      "endLine": 14098
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14106,
+      "endLine": 14106
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14114,
+      "endLine": 14114
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14122,
+      "endLine": 14122
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14130,
+      "endLine": 14130
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14138,
+      "endLine": 14138
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14146,
+      "endLine": 14146
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14154,
+      "endLine": 14154
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14162,
+      "endLine": 14162
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14170,
+      "endLine": 14170
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14178,
+      "endLine": 14178
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14186,
+      "endLine": 14186
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14194,
+      "endLine": 14194
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14202,
+      "endLine": 14202
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14210,
+      "endLine": 14210
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14218,
+      "endLine": 14218
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14226,
+      "endLine": 14226
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14234,
+      "endLine": 14234
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14242,
+      "endLine": 14242
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14250,
+      "endLine": 14250
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14258,
+      "endLine": 14258
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14266,
+      "endLine": 14266
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14274,
+      "endLine": 14274
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14282,
+      "endLine": 14282
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14290,
+      "endLine": 14290
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14298,
+      "endLine": 14298
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14306,
+      "endLine": 14306
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14314,
+      "endLine": 14314
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14322,
+      "endLine": 14322
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14330,
+      "endLine": 14330
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14338,
+      "endLine": 14338
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14346,
+      "endLine": 14346
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14354,
+      "endLine": 14354
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14362,
+      "endLine": 14362
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14370,
+      "endLine": 14370
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14378,
+      "endLine": 14378
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14386,
+      "endLine": 14386
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14394,
+      "endLine": 14394
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14402,
+      "endLine": 14402
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14410,
+      "endLine": 14410
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14418,
+      "endLine": 14418
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14426,
+      "endLine": 14426
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14434,
+      "endLine": 14434
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14442,
+      "endLine": 14442
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14450,
+      "endLine": 14450
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14458,
+      "endLine": 14458
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14466,
+      "endLine": 14466
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14474,
+      "endLine": 14474
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14482,
+      "endLine": 14482
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14490,
+      "endLine": 14490
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14498,
+      "endLine": 14498
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14506,
+      "endLine": 14506
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14514,
+      "endLine": 14514
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14522,
+      "endLine": 14522
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14530,
+      "endLine": 14530
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14538,
+      "endLine": 14538
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14546,
+      "endLine": 14546
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14554,
+      "endLine": 14554
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14562,
+      "endLine": 14562
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14570,
+      "endLine": 14570
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14578,
+      "endLine": 14578
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14586,
+      "endLine": 14586
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14594,
+      "endLine": 14594
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14602,
+      "endLine": 14602
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14610,
+      "endLine": 14610
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14618,
+      "endLine": 14618
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14626,
+      "endLine": 14626
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14634,
+      "endLine": 14634
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14642,
+      "endLine": 14642
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14650,
+      "endLine": 14650
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14658,
+      "endLine": 14658
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14666,
+      "endLine": 14666
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14674,
+      "endLine": 14674
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14682,
+      "endLine": 14682
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14690,
+      "endLine": 14690
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14698,
+      "endLine": 14698
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14706,
+      "endLine": 14706
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14714,
+      "endLine": 14714
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14722,
+      "endLine": 14722
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14730,
+      "endLine": 14730
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14738,
+      "endLine": 14738
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14746,
+      "endLine": 14746
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14754,
+      "endLine": 14754
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14762,
+      "endLine": 14762
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14770,
+      "endLine": 14770
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14778,
+      "endLine": 14778
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14786,
+      "endLine": 14786
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14794,
+      "endLine": 14794
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14802,
+      "endLine": 14802
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14810,
+      "endLine": 14810
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14818,
+      "endLine": 14818
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14826,
+      "endLine": 14826
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14834,
+      "endLine": 14834
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14842,
+      "endLine": 14842
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14850,
+      "endLine": 14850
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14858,
+      "endLine": 14858
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14866,
+      "endLine": 14866
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14874,
+      "endLine": 14874
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14882,
+      "endLine": 14882
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14890,
+      "endLine": 14890
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14898,
+      "endLine": 14898
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14906,
+      "endLine": 14906
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14914,
+      "endLine": 14914
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14922,
+      "endLine": 14922
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14930,
+      "endLine": 14930
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14938,
+      "endLine": 14938
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14946,
+      "endLine": 14946
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14954,
+      "endLine": 14954
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14962,
+      "endLine": 14962
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14970,
+      "endLine": 14970
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14978,
+      "endLine": 14978
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14986,
+      "endLine": 14986
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 14994,
+      "endLine": 14994
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15002,
+      "endLine": 15002
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15010,
+      "endLine": 15010
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15018,
+      "endLine": 15018
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15026,
+      "endLine": 15026
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15034,
+      "endLine": 15034
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15042,
+      "endLine": 15042
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15050,
+      "endLine": 15050
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15058,
+      "endLine": 15058
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15066,
+      "endLine": 15066
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15074,
+      "endLine": 15074
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15082,
+      "endLine": 15082
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15090,
+      "endLine": 15090
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15098,
+      "endLine": 15098
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15106,
+      "endLine": 15106
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15114,
+      "endLine": 15114
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15122,
+      "endLine": 15122
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15130,
+      "endLine": 15130
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15138,
+      "endLine": 15138
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15146,
+      "endLine": 15146
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15154,
+      "endLine": 15154
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15162,
+      "endLine": 15162
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15170,
+      "endLine": 15170
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15178,
+      "endLine": 15178
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15186,
+      "endLine": 15186
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15194,
+      "endLine": 15194
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15202,
+      "endLine": 15202
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15210,
+      "endLine": 15210
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15218,
+      "endLine": 15218
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15226,
+      "endLine": 15226
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15234,
+      "endLine": 15234
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15242,
+      "endLine": 15242
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15250,
+      "endLine": 15250
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15258,
+      "endLine": 15258
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15266,
+      "endLine": 15266
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15274,
+      "endLine": 15274
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15282,
+      "endLine": 15282
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15290,
+      "endLine": 15290
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15298,
+      "endLine": 15298
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15306,
+      "endLine": 15306
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15314,
+      "endLine": 15314
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15322,
+      "endLine": 15322
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15330,
+      "endLine": 15330
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15338,
+      "endLine": 15338
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15346,
+      "endLine": 15346
+    },
+    {
+      "file": "output/hub-remote-sessions/native-command-coverage.json",
+      "startLine": 15354,
+      "endLine": 15354
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 55,
+      "endLine": 55
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 4677,
+      "endLine": 4677
+    },
+    {
+      "file": "src/acp/session-lease.test.ts",
+      "startLine": 13,
+      "endLine": 13
+    },
+    {
+      "file": "src/acp/session-lease.test.ts",
+      "startLine": 133,
+      "endLine": 134
+    },
+    {
+      "file": "src/acp/session-lease.test.ts",
+      "startLine": 140,
+      "endLine": 142
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 14,
+      "endLine": 14
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 153,
+      "endLine": 153
+    },
+    {
+      "file": "src/acp/session.ts",
+      "startLine": 239,
+      "endLine": 239
+    },
+    {
+      "file": "src/commands/acp.test.ts",
+      "startLine": 14,
+      "endLine": 14
+    },
+    {
+      "file": "src/commands/acp.test.ts",
+      "startLine": 35,
+      "endLine": 35
+    },
+    {
+      "file": "src/commands/acp.test.ts",
+      "startLine": 643,
+      "endLine": 663
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 13,
+      "endLine": 13
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 628,
+      "endLine": 650
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 708,
+      "endLine": 708
+    },
+    {
+      "file": "src/commands/acp.ts",
+      "startLine": 737,
+      "endLine": 737
+    },
+    {
+      "file": "src/commands/agent-lifecycle-hooks.test.ts",
+      "startLine": 17,
+      "endLine": 17
+    },
+    {
+      "file": "src/commands/agent-lifecycle-hooks.test.ts",
+      "startLine": 1000,
+      "endLine": 1025
+    },
+    {
+      "file": "src/commands/agent.test.ts",
+      "startLine": 5,
+      "endLine": 5
+    },
+    {
+      "file": "src/commands/agent.test.ts",
+      "startLine": 4585,
+      "endLine": 4738
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 55,
+      "endLine": 55
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 2903,
+      "endLine": 2907
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 2909,
+      "endLine": 2909
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 2911,
+      "endLine": 2911
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 2924,
+      "endLine": 2924
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 2927,
+      "endLine": 2927
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 3598,
+      "endLine": 3599
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 3601,
+      "endLine": 3619
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 3756,
+      "endLine": 3756
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 3767,
+      "endLine": 3767
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 4076,
+      "endLine": 4076
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 4135,
+      "endLine": 4135
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 4514,
+      "endLine": 4514
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 4623,
+      "endLine": 4625
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5258,
+      "endLine": 5262
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5264,
+      "endLine": 5264
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5276,
+      "endLine": 5276
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5309,
+      "endLine": 5309
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5468,
+      "endLine": 5468
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5519,
+      "endLine": 5519
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5535,
+      "endLine": 5541
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5601,
+      "endLine": 5601
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5667,
+      "endLine": 5667
+    },
+    {
+      "file": "src/commands/agent.ts",
+      "startLine": 5770,
+      "endLine": 5770
+    },
+    {
+      "file": "src/commands/shell.ts",
+      "startLine": 1005,
+      "endLine": 1007
+    },
+    {
+      "file": "src/commands/shell.ts",
+      "startLine": 2770,
+      "endLine": 2772
+    },
+    {
+      "file": "src/lib/call-diagnostics-continuous.test.ts",
+      "startLine": 49,
+      "endLine": 77
+    },
+    {
+      "file": "src/lib/call-diagnostics.test.ts",
+      "startLine": 5,
+      "endLine": 5
+    },
+    {
+      "file": "src/lib/call-diagnostics.test.ts",
+      "startLine": 208,
+      "endLine": 338
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 57,
+      "endLine": 84
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 92,
+      "endLine": 92
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 124,
+      "endLine": 155
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 174,
+      "endLine": 182
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 204,
+      "endLine": 208
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 223,
+      "endLine": 223
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 251,
+      "endLine": 260
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 264,
+      "endLine": 264
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 321,
+      "endLine": 321
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 362,
+      "endLine": 373
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 377,
+      "endLine": 377
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 383,
+      "endLine": 398
+    },
+    {
+      "file": "src/lib/call-diagnostics.ts",
+      "startLine": 430,
+      "endLine": 473
+    },
+    {
+      "file": "src/session/lease.test.ts",
+      "startLine": 7,
+      "endLine": 7
+    },
+    {
+      "file": "src/session/lease.test.ts",
+      "startLine": 470,
+      "endLine": 493
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 28,
+      "endLine": 28
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 445,
+      "endLine": 448
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 454,
+      "endLine": 457
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 462,
+      "endLine": 463
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 469,
+      "endLine": 469
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 476,
+      "endLine": 476
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 479,
+      "endLine": 479
+    },
+    {
+      "file": "src/session/lease.ts",
+      "startLine": 487,
+      "endLine": 491
+    },
+    {
+      "file": "src/session/native-coverage.generated.ts",
+      "startLine": 9,
+      "endLine": 9
+    },
+    {
+      "file": "src/session/native-coverage.generated.ts",
+      "startLine": 296,
+      "endLine": 296
+    },
+    {
+      "file": "src/tui/tui-session-lease.test.ts",
+      "startLine": 30,
+      "endLine": 30
+    },
+    {
+      "file": "src/tui/tui-session-lease.test.ts",
+      "startLine": 611,
+      "endLine": 621
+    },
+    {
+      "file": "src/tui/tui-session-lease.ts",
+      "startLine": 26,
+      "endLine": 38
+    },
+    {
+      "file": "src/tui/tui-session-lease.ts",
+      "startLine": 184,
+      "endLine": 185
+    },
+    {
+      "file": "src/tui/tui-session-lease.ts",
+      "startLine": 223,
+      "endLine": 225
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "startLine": 481,
+      "endLine": 482
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "startLine": 490,
+      "endLine": 490
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "startLine": 8453,
+      "endLine": 8454
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "startLine": 8470,
+      "endLine": 8470
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "startLine": 10232,
+      "endLine": 10241
+    }
+  ],
+  "carried": [],
+  "mergeBase": "f36105b7c638a86c3d909422f54a66810c935964"
+}

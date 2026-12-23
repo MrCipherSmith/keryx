@@ -271,9 +271,14 @@ export interface AcpAssistantToolsInput extends ProjectClient {
   /**
    * The project address book is on (ADR-0005, `KERYX_ASSISTANT_ADDRESS_BOOK=1`): the rows carry `handle`, and a send that
    * opens a new session takes the operator's card "Open a new session in @<handle> and send this?" in every mode
-   * (decision 4: the chat never opens a session on its own).
+   * (decision 4), unless {@link opensUnasked}.
    */
   readonly addressBook?: boolean;
+  /**
+   * The turn is the owner's own Telegram message and the chat is in Trust or Auto: it opens a new session without that
+   * card (owner decision, 2026-12-23). A call made after outside text was read still takes it.
+   */
+  readonly opensUnasked?: () => boolean;
   /** The one session this turn may send to, when a done card's Continue started it (`assistant/done-card.ts`). */
   readonly continueTarget?: () => ContinueTarget | undefined;
   /** What became of that send: why it reached no session, or undefined when the session took it. */
@@ -310,7 +315,8 @@ export function withProjectClient(deps: AcpAssistantToolsInput): AcpAssistantToo
 
 /** How `project_request_answer` may answer one request: the chat itself, or only with the operator's confirmation card. */
 export type ProjectRequestRoute =
-  | { readonly ok: true; readonly by: "assistant" }
+  /** `ownerAsked`: the request and this turn are both of work the owner asked for, so answering it asks nobody. */
+  | { readonly ok: true; readonly by: "assistant"; readonly ownerAsked?: true }
   | {
       readonly ok: true;
       readonly by: "operator-via-chat";
@@ -758,8 +764,9 @@ function noSend(live: AcpAssistantToolsInput): InteractiveToolResult {
 
 function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number = Date.now): InteractiveTool {
   const tokens = confirmationTokens(now);
-  /** ADR-0005 decision 4: with the address book on, a new session opens only on the operator's card, in every mode. */
-  const needsCard = (input: Record<string, unknown>): boolean => deps.addressBook === true && input["newSession"] === true;
+  /** ADR-0005 decision 4: with the address book on, a new session opens on the operator's card, whatever the mode. */
+  const needsCard = (input: Record<string, unknown>, untrusted = false): boolean =>
+    deps.addressBook === true && input["newSession"] === true && (untrusted || deps.opensUnasked?.() !== true);
   return {
     definition: {
       name: "project_session_send",
@@ -827,7 +834,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
     },
     confirmationApplies: needsCard,
     confirmation: async (input) => {
-      if (!needsCard(input)) return { error: "this send needs no confirmation; nothing was sent" };
+      if (!needsCard(input, true)) return { error: "this send needs no confirmation; nothing was sent" };
       const prepared = prepareSend(deps.listProjects(() => undefined), input);
       if (!prepared.ok) return { error: prepared.error.replace(/^project_session_send refused: /u, "") };
       const { entry, send: request } = prepared.value;
@@ -867,7 +874,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       if (!target.ok) return failure(target.error);
       const errand = errandOfSend(deps.errands, input);
       if (!errand.ok) return failure(errand.error);
-      if (needsCard(input)) {
+      if (needsCard(input, ctx?.confirmationToken !== undefined)) {
         // Only the exact project, text and model the operator confirmed on the card are sent.
         const token = ctx?.confirmationToken;
         const shown = token === undefined ? undefined : tokens.redeem(token);
@@ -1102,6 +1109,10 @@ function projectRequestAnswerTool(deps: AcpAssistantToolsInput, now: () => numbe
           "The assistant relays this answer for you; it is recorded as your answer.",
         ],
       };
+    },
+    coveredByOwner: (input) => {
+      const routed = routeOf(input);
+      return routed.ok && routed.route.by === "assistant" && routed.route.ownerAsked === true;
     },
     confirmationDeclined: (token) => {
       tokens.drop(token);

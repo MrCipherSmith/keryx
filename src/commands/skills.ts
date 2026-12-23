@@ -70,6 +70,7 @@ import { runSkillsImportRulesCommand } from "../gdskills/import-rules";
 import { checkResolvedContext, formatResolvedHeadline, formatResolvedReport, readResolvedFile, RESOLVED_SCHEMAS } from "../gdskills/resolved-context-check";
 import { TASK_TEXT_MAX_CHARS } from "../gdskills/context-resolver";
 import { runResolveContextCommand } from "../gdskills/resolve-context-command";
+import { printSkillsCostHelp, skillsCostCommand } from "./skills-cost";
 import { printReferencesHelp, referencesCommand } from "./skills-references";
 import { runSkillsRemoveRuleCommand } from "../gdskills/remove-rules";
 import { runSkillsUpdateRulesCommand } from "../gdskills/update-rules";
@@ -175,6 +176,11 @@ export async function skillsCommand(args: string[]): Promise<void> {
       console.error(error instanceof Error ? error.message : String(error));
       process.exitCode = 1;
     }
+    return;
+  }
+
+  if (command === "cost") {
+    await skillsCostCommand(args.slice(1));
     return;
   }
 
@@ -1919,6 +1925,7 @@ const SKILLS_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["route", printRouteHelp],
   ["resolve-context", printResolveContextHelp],
   ["references", printReferencesHelp],
+  ["cost", printSkillsCostHelp],
   ["inspect", printInspectHelp],
   ["create", () => printCreateHelp("create")],
   ["generate", () => printCreateHelp("generate")],
@@ -1952,6 +1959,7 @@ Usage:
       [--task-type <type>] [--max-bytes <n>] [--out <path>] [--json]
   keryx skills references check [--json]
   keryx skills references suggest
+  keryx skills cost <skill> [--days N] [--subagents] [--json]
   keryx skills catalog [--profile minimal|recommended|full|custom]
   keryx skills install [--profile minimal|recommended|full|custom]
   keryx skills install --profile <manifest-profile> [--with <component>]... [--without <component>]...
@@ -1987,6 +1995,7 @@ Commands:
   route     Route a query or target to matching project skills
   resolve-context  List the project rules and skills a worker must read for these files (project first)
   references  Check the conditional-read declarations (references.json) or print a skeleton for undeclared citations
+  cost     What a skill's runs spend, by step, from this project's Claude Code transcripts (read-only)
   catalog  Print bundled gdskills catalog for a profile
   install   Install bundled gdskills into .metaproject (legacy profile), or resolve/apply a
             profile->modules/components install-manifest plan (--with/--without/--target/

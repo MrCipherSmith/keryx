@@ -279,7 +279,7 @@ prints CLI usage and does **not** start it. Sessions are per-project.
 
 Set `KERYX_SHELL_STARTUP_TRACE` to a JSONL destination for opt-in startup timings.
 See [Diagnose shell startup](guides/shell-startup.md) for fields and limitations.
-The interactive shell allows at most three retries per pending model round for
+The interactive shell and a Desktop session allow at most three retries per pending model round for
 OpenAI HTTP 403 with the exact message
 `Our servers are currently overloaded. Please try again later.`, using cancellable
 backoff. Other transient errors do not reset the counter. Ordinary authorization
@@ -1033,7 +1033,11 @@ four options: allow once, allow always, reject once, reject always. **Only an
 explicit allow runs the call** — a reject of either kind, a `cancelled`
 outcome (the client closing the question without deciding), an unrecognised
 option id, a malformed answer, a JSON-RPC error answer, or the client simply
-going away all deny it, and the tool call is left unexecuted. The turn then
+going away all deny it, and the tool call is left unexecuted. A request nobody
+answers is withdrawn and the call denied after 30 minutes;
+`KERYX_ACP_PERMISSION_TIMEOUT_MS` changes that (held between 1 second and 24
+hours), and the model is told that nobody answered, not that the operator
+refused. After any other denial the turn
 continues (or ends) exactly as it would after a local denial — same message,
 same history entry, same next steps — so a client cannot distinguish "the
 operator said no" from "the ACP wire said no" by the turn's behaviour.
@@ -1281,11 +1285,14 @@ Refusals print a named message, exit non-zero and write nothing:
   The modal shows the stored report's `generated_at`, filters and
   `all_projects` above two tabs (`←/→` switches them).
 
-  **Flows** (the tab it opens on) lists the current project's flows, open ones
-  first and newest first, each with its `summary:` (expected outcome, tasks done,
+  **Flows** (the tab it opens on) lists the current project's flows: open ones
+  first, then closed, then done, each group newest first. Each has its `summary:` (expected outcome, tasks done,
   tasks still open) and `effect:` (the first bullet of `## Outcome criteria` in
-  its `description.md`, or `not stated` with the reason). `↑/↓` and `j/k` move
-  the selection. On an open flow, `c` runs the read-only completion check — the
+  its `description.md`, or `not stated` with the reason). A closed flow is
+  labelled `closed:<kind>` and adds a line with its reason, and the header counts
+  closed flows per kind as `closed (not done)`. For a closed flow the action row
+  shows only its `keryx flow reopen` command, to run in a terminal. `↑/↓` and
+  `j/k` move the selection. On an open flow, `c` runs the read-only completion check — the
   same thing as `keryx flow check-complete` — and shows the PR's merge state and
   every gate, with the command that fixes each failing one. The action row under
   the list does what its key does when clicked. Once a check passed, the PR is
@@ -1594,7 +1601,10 @@ session state and still see recent context about the busy main turn.
 - **Subagent budgets.** A `spawn_subagent` child stops on its round budget
   (`max_rounds`, default 40, capped at 200), its wall-clock deadline
   (`KERYX_SUBAGENT_TIMEOUT_MS` can tighten it; `0` disables it) and the
-  no-progress detector. The `max_tool_calls` value the parent model passes
+  no-progress detector. The deadline pauses while the child waits on the
+  operator, for at most 60 minutes in total (`KERYX_SUBAGENT_MAX_PAUSED_MS`;
+  `0` removes the cap); past it the child stops with a timeout that names the
+  cap. The `max_tool_calls` value the parent model passes
   is advisory: it never stops the child. A hard tool-call cap applies only
   when the operator sets `KERYX_SUBAGENT_MAX_TOOL_CALLS` to a positive
   integer (unset or `0` means no cap). From 80% of any of these limits
@@ -2955,9 +2965,11 @@ Action kinds:
 - `{ "kind": "open-flow", "template": "<flow title>", "skipIfOpen"?: true }` —
   `keryx flow init --title "<template>"`. With `skipIfOpen`, a fire is a no-op
   when another flow's title is exactly `template` and that flow's status is
-  not `done` (an `initializing`, not-yet-`start`ed flow still counts as open).
+  neither `done` nor `closed` (an `initializing`, not-yet-`start`ed flow still
+  counts as open).
 - `{ "kind": "flow-next", "flow": "<flow id>" }` — **report-only**: records
-  `keryx flow next <flow>`'s decision into the run record. `list`/`status` show
+  `keryx flow next <flow>`'s decision into the run record. For a closed flow
+  the record says that it is closed and names `keryx flow reopen`. `list`/`status` show
   it as `flow-next(<flow>, report-only)`.
 - `{ "kind": "flow-next", "flow": "<flow id>", "dispatch": { … } }` —
   **dispatches** a keryx agent to work the flow's next task, unattended. See
@@ -3026,7 +3038,8 @@ nobody present, and records what happened.
    must be `ready`, the ready task must have no open attempt, and its attempt
    count must be under `maxAttempts`. Otherwise `dispatch-refused` with the
    cause (`flow-not-in-progress`, `flow-not-frozen`, `nothing-ready`,
-   `blocked`, `open-attempt`, `attempt-cap`), exit `0`.
+   `blocked`, `open-attempt`, `attempt-cap`), exit `0`. A `closed` flow is
+   refused as `flow-not-in-progress`.
 3. Containment: `trust` refuses (`sandbox-unavailable`, exit `0`, reason
    recorded) unless the hardened sandbox below can be built — no launcher, a
    launcher that cannot create namespaces (Linux) or apply a profile (macOS, e.g.
@@ -3060,7 +3073,14 @@ nobody present, and records what happened.
    and the health gate passed; otherwise `flow task attempt --outcome
    failed|blocked` with the reason (`blocked` when the run was stopped by
    denials or by `ask_user`). The worktree is removed; the branch stays for you
-   to review and merge.
+   to review and merge. The one exception is a flow the operator closed while
+   the run was working on it: a closed flow accepts neither fact, so nothing is
+   written to the flow, the outcome is `flow-closed`, and the attempt stays
+   open. The record says whether the work passed its checks (exit `0`) or not
+   (exit `1`), and names the branch when there is a commit on it. After
+   `keryx flow reopen`, end that attempt yourself (`flow task done`, or `flow
+   task attempt --outcome failed|blocked`); until then the next dispatch of the
+   task is refused with `open-attempt`.
 
 **The unattended sandbox (Linux, bubblewrap; macOS, Seatbelt — see below).** Every `shell_exec` of a
 dispatched run, and its health gate, run inside a profile built from allow
@@ -3115,8 +3135,9 @@ tool and the reason; nothing is ever approved on your behalf. On top of the
 mode, a text floor denies: `git push` (any form), `git merge`, `git tag`, `git
 update-ref`, `git branch -f|-D|-m|…`, `gh pr merge`, `gh release`, `gh api`
 with a mutating method or a body, `npm publish`, `bun publish`; `keryx flow
-freeze`, `flow start`, `flow ac update|reseal|confirm`, `flow implemented`,
-`flow complete`, `flow renumber`, `flow block|unblock`, `flow task
+freeze`, `flow start`, `flow ac update|reseal|confirm`, `flow base set`,
+`flow implemented`, `flow confirm`, `flow complete`, `flow recover`, `flow
+close|reopen`, `flow renumber`, `flow block|unblock`, `flow task
 add|depends|done|attempt|skip`, `keryx trigger run` (no nested dispatch); and
 any write — by `apply_patch` or by a command that names them — to
 `flow.json`, `acceptance-criteria.md`, `.metaproject/triggers.json` or
@@ -3153,7 +3174,7 @@ Every `run` that resolves to a real, declared entry (`disabled` or `ready`)
 appends one line to `.metaproject/data/trigger/runs.jsonl` — when it fired,
 what fired it (`on`, verbatim), what it did (`action`, verbatim), the outcome
 (`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`,
-`failed`, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
+`failed`, `flow-closed` for a dispatched run whose flow was closed meanwhile, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
 for every action that calls no model, `{ recorded: true, usd, tokens }` for a
 dispatched `flow-next`. A dispatch also records `dispatch: { runId, flow,
 task, attempt, branch, closing, refusal?, denials? }`. A scheduled `agent-task`
@@ -3840,7 +3861,7 @@ keryx assistant digest [--now] [--send]
 | `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (0–3600; 0, the default, is no deadline), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `relayDesktopSessions` (`true`/`false`, also `on`/`off`), `digest.enabled` (the same values; default on) and `digest.time` (local `HH:MM`, default `09:00`) for the daily digest, and the switches `switches.addressBook` and `switches.service` (default on) and `switches.capabilities`, `switches.doneCard` and `switches.approvalCard` (default off), which apply when the assistant and Keryx Desktop start again. The variables `KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`, `KERYX_ASSISTANT_DONE_CARD` and `KERYX_ASSISTANT_APPROVAL_CARD`, set to `1` or `0`, win over them. An agent's `shell_exec` that changes a switch asks in every mode. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does, but they are one choice and `config set` refuses either one on its own (exit 1, the file unchanged), pointing to `config set-chat-model`, so a lone provider or model is never stored. The chat reads the pair for every new chat session, so a running chat uses it from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. `--expected <value>` names the value of `<key>` you read with `config show` (the default counts when the file does not set the key; a deadline as a whole number): when the stored value differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. An expected flag of this or a Telegram verb given with no value, or with one it cannot read, is refused before anything is written. Without the flag the key is written whatever it holds, as before; Settings → Assistant always passes it for the deadline and the tiers. |
 | `config set-chat-model <provider> <model>` | Write `chat.provider` and `chat.model` together, as one choice, in one locked edit of `config.json` through the same validator as `config set`, so a new chat session never starts on the new provider with the old model. `""` for a name is not chosen; a model needs its provider (Settings → Assistant also refuses a provider without a model). An invalid pair is refused by name, exits 1, and neither key is written. This applies immediately: the assistant chat starts its next new chat session on the pair, with no restart; a session already open keeps its model. `--expected-provider <provider> --expected-model <model>` (both or neither; `""` for not chosen) name the pair you read: when the stored pair differs, the write is refused inside the lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant saves the chat model this way. |
 | `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `relayDesktopSessions`, the switches (and which of them an environment variable decides), `tiers.triage`, `tiers.judgement`, the breaker, the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent), `chat.provider` and `chat.model` (`(not chosen)` when absent), and `digest.enabled` and `digest.time`. It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, relayDesktopSessions, switches, switchesFromEnv, tiers, breaker, telegram: { chatId, allowedUserIds, topicName }, chat: { provider, model }, digest: { enabled, time } } }` (`chatId`, `topicName`, `provider` and `model` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
-| `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
+| `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. It also says what the assistant answers itself in work you ask for in Telegram: requests that risk nothing, unless the file names their class `never` or `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). An agent's `shell_exec` of it asks in every mode. The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input, whatever its value, is replaced. The running assistant reads it on its next request, but an assistant process started before keryx was upgraded to this version refuses the `revision` key, so restart it (the success message says so). If the file is renamed into place and then fails the read-back, the message is `Rights written but not verified: …` (the file is on disk; run `rights show`), not `Nothing was written`; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. `--expected-revision <n>` makes the write conditional: `n` is the `revision` you read (`rights show --json`; `0` when it is `null`, no file yet). When the file is at another revision, another editor saved since, and the write is refused inside the writer's lock with `Rights not saved (stale): …`, exit 1, and nothing is written. Without the flag the file is replaced whatever its revision, as before. Settings → Assistant always passes it. |
 | `preferences list [--json]` | Print your preferences for the assistant chat (ADR-0006), each with its reason and the card you confirmed it on (where and when). One whose memory entry was changed, deprecated or lost since is listed as not used, without the text found there. `--json` prints `{ enabled, preferences: [{ id, text, why, source: { confirmedBy, card, where, at } }], unused: [{ id, why }] }`. There is no verb that saves one: the chat proposes it (`preference_save`) and only your yes on its card saves it. The chat uses preferences only with `KERYX_ASSISTANT_PREFERENCES=1` (default off). |
 | `preferences remove <id>` | Take a preference out of use from the chat's next turn. Its memory entry stays, marked `deprecated`; a right tightened with it stays as it is. An agent's `shell_exec` of it asks in every mode. |
@@ -3943,6 +3964,13 @@ Per flow (`.metaproject/flows/<id>/flow.json` and its `reviews/*/manifest.json`)
   names why: no such section, only the template hint, or `description.md`
   unreadable. In `latest.json` they are `summary` and `effect`; a report stored
   before them reads `not recorded` for both.
+- **Closure and local storage.** A closed flow is never counted as done. The
+  project's list starts with `closed (not done): <n>`, split by kind, and the
+  flow has a `closure:` line with its kind, time and reason. A flow created with
+  `flow.package_storage: "local"` has the line `package storage: local
+  (folder-committed gate skipped)`, and the project counts such flows. In
+  `latest.json` they are `closure` (`kind`, `reason`, `closedAt`) and
+  `localStorage: true`; a flow without them has neither field.
 
 Per project (`.metaproject/data/trigger/runs.jsonl`):
 
@@ -3976,7 +4004,7 @@ Per flow, also from `runs.jsonl` (flow 297):
 
 - **Dispatch runs** — every unattended `flow-next` dispatch run that named
   this flow (`TriggerDispatchRecord.flow`), joined by `runId`: the trigger,
-  the time, the outcome (`ok`, `failed`, `dispatch-refused`, `budget-refused`,
+  the time, the outcome (`ok`, `failed`, `flow-closed`, `dispatch-refused`, `budget-refused`,
   or an operator's `reservation-resolved`), the cost, and every call its
   unattended approval gate denied — the tool and the reason, timed by the
   run's own `at`. Spend is summed only over these CLOSED runs, the same
@@ -4478,6 +4506,7 @@ keryx skills resolve-context --files <file>[,<file>...] --for implement|test|rev
     [--task-type <type>] [--task-text <text>] [--max-bytes <n>] [--out <path>] [--json]
 keryx skills references check [--json]
 keryx skills references suggest
+keryx skills cost <skill> [--days N] [--subagents] [--json]
 keryx skills catalog [--profile recommended]
 keryx skills install [--profile recommended]
 keryx skills install --profile <manifest-profile> [--with <component>]... [--without <component>]...
@@ -4516,6 +4545,7 @@ keryx skills stocktake [--scope bundled|all] [--quick] [--json]
 | `resolve-context` | `--files <file>[,<file>...]` (required), `--for implement\|test\|review` (required), `--task-type <type>`, `--task-text <text>`, `--max-bytes <n>`, `--out <path>`, `--json` | Resolve, deterministically and project first, which rules, project skills and referenced project contracts an implementer, test writer or reviewer must read for the given files. Each entry carries `path`, `sha256`, `bytes`, `reason` (`glob:<g>`, `always`, `task-type:<t>`, `replaces-bundled`, `route`, `bundled-default`, `referenced-by:<path>`, `declared`, `condition:glob:<g>`, `condition:keyword:<k>`), `tier` (`must_read` or `on_demand`) and, for a project rule that replaces a bundled one, `shadows`. Project entries come first, bundled ones after; a bundled rule a project rule of the same name replaces is dropped, whether that rule is `rules/project/<name>.mdc` or `rules/project/core/<name>.mdc`. An `alwaysApply` rule above 30,720 bytes is listed as an `on_demand` index. `must_read` bytes are counted against the cap (`--max-bytes`, else `gdskills.projectContext.maxBytes` in `tasks.config.json`, default 131072); the remainder is listed `on_demand` and `budget.exceeded` is set with one stderr warning — rules are never cut and the exit code stays `0`. A link-mode rule is read from its origin only while its sha256 equals the registry's. `--out` must be inside the project. The last result is recorded in `.metaproject/data/skills/project-context/last.json`. A missing `--for` or `--files` exits `1`. The three reasons added by flow 462 come from `.metaproject/rules/project/references.json` (see below): `declared` is a declared document no condition matched (`on_demand`), and `condition:glob:<g>` or `condition:keyword:<k>` is one a condition promoted to `must_read`. A glob is matched against `--files`; a keyword is matched, ignoring case and as a whole word, against `--task-text`, which is cut to 4000 characters before matching (a cut with keyword declarations present adds a warning); `last.json` records only the length of the text given and whether it was cut, never the text. A promoted entry counts only its anchored section in the cap, and the cap never moves it back to `on_demand` (it warns). The result gains `undeclared`, the `.md` document paths outside the rules folder that a project rule names and that have no declaration, when a `references.json` exists. |
 | `references check` | `--json` | Check `.metaproject/rules/project/references.json` and the project rules that cite documents. Errors (exit `1`): `invalid-file` (also two entries for one document), `document-missing`, `document-outside-root`, `document-not-file`, `document-too-large`, `document-unreadable`, `anchor-not-found`. Warnings: `description-short` (under 20 characters), `keyword-short` (under 4), `unused-declaration`, `undeclared-citation`, `rule-unreadable`. Ends with `N errors, M warnings`. A missing `references.json` is not an error. Citations are backticked `X.md` names (`X.md#heading` cites `X.md`) in `.metaproject/rules/project/`; a rule imported with `--link` is scanned at its origin. |
 | `references suggest` | — | Print a JSON skeleton (`schema`, `references[]` with `path`, `bytes`, `anchorCandidates`, empty `description` and `when`) for every cited document with no declaration. Writes no file. Copy entries into `references.json` by hand and remove `bytes`, `anchorCandidates` and empty lists first: the loader rejects unknown properties and empty `globs`/`keywords`. Exits `1` when the existing `references.json` is invalid. |
+| `cost <skill>` | `--days N` (default `21`), `--subagents`, `--json` | What the runs of a bundled skill spend, by step, read from this project's Claude Code transcripts (the main checkout and its `.claude/worktrees`, under `CLAUDE_CONFIG_DIR` or `~/.claude`). Writes nothing. A run starts at the turn that loads the skill (a `Skill` call, or a `Read`, `cat`, `head`, `tail`, `less`, `sed` or `keryx ctx read` of its `SKILL.md`, also under `keryx ctx run --`, inside `$(…)` and `bash`/`sh`/`zsh -c`) and ends with the session; a relative path is resolved against an earlier `cd` on the same line; a read whose standard output goes into a file does not count; reading the skill's source under `src/gdskills/bundled/` does not start one. `--days` is decided per session: if any of its files changed in the period, all of them are read. A transcript changed in the last 60 minutes is left out as still running and counted: a subagent by its own file, the main session also when any of its subagent files changed. Prints runs, median turns and context, the spend split (re-reading context, new context, input, output), the context carried into the run, and per step: turns per run, share of spend, a verdict (`code`, `batch`, `ai`) from checked-in tables, and removable turns (an estimate: turns after the first in a row whose calls are all `code` or all `batch`; `ai` turns and mixed turns are not counted). `--subagents` adds one table per subagent role. Figures are weights, not money: input 1, cache write 1.25 for the 5-minute lifetime and 2 for the 1-hour one (1.25 when the transcript does not record it), cache read 0.1, output 5. Damaged lines, unreadable files and folders, runs without usage and running sessions are counted and left out of the averages. No prompt, file content, command argument or path from a transcript is printed. `--json` prints `{ schemaVersion, outcome, skill, days, main, subagents?, skipped, caveats }`, with `outcome` one of `ok`, `no-runs`, `no-usable-runs` and `main: null` when there is nothing to average. Exit `0` for a report or for `no-runs` with nothing left out, `1` for a refused argument or a name that is not a bundled skill, `2` for `no-usable-runs` (no usable run while something was left out or could not be read) or a failed scan. Known limits: a skill loaded only inside a subagent is not found; reading an installed `SKILL.md` only to inspect it counts as a run; a skill started by typing its slash command may leave no tool call and then is not counted; project paths that differ only in punctuation share one transcript folder name, so their sessions are counted together; a very long project path, which Claude Code may store under a shortened folder name, is not found; an hour without a write does not prove a session ended; a message id that appears in more than one session file is counted in each; a redirect on a `( … )` group, `{ …; }` block or loop is not applied to the commands inside it, so `{ cat SKILL.md; } > copy` still counts as a load; only Claude Code transcripts are read. |
 | `catalog` | `--profile minimal\|recommended\|full\|custom` | Print the bundled catalog for a profile. |
 | `install` | `--profile <profile>` | Install bundled skills, catalog, manifest, and contracts. Requires `.metaproject/`. |
 | `install --profile <manifest-profile>` | `--with <component>` (repeatable), `--without <component>` (repeatable), `--target <harness>`, `--include-deprecated`, `--dry-run`, `--json`, `--force` | Flow 325 (W1): resolve and apply a profile→modules/components install-manifest plan instead of the legacy profile copy. Triggered by any manifest flag, or a non-legacy `--profile` id (e.g. `core`, `react`, `nestjs`, `python`) — the four legacy ids (`minimal\|recommended\|full\|custom`) with no manifest flags still run the pre-309 behavior above. `--dry-run` prints the resolved plan without writing, and its `Apply this plan:` hint repeats every `--with`, `--without`, `--include-deprecated`, `--target` and `--profile` that was passed. A `--with`/`--without` id that is unknown, or that cannot change the plan for the chosen profile (judged by effect: the id must change the set of modules the profile selects, so `--profile full --without framework:react` and `--profile react --with framework:react` are refused as no-ops), exits non-zero and lists the ids that would change the plan. Reads `.metaproject/data/stack/stack.json` (from `keryx stack detect`) when present to bias module selection; absent or unreadable fails open. `--force` overwrites drifted files; without it, a drifted/unrecorded existing file is skipped, not overwritten. v1 install destinations exist only for `--target claude` and `--target keryx-shell`. |
@@ -4908,7 +4938,7 @@ of flow state.
 ```
 keryx flow init (--issue <url> | --title "<t>") [--slug <s>] [--base <branch>] [--owner "<name>"] [--outcome-author agent|human] [--origin <kind> --quote "<verbatim>" --source "<ref>"]
 keryx flow list
-keryx flow status <id>
+keryx flow status <id> [--json]
 keryx flow freeze <id>
 keryx flow plan <id> [--provider <p>] [--json]
 keryx flow start <id>
@@ -4931,6 +4961,10 @@ keryx flow implemented <id> --pr <url>
 keryx flow complete <id> [--comment] [--merged <commit>] [--signed-by "<name>"] [--confirm-token <token>]
 keryx flow confirm <id> [--merged]
 keryx flow recover <id> --reason "<why>"
+keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]
+    [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]
+keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"]
+    [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]
 keryx flow block <id> --reason "<why>"
 keryx flow unblock <id>
 keryx flow check
@@ -4941,15 +4975,15 @@ keryx flow schema [--out <path>]
 
 | Subcommand | Flags / args | Description |
 |---|---|---|
-| `init` | `--issue <url>` \| `--title "<t>"`, `--slug <s>`, `--base <branch>`, `--owner "<name>"`, `--outcome-author agent|human`, `--origin <kind>`, `--quote "<verbatim>"`, `--source "<ref>"` | Scaffold a flow package. Requires a title or issue URL. The new id skips every number a known remote branch already uses, and the package opts into the [folder-committed gate](#the-folder-committed-gate) (`gates.folderCommitted`). Writes four default tasks (T1 context, T2 implement, T3 test, T4 review), each marked `origin: "scaffold"` — see [the default task scaffold](#the-default-task-scaffold). `--owner` names the human accountable for the flow (see [the owner and completion signatures](#the-owner-and-completion-signatures)) — never inferred, so an omitted `--owner` leaves the flow with no owner rather than a guessed one. `--outcome-author` records who wrote the outcome criterion: `agent` when omitted, `human` only when the flag says so, never inferred; any other value is refused before the flow is created. It gates nothing (see [the outcome author](#the-outcome-author)). `--origin` records where the flow came from, with the evidence its kind needs; without it, or without the evidence, the flow is created with an `unknown` origin and the command says why (see [the origin](#the-origin)). |
+| `init` | `--issue <url>` \| `--title "<t>"`, `--slug <s>`, `--base <branch>`, `--owner "<name>"`, `--outcome-author agent|human`, `--origin <kind>`, `--quote "<verbatim>"`, `--source "<ref>"` | Scaffold a flow package. Requires a title or issue URL. The new id skips every number a known remote branch already uses, and the package opts into the [folder-committed gate](#the-folder-committed-gate) (`gates.folderCommitted: true`; with `flow.package_storage: "local"` it writes `false`, the gate is skipped, and the journal records `package storage: local`). Writes four default tasks (T1 context, T2 implement, T3 test, T4 review), each marked `origin: "scaffold"` — see [the default task scaffold](#the-default-task-scaffold). `--owner` names the human accountable for the flow (see [the owner and completion signatures](#the-owner-and-completion-signatures)) — never inferred, so an omitted `--owner` leaves the flow with no owner rather than a guessed one. `--outcome-author` records who wrote the outcome criterion: `agent` when omitted, `human` only when the flag says so, never inferred; any other value is refused before the flow is created. It gates nothing (see [the outcome author](#the-outcome-author)). `--origin` records where the flow came from, with the evidence its kind needs; without it, or without the evidence, the flow is created with an `unknown` origin and the command says why (see [the origin](#the-origin)). |
 | `origin set <id> <kind>` | `--reason "<why>"`, `--quote "<verbatim>"`, `--source "<ref>"` | Change where the flow came from: `human-request`, `agent-finding`, `agent-proposal`, or `unknown` to clear it. Refuses a missing `--reason` and any other kind. The evidence rule applies, using the quote and source already on the flow or the ones given here; without it nothing is written and the reason is printed. Writes the `origin` field and appends one `journal.md` line naming the old origin, the new one and the reason, together; setting what the flow already holds writes nothing. Works on any flow, never touches `outcomeAuthor`, gates nothing. |
 | `outcome author <id> agent\|human` | `--reason "<why>"` | Change who wrote the flow's outcome criterion. Refuses a missing or empty `--reason` and any other value. Writes the `outcomeAuthor` field and appends one `journal.md` line naming the old value (or `unknown`), the new value and the reason, together; setting the value already held writes nothing. Gates nothing. |
 | `list` | — | List all flows with status + task counts. |
-| `status <id>` | — | Print one flow: status, source, AC state, PR, outcome author (`agent`, `human` or `unknown`), origin (kind, quote, source; `origin: unknown` for a flow without one), owner, latest signature, tasks, recent history. For a `done` flow whose directory git tracks, it ends with a `note:` when that directory has uncommitted changes (a common cause is the closing state `flow complete` writes after the merge; informational; nothing gates on it, and a flow directory git does not track gets no note). The TUI's `/flows` detail tab shows the same note. |
+| `status <id>` | `--json` | Print one flow: status, the closure block of a `closed` flow (kind, reason, who and when, how it was confirmed, the PR with its state, failing gates, whether completion could start), a `storage: local` line when packages are local, source, AC state, PR, outcome author (`agent`, `human` or `unknown`), origin (kind, quote, source; `origin: unknown` for a flow without one), owner, latest signature, tasks, recent history. For a `done` or `closed` flow whose directory git tracks, it ends with a `note:` when that directory has uncommitted changes (a common cause is the closing state `flow complete` or `flow close` writes after the merge; informational; nothing gates on it, and a flow directory git does not track gets no note). The TUI's `/flows` detail tab shows the same note. `--json` prints the stored flow state instead, `closure` and `closureHistory` included. |
 | `freeze <id>` | `--yes` (or env `KERYX_NONINTERACTIVE=1`) | Record the AC checksum; transition `initializing → ready`. Also derives each criterion's verification kind from its trailing marker (see [verification kinds](#verification-kinds)) into `acKinds` and prints the distribution. A kind never refuses a freeze; a malformed marker is printed as a warning and reads `unclassified`. Criteria with no marker print `warning: no verification kind on AC1, AC2 — …`; on a terminal (not under `NODE_ENV=test` or `CI`) the command then asks `freeze without a verification kind on …? [Y/n]`; an empty answer or yes freezes, and only an explicit no cancels (the flow is left unchanged). `--yes` or `KERYX_NONINTERACTIVE=1` skips the prompt. A non-interactive run always freezes. The warning and prompt appear only when the freeze can happen (a flow in the right status with real criteria). Either way that freezes appends one `journal.md` line (the warning, or "operator froze without a verification kind on …"). |
 | `plan <id>` | `--provider <p>`, `--json` | **Needs a model credential.** Break the flow's frozen acceptance criteria into a proposed task breakdown. Exits `1` without a credential. |
 | `start <id>` | — | Transition `ready → in-progress`. |
-| `next <id>` | `--json` | The first task that is not `done` and whose declared `dependsOn` are all `done` — the resume decision, computed from the record rather than re-derived from prose. Exits `1` when work remains and nothing can start (an unsatisfiable dependency or a cycle); `keryx flow check` names which. Also reports the task's **resume state** — `never-started`, `ended` (a prior attempt reported how it finished), or `unresolved` (an attempt was opened and no end was recorded, so whether its work landed cannot be told from the record) — plus every other not-done task carrying an unresolved attempt. `--json` carries this as `resume` and `unresolved`. |
+| `next <id>` | `--json` | The first task that is not `done` and whose declared `dependsOn` are all `done` — the resume decision, computed from the record rather than re-derived from prose. Exits `1` when work remains and nothing can start (an unsatisfiable dependency or a cycle); `keryx flow check` names which. A `closed` flow hands out no task, whatever its tasks say: the command prints that the flow is closed and how to reopen it, `--json` gives `kind: "closed"` with an empty `unresolved`, and the exit code is `0`. Also reports the task's **resume state** — `never-started`, `ended` (a prior attempt reported how it finished), or `unresolved` (an attempt was opened and no end was recorded, so whether its work landed cannot be told from the record) — plus every other not-done task carrying an unresolved attempt. `--json` carries this as `resume` and `unresolved`. |
 | `task add <id>` | `--title "<t>"` (required), `--kind context\|implement\|test\|review\|docs`, `--depends T1,T2` | Append a task. `--depends` is read by `flow next` and validated by `flow check`. |
 | `task done <id> <taskId>` | `--disposition completed\|blocked\|failed\|skipped`, `--reason "<why>"` | Mark a task `done`. A `failed` or `blocked` close **records an attempt automatically** — those two dispositions are attempts by definition, and requiring a second command is why the counter read zero across seven flows. |
 | `task attempt <id> <taskId>` | `--outcome started\|failed\|blocked` (required), `--detail "<what happened>"` | Record one execution attempt explicitly. Appends to the same append-only log `task done` writes to. |
@@ -4967,16 +5001,34 @@ Every `ac` subcommand refuses an argument it does not use — an extra positiona
 | `check-complete <id>` | `--merged <commit>`, `--confirm-token <token>`, `--json` | Evaluate every gate `complete` would, through the same function, and write nothing: no status change, no `completionAttempts` entry, no signature, no lock, no spent token. Also reports whether `complete` could start from the flow's status, and the PR's merge state from the tracker: `merged`, `open`, `closed`, `not-found`, `no-pr`, or `unknown` whenever the tracker did not say (with `--merged`, `merged` means the `main-merge` gate passed). Under each failing gate it names the command that fixes it where one is known, such as `keryx flow ac confirm <id> AC2`. The merge state is reported beside the gates, not as one: the pull-request gate asks for green checks. Exits 0 when `complete` would pass, 1 when it would not, and 2 when the check could not run (an unknown id, say); with `--json` that case prints `{"error":{"message":...}}`. The `/governance` modal's `c` runs the same check. |
 | `confirm <id>` | `--merged` | Mint a completion confirmation token for a flow that requires one. Refuses unless stdin and stdout are terminals, the flow is `implemented` (or `in-progress` with `--merged`), and its criteria are frozen and unchanged. Shows what is being confirmed, asks for a random code typed back on `/dev/tty`, then prints the token once. See [the confirmation token](#the-confirmation-token). With `--merged` the token binds only `merged`, not a commit: the commit is named later, at `flow complete --merged <commit>`, so the token does not pin which commit that is. `--merged` is accepted on an `implemented` flow that records a PR too, matching `flow complete --merged` being allowed from `implemented`; the token then binds `merged`, and a PR completion with it fails as `token_target_mismatch`. |
 | `recover <id>` | `--reason "<why>"` (required) | Move a flow left in `completing` (by a process that died mid-`complete`) back to `in-progress`, recording the reason, the last event before the interruption, and whether the criteria file is intact. Refuses from any other status and while another process holds the flow's lock. `flow status` and the TUI's `/flows` view label such a flow `interrupted` and name this command. |
-| `block <id>` | `--reason "<why>"` (required) | Transition any status `→ blocked`, saving the previous status. |
+| `close <id>` | `--kind landed\|abandoned\|superseded` (required), `--reason "<why>"` (required, one line), `--pr <url>`, `--superseded-by <flow-id\|url>` (required with `superseded`, refused otherwise), `--signed-by "<name>"` (one line, no hidden characters), `--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"` | Close a flow that cannot reach `done` the normal way: the work landed another way, was dropped, or another flow replaced it. Needs a fresh operator yes: a typed answer in the controlling terminal, a host question (`--answered-by`), or the `flow_close` card in `keryx shell`; an unattended or nested run cannot confirm. The question names the failing gates, the reason and, when given, the `--superseded-by` target and the `--signed-by` name; it also carries HEAD, the PR URL and a digest of the failing gates' details and of whether completion could start, so a host answer goes stale when any of these changes. Printed above it are the details: each failing gate, whether completion could start, the PR with its state, and every task attempt nobody ended (closing leaves it open). The PR's state and the open attempts inform the operator and are not part of the question, so a change in them does not make an answer stale. Where an agent has no terminal to ask at, or a host answer does not match the current question, the refusal writes nothing and prints the details, the exact question and the three host flags, which replace any the command already had; so an agent runs the command once to learn what to ask. An unattended or autonomous run gets a plain refusal without the question, because its host answer would be refused too. A host answer closes or reopens a flow once: a source and ref already used on this flow are refused, so ask a fresh question. Refuses a flow that is already `done` or `closed`, and a flow that could complete normally, meaning the move to `completing` is allowed and every gate passes or is skipped (complete it instead). A flow that lacks only its required confirmation token is refused as well: run `keryx flow confirm <id>`, then `keryx flow complete <id> --confirm-token <token>`. A `blocked` flow whose gates pass still closes. Writes status `closed` and one `closure` record (kind, reason, who and when, how it was confirmed and the operator's words, the status it was closed from, the working tree's HEAD, every gate's outcome and whether completion could start, and the PR with its state `merged`, `open`, `closed` or `unverified`). It does not weaken a gate: `done` still means every required gate passed. `flow list` shows `[closed:<kind>]` with the reason. What a closed flow refuses is listed [below](#a-closed-flow). |
+| `reopen <id>` | `--reason "<why>"` (required, one line), `--signed-by "<name>"`, `--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"` | Undo a close. Needs the same fresh operator yes (terminal, host question, or the `flow_reopen` card), and a refusal prints the exact question to ask in the same way. A `--signed-by` name is part of the question, and a host answer already used to close or reopen this flow is refused. The flow returns to the status it was closed from; the closure record moves to the flow's `closureHistory`, with the host question that reopened it as `reopenHostQuestion` when there was one. Refuses a flow that is not `closed`. |
+| `block <id>` | `--reason "<why>"` (required) | Transition a flow `→ blocked`, saving the previous status. Refused on a flow that is `done`, `closed` or already `blocked`. |
 | `unblock <id>` | — | Restore the saved previous status. |
-| `check` | — | Consistency audit across all flows: structure, checksums, schema, duplicate ids, plus every `dependsOn` that can never be satisfied (unknown id, self-reference, cycle) and every task recorded `failed`/`blocked` with no attempt behind it. A local folder whose number the default branch (`<remote>/main`, `<remote>/master` or the `<remote>/HEAD` target) holds under a **different** folder name fails as `duplicate-id`; a clash with any other remote branch is only a **warning** (that branch may be stale), and `flow init` still skips its number. The failure message names the ref and ends with `keryx flow renumber <dir> --to <free id> --reason "<why>"`. A flow folder that is not committed (not in `HEAD`) is a **warning**, never a failure: after the normal output it prints `flow folder <dir> is not committed: commit it in the same PR as the code`, and the exit code is unchanged. Both are silent outside a git repository. `flow list` and the TUI (`/governance` flow list and detail) tag the same flows `dup id` / `not committed`. |
+| `check` | — | Consistency audit across all flows: structure, checksums, schema, duplicate ids, plus every `dependsOn` that can never be satisfied (unknown id, self-reference, cycle) and every task recorded `failed`/`blocked` with no attempt behind it. A local folder whose number the default branch (`<remote>/main`, `<remote>/master` or the `<remote>/HEAD` target) holds under a **different** folder name fails as `duplicate-id`; a clash with any other remote branch is only a **warning** (that branch may be stale), and `flow init` still skips its number. The failure message names the ref and ends with `keryx flow renumber <dir> --to <free id> --reason "<why>"`. A flow folder that is not committed (not in `HEAD`) is a **warning**, never a failure: after the normal output it prints `flow folder <dir> is not committed: commit it in the same PR as the code`, and the exit code is unchanged. With `flow.package_storage: "local"` this uncommitted-folder warning and the `not committed` tag are not emitted. Both are silent outside a git repository. `flow list` and the TUI (`/governance` flow list and detail) tag the same flows `dup id` / `not committed`. |
 | `renumber <dir>` | `--to <id>` (required), `--reason "<why>"` (required) | Repair a duplicate flow id. Refuses an id a known remote branch uses (`Flow id <id> is already used on <ref> (<dir>) and cannot be reused`). |
 | `repair-reviews` | — | Re-point review records (`manifest.json`, `scope.md`, `findings.json`, review-note links) of flows renumbered before `renumber` rewrote them, by replaying `id-map.json` against each flow's current directory. Idempotent. |
 | `schema` | `--out <path>` | Emit the flow JSON schema. |
 
 Statuses: `initializing`, `ready`, `in-progress`, `implemented`, `completing`,
-`done`, `blocked`. `task` and `ac` are command groups — the atomic verbs are
+`done`, `blocked`, `closed`. `done` and `closed` are terminal; `closed` is reached
+only through `flow close`, and only `flow reopen` leaves it (see
+[a closed flow](#a-closed-flow)). `task` and `ac` are command groups — the atomic verbs are
 `task add`, `task done`, `task attempt`, `ac confirm`, `ac update`.
+
+### A closed flow
+
+A `closed` flow takes no work until `keryx flow reopen`:
+
+- `flow task add`, `task done`, `task attempt` and `task depends`, `flow ac
+  confirm`, `ac update` and `ac reseal`, and `flow base set` refuse it, write
+  nothing and name `keryx flow reopen`. A `done` flow still accepts them.
+- `flow block` refuses it, and no other status change leaves `closed`.
+- `flow next` answers that the flow is closed, and so does a `flow-next` trigger.
+- It never stands in for new work. `flow init --issue`, Desktop's **Create Flow**
+  and an `open-flow` trigger with `skipIfOpen` do not count it. A review package
+  written without `--flow` attaches to a closed flow only when no other flow
+  matches its target.
 
 When the `security` module is enabled, `complete` adds a `security` completion
 gate. Advisory (the default) makes it informational (`pass`, never blocks);
@@ -5256,6 +5308,18 @@ when git cannot answer. It checks the committed `HEAD`, not the index, so a
 staged-but-uncommitted folder still fails. It sits after the owner gate and
 before the review gate in the gate list.
 
+A project that keeps `.metaproject/` out of git sets `flow.package_storage` to
+`"local"` in `.metaproject/tasks.config.json` (`{ "flow": { "package_storage": "local" } }`).
+The packages then live only in the working copy, there is nothing to commit, and
+the gate reports `skipped`. Anything but the exact string `local`, including a
+missing or unreadable file, reads as `committed`, so a setting that cannot be
+read never switches the gate off. When git ignores the flow folder and the
+storage is `committed`, the gate fails and its fix names both ways out: set
+`local`, or `keryx flow close`. In local mode an older package, created before it,
+passes when its `flow.json` is already in `HEAD`, is skipped when git ignores its
+folder, and fails otherwise. A package created local stays skipped even if the
+setting changes later. Agents never change this setting themselves and
+never commit a package to a side branch or force-add it.
 `flow init` and `flow renumber` also avoid clashes across branches. Flow ids
 come from a clone-local ledger, so a second clone, or a branch you have not
 fetched, can hand out a number the first one already used. The ledger now also
@@ -5885,7 +5949,7 @@ keryx issues list --login LOGIN --request '{"source":"repository","state":"open"
 
 Use `assigned`, `created`, `mentioned` or `subscribed` for the source. The `repository` source lists the issues of the project's GitHub repository instead, resolved from the current directory's GitHub.com fetch remotes with the origin repository first. Pull requests are left out. If a page holds only pull requests, Keryx reads up to three pages in one request. The request fails with a `configuration:` error when the directory has no GitHub.com remote or GitHub has Issues turned off for the repository. Pass an opaque `nextCursor` as `cursor` on the next call with the same account and filters. Use the returned issue `ref` in a `detail` or `comments` request. `project` reads a selected GitHub Project by owner and number or node ID. `move` explicitly updates the selected item’s Status after checking its current value and rereads it. Project reads and writes require matching Projects permissions.
 
-Use `origin` to resolve an existing Flow or session’s issue as the selected viewer. Use `workspace` to inspect an issue’s local checkout, session and Flow. `open-session` and `prepare-flow` resume or create the linked work in the matching checkout. A failed access check means the selected account or its permissions need attention. Reconnect the account and refresh. If the Desktop reports an incompatible CLI, choose the bundled Keryx CLI in Settings.
+Use `origin` to resolve an existing Flow or session’s issue as the selected viewer. Use `workspace` to inspect an issue’s local checkout, session and Flow. `open-session` and `prepare-flow` resume or create the linked work in the matching checkout. `prepare-flow` never uses a closed Flow: when every Flow of the issue is closed it creates a new one, in the same discussion. While a turn of that discussion is still running, it refuses with `session_leased`; wait for the turn or stop it, then try again. A failed access check means the selected account or its permissions need attention. Reconnect the account and refresh. If the Desktop reports an incompatible CLI, choose the bundled Keryx CLI in Settings.
 
 ## review
 
@@ -5919,15 +5983,68 @@ count and a warning. Without a local review store the list is empty and no store
 created. An existing store is opened for writing, so a store that predates Reviews is
 migrated (attempts placed into Reviews and rounds) by the first list read.
 
-`keryx review advance --json --repo owner/name --number N [--id UUID]` opens the update
-round of the pull request's Review on its current head: the next round of the same Review,
-with the reviewed attempt's settings except automatic publication. `--id` names the attempt
-to update from (the Review's latest round by default); `--base`/`--head` refuse the request
-when the pull request has moved again since the caller read it, and `--repository-id` and
-`--viewer` when the account or repository changed. The review-orchestrator skill's "Head
-moved" procedure calls it. Desktop's "Update review" makes the same attempt checks
-(`src/review/review-advance.ts`) and sends the round to the pull request's session as a turn. It refuses an attempt a
-later round already follows, a closed pull request, and a round already on the current head.
+`keryx review session-context [--limit <tokens>] [--target <pull request URL or ref> | --flow <id>] [--json]`
+measures the context of the Claude Code session that runs it, before a review round or the
+next step of a flow starts there. It reads the end of that session's transcript (`CLAUDE_CODE_SESSION_ID`, under
+`CLAUDE_CONFIG_DIR` or `~/.claude`): input, cache read and cache write tokens of the last
+model turn. It writes nothing and prints nothing from the transcript but that number.
+The verdict is `small` (at or under `--limit`, 250000 by default, 400000 with `--flow`), `large` (over it) or
+`unknown`, with a `reason`: `no-session-id` (not a Claude Code session),
+`invalid-session-id`, `no-transcript`, `no-usage` or `unreadable`. For `large` with
+`--target` it also prints a prompt for a new session, made of the target and the checkout
+path; with `--flow` the prompt resumes that flow with `flow-orchestrator` instead. `--json` prints `{ schemaVersion: 1, verdict, tokens, limit, reason, handoff }`,
+with `null` where a field does not apply. All three verdicts exit 0; refused arguments
+exit 1, without repeating the argument. The `review-orchestrator` skill runs it once a round is
+needed (Preflight 2a), and `flow-orchestrator` before each task and each review round.
+
+A round is one answer to the author: until it is published or skipped, a new head is a
+new **pass** of the same round (`catch-up`); after that, a new head or a new review request
+opens the next round (`advance`). A move of the base alone is not a new revision.
+
+`keryx review catch-up --repo owner/name --number N [--json] [--session] [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA]`
+catches the latest unpublished round up to the pull request's current head. The round
+number, Review and finding ids stay. The pass is a delta from the previous pass's head, or
+a full review with the round's findings in context when history was rewritten
+(`fallback-first`). It takes the round's launch settings (the attempt's, else
+`review.json`'s settings key), never automatic publication. `--id` names the pass or round
+you read; `--base`/`--head` (given together) refuse the request when the pull request has
+moved again; `--repository-id` and `--viewer` refuse it when the account or repository
+changed. Without `--session` the pass runs through the Desktop dispatch path. With
+`--session` nothing starts: the pass is a turn in the round's own session, and the output
+names that session and the commands the turn runs.
+
+With `--json`, success is `{ version: 1, ok: true, action, round, pass, prRound?, from, to, ... }`,
+where `from` and `to` are `{ baseSha, headSha }`. `action: "started"` adds `options?` and
+`snapshot`; `action: "session-turn"` adds `sessionId`, `commands: { state, plan }` and
+`prompt`. A refusal prints `{ version: 1, ok: false, code, message, hint? }` and exits 1:
+
+| Code | Meaning |
+|---|---|
+| `round-published` | The round was published or skipped: a new round is `keryx review advance`. |
+| `head-current` | The last pass already reviews the head (a base-only move is not a new revision). |
+| `pass-exists` | `--id` names a pass or round that is no longer the last one. |
+| `pr-closed` | The pull request is closed or merged. |
+| `no-review` | The pull request has no review. |
+| `no-session` | `--session` on a round no agent session owns. |
+
+`keryx review advance --json --repo owner/name --number N [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA] [--requested-at ISO]`
+opens the next round of the pull request's Review, only when the latest round is published
+or skipped **and** the author has answered since with a new head or a new review request for
+this account. A discussion comment is not an answer, and the published verdict does not
+change the condition. The new round is a delta from the published head, with the round's
+recorded settings except automatic publication. `--requested-at` is the time of a review
+request made after the publication or skip, as a full UTC ISO timestamp such as
+`2026-01-01T12:00:00.000Z`; a new head needs none. `--id` names the attempt to update from
+(the Review's latest round by default); `--base`/`--head` and `--repository-id`/`--viewer`
+work as in `catch-up`. A refusal prints the same `ok: false` JSON and exits 1:
+`round-unpublished` (use `catch-up`, or publish first), `awaiting-author`, `pr-closed`,
+`pass-exists` (a later round already exists) or `no-review`. The review-orchestrator
+skill's "Head moved" procedure calls both commands. Desktop's **New round** applies the
+same checks (`src/review/review-advance.ts`) and sends the round to the pull request's
+session as a turn.
+
+`keryx review desk-publish` treats a base-only move as current. When the head moved, the
+preview offers the catch-up pass first and publishing as is (a Comment) second.
 
 A pull request review package a session finishes with `keryx review complete` or publishes
 with `keryx review publish` is registered as an attempt with source `session` of that
@@ -5991,8 +6108,12 @@ recent activity. A card override can also be set with
 `--request '{"kind":"mode","number":42,"choice":{"mode":"manual"}}'`.
 `--request '{"kind":"follow","number":42,"follow":true}'` follows that PR's review
 (`"follow":false` stops): the watcher then keeps your existing Keryx review of the PR
-current with update rounds that do not publish
+current with passes and new rounds that do not publish
 ([Keep your review of a PR current](./desktop-app.md#keep-your-review-of-a-pr-current)).
+A follow (from the card, or a Review whose stored `on_head_move` is `follow`) queues a
+pass for an unpublished round whose head moved, after any running pass finishes, and a new
+round for a published or skipped one once the author pushes or requests a review again.
+`ask` and `ignore` queue nothing, and a base-only move queues nothing.
 Rule settings are local to the project, repository and verified GitHub account.
 
 Create and manage durable review packages. Managed reviews preserve target
@@ -6101,7 +6222,7 @@ keryx review slice [--ref <base>] [--diff <file|->] [--context <n>] [--max-bytes
 keryx review dispatch-check --payload <file|-> [--manifest <file>] [--max-bytes <n>] [--package <review-dir>] [--json]
 keryx review retry-plan --manifest <file> [--result <file|->] [--reviewer <id>] [--slices a,b] [--covered a,b] [--next-wave]
                         [--state <file>] [--dry-run] [--json]
-keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
 keryx review ledger build <input-dir> [--package <review-dir>] [--mode all|diff] [--findings <file>] [--dispositions <file>] [--out <file>] [--dry-run] [--json]
 keryx review layers refresh --package <review-dir> [--head <sha>] [--base <ref>] [--write-wiki] [--force] [--json]
 keryx review layers status  --package <review-dir> [--json]
@@ -6112,7 +6233,7 @@ keryx review complete ... [--waive-coverage "<operator quote>"] [--head <sha>] [
 keryx review readiness <review-id-or-path> [--json]
 keryx review publish <review-id-or-path> [--event COMMENT|REQUEST_CHANGES|APPROVE] [--partial] [--yes]
 keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]
-keryx review state open|round|publish|mark|note|show|list ... [--json] [--cwd <dir>]
+keryx review state open|round|publish|skip|mark|note|show|list ... [--json] [--cwd <dir>]
 keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--exit-zero] [--cwd <dir>]
 ```
 
@@ -6168,6 +6289,7 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `publish` | Post a package to its pull request as a GitHub review (`keryx review publish <review-id-or-path> [--event COMMENT\|REQUEST_CHANGES\|APPROVE] [--partial] [--yes]`). It refuses a package that is not READY. `--partial` posts it anyway under a "Partial review" header and never approves. The keryx shell guard refuses a raw `gh pr review` or `gh api` review post for a package that is not READY; a publisher outside the keryx shell (CI, another agent, a script file) is not stopped. |
 | `report-parity` | Print the Markdown to paste into `report.md` so the leftovers of a round are named (`keryx review report-parity <review-id-or-path>`): a `## Review parity` block with one line each for `Not run: <n> candidates`, `Held severity:` and `Not verified:`; with nothing to carry it says so and prints no block. It reads the package and writes nothing. `review complete` adds a warning, never a refusal, for each kind of leftover the report does not name (a line that opens with `Not run`, `Held severity` or `Not verified`, or one that mentions the mutant or obligation id). `/review parity` in the shell, the readline `/reviews` and the sidebar show the same counts from the same projection. In an automatic review, `report-parity <this review>` runs without a prompt. |
 | `complete` | Validate the package, record what became of its findings, write the learning note for anything dismissed as incorrect, and mark it complete only when required artifacts exist. See below. |
+| `session-context` | How large the current Claude Code session's context is, before a round or a flow step starts in it. Read-only. See above. |
 | `lightweight` | Confirm report-only mode; creates no managed artifacts. |
 | `scope` | Build the bounded review scope deterministically. See below. |
 | `floor` | Report the edits in a diff that lower the bar: a threshold moved the weakening way, a disabled test, a test region that checks fewer things, a new suppression. Exits 1 when it finds any. See below. |
@@ -6195,7 +6317,7 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `severity-audit` | Check the severity of findings against what the mutation pass proved (`keryx review severity-audit --package <review-dir> [--dry-run] [--json]`). A finding that cites `mutant:<id>` in its `evidence` is raised to `major` when that mutant survived a recorded run on a file the review changed, no mutant in that file was `killed` or `timeout` in any recorded pass, and the finding was rated `minor`, `nit`, `info` or `low`; the change is recorded as `severity_audit`. A survivor in a file where another mutant was killed is a gap in covered code, and a survivor of kind `presentation` changes no behaviour: in both cases the severity is held, the finding gets `severity_audit.held` (`mutant`, `kind` `covered` or `presentation`, `evidence`, `reason`; a covered note names the kill count), and the command prints `[held]` and counts it apart (`<n> held (survivor does not show wrong behaviour)`); a mutant with no `kind`, and a record written before the field existed, reads as `behavior`. A cited mutant no run executed leaves the finding as it is, labelled `unproven`. It never deletes a finding, and it is separate from the verifier. |
 | `context-collect` | Collect what a reviewer cannot get from the diff (`keryx review context-collect --repo <owner/repo> --pr <n> --package <review-dir>`): every review comment in full, the round-1 intent, the CI status and the backend pins the pull request names, written to `pr-context.json` and `pr-context.md`. Comments by `--self` are left out. A pull-request review dispatches with `pr_context` set to the `.md`, and `dispatch-check --pr-context` refuses a payload without it. |
 | `estimate` | Estimate reviewer dispatches and elapsed minutes for the actual slices and roles. The default confirmation thresholds are 160 dispatches and 400 minutes. Desktop Auto can approve an expansion on the pinned revision, up to 800 dispatches and 1,200 estimated minutes. Set `reviewPlan.autoApprove` to `false` to disable automatic approval on Desktop. Other hosts opt in with `true` in the project's `routing.config.json`. Explicit `maxDispatches` and `maxMinutes` constrain automatic approval. `autoMaxDispatches` and `autoMaxMinutes` can lower its upper bounds. Manual confirmation uses the `review_confirm_plan` card or `confirm-plan`. |
-| `plan` | The round plan in one command, without dispatching (`keryx review plan --target <pr-url\|branch> [--ref <base>] [--head <sha>] [--host <host>] [--json]`): `review start` (which finds the previous round of the target in the local packages, git history, the PR's round block and comments, and the flow, and writes `round.json`), `scope`, `blast-radius --package`, `slice --package` (a delta round slices only prevHead..head; the lines in a fix hunk are cut apart from every other changed line, even in the same file; a slice of fix lines is `kind: fix` with its `findingIds`, read deep by review-logic, review-regression, the reviewers that authored those findings, review-security-code when one is a security finding, and the roles its own changed lines route by content (review-security-code for a fix that spawns a process); every other slice is `kind: new`, routed as in round 1), `required --depth auto --scope --package` and `estimate`. Writes `<review-dir>/plan.json` (round, slices by kind, roster, dispatches, minutes, `overThreshold`, `next`: `dispatch`, or confirm the plan with the `review_confirm_plan` card / `keryx review confirm-plan`) and prints a short summary. A fix slice is covered once every reviewer on its roster read it and every finding attached to it has a disposition (`closed`, `open`, `partial`, `regressed` or `withdrawn`, in the `prior_dispositions` of a finished result of that roster); findings carried over from the previous round keep their recorded disposition but cover no fix slice. A previous round is cut from only when it is ours and finished — a round block from our own login, or a package with completion evidence (published.json, a scopeReviewed ledger, a closed status) that no commit of merge-base..head added or changed; anything else is a full round with its findings as context. `--memory-query` and `--unattended` are passed to `review start`. |
+| `plan` | The round plan in one command, without dispatching (`keryx review plan --target <pr-url\|branch> [--ref <base>] [--head <sha>] [--host <host>] [--pass] [--json]`; `--pass`, also on `review start`, plans a later pass of the previous package's round, so `round.json` keeps its number): `review start` (which finds the previous round of the target in the local packages, git history, the PR's round block and comments, and the flow, and writes `round.json`), `scope`, `blast-radius --package`, `slice --package` (a delta round slices only prevHead..head; the lines in a fix hunk are cut apart from every other changed line, even in the same file; a slice of fix lines is `kind: fix` with its `findingIds`, read deep by review-logic, review-regression, the reviewers that authored those findings, review-security-code when one is a security finding, and the roles its own changed lines route by content (review-security-code for a fix that spawns a process); every other slice is `kind: new`, routed as in round 1), `required --depth auto --scope --package` and `estimate`. Writes `<review-dir>/plan.json` (round, slices by kind, roster, dispatches, minutes, `overThreshold`, `next`: `dispatch`, or confirm the plan with the `review_confirm_plan` card / `keryx review confirm-plan`) and prints a short summary. A fix slice is covered once every reviewer on its roster read it and every finding attached to it has a disposition (`closed`, `open`, `partial`, `regressed` or `withdrawn`, in the `prior_dispositions` of a finished result of that roster); findings carried over from the previous round keep their recorded disposition but cover no fix slice. A previous round is cut from only when it is ours and finished — a round block from our own login, or a package with completion evidence (published.json, a scopeReviewed ledger, a closed status) that no commit of merge-base..head added or changed; anything else is a full round with its findings as context. `--memory-query` and `--unattended` are passed to `review start`. |
 | `plan-eval` | Compare the old and the new slicing plan offline for a diff (`--diff <file\|base..head>`): dispatches, chunks, and, with `--findings`, whether every ground-truth blocker/major lands in a slice its reviewer or a deep pass reads. Writes nothing. |
 | `verdict` | Print the round's verdict as it stands: finding counts by severity, verified vs unverified (refuted excluded), open blockers and majors, and reviewers that have not reported. Reads the ingested `findings.json`, else the raw replies in `--raw <dir>` (default `<package>/raw`); writes `verdict-interim.md` into the package. |
 | `confirm-plan`, `waive-mutation`, `override-reviewers` | Record the operator's own decision (plan confirmation, mutation-pass waiver, smaller reviewer set) in the package. Asks at the terminal and is refused without a TTY, unless `--answered-by <source>:<ref> --answer-text "<words>" --question-text "<question>"` records the operator's answer to a host question (`confirmedVia: "host-question"`, weaker than a card); inside keryx shell the agent calls the `review_confirm_plan`, `review_waive_mutation` or `review_override_reviewers` card instead, the stronger path, and never sends the operator to a terminal. |
@@ -6218,8 +6340,9 @@ when the two differ, `state show` prints both: `round 1 (PR round 6)`.
 
 | Verb | Description |
 |---|---|
-| `open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>] [--source desktop\|session\|scheduled] [--on-head-move ask\|follow\|ignore] [--reopen] [--fresh]` | Opens a round. The first call opens round 1. The same base, head and settings key keeps the round and records the new session; anything else opens round N+1. `--fresh` abandons the last round when it has the same base and head and is not published (round state `abandoned`), then opens the next round on them, so a paused or stuck round restarts clean. On another range `--fresh` changes nothing. `--session` defaults to `KERYX_REVIEW_SESSION_ID`. |
-| `round --review <id> [--round <n>] [--state planning\|dispatching\|reconciling\|ready\|paused] [--package <dir>] [--session <id>] ...` | Updates a round. `--package` also records the package's `round.json` number as the round's `prRound`. A `ready` round takes only `--verdict`, `--findings` and `--usage`. |
+| `open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>] [--source desktop\|session\|scheduled] [--on-head-move ask\|follow\|ignore] [--reopen] [--fresh] [--requested-at <UTC timestamp>]` | Opens a round. The first call opens round 1. The same base, head and settings key (an unknown key matches any) keeps the round and records the new session. Another range on an unpublished round opens the round's next pass (action `passed`; the number stays). A closed (published or skipped) round opens round N+1 on a new head; its own head opens one only with `--requested-at`, the time of a review request made after the closure. An expired time budget on the same range restarts the same round and pass. `--fresh` abandons the last round when it has the same base and head and is not published or skipped (round state `abandoned`), then opens the next round on them, so a paused or stuck round restarts clean. On another range `--fresh` changes nothing. `--session` defaults to `KERYX_REVIEW_SESSION_ID`. |
+| `round --review <id> [--round <n>] [--pass --base <sha> --head <sha>] [--state planning\|dispatching\|reconciling\|ready\|paused] [--package <dir>] [--session <id>] ...` | Updates a round. `--pass --base --head` first opens the current round's next pass on that range (refused once the round is published; the same range as the last pass opens nothing), then applies the other fields to it; the round number does not grow. `--package` also records the package's `round.json` number as the round's `prRound`. A `ready` round takes only `--verdict`, `--findings` and `--usage`. |
+| `skip --review <id> [--round <n>] [--head <sha>]` | Records that the operator skipped publishing a round (the current one by default). A skipped round is closed like a published one: no further pass, and the next round opens on a new head or with `--requested-at` later than the skip. A repeated skip records nothing. |
 | `publish`, `mark`, `note` | Record a published verdict, mark the review `stale`, `closed` or `ready`, or add a journal note. |
 | `show --review <id> \| --pr <url> [--viewer <login>]`, `list [--pr <url>]` | Print one review or list them. `--json` prints `{ version: 1, review, round?, action? }`. |
 
@@ -6859,7 +6982,8 @@ once, so the orchestrator runs it after each batch instead of polling `retry-pla
 reviewer (a Claude Code review of a 151-file PR made 132 such polls, mostly with no
 change). It reads the manifest and its routing, `raw/` (every valid reply of each
 reviewer), the late results the drivers name and the retry state, and decides every
-reviewer with `retry-plan`'s own logic. A reviewer's replies are counted in wave order
+reviewer with `retry-plan`'s own logic. While dispatches are left and the pull request is
+merged, it adds a `notice` line (a field in `--json`). A reviewer's replies are counted in wave order
 (the number in `-w<n>`, or the driver's `wave`; the file mtime only orders replies with no
 number), so a slice covered in `-w1` stays covered when `-w2` is the newer file, and a
 major finding in an older reply still escalates its slice. Files matching `*.prev*.txt`
@@ -6880,6 +7004,22 @@ as a clean pass. Without `--apply` it changes one file only, `tool-calls/wave-ev
 (below); `--apply` writes what it decided (re-cut slice files, the escalated manifest, the
 retry state). A reply it already counted is remembered by hash, so asking again spends no
 attempt. `--reviewers a,b` limits the answer; `--json` prints the whole result.
+
+`--run` also dispatches the wave (it implies `--apply`). keryx builds each reviewer input from its driver and the slice
+manifest, validates it against `reviewer-input.schema.json`, writes it to `<package>/inputs/<reviewer>-w<n>.json`, fills
+each driver's `model` from `review tier`, and runs every reviewer as a read-only `keryx shell --print` child, at most
+`maxParallel` at once (`plan.json` `launchOptions.maxParallel`, else the Desktop or session review options, else 10).
+Each reply is saved to the driver's `result`: the reviewer's final text, then a `KERYX_USAGE` line with its token use,
+which `review ledger build` adds up. A reviewer's session is temporary, so it does not appear among the project's
+sessions or on the agent bus. An empty or rate-limited reviewer is retried once after a wait, and a
+failing reviewer does not stop the others. Then `next` runs again. With `--json`, `--run` prints `{schemaVersion,
+package, maxParallel, results, notRun, next}`; each entry of `results` has `reviewer` and `status` (`ok`, `empty`,
+`rate_limited` or `failed`). It exits 1 when a reviewer failed, was empty or was rate-limited, or when the plan is not
+confirmed; in the last case nothing is spawned. `--run` needs the session model, which `review tier` routes every
+reviewer's model from. keryx shell and Desktop name it for the commands they run; from a plain terminal set
+`KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL`, otherwise `--run` says so once, spawns nothing and exits 1
+(`outcome: "blocked"` with `--json`). Inside keryx shell the `review_dispatch` tool does the same through
+`spawn_subagent`.
 
 When the plan covers what is dispatched (`keryx review estimate` asks for no confirmation, or
 a confirmation is recorded for this plan) and there is something to dispatch, `next` adds a

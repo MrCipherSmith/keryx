@@ -23,7 +23,7 @@ async function git(...args: string[]): Promise<void> {
   if ((await proc.exited) !== 0) throw new Error(`git ${args.join(" ")} failed`);
 }
 
-async function doneFlow(status: "done" | "in-progress", commit: boolean): Promise<{ id: string; dir: string }> {
+async function doneFlow(status: "done" | "closed" | "in-progress", commit: boolean): Promise<{ id: string; dir: string }> {
   ROOT = await mkdtemp(path.join(tmpdir(), "keryx-flows-uncommitted-"));
   await git("init", "-q");
   await mkdir(path.join(ROOT, ".metaproject"), { recursive: true });
@@ -54,6 +54,12 @@ test("a done flow with a tracked, dirty directory shows the same note in the det
   expect(expected).not.toBeNull();
   expect(item.uncommitted).toBe(expected ?? undefined);
   expect(formatFlowDetailLines(item).join("\n")).toContain("nothing gates on this");
+});
+
+test("flow 565: a closed flow with a tracked, dirty directory gets the note too", async () => {
+  const { id, dir } = await doneFlow("closed", true);
+  const [item] = await loadInspectorFlows(ROOT);
+  expect(item?.uncommitted).toBe((await uncommittedFlowStateNote(ROOT, id, dir)) ?? "no note");
 });
 
 test("no note for a flow that is not done, or whose directory is untracked", async () => {

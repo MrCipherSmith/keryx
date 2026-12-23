@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import {
   buildAgentSystemInstruction,
   buildControlMarkerInstruction,
@@ -34,7 +35,7 @@ import {
   scrubControlNonceFromHistory,
   toolCallHash,
 } from "./agent";
-import type { AgentDeps, AgentIO } from "./agent";
+import type { AgentDeps, AgentIO, RunAgentTurnOptions } from "./agent";
 import { scriptedProvider as sharedScriptedProvider } from "./agent.test-helpers";
 import { AUTOMATIC_REVIEW_DISCLOSURE_FILE, AutomaticReviewRun } from "./automatic-review";
 import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
@@ -4594,6 +4595,407 @@ test("T9 regression (code-verifier fix): a WaveExecutionError from a LATER wave 
   expect(toolMessages[3]).toContain("concurrent wave error");
 });
 
+/** Phase labels the always-on turn trace recorded for the most recent turn that reached `marker`. */
+function lastTurnPhases(marker: string): string[] {
+  const recent = callDiagnostics.snapshot("test").recent;
+  const hit = [...recent].reverse().find((l) => l.includes(` ${marker}`) && / turn turn-/.test(l));
+  const turnId = hit?.match(/ turn (turn-[0-9a-f]+(?:~\d+)?) /)?.[1];
+  if (turnId === undefined) return [];
+  return recent
+    .filter((l) => l.includes(` turn ${turnId} `))
+    .map((l) => l.slice(l.indexOf(` turn ${turnId} `) + ` turn ${turnId} `.length));
+}
+
+test("five parallel spawns: every result reaches history, the parent asks the model again, and the turn trace closes", async () => {
+  const ids = ["p1", "p2", "p3", "p4", "p5"];
+  const spawnTool = delegateSpawnTool(async (input) => {
+    // Settle out of order, like real children finishing seconds apart.
+    await new Promise((resolve) => setTimeout(resolve, 5 * (6 - Number(String(input.task).slice(1)))));
+    return { output: `report:${String(input.task)}`, isError: false };
+  });
+  const { provider, requests } = scriptedProvider([
+    [
+      ...ids.flatMap((id) => [
+        { kind: "tool_call_start" as const, toolCallId: id, toolName: "spawn_subagent" },
+        { kind: "tool_call_end" as const, toolCallId: id, input: JSON.stringify({ task: id }) },
+      ]),
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: "merged five reports" }, { kind: "model_end" }],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  let historyChanges = 0;
+  const history: NormalizedMessage[] = [];
+  const deps: AgentDeps = {
+    provider,
+    providerId: "scripted",
+    modelId: "m",
+    tools: [spawnTool],
+    systemInstruction: "sys",
+    idSeq: fixedIdSeq(),
+  };
+  const openBefore = callDiagnostics.openTurns().length;
+  await runAgentTurn({ ...io, onHistoryChange: () => (historyChanges += 1) }, deps, history, "spawn five reviewers");
+
+  // One assistant turn carrying all five calls, answered by five CONTIGUOUS tool messages.
+  const assistantIndex = history.findIndex((m) => m.role === "assistant" && (m.toolCalls?.length ?? 0) === 5);
+  expect(assistantIndex).toBeGreaterThanOrEqual(0);
+  const answers = history.slice(assistantIndex + 1, assistantIndex + 6);
+  expect(answers.map((m) => [m.role, m.toolCallId, m.content])).toEqual(
+    ids.map((id) => ["tool", id, `report:${id}`]),
+  );
+  // Each accepted result is announced, so a host persists it at once (archive.jsonl).
+  expect(historyChanges).toBeGreaterThanOrEqual(5);
+  // The parent continued: a second model request was sent, carrying all five answers.
+  expect(requests).toHaveLength(2);
+  expect(requests[1]?.messages.filter((m) => m.role === "tool")).toHaveLength(5);
+  expect(history.at(-1)).toMatchObject({ role: "assistant", content: "merged five reports" });
+
+  // The turn trace walked the whole path and was closed.
+  const phases = lastTurnPhases("batch.spawn.wait");
+  expect(phases).toContain("batch.spawn.wait batch=r1");
+  expect(phases).toContain("batch.spawn.settled batch=r1");
+  for (const id of ids) expect(phases).toContain(`call.accepted batch=r1 call=${id}`);
+  const end = phases.indexOf("batch.end batch=r1");
+  expect(end).toBeGreaterThan(phases.indexOf("call.accepted batch=r1 call=p5"));
+  expect(phases.slice(end)).toContain("model.request batch=r2");
+  // Each model stream is closed in the trace before its tool calls run, so a parent parked between
+  // the stream and its batch is a bookkeeping stall, not a long model request.
+  expect(phases.indexOf("model.done batch=r1")).toBeLessThan(phases.indexOf("batch.start batch=r1"));
+  expect(phases.indexOf("model.done batch=r2")).toBeGreaterThan(phases.indexOf("model.request batch=r2"));
+  expect(phases.at(-1)).toBe("stop-hook");
+  expect(callDiagnostics.openTurns()).toHaveLength(openBefore);
+});
+
+test("a detached session ref (lease lost) still answers every call and journals the skipped output once", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agent-detached-"));
+  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
+  detachSlateSession(ref);
+  const spawnTool = delegateSpawnTool(async (input) => ({ output: `report:${String(input.task)}`, isError: false }));
+  const { provider, requests } = scriptedProvider([
+    [
+      { kind: "tool_call_start", toolCallId: "d1", toolName: "spawn_subagent" },
+      { kind: "tool_call_end", toolCallId: "d1", input: JSON.stringify({ task: "d1" }) },
+      { kind: "tool_call_start", toolCallId: "d2", toolName: "spawn_subagent" },
+      { kind: "tool_call_end", toolCallId: "d2", input: JSON.stringify({ task: "d2" }) },
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  const history: NormalizedMessage[] = [];
+  const deps: AgentDeps = {
+    provider,
+    providerId: "scripted",
+    modelId: "m",
+    tools: [spawnTool],
+    systemInstruction: "sys",
+    idSeq: fixedIdSeq(),
+  };
+  const before = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
+  await runAgentTurn(io, deps, history, "spawn two", { slateSession: ref });
+  const after = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
+  expect(after - before).toBe(1);
+  expect(history.filter((m) => m.role === "tool").map((m) => m.content)).toEqual(["report:d1", "report:d2"]);
+  expect(requests).toHaveLength(2);
+});
+
+test("a live session ref journals no skipped output", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agent-live-"));
+  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
+  const spawnTool = delegateSpawnTool(async (input) => ({ output: `report:${String(input.task)}`, isError: false }));
+  const { provider } = scriptedProvider([
+    [
+      { kind: "tool_call_start", toolCallId: "l1", toolName: "spawn_subagent" },
+      { kind: "tool_call_end", toolCallId: "l1", input: JSON.stringify({ task: "l1" }) },
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  const deps: AgentDeps = {
+    provider,
+    providerId: "scripted",
+    modelId: "m",
+    tools: [spawnTool],
+    systemInstruction: "sys",
+    idSeq: fixedIdSeq(),
+  };
+  const before = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
+  await runAgentTurn(io, deps, [], "spawn one", { slateSession: ref });
+  const after = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
+  expect(after).toBe(before);
+});
+
+/** Every journal row written while `run` runs. */
+async function journalRowsDuring(run: () => Promise<unknown>): Promise<Record<string, unknown>[]> {
+  const configDir = await mkdtemp(path.join(tmpdir(), "agent-journal-"));
+  const stop = callDiagnostics.start({ sessionId: "agent-journal", configDir, continuous: true, intervalMs: 3_600_000 });
+  try {
+    await run();
+    const text = await readFile(callDiagnostics.journalPath() as string, "utf8");
+    return text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>);
+  } finally {
+    stop();
+  }
+}
+
+test("a lease lost while parallel spawns run journals the skipped output, though the turn is cancelled too", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agent-lost-"));
+  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
+  const abort = new AbortController();
+  let settled = 0;
+  const spawnTool = delegateSpawnTool(async (input) => {
+    settled += 1;
+    if (settled === 2) {
+      // What both shells do when the lease is lost: cancel the turn, detach the ref.
+      abort.abort("session lease lost");
+      detachSlateSession(ref);
+    }
+    return { output: `report:${String(input.task)}`, isError: false };
+  });
+  const { provider } = scriptedProvider([
+    [
+      ...["a1", "a2"].flatMap((id) => [
+        { kind: "tool_call_start" as const, toolCallId: id, toolName: "spawn_subagent" },
+        { kind: "tool_call_end" as const, toolCallId: id, input: JSON.stringify({ task: id }) },
+      ]),
+      { kind: "model_end" },
+    ],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  const deps: AgentDeps = {
+    provider, providerId: "scripted", modelId: "m", tools: [spawnTool], systemInstruction: "sys", idSeq: fixedIdSeq(),
+  };
+  const history: NormalizedMessage[] = [];
+  const said: string[] = [];
+  io.onSystem = (text) => said.push(text);
+  const rows = await journalRowsDuring(() =>
+    runAgentTurn(io, deps, history, "spawn two", { slateSession: ref, signal: abort.signal }));
+  // The settled reports reach the history (the shell keeps it), and the stop names its real cause.
+  expect(history.filter((message) => message.role === "tool").map((message) => message.content)).toEqual(["report:a1", "report:a2"]);
+  expect(said.join("")).toContain("another shell took this session over");
+  expect(said.join("")).not.toContain("interrupted by user");
+  const sessionId = path.basename(dir);
+  const skipped = rows.filter((row) => row.kind === "session.detached.output_skipped");
+  expect(skipped).toHaveLength(1);
+  const begin = rows.find((row) => row.kind === "turn.begin");
+  expect(begin?.sessionId).toBe(sessionId);
+  expect(skipped[0]).toMatchObject({ sessionId, turnId: begin?.turnId });
+  // The batch is journaled as waited for and settled, and the end says the turn was cut short, and where.
+  expect(rows.filter((row) => row.kind === "turn.phase").map((row) => row.phase)).toEqual(["batch.spawn.wait", "batch.spawn.settled"]);
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "interrupted", lastPhase: "batch.aborted" });
+});
+
+const failedCall = (kind: "authentication" | "unavailable" | "overloaded" | "cancelled", detail?: { transientOverload403: true }): Partial<NormalizedEvent>[] => [{
+  kind: "provider_error",
+  error: { kind, retryable: kind === "unavailable" || kind === "overloaded", message: "no luck", ...(detail !== undefined ? { detail } : {}) },
+}];
+const noWait = { wait: async (): Promise<void> => {}, random: (): number => 0 };
+
+test.each<[string, Partial<NormalizedEvent>[][], RunAgentTurnOptions, string]>([
+  ["an answer", [[{ kind: "text_delta", text: "hi" }, { kind: "model_end" }]], {}, "completed"],
+  ["an answer, with recovery", [[{ kind: "text_delta", text: "hi" }, { kind: "model_end" }]], { recovery: noWait }, "completed"],
+  ["a refused key", [failedCall("authentication")], {}, "provider-error"],
+  // The interactive hosts pass `recovery`, and the core then calls every stop after a failed call "interrupted".
+  ["a refused key, with recovery", [failedCall("authentication")], { recovery: noWait }, "provider-error"],
+  ["a provider that stays down past the retry limit", Array.from({ length: 3 }, () => failedCall("unavailable")),
+    { recovery: { ...noWait, maxRetries: 2 } }, "provider-error"],
+  ["an overloaded provider past its own limit", Array.from({ length: 5 }, () => failedCall("overloaded", { transientOverload403: true })),
+    { recovery: noWait }, "provider-error"],
+  ["a recovery wait that broke", [failedCall("unavailable")],
+    { recovery: { ...noWait, wait: async () => { throw new Error("timer gone"); } } }, "provider-error"],
+  ["an attempt the provider cancelled", [failedCall("cancelled")], { recovery: noWait }, "interrupted"],
+])("turn.end after %s", async (_name, events, options, outcome) => {
+  const { io } = collectingIoForSpawnTests();
+  const rows = await journalRowsDuring(() => runAgentTurn(io, baseDeps(scriptedProvider(events).provider), [], "hello", options));
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome, lastPhase: "model.done" });
+});
+
+test("turn.end of a turn the operator stopped is interrupted, even when the model call failed with it", async () => {
+  const abort = new AbortController();
+  const { io } = collectingIoForSpawnTests();
+  const rows = await journalRowsDuring(() => runAgentTurn(io, baseDeps(scriptedProvider([failedCall("unavailable")]).provider), [], "hello", {
+    signal: abort.signal, recovery: { ...noWait, wait: async () => { abort.abort(); throw new Error("aborted"); } },
+  }));
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "interrupted" });
+});
+
+test("turn.end of a turn that threw is an error", async () => {
+  const { io } = collectingIoForSpawnTests();
+  const broken: AgentIO = { ...io, onHistoryChange: () => { throw new Error("disk full"); } };
+  const rows = await journalRowsDuring(async () => {
+    await expect(runAgentTurn(broken, baseDeps(scriptedProvider([]).provider), [], "hello")).rejects.toThrow("disk full");
+  });
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "error" });
+});
+
+/** The same call every round: the repeated-signature guard ends the turn with a wrap-up round. */
+const sameCallRounds = (count: number): Partial<NormalizedEvent>[][] => Array.from({ length: count }, () => [
+  { kind: "tool_call_start", toolCallId: "c1", toolName: "get_cwd" },
+  { kind: "tool_call_end", toolCallId: "c1", input: "{}" },
+  { kind: "model_end" },
+]);
+
+test("a wrap-up round is a model request in the turn trace until its stream ends, and its failure is the turn's", async () => {
+  const { io } = collectingIoForSpawnTests();
+  let result: Awaited<ReturnType<typeof runAgentTurn>> | undefined;
+  const { provider } = scriptedProvider([...sameCallRounds(4), failedCall("authentication")]);
+  const rows = await journalRowsDuring(async () => { result = await runAgentTurn(io, baseDeps(provider), [], "loop"); });
+  expect(result).toMatchObject({ finishReason: "no-progress", providerError: { kind: "authentication", message: "no luck" } });
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "provider-error", lastPhase: "model.done" });
+  expect(lastTurnPhases("stop-hook").slice(-3)).toEqual(["model.request batch=r5", "model.done batch=r5", "stop-hook"]);
+});
+
+test("a subagent's submit_result round reports its model request, its end and its failure", async () => {
+  const { io } = collectingIoForSpawnTests();
+  const { provider } = scriptedProvider([...loopingReads(1), failedCall("authentication")]);
+  let result: Awaited<ReturnType<typeof runAgentTurn>> | undefined;
+  const rows = await journalRowsDuring(async () => {
+    result = await runAgentTurn(io, { ...baseDeps(provider, 1), subagentBudget: {} }, [], "read");
+  });
+  expect(result?.submitResultError).toContain("the final round failed");
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "provider-error", lastPhase: "model.done" });
+  expect(lastTurnPhases("stop-hook").slice(-3)).toEqual(["model.request batch=r2", "model.done batch=r2", "stop-hook"]);
+});
+
+/** The turn a running tool belongs to: the phase it is in, and the calls that phase waits on. */
+const openTurnNow = (): [string, readonly string[]][] => callDiagnostics.openTurns().slice(-1).map((t) => [t.phase, t.waitingOn]);
+const spawnRound = (...ids: string[]): Partial<NormalizedEvent>[] => [
+  ...ids.flatMap((id) => [
+    { kind: "tool_call_start" as const, toolCallId: id, toolName: "spawn_subagent" },
+    { kind: "tool_call_end" as const, toolCallId: id, input: JSON.stringify({ task: id }) },
+  ]),
+  { kind: "model_end" },
+];
+const doneRound: Partial<NormalizedEvent>[] = [{ kind: "text_delta", text: "done" }, { kind: "model_end" }];
+
+test("while tools run, the turn waits on exactly its own calls", async () => {
+  const seen: [string, readonly string[]][] = [];
+  const spawnTool = delegateSpawnTool(async () => { seen.push(...openTurnNow()); return { output: "ok", isError: false }; });
+  const run = async (calls: string[], budget: Partial<AgentDeps> = {}): Promise<typeof seen> => {
+    seen.length = 0;
+    const { io } = collectingIoForSpawnTests();
+    await runAgentTurn(io, { ...baseDeps(scriptedProvider([spawnRound(...calls), doneRound]).provider), tools: [spawnTool], ...budget }, [], "spawn");
+    return [...seen];
+  };
+  expect(await run(["a", "b"])).toEqual([["batch.spawn.wait", ["a", "b"]], ["batch.spawn.wait", ["a", "b"]]]);
+  expect(await run(["c"])).toEqual([["call.exec", ["c"]]]);
+  expect(lastTurnPhases("stop-hook")).toEqual([
+    "model.request batch=r1", "model.done batch=r1", "batch.start batch=r1", "call.exec batch=r1 call=c", "call.result batch=r1 call=c",
+    "call.persist batch=r1 call=c", "call.accepted batch=r1 call=c", "batch.end batch=r1", "model.request batch=r2", "model.done batch=r2", "stop-hook",
+  ]);
+  // A tool-call budget is counted call by call, so its spawns never run as one parallel batch.
+  expect(await run(["d", "e"], { maxToolCalls: 5 })).toEqual([["call.exec", ["d"]], ["call.exec", ["e"]]]);
+});
+
+test("a lease lost between two sequential calls skipped no output: the second call never ran", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agent-cancel-"));
+  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
+  const abort = new AbortController();
+  const history: NormalizedMessage[] = [];
+  const ran: string[] = [];
+  const io: AgentIO = { ...collectingIoForSpawnTests().io, onHistoryChange: () => {
+    if (history.at(-1)?.role !== "tool") return;
+    abort.abort();
+    detachSlateSession(ref);
+  } };
+  const spawnTool = delegateSpawnTool(async (input) => { ran.push(String(input.task)); return { output: "ok", isError: false }; });
+  const rows = await journalRowsDuring(() => runAgentTurn(io, {
+    ...baseDeps(scriptedProvider([spawnRound("a", "b")]).provider), tools: [spawnTool], maxToolCalls: 5,
+  }, history, "spawn", { slateSession: ref, signal: abort.signal }));
+  expect(ran).toEqual(["a"]);
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "interrupted", lastPhase: "batch.aborted" });
+  expect(rows.filter((row) => row.kind === "session.detached.output_skipped")).toEqual([]);
+});
+
+test("a reviewer's question asked from inside a spawn call is not a stall after ten minutes", async () => {
+  const realNow = Date.now;
+  let skew = 0;
+  const stalls: string[] = [];
+  const spawnTool = delegateSpawnTool(async (_input, ctx) => {
+    ctx?.onReviewerWait?.(true);
+    skew = 10 * 60_000 + 1_000;
+    callDiagnostics.tick();
+    stalls.push(...callDiagnostics.snapshot("test").recent.filter((l) => l.includes("stall suspected")));
+    ctx?.onReviewerWait?.(false);
+    return { output: "answered", isError: false };
+  });
+  const before = callDiagnostics.snapshot("test").recent.filter((l) => l.includes("stall suspected")).length;
+  Date.now = () => realNow() + skew;
+  try {
+    await journalRowsDuring(() => runAgentTurn(collectingIoForSpawnTests().io,
+      { ...baseDeps(scriptedProvider([spawnRound("s1"), doneRound]).provider), tools: [spawnTool] }, [], "review"));
+  } finally {
+    Date.now = realNow;
+  }
+  expect(stalls).toHaveLength(before);
+});
+
+test("a call made in a turn is registered as that turn's own", async () => {
+  const owners: (string | undefined)[] = [];
+  const spawnTool = delegateSpawnTool(async (input) => {
+    owners.push(...callDiagnostics.inFlight().filter((c) => c.name === "spawn_subagent").map((c) => c.turnId));
+    return { output: String(input.task), isError: false };
+  });
+  const { provider } = scriptedProvider([
+    [
+      { kind: "tool_call_start", toolCallId: "own", toolName: "spawn_subagent" },
+      { kind: "tool_call_end", toolCallId: "own", input: JSON.stringify({ task: "own" }) },
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  const rows = await journalRowsDuring(() => runAgentTurn(io, { ...baseDeps(provider), tools: [spawnTool] }, [], "spawn one"));
+  const begin = rows.find((row) => row.kind === "turn.begin");
+  expect(begin?.turnId).toStartWith("turn-");
+  expect(owners).toEqual([begin?.turnId as string]);
+});
+
+test("a reviewer's question to the operator is an operator wait in the turn trace", async () => {
+  const { provider } = scriptedProvider([[{ kind: "text_delta", text: "Which branch?" }, { kind: "model_end" }]]);
+  const before = new Set(callDiagnostics.openTurns().map((t) => t.id));
+  const phases: string[] = [];
+  const { io } = collectingIoForSpawnTests();
+  await runAgentTurn(io, {
+    ...baseDeps(provider),
+    requestReviewerContext: async () => {
+      for (const t of callDiagnostics.openTurns()) if (!before.has(t.id)) phases.push(t.phase);
+      return undefined;
+    },
+  }, [], "review it");
+  expect(phases).toEqual(["operator.wait"]);
+});
+
+test("the round-limit question is an operator wait in the turn trace, and the phase before it comes back", async () => {
+  await withRoundsEnv("2", async () => {
+    const { provider } = scriptedProvider(loopingReads(5));
+    const before = new Set(callDiagnostics.openTurns().map((t) => t.id));
+    const phasesDuringQuestion: string[] = [];
+    const deps: AgentDeps = {
+      ...baseDeps(provider),
+      askUser: async () => {
+        for (const t of callDiagnostics.openTurns()) if (!before.has(t.id)) phasesDuringQuestion.push(t.phase);
+        return "cancel";
+      },
+    };
+    let result: Awaited<ReturnType<typeof runAgentTurn>> | undefined;
+    const rows = await journalRowsDuring(async () => {
+      result = await runAgentTurn({ write: () => {}, permissionMode: () => "ask" }, deps, [], "read broadly");
+    });
+    expect(result?.finishReason).toBe("budget");
+    expect(phasesDuringQuestion).toEqual(["operator.wait"]);
+    const phases = lastTurnPhases("operator.wait");
+    const wait = phases.findIndex((p) => p.startsWith("operator.wait"));
+    expect(wait).toBeGreaterThan(0);
+    expect(phases[wait]).toBe("operator.wait batch=r2");
+    expect(phases[wait + 1]).toBe(phases[wait - 1]);
+    // Coming back to the phase is not a second end of the same batch.
+    expect(rows.filter((row) => row.phase === "batch.end").map((row) => row.batchId)).toEqual(["r1", "r2"]);
+  });
+});
+
 test("AC6 (flow 352 audit): the CONCURRENT spawn batch forwards the turn's real abort signal to every child", async () => {
   // Same 4-candidate concurrent-batch shape as the T9 regression test above
   // (2+ candidates is what routes through `runConcurrentSpawnBatch` at all).
@@ -5359,4 +5761,172 @@ test("only the operator's own top-level line switches review-auto on", async () 
   } finally {
     setReviewSystem("inherit");
   }
+});
+
+// Flow 567 T6 (AC4): while a managed review package is open, the review gate runs before a toolless reply is accepted as
+// final. A reply the gate refuses stays in history as an interim message and never reaches `onAssistantText` or the
+// `assistant_final` checkpoint, so the operator does not read a "paused" summary as the answer and then the nudge.
+function managedReviewHistory(): NormalizedMessage[] {
+  return [
+    { role: "user", content: "review PR 7435", provenance: "trusted" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "s1", name: "skill_load", arguments: JSON.stringify({ name: "review-orchestrator" }) }],
+    },
+    { role: "tool", content: "loaded", toolCallId: "s1" } as NormalizedMessage,
+  ];
+}
+
+type ReviewGateScan = NonNullable<AgentDeps["reviewGateState"]>;
+
+const openManagedReview = (cwd: string): Awaited<ReturnType<ReviewGateScan>> => ({
+  reviewId: "pr-1-all",
+  packageDir: path.join(cwd, ".metaproject", "reviews", "pr-1-all"),
+  blockers: ["missing artifacts: report.md"],
+  signature: "open",
+});
+
+async function runToollessReviewTurn(
+  reviewOpen: boolean,
+  rounds: Partial<NormalizedEvent>[][],
+  over: Partial<AgentDeps> = {},
+  options: Parameters<typeof runAgentTurn>[4] = {},
+): Promise<{ history: NormalizedMessage[]; finals: string[]; checkpoints: string[]; requests: NormalizedRequest[] }> {
+  const cwd = await mkdtemp(path.join(tmpdir(), "keryx-review-gate-final-"));
+  const { provider, requests } = scriptedProvider(rounds);
+  const finals: string[] = [];
+  const checkpoints: string[] = [];
+  const io: AgentIO = {
+    write: () => undefined,
+    onSystem: () => undefined,
+    onAssistantText: (text) => finals.push(text),
+    onHistoryChange: (kind) => checkpoints.push(kind),
+  };
+  const history = managedReviewHistory();
+  const reviewGateState: ReviewGateScan = async () => (reviewOpen ? openManagedReview(cwd) : null);
+  await runAgentTurn(
+    io,
+    {
+      provider,
+      providerId: "scripted",
+      modelId: "m",
+      tools: [],
+      systemInstruction: "sys",
+      idSeq: fixedIdSeq(),
+      cwd,
+      maxRounds: 6,
+      reviewGateWait: async () => undefined,
+      reviewGateState,
+      ...over,
+    },
+    history,
+    "continue the review",
+    options,
+  );
+  return { history, finals, checkpoints, requests };
+}
+
+const PAUSED = "Paused: waiting for the reviewers to finish.";
+const reviewNudges = (history: NormalizedMessage[]): NormalizedMessage[] =>
+  history.filter((m) => m.provenance === "harness" && m.content.includes("The managed review"));
+
+test("AC4: with an open review package, a toolless reply the gate refuses is not emitted as final and the nudge is queued", async () => {
+  const { history, finals, checkpoints, requests } = await runToollessReviewTurn(true, [
+    [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "Still waiting." }, { kind: "model_end" }],
+  ]);
+  // The gate held the first stop: the model was asked again.
+  expect(requests).toHaveLength(2);
+  expect(reviewNudges(history)).toHaveLength(1);
+  // The held reply never reached the operator as the turn's answer ...
+  expect(finals).not.toContain(PAUSED);
+  // ... and only the reply the gate let through (nothing changed since the reminder) raised the final checkpoint.
+  expect(finals).toEqual(["Still waiting."]);
+  expect(checkpoints.filter((kind) => kind === "assistant_final")).toHaveLength(1);
+  // It stays in history as an interim message, ahead of the nudge, so the model sees what it said.
+  const pausedAt = history.findIndex((m) => m.role === "assistant" && m.content === PAUSED);
+  const nudgeAt = history.findIndex((m) => m.provenance === "harness" && m.content.includes("The managed review"));
+  expect(pausedAt).toBeGreaterThan(-1);
+  expect(nudgeAt).toBeGreaterThan(pausedAt);
+});
+
+test("AC4: without an open review package, the same toolless reply is final at once, as before", async () => {
+  const { history, finals, checkpoints, requests } = await runToollessReviewTurn(false, [
+    [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+    [{ kind: "text_delta", text: "This round must not run." }, { kind: "model_end" }],
+  ]);
+  expect(requests).toHaveLength(1);
+  expect(finals).toEqual([PAUSED]);
+  expect(checkpoints.filter((kind) => kind === "assistant_final")).toHaveLength(1);
+  expect(reviewNudges(history)).toHaveLength(0);
+});
+
+test("AC4: a session that ran no managed review emits the toolless reply first, without scanning for a package", async () => {
+  let scans = 0;
+  const { provider } = scriptedProvider([[{ kind: "text_delta", text: "Here is the answer." }, { kind: "model_end" }]]);
+  const order: string[] = [];
+  const io: AgentIO = {
+    write: () => undefined,
+    onSystem: (text) => order.push(`system:${text.trim()}`),
+    onAssistantText: (text) => order.push(`final:${text}`),
+  };
+  const reviewGateState: ReviewGateScan = async () => {
+    scans += 1;
+    return null;
+  };
+  await runAgentTurn(
+    io,
+    { provider, providerId: "scripted", modelId: "m", tools: [], systemInstruction: "sys", idSeq: fixedIdSeq(), reviewGateState },
+    [],
+    "hello",
+  );
+  expect(scans).toBe(0);
+  expect(order[0]).toBe("final:Here is the answer.");
+});
+
+async function planWithBlockedItem(): Promise<SlateSessionRef> {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-review-gate-blocked-plan-"));
+  await writeSlate(dir, () => ({ anchors: { root: dir, touched: [] }, course: {}, seeds: [] }));
+  await setExecutionPlan(dir, {
+    expectedRevision: 0,
+    items: [
+      { id: "dispatch", title: "Dispatch the reviewers", status: "blocked" },
+      { id: "consolidate", title: "Consolidate the findings", status: "pending" },
+    ],
+  });
+  return { dir, cwd: dir, opened: true };
+}
+
+const followThroughNudges = (history: NormalizedMessage[]): number =>
+  history.filter((m) => m.provenance === "harness" && m.content.includes("actionable items remaining")).length;
+
+test("AC4: a blocked plan item does not disable follow-through while the review package is open", async () => {
+  const slateSession = await planWithBlockedItem();
+  const { history } = await runToollessReviewTurn(
+    true,
+    [
+      [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "Still waiting." }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "Still waiting, again." }, { kind: "model_end" }],
+    ],
+    { planFollowThrough: true },
+    { slateSession },
+  );
+  expect(followThroughNudges(history)).toBe(1);
+});
+
+test("AC4 control: outside a managed review a blocked plan item still stops follow-through", async () => {
+  const slateSession = await planWithBlockedItem();
+  const { history, requests } = await runToollessReviewTurn(
+    false,
+    [
+      [{ kind: "text_delta", text: PAUSED }, { kind: "model_end" }],
+      [{ kind: "text_delta", text: "This round must not run." }, { kind: "model_end" }],
+    ],
+    { planFollowThrough: true },
+    { slateSession },
+  );
+  expect(followThroughNudges(history)).toBe(0);
+  expect(requests).toHaveLength(1);
 });

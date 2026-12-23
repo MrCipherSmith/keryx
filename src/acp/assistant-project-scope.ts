@@ -1,7 +1,7 @@
 // The assistant chat's session is bound to its own workspace (`~/.keryx/assistant`, `assistant-workspace.ts`), so
 // every tool the shell roster binds to the session root would act on that folder: the operator cards (`review_*`,
-// `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), `schedule_create` and
-// `schedule_list`. In the assistant profile each of them is replaced by a project-scoped copy: it takes a required
+// `flow_confirm`, `flow_complete_exceptions`, `flow_close`, `flow_reopen`, `external_apply`, `learn_*`,
+// `schedule_*`), `schedule_create` and `schedule_list`. In the assistant profile each of them is replaced by a project-scoped copy: it takes a required
 // `project` (a path, name or projectId from projects_list, resolved as project_session_send resolves it) and runs the
 // same tool bound to that project's root. A call that names no project, or one nobody knows, is refused before anyone
 // is asked.
@@ -118,10 +118,10 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
     };
   }
   if (sample.confirmationApplies !== undefined) {
-    scoped.confirmationApplies = (input) => {
+    scoped.confirmationApplies = (input, untrusted) => {
       const where = resolveNow(input);
       // Unknown project: the card path, whose confirmation refuses it.
-      return !where.ok || (toolFor(where.value.root).confirmationApplies?.(withoutProject(input)) ?? true);
+      return !where.ok || (toolFor(where.value.root).confirmationApplies?.(withoutProject(input), untrusted) ?? true);
     };
   }
   return scoped;

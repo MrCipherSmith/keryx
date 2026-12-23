@@ -16,8 +16,8 @@ import { formatDate } from '../i18n/format';
 
 const inputClass = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100';
 const monoClass = 'break-all font-mono text-xs text-slate-600';
-const flowStatuses: HubFlow['status'][] = ['initializing', 'ready', 'in-progress', 'implemented', 'completing', 'done'];
-const statusKeys = { initializing: 'statusInitializing', ready: 'statusReady', 'in-progress': 'statusInProgress', implemented: 'statusImplemented', completing: 'statusCompleting', done: 'statusDone' } as const;
+const flowStatuses: HubFlow['status'][] = ['initializing', 'ready', 'in-progress', 'implemented', 'completing', 'done', 'closed'];
+const statusKeys = { initializing: 'statusInitializing', ready: 'statusReady', 'in-progress': 'statusInProgress', implemented: 'statusImplemented', completing: 'statusCompleting', done: 'statusDone', closed: 'statusClosed' } as const satisfies Record<HubFlow['status'], string>;
 const projectPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
 function ErrorNotice({ error }: { error: unknown }) {

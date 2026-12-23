@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { ComponentProps } from "react";
 import type { Root } from "react-dom/client";
+import type { FlowCard } from "../platform/commands";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { ReviewDetailSnapshot } from "./ReviewDetailTypes";
 import type { ReviewCard } from "./types";
@@ -79,6 +80,29 @@ test("own replies, local unread markers and GitHub resolution remain independent
   expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close details"]')!.click());
   expect(document.activeElement).toBe(trigger);
+});
+
+test("the launch form does not start with a closed Flow", async () => {
+  const flow = (id: string, status: string): FlowCard => ({
+    id, dir: id + "-work", idValid: true, commandRef: null, title: "Work " + id, status, previousStatus: null, blocked: false,
+    owner: null, prUrl: null, baseBranch: null, tasksDone: 0, tasksTotal: 0, acTotal: 0, acConfirmed: 0, updatedAt: null,
+    completionExceptions: false, error: null,
+  });
+  const launch = async (own: FlowCard) => {
+    await act(async () => root.render(null));
+    await act(async () => root.render(createElement(ReviewDetail, {
+      cwd: "/project", repo: "org/repo", repositoryId: "repo-node", viewer: "me", card: card(9), load: async () => detail(9),
+      flow: own, projectFlows: [own], reviewModels: [{ provider: "p", model: "m", label: "M" }],
+      runCommand: async () => ({ version: 1 as const, runs: [] }), onClose: () => root.render(null),
+    })));
+    expect(document.querySelector(".review-associated-flow")?.textContent).toBe(`Flow #${own.id} · ${own.title}`);
+    await act(async () => document.querySelector<HTMLButtonElement>(".review-detail-actions .btn-primary")!.click());
+    const picker = [...document.querySelectorAll("label")].find(l => l.textContent?.startsWith("Associated Flow"));
+    return picker!.querySelector("select")!.value;
+  };
+  expect(await launch(flow("020", "in-progress"))).toBe("020");
+  expect(await launch(flow("010", "closed"))).toBe("");
+  await act(async () => root.render(null));
 });
 
 test("late PR detail and identity mismatches never expose another request's discussion", async () => {

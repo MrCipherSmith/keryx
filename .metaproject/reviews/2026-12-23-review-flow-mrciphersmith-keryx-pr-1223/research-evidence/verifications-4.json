@@ -1,0 +1,31 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "3 findings, 3 executed: 3 confirmed",
+  "verifications": [
+    {
+      "finding": "review-degradation-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts` (createCallDiagnostics, fake clock, the PR's own other-turn case with the other call's id varied) -> 2 pass, 4 fail. In call.exec and in batch.spawn.wait, a turn whose own call has ended gets 3 dumps in 60 min while another turn runs `child-call`, and 0 while the other turn runs a call with the same provider id (`call_idx:0` or `spawn_subagent#0`). `bun run f001.ts` from verifier-pass-2, re-run here: the real compat and Gemini adapters give those repeating ids when the server sends none, and concurrent real runAgentTurn calls register them unchanged. Limits: the compat id is `call_idx:<index>`, not `call_<index>` as the record writes it; a server-sent id is passed through and did not collide; the parked state was set through the diagnostics API; an abandoned child or a second ACP session as the source of the other call was not run separately."
+    },
+    {
+      "finding": "review-degradation-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (docs/docs/guides/shell-startup.md:76-78) says \"this Shell\" and the message \"is answered with a \\\"Not saved\\\" notice\", with no surface limit; CHANGELOG.md:25 makes the same claim right after naming both Shells. Outside tests the notice has one print site, src/tui/tui-shell.ts:10240 (read, not run)."
+    },
+    {
+      "finding": "review-pr-contract-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (shell-startup.md:76-78), CHANGELOG.md:25 and the PR body in pr-context.md state the notice without limiting it to the full-screen Shell. `git diff f36105b7 -- src/commands/shell.ts` holds only the two save() guards that now call noteSaveRefused(), which journals. The one print site is src/tui/tui-shell.ts:10240 (read, not run). The loops were driven directly, not through `keryx shell --no-tui`."
+    }
+  ],
+  "stats": {
+    "confirmed": 3,
+    "refuted": 0,
+    "unverifiable": 0,
+    "not_checked": 0
+  }
+}

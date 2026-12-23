@@ -25,9 +25,9 @@ const ORDINARY = words(
     "keys? (?:bindings?|binds?|shortcuts?|press(?:es)?|events?|handlers?|maps?|names?|types?|differences?|questions?|ideas?|metrics?|decisions?|risks?|results?|features?|points?|requirements?)",
     "key value (?:stores?|pairs?)",
     "(?:primary|foreign|cache|sort|partition|composite|index|arrow|hot|shortcut|translation|i18n|react) keys?",
-    "(?:exit|status|return|error|http|response|country|zip|postal|source|area|dial) codes?",
+    "(?:exit|status|return|error|http|response|country|zip|postal|source|area|dial) codes?(?! (?:from|in|sent|via|of) (?:the |your |an? )?(?:sms|text|e ?mail|message|phone|app|authenticator))",
     "(?:commit|git|file|content|image|build|merge|tree|blob) hash(?:es)?",
-    "password (?:hash\\p{L}*|managers?|polic(?:y|ies)|strength|rules?|requirements?|librar(?:y|ies))",
+    "password (?:hash(?:ing|ers?)|managers?|polic(?:y|ies)|strength|rules?|requirements?|librar(?:y|ies))",
     "secret (?:scann\\p{L}*|managers?|stores?|management|detection)",
     "(?:лимит|количеств|числ|бюджет|расход|стоимост)\\p{L}* токен\\p{L}*",
     "(?:первичн|внешн|составн|уникальн)\\p{L}* ключ\\p{L}*",
@@ -48,7 +48,7 @@ const CREDENTIAL = words(
     "(?:login|sign in|account) (?:details|info(?:rmation)?)",
     "pin (?:codes?|numbers?)|(?:your|my|card|sim) pin",
     "(?:seed|recovery|backup) phrases?|mnemonic",
-    "connection strings?|dsn|(?:database|db|postgres|mongo|redis|webhook) (?:url|uri)|session cookies?",
+    "connection strings?|dsn|(?:database|db|postgres|mysql|mongo|redis|webhook) (?:url|uri)|session cookies?",
     "\\.env(?!\\p{L})|\\.npmrc|\\.netrc|\\.pgpass|\\.pypirc|id (?:rsa|dsa|ecdsa|ed25519)|kubeconfig|auth\\.json|\\.?pem|authorization headers?",
     "парол\\p{L}*|секрет\\p{L}*|токен\\p{L}*|пин(?: ?код\\p{L}*)?|пасс(?:ворд\\p{L}*)?|кред(?:ы|ов|ам|ами|ах|енш\\p{L}*)",
     "(?:приватн|закрыт|секретн|api|апи|ssh)\\p{L}* ?ключ\\p{L}*|ключ\\p{L}* (?:api|апи|ssh|доступа|шифрования|подписи)",
@@ -63,15 +63,16 @@ const PIN = words("PIN", "u");
 /** A verb that asks the owner to hand something over. What follows may be a secret whatever it is called. */
 const HANDOVER = words(
   [
-    "paste|enter|provide|supply|submit|insert|input|send|give|share|drop|fill in|type (?:in|the|your)|tell (?:me|us)",
-    "(?:вставь|введи|пришли|скинь|дай|отправь|напиши|скажи|сообщи|укажи|назови|продиктуй|передай)(?:те)?",
+    "paste|enter|provide|supply|submit|insert|input|send|give|share|drop|write|upload|copy|post|reply with|fill in|type (?:in|the|your)|tell (?:me|us)",
+    "(?:вставь|введи|пришли|скинь|дай|отправь|напиши|скажи|подскажи|покажи|сообщи|укажи|назови|продиктуй|передай)(?:те)?",
   ].join("|"),
 );
 
 /** Only may be a secret: a key nobody listed as ordinary, a short name for a password, or a bare value asked for. */
 const MAYBE_SECRET = words(
   [
-    "keys?|ключ(?:а|у|ом|е|и|ей|ам|ами|ах)?|pass|pw",
+    "keys?|ключ(?:а|у|ом|е|и|ей|ам|ами|ах)?|pass|pw|digits|service accounts?",
+    "(?:what|which|какой|какие)? ?(?:codes?|код)\\s*[?.!]?\\s*$",
     "what(?:'s|\u2019s| is) (?:the|your)[^.?!\\n]*(?<!\\p{L})(?:codes?|tokens?|pins?|values?|hash(?:es)?|cookies?|certificates?|strings?)",
   ].join("|"),
 );

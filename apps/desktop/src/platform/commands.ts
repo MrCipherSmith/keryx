@@ -264,6 +264,10 @@ export interface FlowCard {
   acConfirmed: number;
   updatedAt: string | null;
   completionExceptions: boolean;
+  /** Flow 565: set only while `status` is `closed`. */
+  closureKind?: string | null;
+  closureReason?: string | null;
+  closedAt?: string | null;
   error: string | null;
 }
 

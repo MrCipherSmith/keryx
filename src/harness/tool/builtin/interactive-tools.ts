@@ -38,6 +38,11 @@ export interface InteractiveToolResult {
   };
   /** `shell_exec` only: how the command ended, as facts rather than the words in `output` (ADR-0003). */
   shellRun?: ShellRunFacts;
+  /**
+   * Set by the driver, never by a tool: the call's operator card was put to a person and not confirmed. `unanswered` is
+   * how long it waited when nobody answered; absent, the person said no. The review gate reads it (completion-gate.ts).
+   */
+  unconfirmedCard?: { tool: string; package?: string; unanswered?: string };
 }
 
 /**
@@ -109,6 +114,8 @@ export interface InteractiveToolContext {
    * Absent in `keryx shell`; every other tool ignores it.
    */
   toolCallId?: string;
+  /** `review_dispatch` only: the host's own `spawn_subagent`, wrapped for this turn, that starts its reviewers. */
+  reviewerSpawnTool?: InteractiveTool;
   /**
    * Where the turn this call runs in began (`keryx acp`, `work-origin.ts`): a tool that starts work outliving the call
    * (a managed child, a message to one, a nested shell, a text for a project's session) hands it on, so that work asks as its turn does.
@@ -117,7 +124,8 @@ export interface InteractiveToolContext {
   /**
    * `spawn_subagent` only: the parent turn's own gate — its approver, permission mode, plan posture and
    * auto-approval notice, read live. A `general` child answers its mutating calls through exactly these,
-   * so it has the parent's permissions and no more. Every other tool ignores it.
+   * so it has the parent's permissions and no more. `review_dispatch` gets `ownerRisk` alone,
+   * for the reviewers it spawns. Every other tool ignores it.
    */
   parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation" | "ownerRisk"> & {
     /** The parent's publish-lease view, so a child's `git push` meets the same floor as the parent's. */
@@ -178,6 +186,8 @@ export interface InteractiveTool {
         readonly title?: string;
         /** A second yes (`ApprovalMeta.cardChoice`): a surface that cannot show it offers the plain yes only. */
         readonly choice?: CardChoice;
+        /** Why Auto mode may not answer this card although the tool has `autoModeGrant`: the operator is asked instead. */
+        readonly autoModeRefusal?: string;
       }
     | {
         readonly error: string;
@@ -188,9 +198,15 @@ export interface InteractiveTool {
   /**
    * Whether THIS call needs the `confirmation` card. Absent: every call does. False: the call goes through the ordinary
    * gate of its risk and mode (the assistant's `project_request_answer` on a request it may answer itself; a request it
-   * may not answer always takes the card). Synchronous, with no side effect.
+   * may not answer always takes the card). `untrusted`: outside text was read before this call. Synchronous, with no side
+   * effect.
    */
-  confirmationApplies?: (input: Record<string, unknown>) => boolean;
+  confirmationApplies?: (input: Record<string, unknown>, untrusted?: boolean) => boolean;
+  /**
+   * The owner's own message already covers THIS write, so a session in Ask runs it as one in Trust does. Only for a call
+   * whose own check decided so in code; outside text read before it, a card, a risk and a hook still ask.
+   */
+  coveredByOwner?: (input: Record<string, unknown>) => boolean;
   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
   confirmationDeclined?: (token: string) => void;
   /**

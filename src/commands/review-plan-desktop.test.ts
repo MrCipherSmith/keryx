@@ -11,6 +11,7 @@ import { formatRecordLine } from "../review/dispatch-usage";
 import { checkDispatch } from "../review/dispatch-check";
 import { PR_CONTEXT_FILE } from "../review/pr-context";
 import type { SliceEntry, SliceManifest } from "../review/slice";
+import { BATCH_LOOKUPS } from "../review/reviewer-brief";
 import { writeWaveDrivers } from "../review/wave-drivers";
 import { resolveReviewWave } from "../review/wave-key";
 import type { PlanDeps, ReviewPlan } from "./review-plan";
@@ -89,6 +90,7 @@ test("fix, new and second-look drivers prepare their own validated contracts and
   expect(queue.blocked).toEqual([]);
   expect(queue.routedOut).toEqual(["review-style"]);
   expect(queue.calls).toHaveLength(3);
+  for (const call of queue.calls) expect(call.task.split(BATCH_LOOKUPS)).toHaveLength(2);
   const fix = payloads.find(p => p.is_fix_round)!;
   expect(fix.skill_path).toBe(definition);
   expect(fix.review_context.git.base).toBe("3".repeat(40));
@@ -191,6 +193,47 @@ test("fix, new and second-look drivers prepare their own validated contracts and
   const compact = JSON.parse(readFileSync(path.join(root, smaller), "utf8"));
   expect(compact.calls[0].context_files).toEqual(queue.calls[0].context_files.slice(0, -1));
   expect(payloads.at(-1)?.review_context.token_policy.omissions).toContain("Pinned source src/a.ts: model routing refused the larger context.");
+});
+
+test("a fix driver on a later pass of round 1 labels its prior findings round 1", async () => {
+  const head = git(root, ["rev-parse", "HEAD"]);
+  const slices = [slice("slice-01", 1000, "fix")];
+  const manifest = manifestOf(slices);
+  const finding = { id: "F-001", reviewer: role, severity: "major", problem: "Unexpected fallback", impact: "Wrong value",
+    suggested_fix: "Handle missing input", evidence: "fixture assertion", confidence: "high", class_scope: { sites: ["src/a.ts:1"], enumeration_method: "Read the local consumers" } };
+  record("manifest.json", {}); record("slices/manifest.json", manifest); record("prior_findings.json", [{ id: finding.id, finding }]);
+  record("scope-files.json", { files: ["src/a.ts"], changedLines: 10 });
+  writeFileSync(path.join(dir, "slices", slices[0]!.path), "x".repeat(1000));
+  const roundOf = (previous: unknown) => ({ v: 1, round: 1, source: "local-package", sourcesTried: [], previous, mode: "delta",
+    range: { base: "3".repeat(40), head }, fixHunks: [], newHunks: [], carried: [] });
+  const previousPackage = ".metaproject/reviews/previous-pass";
+  mkdirSync(path.join(root, previousPackage), { recursive: true });
+  writeFileSync(path.join(root, previousPackage, "round.json"), JSON.stringify(roundOf(null)));
+  record("round.json", roundOf({ reviewId: "previous-pass", reviewedHead: "3".repeat(40), packagePath: previousPackage }));
+  writeFileSync(path.join(root, PR_CONTEXT_FILE), JSON.stringify({ pr: { url: ref, headSha: head, baseSha: base, state: "OPEN" }, flows: [] }));
+  writeFileSync(path.join(dir, "pr-context.md"), "PR");
+  mkdirSync(path.dirname(path.join(root, definition)), { recursive: true });
+  writeFileSync(path.join(root, definition), "---\nname: review-team\ndescription: test reviewer\nmodel_tier: light\n---\nReview");
+  const plan: ReviewPlan = { v: 1, package: dir, target: { kind: "pr", ref, base, head },
+    round: { number: 1, mode: "delta", previous: "previous-pass", source: "local-package", range: { base: "3".repeat(40), head }, fixHunks: 1, newHunks: 0, priorFindings: 1, carried: 0, line: "" },
+    slices: { fix: [], new: [] }, roster: [role], dispatches: 1, minutes: { min: 1, max: 2 },
+    overThreshold: false, overReasons: [], planKey: "key", warnings: [], next: "dispatch" };
+  const drivers = await writeWaveDrivers({ packageDir: dir, manifest, sliceDir: path.join(dir, "slices"), reviewers: plan.roster });
+  const payloads: Array<{ is_fix_round: boolean; prior_findings?: unknown[] }> = [];
+  const run: PlanDeps["run"] = async args => {
+    if (args[0] === "tier") return { stdout: JSON.stringify({ model: { ...model, dispatchable: true } }), stderr: "", exitCode: 0 };
+    const payload = JSON.parse(readFileSync(path.join(root, args[args.indexOf("--payload") + 1]!), "utf8"));
+    const exists = (file: string) => existsSync(path.join(root, file));
+    const checked = await checkDispatch([payload], { manifest, pathExists: exists, prContext: { exists } });
+    expect(checked.errors).toEqual([]);
+    payloads.push(payload);
+    return { stdout: "", stderr: "", exitCode: checked.ok ? 0 : 1 };
+  };
+  const queueFile = await prepareDesktopDispatch(root, plan, base, manifest, drivers, { ...context, headSha: head }, run);
+  expect(JSON.parse(readFileSync(path.join(root, queueFile), "utf8")).blocked).toEqual([]);
+  expect(payloads).toHaveLength(1);
+  expect(payloads[0]!.is_fix_round).toBe(true);
+  expect(payloads[0]!.prior_findings).toEqual([{ round: 1, finding, claimed_disposition: "unreported" }]);
 });
 
 test("a 33-call plan uses original slice waves that the host admits and refuses an exhausted wave", async () => {

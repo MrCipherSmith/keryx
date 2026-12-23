@@ -171,6 +171,9 @@ The columns of the pull request board follow the GitHub state of the pull reques
 work is shown on each card, list row and PR panel in a work row:
 
 - **Flow.** **Flow #N · stage** opens the Flow linked to the pull request.
+  When several are linked, an open one is shown before a done one, and a closed
+  one last. A closed Flow is never picked for work: a new session of the pull
+  request is not linked to it, and a review does not preselect it.
   Without one, the slot reads **Create Flow**: it opens the PR's session with
   an unsent prompt to create a Flow for this pull request. When a new Flow
   package appears within 15 minutes, the work row asks **Link Flow #N** or
@@ -195,8 +198,8 @@ the card was fetched. **Review orchestrator** is on by default. Turn it off to r
 one source reviewer with single-reviewer coverage. Once a PR has a Review, its panel offers **Open in Reviews**: the
 review card opens the conversation created at launch. Its activity shows the
 revision, changed files, checks, reasons for the plan and current stage. The
-initial round compares the PR head with its merge base. An update round uses
-the comparison range recorded for that round. You can return to the card later, cancel an
+initial round compares the PR head with its merge base. A later pass or a later
+round uses the comparison range recorded for it. You can return to the card later, cancel an
 active review or retry an interrupted one. Windows and worktrees share an active
 run when the verified GitHub account, PR, and base and head commits match.
 The default time limit is 1,200 minutes for an automatic orchestrated review, 400 minutes for a manual orchestrated review and 30 minutes for a single reviewer. Set a shorter time or token budget in the launch form. Scheduled reviews keep the time and token budget of their rule.
@@ -239,36 +242,68 @@ changes. When the report gives you options for a finding, select the answer you
 want to include with that finding. Other questions let you keep or dismiss the
 finding and highlight the recommended action.
 
+The draft can also carry notes that keryx adds itself:
+
+- **Shortened to fit GitHub's review size limit.** A body over 60,000 characters
+  is shortened step by step until it fits. First, minor, pre-existing and scope
+  findings keep only their claim. Then blocker and major findings drop their
+  evidence but keep impact and fix. Last, minor findings are counted, not listed.
+  The full text stays in the review package. A body you edited is never
+  shortened: if it is too long, submitting is refused until you cut it.
+- **Not verified.** The pass over dependent files raised blocker or major
+  findings that the round did not check. The note names their files and lines.
+- **Accepted by Auto mode, no person confirmed it.** What Auto mode accepted for
+  you in this review; see [Permission modes](guides/permission-modes.md).
+
+If the draft is refused because it is not in English, the message quotes the
+first line that is not. Translate that line, or put a quotation in backticks.
+
 **Save locally** preserves the draft and its selected answers for the next time
 you open this review.
 Choose **Submit review** and confirm in the Desktop prompt to write to GitHub.
 Keryx rechecks the GitHub account,
-repository, and reviewed revision before submitting.
+repository, and reviewed revision before submitting. A published review is also
+recorded in the pull request's `review.json`, once per round and head.
 
-If new commits were pushed on top of the reviewed commit, the dialog names both
-commits and offers **Publish as is for** the reviewed commit instead. That
-review is a comment only, without inline comments, and its first line says
-which commit was reviewed and that the PR has moved on. If more commits arrive
-before you submit, refresh the preview. If the PR was closed, its base changed,
-or its history was rewritten, you can still save the draft locally.
-If a newer round of the same review exists, this round offers neither **Publish
-as is** nor **Update review to**: publish from the newer round once it finishes,
-or, if that round ended without a result, start a new round or save this draft
-locally.
+A round is one answer to the author. Until it is published or skipped, a new
+head is a new **pass** of the same round: the round number, the Review and the
+finding ids stay. If new commits arrived after the last pass, the dialog offers,
+in this order:
 
-In the Review panel, the same dialog also offers **Update review to** the new
-commit. It starts the next round of the same Review on the PR's current head,
-with the previous round's settings except automatic publication, which you
-decide again for the new round. Your answers to findings carry over by finding
-id. If the current head already has a review attempt, Desktop shows that
-attempt instead of starting another.
+1. **Catch up round to** the new commit (the primary action): a new pass of the
+   same round. It reviews the delta from the previous pass, or the whole range
+   with the round's findings in context if history was rewritten.
+2. **Publish as is for** the reviewed commit, when the new commits sit on top of
+   it: a comment only, without inline comments, whose first line says which
+   commit was reviewed and that the PR has moved on.
+3. **Save locally** or **Skip publication**.
+
+Publication sends the result of the round's last pass, and your answers to
+findings carry over between passes by finding id. An earlier pass cannot be
+published once a later one exists. A move of the base branch alone (same head)
+is not a move: publish as usual. If more commits arrive before you submit,
+refresh the preview. A merged PR takes a comment only, without inline comments
+when it was merged at another commit than the reviewed one. If the PR was closed
+without merging, you can still save the draft locally. If a newer round of the
+same review exists, publish from the newer round once it finishes, or, if that
+round ended without a result, save this draft locally. A review package imported
+as **Existing review** never counts as a newer round.
+
+Publishing or **Skip publication** closes the round: no further pass opens in
+it. A **new round** opens only after that and after the author answers, with a
+new head or a new review request for your account. A comment in the discussion
+is not an answer. The new round is a delta from the published head.
+
+A pass or a new round takes the round's launch settings, except automatic
+publication, which you decide again.
 
 ### Follow Reviews and their rounds
 
 Open **Reviews** (**⌘3**) to see one Review per pull request. Every run on
-that pull request is a round of the same Review: the first review, each
-**Update review** and each scheduled re-review. A round keeps its attempts,
-such as a retry after an interruption. Reviews started from Desktop, by a
+that pull request belongs to the same Review: the first review, each catch-up
+pass and each new round, including scheduled ones. A round keeps its passes,
+one per head it reviewed, and their attempts, such as a retry after an
+interruption. Reviews started from Desktop, by a
 review rule, or by an agent session with `keryx review complete` or
 `keryx review publish` all appear here; the panel names the source as
 **Manual**, **Scheduled**, **Existing review** or **Session**. A review a
@@ -282,29 +317,49 @@ rewritten. The list shows the same Reviews with their state, freshness,
 latest findings and total tokens. Filter by state or freshness (**Current**,
 **Behind**, **Unknown** when the PR head could not be read). Reviews of closed
 pull requests and archived reviews are hidden until you select **Show
-closed**. The panel lists the rounds newest first, with the report, findings
-and publication of the selected round.
+closed**. The panel lists the rounds newest first, each with its passes
+(**Round N · pass M**), and the report, findings and publication of the
+selected round. Above them it offers the next step for the current head:
+
+| Next step | When |
+|---|---|
+| **Catch up round** | The round is not published and the head moved past its last pass. |
+| **Publish** | The round reviews the current head and waits for your publication decision. |
+| **Awaiting author** (no action) | The round was published or skipped and the head has not moved. |
+| **New round** | The author pushed after publication or the skip. |
+
+The panel does not see a review re-request on an unchanged head, so it shows
+**New round** only for a new head. A PR card whose review is behind shows
+**Review · round N · behind**.
+
+In a session, the review card follows the round, not one attempt. When the PR
+moves past the last pass it offers **Catch up to** the new commit, which sends a
+continuation turn in the same session; after publication and a new head it
+offers **New round**. If the session is busy or archived, the pass runs in the
+background with the same settings.
 
 The command line reads the same Reviews: `keryx review reviews --json` lists
-them, and `keryx review advance --json` opens an update round, as
+them, `keryx review catch-up` adds a pass to an unpublished round, and
+`keryx review advance --json` opens a new round, as
 [CLI reference](cli-reference.md) describes.
 
 ### When the pull request moves during a review
 
-A round reviews the commit it started on and is never interrupted when new
-commits arrive; its result stays true for that commit. After the round, the
-Review shows as **Behind**, and the publication dialog offers **Update review
-to** the new commit or **Publish as is for** the reviewed commit, as described
-above.
+A pass reviews the commit it started on and is never interrupted on its own
+when new commits arrive; its result stays true for that commit. Before
+publication the Review then shows as **Behind** and offers **Catch up round**.
+After publication a new head is the author's answer and offers **New round**.
+A move of the base branch alone does neither.
 
-Each Review stores an `on_head_move` choice that tells an agent session what
-to do when the head moves during a round: `ask` (the default), `follow`
-(finish the round, then open an update round) or `ignore` (finish the round
-and leave the Review behind). The review-orchestrator skill reads it in its
-**Head moved** procedure: with `ask` it offers **Update after this round
-finishes** or **Stop and start on the new head**. Desktop has no control to
-change the value yet, so every Review uses `ask`, and a round Desktop runs
-keeps its range; start the update from the publication dialog.
+Each Review stores an `on_head_move` choice that governs passes: `ask` (the
+default for a manual review), `follow` (queue the pass after the current one
+finishes, and a new round once the author answers a published one) or `ignore`
+(queue nothing; the Review stays behind). **Follow review** on the PR card
+counts as `follow`. The review-orchestrator skill reads the choice in its
+**Head moved** procedure: with `ask` it offers **Catch up after this pass
+finishes** or **Stop and catch up now**. Desktop has no other control to change
+the value yet, and a pass Desktop runs keeps its range; catch up from the
+session card, the panel or the publication dialog.
 
 ### Fix findings
 
@@ -315,9 +370,9 @@ session with an unsent prompt that names the reviewed round and commits, the
 number of open blocker, major and minor findings, and the command that reads
 them. Info findings are left out. Read and edit the prompt, then send it.
 
-- Without a linked Flow, the prompt asks the agent to create a fix Flow, and
+- Without a linked Flow, or when every linked Flow is closed, the prompt asks the agent to create a fix Flow, and
   the work row then offers **Link Flow #N**, as with **Create Flow**.
-- With a linked Flow, the prompt asks for a fix round in that Flow, and no
+- With a linked Flow that is not closed, the prompt asks for a fix round in that Flow, and no
   new Flow is linked.
 
 ### Watch PRs while Desktop is closed
@@ -348,9 +403,9 @@ The Automation tab of the PR panel shows why a rule is waiting, started or skipp
 
 ### Keep your review of a PR current
 
-On the card of an open PR you review (not one you wrote), **Follow review** keeps your Keryx review of it up to date; the button then reads **Following review**. It runs through the **PR watcher**, so enable that first. On each poll, a followed PR whose base or head has moved past the review's latest round gets one update round of that review, once no attempt of the review is queued, running or being cancelled. Each range gets one attempt, and the watcher starts at most three update rounds per poll. Update rounds never publish: publish from the review as before.
+On the card of an open PR you review (not one you wrote), **Follow review** keeps your Keryx review of it up to date; the button then reads **Following review**. It runs through the **PR watcher**, so enable that first. On each poll, once no attempt of the review is queued, running or being cancelled, a followed PR gets one of two things. An unpublished round whose head moved gets a pass of the same round. A published or skipped round gets a new round after the author answers with a new head or a new review request. A move of the base alone queues nothing. Each head gets one attempt per round, and the watcher starts at most three per poll. Neither a pass nor a new round publishes: publish from the review as before.
 
-Follow keeps an existing review current; it does not start one, so a PR you have not reviewed with Keryx yet is left alone. Following a PR you have no subscription for subscribes it to every topic. Turning following off keeps the topics, and unsubscribing turns following off. When the round cannot start for a temporary reason (`unavailable`), the next poll tries again; any other refusal waits for the next head commit. Each attempt is recorded in the PR's activity.
+Follow keeps an existing review current; it does not start one, so a PR you have not reviewed with Keryx yet is left alone. Following a PR you have no subscription for subscribes it to every topic. Turning following off keeps the topics, and unsubscribing turns following off. When a pass or round cannot start for a temporary reason (`unavailable`), the next poll tries again; any other refusal waits for the next head commit. Each attempt is recorded in the PR's activity.
 
 ## Install
 
@@ -590,6 +645,27 @@ the session list, the menu bar or with ⌘J puts focus on its card once it is
 shown. A decision keryx asks only you to take
 (close a review round, waive a gate) is a card with No and Yes; Esc says No.
 The assistant chat shows its approvals in the same card, above its message box.
+
+A permission request that is not answered within 30 minutes is withdrawn: the
+card closes, the call is denied and the chat says why. Set
+`KERYX_ACP_PERMISSION_TIMEOUT_MS` to change the limit.
+
+When the model provider fails for a moment (an overload, a 5xx, a stream cut
+short), the session retries inside the same turn for about five minutes; you do
+not need to send "continue". **Stop** ends the wait. See
+[Interactive shell recovery](shell-recovery.md).
+
+When the model call still fails, or you stop the turn before the agent replied
+or ran a tool, your message shows **No reply** with a **Retry** button. Retry
+sends the same message again, attachments included, as a new message at the end
+of the chat; the older copy loses its mark. The mark is still there after you
+reopen the session. After a failed call the agent does not act on the
+unanswered message when you send something else, unless you repeat it, build on
+it or ask it to continue. There is no Retry while a turn runs, on a message
+whose attachments the saved history does not keep, or on a review request:
+start the review again instead.
+A message that came from Telegram, Team Hub or the assistant has the note without
+the button: send it again from where it was written.
 
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch
@@ -939,7 +1015,7 @@ follows macOS appearance and applies the palette saved for the current mode.
   when nothing waits. The **Needs you** filter in the toolbar narrows the board
   to the blocked flows or to the flows waiting for your next step;
 - one lane per status (Initializing, Ready, In progress, Implemented,
-  Completing, Done; Done is collapsed); a blocked flow stays in its lane with a
+  Completing, Done, Closed; Done and Closed are collapsed); a blocked flow stays in its lane with a
   red badge. Click the badge to see why the flow is blocked (or that the reason could not be read) and to unblock it;
 - cards show tasks done/total, confirmed criteria, owner and PR;
 - ⌘F searches by title or id; there is a board and a list view;
@@ -954,6 +1030,14 @@ stays off until the criteria are frozen). Adding a task, recording an attempt an
 are in the Tasks tab. Commands with their own gates (`complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`) are offered as "copy
 command" for a terminal.
+
+A `closed` flow sits in the Closed lane with its closure kind and is not counted
+as done. It is read-only: actions are disabled, there is no **Work on this flow**
+button, and the only copy command is `keryx flow reopen`.
+
+A flow whose `flow.json` cannot be read, or names no status, takes no state or
+task action either, because it may be closed. The panel says so; repair the file
+first.
 
 **Work on this flow** opens a new session linked to the flow and fills its
 composer with a prompt to continue it; nothing is sent until you press

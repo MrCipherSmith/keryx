@@ -171,6 +171,25 @@ test("matches related flow by explicit id, PR URL, issue URL, and branch", async
   expect((await findRelatedFlow({ cwd: ROOT, target: { kind: "branch", ref: "feature-branch-match" } }))?.id).toBe(branch.flow.id);
 });
 
+test("a review is filed under the flow still open on the PR, and under a closed one only when no other matches", async () => {
+  await fresh();
+  const service = createFlowService(makeDeps());
+  const prUrl = "https://github.com/acme/app/pull/77";
+  const target = { kind: "pr", ref: prUrl };
+  const older = await createStartedFlow("Older flow");
+  await service.implemented({ cwd: ROOT, id: older, prUrl });
+  await service.close({
+    cwd: ROOT, id: older, kind: "abandoned", reason: "restarted",
+    confirm: async () => ({ operatorWords: "yes", confirmedVia: "terminal" as const }),
+  });
+  expect((await findRelatedFlow({ cwd: ROOT, target }))?.id).toBe(older);
+
+  const live = await createStartedFlow("Live flow");
+  await service.implemented({ cwd: ROOT, id: live, prUrl });
+  expect(await findRelatedFlow({ cwd: ROOT, target })).toMatchObject({ id: live, reason: "pr-url" });
+  expect((await findRelatedFlow({ cwd: ROOT, flowId: older, target }))?.id).toBe(older);
+});
+
 test("attach-review creates required artifacts and does not mutate flow.json", async () => {
   await fresh();
   const flowId = await createStartedFlow();

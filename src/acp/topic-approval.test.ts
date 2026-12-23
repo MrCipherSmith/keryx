@@ -72,6 +72,21 @@ describe("what stays in Desktop", () => {
     expect(shell(line)).toMatchObject({ kind: "card", denyOnly: false });
   });
 
+  test("a secret on the line under its label", () => {
+    // Made up, and put together here so that no scanner reads one in the file.
+    const value = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+    const secret = { kind: "desktop", why: "It may hold a secret." } as const;
+    expect(shell(`cat > notes.txt <<'E'\npassword:\n${value}\nE`)).toEqual(secret);
+    expect(shell(`echo 'API key:\n\n${value}'`)).toEqual(secret);
+  });
+
+  test.each([
+    "cat > notes.txt <<'E'\nTokens:\n- list every design token\nE", "echo 'Password:\nrequired'", "git log --grep 'secret'\ngit status",
+    "echo 'Commits by key:\n0123456789abcdef0123456789abcdef01234567'",
+  ])("ordinary text under such a word still gets both buttons: %s", (line) => {
+    expect(shell(line)).toMatchObject({ kind: "card", denyOnly: false });
+  });
+
   test("a request that has no one-time yes and no", () => {
     expect(ask("shell_exec", { command: "ls" }, {}, { options: permissionOptionsFor(base).filter((option) => option.kind !== "allow_once") })).toEqual({ kind: "desktop", why: "It has no one-time answer." });
   });

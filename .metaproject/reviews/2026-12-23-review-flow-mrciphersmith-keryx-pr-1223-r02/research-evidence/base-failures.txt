@@ -1,0 +1,6 @@
+Base f36105b7c, worktree review-1223-base: bun test --timeout 20000 src/lib/hub-machine/bridge.network.test.ts
+(fail) actual supervised cancellation retains the earlier owned patch as an honest partial result [10658.78ms]
+ 29 pass
+ 1 fail
+Ran 30 tests across 1 file. [66.05s]
+Base: native-runtime.cancel + bridge.control.network: 9 pass 4 fail, incl. all three s2 failures

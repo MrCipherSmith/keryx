@@ -20,6 +20,7 @@ know CLI commands - recognize the intent and route it yourself.
 | "Создай PR и доведи до merge" | create and merge | [manage.md](manage.md): review/fix, merge into base, then `flow implemented --pr <url>` |
 | "Заверши фло / закрой стори / finish the flow" | complete | [complete.md](complete.md): confirm ACs, `flow complete` |
 | "Фло застрял / поставь на паузу" | block | `flow block <id> --reason` / `flow unblock` |
+| "Работа уже смержена или брошена / закрой без завершения" / "close this flow, the work landed elsewhere" | close | [complete.md](complete.md), "When the flow will not complete": offer `flow close`; only the operator's yes closes it |
 
 Ambiguous ("сделай эту фичу" without flow context): if the work is
 non-trivial and multi-step, propose starting a flow; for one-liners just do
@@ -72,7 +73,9 @@ A `flow-next`
 action without a `dispatch` block only REPORTS the flow's next task; with one
 it DISPATCHES a keryx agent, unattended, to work that task in a throwaway
 worktree and record exactly one closing fact (`task done` only on a green
-`keryx health gate`, otherwise `attempt failed|blocked`). A killed dispatch's
+`keryx health gate`, otherwise `attempt failed|blocked`; none when the operator
+closed the flow meanwhile: the outcome is `flow-closed` and the attempt stays
+open, to be ended after a reopen). A killed dispatch's
 spend reservation is closed with `keryx trigger resolve <runId> --spent
 <usd>`. Full reference: `keryx trigger --help`.
 

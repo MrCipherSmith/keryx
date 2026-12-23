@@ -130,13 +130,14 @@ test("one summary per Review with state, freshness, rounds and latest findings; 
   expect(reviewNeedsViewer(archivedReview!)).toBe(false);
   expect(waiting).toMatchObject({ state: "needs_answer", freshness: { kind: "current" }, latestRound: 1, findings: null });
   expect(published).toMatchObject({
-    state: "published", latestRound: 2, tokens: 240, source: "manual", onHeadMove: "ask", closedAt: null,
+    // Flow 566 (R1): the second head before publication is pass 2 of round 1, not round 2.
+    state: "published", latestRound: 1, tokens: 240, source: "manual", onHeadMove: "ask", closedAt: null,
     findings: { blocker: 0, major: 1, minor: 0, info: 0 }, publication: "published",
     freshness: { kind: "behind", commits: 3, rewritten: false }, reviewed: second, archived: false,
   });
   expect(published!.card?.headSha).toBe(sha("d"));
-  expect(published!.rounds.map(r => [r.number, r.headSha, r.previousRunId])).toEqual([[2, sha("c"), ids.r1], [1, sha("b"), null]]);
-  expect(published!.rounds[0]!.attempts.map(a => a.id)).toEqual([ids.r2]);
+  expect(published!.rounds.map(r => r.number)).toEqual([1]);
+  expect(published!.rounds[0]!.attempts.map(a => a.id).sort()).toEqual([ids.r1, ids.r2].sort());
   expect(cmp.calls).toEqual([[sha("c"), sha("d")]]);
   expect(JSON.stringify(result)).not.toContain("private report body");
   expect(JSON.stringify(result)).not.toContain("reviewerProgress");

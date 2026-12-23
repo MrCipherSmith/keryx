@@ -101,6 +101,35 @@ test("a project's reply that comes at the limit starts no model call: its turn s
   expect(model.requests).toHaveLength(2);
 }, 20_000);
 
+const overloaded = { kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "HTTP 504" } } as const;
+
+test("a limit reached while keryx waits to retry a failed model call stops the turn before the next one", async () => {
+  limitOf(box.dir, 1);
+  const inner = recordingProvider([[overloaded], textRound("never said")]);
+  const held = heldProvider(inner.provider);
+  const h = connect(held.provider);
+  const sessionId = await chatOf(h);
+  const prompt = h.prompt(sessionId, "work");
+  await until(() => held.asked() === 1, "the first model call");
+  chatSpent(box.dataDir, 1.5);
+  held.release();
+  await h.waitFor((f) => f.id === prompt && f.method === undefined);
+  expect(inner.requests).toHaveLength(1);
+  expect(said(h)).toContain(STOPPED);
+}, 20_000);
+
+test("the Telegram mirror gets the retried answer alone, without the cut-off half of the failed call", async () => {
+  const model = recordingProvider([[{ kind: "text_delta", text: "Two tick" }, overloaded], textRound("Two tickets are open.")]);
+  const h = connect(model.provider);
+  const sessionId = await chatOf(h);
+  const prompt = h.prompt(sessionId, "which tickets are open?");
+  await h.waitFor((f) => f.id === prompt && f.method === undefined);
+  expect(model.requests).toHaveLength(2);
+  const mirrored = (): string => listMirror(box.dir).map((entry) => JSON.stringify(entry)).join("");
+  await until(() => mirrored().includes("Two tickets are open."), "the mirrored reply");
+  expect(mirrored().split("Two tick")).toHaveLength(2);
+}, 20_000);
+
 test("the owner's own session is not limited", async () => {
   overLimit();
   const model = recordingProvider([toolRound("t1", "todo_write", { todos: [] }), textRound("All of it.")]);

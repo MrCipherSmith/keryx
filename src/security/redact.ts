@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import { pathExists } from "../lib/fs";
 import { securityDataRoot } from "./config";
 import type { DetectorMatch, SecurityLocation } from "./types";
-import { maskFor, redactDisplayText } from "./display-redaction";
+import { maskFor, redactDisplayLines, redactDisplayText } from "./display-redaction";
 export { applyRedaction, maskFor } from "./display-redaction";
 import { isEntropyBackendEnabled } from "./entropy-gate";
 
@@ -107,6 +107,11 @@ export function locationFor(content: string, match: DetectorMatch): SecurityLoca
 // positive rate on ordinary command output at zero (flow 355 AC2 fixture).
 export function redactSensitiveText(text: string): string {
   return redactDisplayText(text, isEntropyBackendEnabled());
+}
+
+/** As {@link redactSensitiveText}, for text shown with its line breaks: a secret under its label is masked too. */
+export function redactSensitiveLines(text: string): string {
+  return redactDisplayLines(text, isEntropyBackendEnabled());
 }
 
 // ---------------------------------------------------------------------------

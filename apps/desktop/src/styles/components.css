@@ -174,6 +174,7 @@ input, select, textarea { font: inherit; color: var(--fg); }
 .pill-in-progress { color: var(--accent-text); background: var(--accent-soft); }
 .pill-implemented, .pill-completing { color: var(--warn); background: var(--warn-soft); }
 .pill-done { color: var(--ok); background: var(--ok-soft); }
+.pill-closed { color: var(--fg-muted); background: var(--bg-sunken); }
 .pill-blocked { color: var(--danger); background: var(--danger-soft); }
 .tag {
   display: inline-flex; align-items: center; height: 18px; padding: 0 6px;

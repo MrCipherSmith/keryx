@@ -17,6 +17,7 @@ import {
   type JobRegistry,
 } from "../harness/tool/builtin/background-job-registry";
 import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import { REVIEW_DISPATCH_TOOL, reviewDispatchTool } from "../harness/tool/builtin/review-dispatch-tool";
 import { shellExecTool } from "../harness/tool/builtin/shell-exec-tool";
 import { withSpillSearch } from "../harness/tool/builtin/spill-search";
 import { executionPlanTools } from "../harness/tool/builtin/execution-plan-tool";
@@ -31,6 +32,7 @@ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import type { ServerCatalog } from "../mcp-servers/catalog";
 import type { ServerState } from "../mcp-servers/manager";
 import { createMcpInteractiveTools } from "../mcp-servers/tools";
+import { githubAdapter } from "../flow/service";
 import { issueShellAsk } from "../session/issues/runtime";
 import { journaledAskUser } from "../tui/ask-user-bridge";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
@@ -302,9 +304,16 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
           ...(input.mcp.redact === undefined ? {} : { redact: input.mcp.redact }),
         })),
     input.spawnTool,
+    // Flow 567: a whole review wave in one call, spawned through the session's own `spawn_subagent` above.
+    reviewDispatchTool({
+      cwd: input.cwd, spawnTool: input.spawnTool, jobRegistry,
+      prLookup: async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
+    }),
     ...(input.reviewSource ? [input.reviewSource] : []),
   ];
-  const denied = input.denyTools ?? [];
+  // `review_dispatch` spawns through `spawn_subagent`, so a session denied the one is denied the other.
+  const requested = input.denyTools ?? [];
+  const denied = requested.includes("spawn_subagent") && !requested.includes(REVIEW_DISPATCH_TOOL) ? [...requested, REVIEW_DISPATCH_TOOL] : requested;
   // Checked against the FULL set, before the project filter: `--deny-tools graph_find`
   // names a real tool whether or not this project can run it, and refusing it as
   // "unknown" in a plain repository would make the same command line fail in one

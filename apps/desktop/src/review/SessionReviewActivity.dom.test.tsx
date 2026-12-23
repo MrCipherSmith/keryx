@@ -147,15 +147,15 @@ test("an attempt settled half way stays live and pinned while its review.json ro
   await act(() => root.render(null));
 });
 
-test("a session card's publish dialog offers Update review once the pull request moved, for the current round only", async () => {
+test("a session card's publish dialog offers Catch up round once the pull request moved, for the current round only", async () => {
   const currentHead = "c".repeat(40);
   const finished: DeskRun = { ...partial, source: "session", state: "completed", phase: "Session review", reason: "", publication: "pending",
     result: { reviewed: link.revision, verdict: "request-changes", coverage: "complete", findings: { blocker: 0, major: 1, minor: 0, info: 0 }, report: "Report" } };
   const publishCommand = (async () => ({ version: 1, settings: { inline: false, general: true, keryxTemplate: true, overlay: false,
     verdict: "comment", verdictOverride: "comment", answers: {} }, body: "Draft", inlineCount: 0, questions: [], overlayAvailable: false,
-    canSubmit: true, digest: "d".repeat(64), headMoved: { reviewedHead: link.revision.headSha, currentHead } })) as unknown as
+    canSubmit: true, digest: "d".repeat(64), headMoved: { reviewedHead: link.revision.headSha, currentHead }, catchUp: { headSha: currentHead } })) as unknown as
     NonNullable<Parameters<typeof SessionReviewActivity>[0]["publishCommand"]>;
-  const updates: unknown[] = [];
+  const catchUps: unknown[] = [];
   const press = async (label: string) => {
     const found = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(node => node.textContent === label).at(-1);
     expect(found).not.toBeUndefined();
@@ -166,21 +166,96 @@ test("a session card's publish dialog offers Update review once the pull request
     await act(() => root.render(null));
     await act(() => root.render(createElement(SessionReviewActivity, {
       cwd: "/dev/project", links: [link], allLinks, visible: true, onContinueTurn: () => true, runCommand: harness(true, finished).runCommand,
-      publishCommand, onUpdateReview: async (target, revision, id) => { updates.push([target.id, revision, id]); }, key: String(allLinks.length),
+      publishCommand, onCatchUp: async (target, revision, id) => { catchUps.push([target.id, revision, id]); }, key: String(allLinks.length),
     })));
     await flush();
     await press("Review publication");
     await press("Review publication");
   };
   await show([link]);
-  await press("Update review to ccccccc");
-  expect(updates).toEqual([[link.id, { baseSha: link.revision.baseSha, headSha: currentHead }, finished.id]]);
+  await press("Catch up round to ccccccc");
+  // The card has not read the pull request's range (this CLI gives none), so the runner reads it.
+  expect(catchUps).toEqual([[link.id, undefined, finished.id]]);
   expect(document.querySelector(".dialog")).toBeNull();
   // A later round of the same pull request exists in the session: this card's round is not the one to follow.
   await show([{ ...link, id: "run-2", round: 2, createdAt: "2026-11-21T00:00:00Z", revision: { ...link.revision, headSha: currentHead } },
     { ...link, createdAt: "2026-11-20T00:00:00Z" }]);
   expect(document.querySelector(".review-publish-footer")?.textContent).toContain("Publish as is for");
-  expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Update review to");
+  expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Catch up round to");
+  await act(() => root.render(null));
+});
+
+/** A session round's first pass on `link`'s head whose pull request is now at `prHead`; `next` joins the runs once caught up. */
+function roundRig(prHead: string, extra: Partial<DeskRun> = {}, prBase = link.revision.baseSha) {
+  const first: DeskRun = { ...partial, source: "session", state: "completed", phase: "Session review", reason: "", reviewId: "rev", round: 1,
+    publication: "pending", result: { reviewed: link.revision, verdict: "comment", coverage: "complete", findings: { blocker: 0, major: 0, minor: 1, info: 0 }, report: "Report" }, ...extra };
+  const next: DeskRun = { ...first, id: "run-2", headSha: prHead, pass: 2, state: "running", phase: "Session review", result: null,
+    publication: undefined, createdAt: "2026-11-21T00:00:00Z" };
+  let runs: DeskRun[] = [first];
+  const actions: ReviewRunAction[] = [];
+  const runCommand = (async (_cwd, _key, action) => {
+    actions.push(action);
+    const plain = action.kind === "status" && !action.activityId && !action.id;
+    return { version: 1, runs, ...(plain && { review: { number: key.number, baseSha: prBase, headSha: prHead, open: true } }) } satisfies DeskRunSnapshot;
+  }) as typeof ReviewRun;
+  const sent: unknown[] = [];
+  const onCatchUp = async (target: SessionReviewLink, revision: unknown, id: string) => {
+    sent.push([target.sessionId, revision, id]);
+    runs = [next, first];
+  };
+  const newRounds: unknown[] = [];
+  const onNewRound = async (target: SessionReviewLink, revision: unknown, id: string) => { newRounds.push([target.sessionId, revision, id]); };
+  return { first, next, actions, runCommand, onCatchUp, onNewRound, sent, newRounds };
+}
+
+async function showRound(rig: ReturnType<typeof roundRig>) {
+  await act(() => root.render(null));
+  await act(() => root.render(createElement(SessionReviewActivity, {
+    cwd: "/dev/project", links: [link], visible: true, onContinueTurn: () => true, runCommand: rig.runCommand,
+    onCatchUp: rig.onCatchUp, onNewRound: rig.onNewRound, key: JSON.stringify(rig.first),
+  })));
+  await flush();
+}
+
+const buttonNamed = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text);
+
+test("AC8 Catch up to <sha> on a session round sends a continuation turn to the same session; no background attempt; the card shows the new pass", async () => {
+  const head = "c".repeat(40);
+  const rig = roundRig(head);
+  await showRound(rig);
+  expect(host.querySelector(".session-review-summary")?.textContent).toContain("Round 1");
+  const catchUp = buttonNamed("Catch up to ccccccc");
+  expect(catchUp).not.toBeUndefined();
+  expect(buttonNamed("New round")).toBeUndefined();
+  await act(async () => { catchUp!.click(); });
+  await flush();
+  // The card asks the app's runner for the pass on the range it read; the runner sends the session turn (App,
+  // review/updateRound.ts catchUpPlan): the card itself starts nothing.
+  expect(rig.sent).toEqual([[link.sessionId, { baseSha: link.revision.baseSha, headSha: head }, rig.first.id]]);
+  expect(rig.actions.every(action => action.kind === "status")).toBe(true);
+  // The card follows the round: its new pass, «Round 1 · pass 2 · <head>».
+  expect(host.querySelector(".session-review-summary")?.textContent).toContain("Round 1 · pass 2 · ccccccc");
+  expect(host.querySelector(".session-review-heading")?.textContent).toContain("In progress");
+  expect(buttonNamed("Catch up to ccccccc")).toBeUndefined();
+  await act(() => root.render(null));
+});
+
+test("a base-only move offers no catch-up; a published round answered by a new head offers New round instead", async () => {
+  await showRound(roundRig(link.revision.headSha, {}, "e".repeat(40)));
+  expect(buttonNamed("Catch up to aaaaaaa")).toBeUndefined();
+  expect(host.textContent).not.toContain("Catch up to");
+  const head = "c".repeat(40);
+  const rig = roundRig(head, { publication: "published" });
+  await showRound(rig);
+  expect(host.textContent).not.toContain("Catch up to");
+  await act(async () => { buttonNamed("New round")!.click(); });
+  await flush();
+  expect(rig.newRounds).toEqual([[link.sessionId, { baseSha: link.revision.baseSha, headSha: head }, rig.first.id]]);
+  expect(rig.sent).toEqual([]);
+  // Published on the current head: the round waits on the author and offers neither.
+  await showRound(roundRig(link.revision.headSha, { publication: "published" }));
+  expect(buttonNamed("New round")).toBeUndefined();
+  expect(host.textContent).not.toContain("Catch up to");
   await act(() => root.render(null));
 });
 

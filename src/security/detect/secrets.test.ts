@@ -473,3 +473,28 @@ describe("secrets.github-token", () => {
     expect(spans("set github_pat_XXXX in the env", "secrets.github-token")).toEqual([]);
   });
 });
+
+describe("secrets.telegram-bot-token", () => {
+  const SECRET = "AAHx1Y2z3W4v5U6t7S8r9Q0p1O2n3M4l5K6";
+  const TOKEN = `123456789:${SECRET}`;
+
+  test("masks a bot token alone, in a sentence, in a URL and in an assignment", () => {
+    expect(SECRET).toHaveLength(35);
+    for (const content of [TOKEN, `the token is ${TOKEN}.`, `https://api.telegram.org/bot${TOKEN}/getMe`, `TELEGRAM_BOT_TOKEN=${TOKEN}`, `1234567890:${SECRET}`]) {
+      expect(spans(content, "secrets.telegram-bot-token").length).toBeGreaterThan(0);
+      expect(redactSensitiveText(content)).not.toContain(SECRET);
+    }
+  });
+
+  test("leaves times, ports, hashes and short or long runs alone", () => {
+    for (const content of [
+      "12:34:56", "at 2026-12-23T10:20:30Z", "localhost:8080", "127.0.0.1:3000", "12345678:80",
+      `123456789:${"a1".repeat(16)}`, // 32 characters, a digest
+      `123456789:${"a1".repeat(20)}`, // 40 characters, a longer digest
+      `1234567:${SECRET}`, // a number too short for a bot
+      `12345678901:${SECRET}`, // a number too long
+      `a:123456789:${SECRET}`,
+      "sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709",
+    ]) expect([content, spans(content, "secrets.telegram-bot-token")]).toEqual([content, []]);
+  });
+});

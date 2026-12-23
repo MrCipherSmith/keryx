@@ -399,6 +399,80 @@ describe("AC1/AC2/AC5/AC6: a dispatch drives the next task from never-started to
   });
 });
 
+describe("flow 565: the operator closes the flow while a run is going on", () => {
+  const YES = async () => ({ operatorWords: "yes", confirmedVia: "terminal" as const });
+  const closeIt = () => service.close({ cwd: root, id: flowId, kind: "abandoned", reason: "no longer needed", confirm: YES });
+  const flowFile = () => readFile(path.join(root, flowDir, "flow.json"), "utf8");
+
+  test("work that passed: the run says the flow was closed and where the work is; the flow file is left alone; a reopen brings the open attempt back", async () => {
+    await writeTriggers([dispatchEntry()]);
+    let closed = "";
+    const provider = scripted([
+      async () => {
+        await closeIt();
+        closed = await flowFile();
+        return [USAGE_ROUND_1, ...toolCall("apply_patch", { patch: NEW_FILE_PATCH }), { kind: "model_end" }];
+      },
+    ]);
+    await run(provider);
+
+    const record = await lastRecord();
+    expect(record.outcome).toBe("flow-closed");
+    const tip = git(root, ["rev-parse", `trigger/${flowId}-T1`]).slice(0, 8);
+    expect(record.detail).toStartWith(
+      `flow ${flowId} was closed while this run was working on task T1; nothing was written to the flow, and attempt 1 stays open. ` +
+        `The work passed its checks and is committed on trigger/${flowId}-T1 (${tip}).`,
+    );
+    expect(record.detail).not.toContain("failed");
+    expect(record.dispatch).toMatchObject({ flow: flowId, task: "T1", attempt: 1, branch: `trigger/${flowId}-T1` });
+    expect(record.dispatch?.closing).toBeUndefined();
+    expect(record.cost).toMatchObject({ recorded: true, usd: ROUND_1_USD });
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(await flowFile()).toBe(closed);
+
+    // After a reopen the attempt is still open: no dispatch touches the task until someone ends it.
+    await service.reopen({ cwd: root, id: flowId, reason: "needed again", confirm: YES });
+    const next = await service.next({ cwd: root, id: flowId });
+    expect(next).toMatchObject({ kind: "ready", task: { id: "T1" }, resume: { kind: "unresolved", reason: "attempt-not-closed" } });
+    await run(scripted([]));
+    expect((await lastRecord()).dispatch?.refusal).toBe("open-attempt");
+    await service.taskAttempt({ cwd: root, id: flowId, taskId: "T1", outcome: "failed", detail: "the flow was closed" });
+    expect(await service.next({ cwd: root, id: flowId })).toMatchObject({ kind: "ready", resume: { kind: "ended" } });
+  }, 30_000);
+
+  test("work that did not pass: the same outcome, with the reason the run ended, and exit 1", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const provider = scripted([
+      async () => {
+        await closeIt();
+        return [USAGE_ROUND_1, { kind: "provider_error", error: { kind: "unavailable", retryable: false, message: "upstream down" } }];
+      },
+    ]);
+    await run(provider);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("flow-closed");
+    expect(record.detail).toContain("was closed while this run was working on task T1");
+    expect(record.detail).toContain("The run did not finish the task: provider error");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("closed before the attempt starts: refused as not in progress, before any model call", async () => {
+    await writeTriggers([dispatchEntry()]);
+    const real = service;
+    service = { ...real, taskAttempt: async (input) => { await closeIt(); return real.taskAttempt(input); } };
+    const provider = scripted([]);
+    await run(provider);
+    expect(provider.calls()).toBe(0);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("dispatch-refused");
+    expect(record.dispatch?.refusal).toBe("flow-not-in-progress");
+    expect(record.detail).toContain(`flow ${flowId} was closed`);
+    // The spend reservation is settled by this record.
+    const runs = await readTriggerRuns(root);
+    expect(runs.state === "present" ? openReservations(runs.records) : undefined).toEqual([]);
+  });
+});
+
 describe("AC3: refusals happen before any model call, are recorded, exit 0", () => {
   async function expectRefused(code: string, provider = scripted([])): Promise<void> {
     const attemptsBefore = JSON.stringify(((await flowJson())["tasks"] as { attempts?: unknown }[]).map((t) => t.attempts));

@@ -542,13 +542,17 @@ function bounded(text: string): string {
   return text.length <= PROJECT_REPLY_TEXT_MAX ? text : `${text.slice(0, PROJECT_REPLY_TEXT_MAX - 1)}…`;
 }
 
+const isInterruptedNote = (item: Item | undefined): boolean => item?.kind === "notice" && item.system?.tag === "interrupted output";
+
 const opensTurn = (item: Item): boolean => item.kind === "user" || (item.kind === "block" && item.role === "user");
 
 /**
  * The session's final message in a turn's items: the agent text after its last tool call, or, when the turn ended on
- * a tool call, the last agent text it wrote. Thoughts and notices are never part of it.
+ * a tool call, the last agent text it wrote. Thoughts and notices are never part of it, and neither is what a model call
+ * wrote before it failed and was made again: keryx's `[interrupted output]` note follows that text.
  */
-function finalMessage(items: readonly Item[]): string {
+function finalMessage(turn: readonly Item[]): string {
+  const items = turn.filter((item, i) => item.kind !== "agent" || !isInterruptedNote(turn[i + 1]));
   const tail: string[] = [];
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;

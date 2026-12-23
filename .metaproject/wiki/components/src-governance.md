@@ -1,6 +1,6 @@
 # Module src/governance
 
-Version: 1.0.0
+Version: 1.0.1
 Type: component
 Status: accepted
 
@@ -26,6 +26,7 @@ Status: accepted
 - **Not recorded is not zero**: the unions in `types.ts` keep an unmeasured figure apart from `$0`. A trigger run with no model call is shown as `cost: { recorded: false, reason }`.
 - **Project trigger spend and flow dispatch**: `FlowDispatch` is a slice of the project's `ProjectTriggerSpend`, not an addition to it. The rendered markdown says "not additive".
 - **Open reservation**: a trigger-ledger `reserved` record that no later record closed. It is listed in `openReservations` and rendered as "reserved, not spent".
+- **Closure and local storage**: `FlowGovernance` carries `closure` (kind, reason, time) for a closed flow and `localStorage` for a package created local. Closed flows are counted per kind and never as done.
 - **Acceptance coverage**: `FlowAcceptance`, built by `summarizeAcceptance` from a flow's state and the number of criteria in its file. A flow with no recorded data reads as unknown rather than as `0/0`.
 
 ## Main flows

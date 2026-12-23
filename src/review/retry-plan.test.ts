@@ -176,3 +176,13 @@ describe("needs_context entries that are objects", () => {
     expect(plan.decision).toBe("accepted");
   });
 });
+
+test("a reply that says COMPLETE is finished, and an unknown status is still not run", () => {
+  const plan = (status: string) => planRetry({
+    manifest: built.manifest, reviewer: "review-logic", state: emptyRetryState(), readSliceText: (entry) => textOf(entry.id),
+    result: { reviewer: "review-logic", status, slices: built.manifest.slices.map((slice) => slice.id) },
+  });
+  expect(plan("COMPLETE").decision).toBe("accepted");
+  expect(plan("COMPLETE").status).toBe("DONE");
+  expect(plan("SHRUG").decision).toBe("not-run");
+});

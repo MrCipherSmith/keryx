@@ -1,5 +1,5 @@
 import path from "node:path";
-import { flowsRoot, listFlowDirs, readFlow, resolveFlowDir } from "../flow/service";
+import { flowsRoot, isTerminalFlowStatus, listFlowDirs, readFlow, resolveFlowDir } from "../flow/service";
 import { getExecutionPlan, type ExecutionPlan } from "./execution-plan";
 import { readSlate } from "./slate";
 import { isOperatorMessage } from "./compact";
@@ -41,7 +41,7 @@ export async function buildStateSnapshot(session: StateExportSession): Promise<S
     for (const dir of dirs) {
       try {
         const f = await readFlow(session.cwd, dir);
-        if (s.scope === "project" && f.status === "done") continue;
+        if (s.scope === "project" && isTerminalFlowStatus(f.status)) continue;
         const details = await flowTaskDetails(path.join(flowsRoot(session.cwd), dir), f.tasks, s.issues, bounded);
         s.flows.push({ id: f.id, title: f.title, status: f.status,
           tasks: f.tasks.map((t, i) => ({ id: t.id, title: t.title, status: t.status,

@@ -20,7 +20,7 @@
 // Nothing here prints the shell token or reads it: that stays in `client.ts`.
 
 import { approvalCauseLine, classifyApprovalCause, type ApprovalCause } from "../commands/approval-cause";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines, redactSensitiveText } from "../security/service";
 import type { AskUserAnswer, AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
 import { type ClientStatus, type InboundMeta, RemoteClient, type RemoteClientOptions, type StartResult } from "./client";
 import { DEFAULT_ROUTER_LIMITS, type RemoteCommandHost, RemoteCommandRouter } from "./command-router";
@@ -199,7 +199,7 @@ function preview(text: string): string {
 
 /** What goes to the topic: redacted, trimmed and capped. Exported for the tests. */
 export function composeReply(text: string): string {
-  const safe = redactSensitiveText(text).trim();
+  const safe = redactSensitiveLines(text).trim();
   if (safe.length <= REMOTE_REPLY_MAX_CHARS) return safe;
   return `${safe.slice(0, REMOTE_REPLY_MAX_CHARS)}\n[cut: the full reply is in the shell]`;
 }
@@ -226,7 +226,7 @@ export function mapApprovalAnswer(got: unknown, offered: boolean): RemoteApprova
 
 /** The approval prompt: redacted and within the server's limit. Exported for the tests. */
 export function composeApprovalPrompt(prompt: string): string {
-  const safe = redactSensitiveText(prompt).trim();
+  const safe = redactSensitiveLines(prompt).trim();
   if (safe.length <= MAX_APPROVAL_PROMPT_CHARS) return safe;
   const note = "\n[cut: the rest of this prompt is in the shell]";
   return `${safe.slice(0, MAX_APPROVAL_PROMPT_CHARS - note.length - 1)}…${note}`;
@@ -299,7 +299,7 @@ export function operatorCardTooLongForTopic(
   meta?: { alwaysAsk?: boolean; card?: readonly string[]; destructive?: boolean; credentials?: boolean; untrustedOrigin?: boolean; cause?: ApprovalCause },
 ): boolean {
   if (meta?.alwaysAsk !== true || meta.card === undefined || meta.card.length === 0) return false;
-  return redactSensitiveText(describeApprovalForTopic(tool, inputJson, meta)).trim().length > MAX_APPROVAL_PROMPT_CHARS;
+  return redactSensitiveLines(describeApprovalForTopic(tool, inputJson, meta)).trim().length > MAX_APPROVAL_PROMPT_CHARS;
 }
 
 /** Flow 464 (AC5): the line an operator card carries when its Telegram mirror was not sent. */

@@ -547,7 +547,7 @@ describe("review round 1: late and lost own answers (F2, F3, F7)", () => {
     // The shell had already dropped that answer for the dock's, and now says so.
     await internals(client).closePrompt(promptId, { by: "shell" });
     await until(() => (rig.api.message(prompt.messageId)?.text ?? "").includes("your own answer was not used"), "corrected");
-    expect(rig.api.message(prompt.messageId)?.text ?? "").not.toContain("Own answer (user");
+    expect(rig.api.message(prompt.messageId)?.text ?? "").not.toContain("Own answer (you");
   });
 
   test("F7: when the reply box could not be queued, the own button works again", async () => {

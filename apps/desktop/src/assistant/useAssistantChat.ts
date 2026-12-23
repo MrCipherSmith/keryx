@@ -137,9 +137,11 @@ const INCOMING_METHOD = "_keryx/assistant/incoming";
 const INCOMING_UNDELIVERED_METHOD = "_keryx/assistant/incoming_undelivered";
 /**
  * A send refused as busy (a turn keryx started by itself took the chat first, e.g. a project's reply) is tried again
- * when that turn ends, for at most this long in all: above keryx's 5 min permission wait of a project request's turn.
+ * when that turn ends, for at most this long in all: above keryx's 5 min permission wait of such a turn and the 7 min it
+ * may wait between retries of one model call together. A turn can still hold the chat longer (several failing calls, a
+ * provider that names its own wait); then the message fails, and its writer is told.
  */
-export const SEND_RETRY_DEADLINE_MS = 6 * 60_000;
+export const SEND_RETRY_DEADLINE_MS = 15 * 60_000;
 /** The longest a refused send waits for the busy→idle update before it tries again anyway. */
 const SEND_RETRY_POLL_MS = 10_000;
 /** One handed over later than this is not sent: the operator no longer expects it to run. */

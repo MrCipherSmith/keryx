@@ -15,6 +15,7 @@ import type {
 import type { FlowService } from "../../flow/types";
 import type { TestingContext } from "../../testing/types";
 import { createMetaprojectAdapter, type MetaprojectAdapterDeps } from "./metaproject-adapter";
+import { formatFlowStatus } from "./metaproject-operations";
 
 const CWD = "/proj";
 
@@ -412,6 +413,22 @@ test("flowStatus filters to one flow by id", async () => {
   expect(filtered?.flows).toEqual([
     { id: "2", status: "done", title: "Do Y", tasksDone: 2, tasksTotal: 2, dir: "2-do-y" },
   ]);
+});
+
+test("flow 565: flowStatus carries a closed flow's kind, reason and time, and the tool prints them", async () => {
+  const closure = { kind: "landed", reason: "shipped", closedAt: "2026-12-22T10:00:00.000Z" };
+  const fakeFlowService = {
+    list: async () => [
+      { id: "1", status: "closed", title: "Do X", tasksDone: 1, tasksTotal: 3, dir: "1-do-x", closure: { ...closure, operatorWords: "yes", gates: [] } },
+      { id: "2", status: "done", title: "Do Y", tasksDone: 2, tasksTotal: 2, dir: "2-do-y" },
+    ],
+  } as unknown as FlowService;
+  const result = await createMetaprojectAdapter("/proj", { createFlowService: () => fakeFlowService }).flowStatus!({});
+  expect(result.flows[0]?.closure).toEqual(closure as never);
+  expect(result.flows[1]).not.toHaveProperty("closure");
+  const lines = formatFlowStatus(result).output.split("\n");
+  expect(lines[1]).toBe("  - 1 [closed] Do X (1/3 tasks) closed landed: shipped");
+  expect(lines[2]).toBe("  - 2 [done] Do Y (2/2 tasks)");
 });
 
 test("flowStatus returns a structured error (never throws) when the service fails", async () => {

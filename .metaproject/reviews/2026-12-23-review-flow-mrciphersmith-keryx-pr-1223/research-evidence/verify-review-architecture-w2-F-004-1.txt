@@ -1,0 +1,46 @@
+# keryx review verify-run
+finding: review-architecture-w2-F-004
+command: rg -n 'LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice|describeLeaseLoss' src docs CHANGELOG.md; rg -n 'Not saved' CHANGELOG.md docs/docs src/commands src/tui src/session
+cwd: /home/user/keryx/.claude/worktrees/review-1223-main
+time: 2026-12-23T08:20:56.660Z
+exit: 0
+
+--- stdout ---
+src/session/lease.ts:432:export function describeLeaseLoss(handle: Pick<SessionLeaseHandle, "sessionId" | "lostTo">): string {
+src/session/lease.ts:446:export const LOST_LEASE_INPUT_NOTICE =
+src/session/lease.ts:480:          notify(describeLeaseLoss(next), next);
+src/session/lease.test.ts:10:  describeLeaseLoss,
+src/session/lease.test.ts:422:    expect(describeLeaseLoss(result.lease)).toContain("taken over by another instance");
+src/session/lease.test.ts:445:    const line = describeLeaseLoss(result.lease);
+src/acp/server.ts:56:import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError } from "../session/lease";
+src/acp/server.ts:4680:          message: describeLeaseLoss(state.lease).trim(),
+src/tui/tui-shell.ts:482:import { LOST_LEASE_COMPACT_REFUSAL, LOST_LEASE_INPUT_NOTICE, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
+src/tui/tui-shell.ts:490:  needsLostLeaseNotice,
+src/tui/tui-shell.ts:10235:      if (needsLostLeaseNotice({
+src/tui/tui-shell.ts:10240:        io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
+src/tui/tui-session-lease.test.ts:30:  needsLostLeaseNotice,
+src/tui/tui-session-lease.test.ts:614:    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: false })).toBe(true);
+src/tui/tui-session-lease.test.ts:616:    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: true, canPersist: false })).toBe(false);
+src/tui/tui-session-lease.test.ts:618:    expect(needsLostLeaseNotice({ fromOperator: false, isShellCommand: false, canPersist: false })).toBe(false);
+src/tui/tui-session-lease.test.ts:619:    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: true })).toBe(false);
+src/tui/tui-session-lease.ts:31:export function needsLostLeaseNotice(line: {
+src/session/lease.ts:447:  "◇ Not saved: another shell took this session over, so this shell no longer saves it. Use /new to keep working in a saved session.\n";
+src/tui/tui-session-lease.ts:27: * Whether a line sent to a shell that lost its session lease gets the "Not saved" notice: only an
+CHANGELOG.md:25:- **A Shell that stops saving says so.** Losing the session lease, the first refused save after it, and tool outputs skipped for a detached session are journaled, in the full-screen and the readline Shell alike. An operator message sent after the lease was lost gets a "Not saved" notice instead of silently not being kept; a shell command such as `/new` does not.
+src/commands/assistant.test.ts:623:    expect(err.join("\n")).toContain("Not saved (stale)");
+src/commands/assistant.test.ts:780:    expect(err.join("\n")).toContain("Not saved (stale)");
+src/commands/assistant.test.ts:802:    expect(err.join("\n")).toContain("Not saved (stale)");
+src/commands/assistant.test.ts:823:      expect(err.join("\n")).toContain("Not saved (stale)");
+src/commands/assistant.test.ts:851:      expect(err.join("\n")).toContain("Not saved (stale)");
+src/commands/model.ts:215:    console.log("Not saved (--no-save).");
+docs/docs/guides/shell-startup.md:77:message sent after that is answered with a "Not saved" notice (a shell
+docs/docs/cli-reference.md:872:| `/reasoning [<level>]` | Shows or sets this session's reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) from the next turn. Not saved, as in the shell. |
+docs/docs/cli-reference.md:3817:| `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. `--expected-chat <id> --expected-users <list>` (both or neither) name the chat id and the user ids you read with `config show` (an empty value, `--expected-chat=`, for not set; the ids as a comma list): when the stored chat or users differ, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant always passes them. |
+docs/docs/cli-reference.md:3818:| `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. `--expected-users <list>` names the list you read (`--expected-users=` for not set): when the stored list differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
+docs/docs/cli-reference.md:3819:| `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. `--expected-topic <name>` names the topic name you read (`--expected-topic=` for not set): when the stored name differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
+docs/docs/cli-reference.md:3820:| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (0–3600; 0, the default, is no deadline), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `relayDesktopSessions` (`true`/`false`, also `on`/`off`), and the switches `switches.addressBook` (default on), `switches.service` and `switches.capabilities` (default off), which apply when the assistant and Keryx Desktop start again. The variables `KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE` and `KERYX_ASSISTANT_CAPABILITIES`, set to `1` or `0`, win over them. An agent's `shell_exec` that changes a switch asks in every mode. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does, but they are one choice and `config set` refuses either one on its own (exit 1, the file unchanged), pointing to `config set-chat-model`, so a lone provider or model is never stored. The chat reads the pair for every new chat session, so a running chat uses it from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. `--expected <value>` names the value of `<key>` you read with `config show` (the default counts when the file does not set the key; a deadline as a whole number): when the stored value differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. An expected flag of this or a Telegram verb given with no value, or with one it cannot read, is refused before anything is written. Without the flag the key is written whatever it holds, as before; Settings → Assistant always passes it for the deadline and the tiers. |
+docs/docs/cli-reference.md:3821:| `config set-chat-model <provider> <model>` | Write `chat.provider` and `chat.model` together, as one choice, in one locked edit of `config.json` through the same validator as `config set`, so a new chat session never starts on the new provider with the old model. `""` for a name is not chosen; a model needs its provider (Settings → Assistant also refuses a provider without a model). An invalid pair is refused by name, exits 1, and neither key is written. This applies immediately: the assistant chat starts its next new chat session on the pair, with no restart; a session already open keeps its model. `--expected-provider <provider> --expected-model <model>` (both or neither; `""` for not chosen) name the pair you read: when the stored pair differs, the write is refused inside the lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant saves the chat model this way. |
+src/commands/assistant.ts:530:  fail(`Not saved${saved.stale ? " (stale)" : ""}: ${saved.reason}. config.json is unchanged.`);
+src/commands/assistant.ts:615:    fail(`Not saved${saved.stale ? " (stale)" : ""}: ${saved.reason}. config.json is unchanged.`);
+--- stderr ---
+

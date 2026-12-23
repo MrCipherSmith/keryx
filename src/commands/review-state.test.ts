@@ -57,7 +57,7 @@ async function stateJson(...args: string[]) {
 const openArgs = (head = sha("b"), ...rest: string[]) => ["open", "--pr", URL, "--base", sha("a"), "--head", head, "--viewer", "alice", "--settings", "k1", ...rest];
 
 describe("verbs and --json shape (AC4)", () => {
-  test("open creates, reuses for another session and advances on a new head", async () => {
+  test("open creates, reuses for another session, passes on a new head and advances after publication", async () => {
     const first = await stateJson(...openArgs(sha("b"), "--session", "s1", "--source", "desktop"));
     expect(Object.keys(first)).toEqual(["version", "review", "round", "action"]);
     expect(first.version).toBe(1);
@@ -66,8 +66,37 @@ describe("verbs and --json shape (AC4)", () => {
     const reused = await stateJson(...openArgs(sha("b"), "--session", "s2"));
     expect(reused.action).toBe("reused");
     expect(reused.round.sessions.map((s: { id: string }) => s.id)).toEqual(["s1", "s2"]);
-    const advanced = await stateJson(...openArgs(sha("c")));
+    // Flow 566 (R1): before publication a new head is the round's next pass.
+    const passed = await stateJson(...openArgs(sha("c")));
+    expect(passed).toMatchObject({ action: "passed", round: { number: 1, headSha: sha("c"), passes: [{ number: 1, headSha: sha("b") }, { number: 2, headSha: sha("c") }] } });
+    await stateJson("publish", "--review", ID, "--verdict", "comment");
+    const advanced = await stateJson(...openArgs(sha("d")));
     expect(advanced).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
+  });
+
+  test("open on the published head needs --requested-at after the publication", async () => {
+    await stateJson(...openArgs());
+    await stateJson("publish", "--review", ID, "--verdict", "comment");
+    const refusal = await state(...openArgs());
+    expect(refusal.code).toBe(1);
+    expect(refusal.stderr).toStartWith("error: round 1 is published; a new round opens after the author responds — keryx review advance");
+    expect((await state(...openArgs(sha("b"), "--requested-at", "2020-01-01T00:00:00.000Z"))).code).toBe(1);
+    const next = await stateJson(...openArgs(sha("b"), "--requested-at", "2999-01-01T00:00:00.000Z"));
+    expect(next).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
+  });
+
+  test("skip closes the round (D-C1): recorded once, no pass after it, the next round on a new head or a later request", async () => {
+    await stateJson(...openArgs());
+    const skipped = await stateJson("skip", "--review", ID);
+    expect(skipped).toMatchObject({ action: "skipped", round: { number: 1 }, review: { skips: [{ round: 1, headSha: sha("b") }], publications: [] } });
+    expect((await stateJson("skip", "--review", ID, "--round", "1")).action).toBe("already-skipped");
+    const refusal = await state(...openArgs());
+    expect(refusal.code).toBe(1);
+    expect(refusal.stderr).toStartWith("error: round 1 is skipped; a new round opens after the author responds");
+    expect((await state("round", "--review", ID, "--pass", "--base", sha("a"), "--head", sha("c"))).code).toBe(1);
+    expect((await state("skip", "--review", ID, "--head", "nope")).code).toBe(1);
+    const next = await stateJson(...openArgs(sha("c")));
+    expect(next).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
   });
 
   test("open takes --session from KERYX_REVIEW_SESSION_ID when not given", async () => {
@@ -220,15 +249,17 @@ describe("value parsers", () => {
 describe("a running session keeps its launch settings (refused, never silently dropped)", () => {
   const settingsOpen = (settings: string, session: string) => ["open", "--pr", URL, "--base", sha("a"), "--head", sha("b"), "--viewer", "alice", "--settings", settings, "--session", session];
 
-  test("the same session opening the same revision with other settings starts the next round", async () => {
+  test("the same session opening the same revision with other settings relaunches the same round", async () => {
     await stateJson(...settingsOpen("k1", "s1"));
-    expect((await stateJson(...settingsOpen("k2", "s1"))).action).toBe("advanced");
-    expect((await stateJson(...settingsOpen("k1", "s1"))).action).toBe("advanced");
+    expect((await stateJson(...settingsOpen("k2", "s1"))).action).toBe("reused");
+    expect((await stateJson(...settingsOpen("k1", "s1"))).action).toBe("reused");
+    expect((await stateJson("show", "--review", ID)).review.rounds).toMatchObject([{ number: 1, settingsKey: "k1" }]);
   });
 
-  test("another session with other settings opens the next round", async () => {
+  test("another session with other settings relaunches the same round", async () => {
     await stateJson(...settingsOpen("k1", "s1"));
-    expect((await stateJson(...settingsOpen("k2", "s2"))).action).toBe("advanced");
+    expect((await stateJson(...settingsOpen("k2", "s2"))).action).toBe("reused");
+    expect((await stateJson("show", "--review", ID)).review.rounds).toMatchObject([{ number: 1, settingsKey: "k2", sessionId: "s2" }]);
   });
 
   test("model pools in --settings that differ from the session's launch are refused with the reason", async () => {
@@ -250,5 +281,19 @@ describe("a running session keeps its launch settings (refused, never silently d
     } finally {
       keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
     }
+  });
+});
+
+describe("state round --pass (flow 566)", () => {
+  test("records a pass without bumping the round number; --base/--head need --pass", async () => {
+    await stateJson(...openArgs());
+    const passed = await stateJson("round", "--review", ID, "--pass", "--base", sha("a"), "--head", sha("c"), "--state", "dispatching");
+    expect(passed.round).toMatchObject({ number: 1, headSha: sha("c"), state: "dispatching", passes: [{ number: 1, headSha: sha("b") }, { number: 2, headSha: sha("c"), state: "dispatching" }] });
+    expect((await state("round", "--review", ID, "--pass", "--base", sha("a"), "--head", sha("d"))).stdout).toMatch(/round 1 pass 3 planning/);
+    const loose = await state("round", "--review", ID, "--head", sha("e"));
+    expect(loose.code).toBe(1);
+    expect(loose.stderr).toMatch(/--base and --head go with --pass/);
+    const missing = await state("round", "--review", ID, "--pass", "--head", sha("e"));
+    expect(missing.code).toBe(1);
   });
 });

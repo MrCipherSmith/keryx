@@ -12,7 +12,7 @@ import { hasHiddenChars, plainSpaces } from "../assistant/escalation";
 import type { AskUserRequest } from "../lib/ask-user-contract";
 import { asCodeBlock } from "../remote/code-block";
 import { MAX_APPROVAL_PROMPT_CHARS, MAX_BUTTON_TEXT_CHARS, MAX_KEYBOARD_ROWS, OWN_ANSWER_BUTTON_LABEL } from "../remote/protocol";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { judgeCredential } from "./credential-question";
 
 export interface TopicQuestionCard {
@@ -58,7 +58,9 @@ export function topicQuestion(request: AskUserRequest): TopicQuestion {
   ].join("\n");
   if (text.length > MAX_APPROVAL_PROMPT_CHARS) return desktop("It is too long to show here.");
   const rows = options.map((option, index) => [buttonLabel(`${index + 1}. ${oneLine(option.label)}`)]);
-  // Serve redacts what it posts. A text that would change there is not the text this side judged.
-  if ([text, ...rows.flat()].some((shown) => redactSensitiveText(shown) !== shown)) return desktop("It may hold a secret.");
+  // Serve redacts what it posts. A text that would change there is not the text this side judged. The options are read as
+  // they were written too: `oneLine` puts a mark where a line break stood between a label and its secret.
+  const written = options.flatMap((option) => [option.label, option.description]);
+  if ([text, ...rows.flat(), ...written].some((shown) => redactSensitiveLines(shown) !== shown)) return desktop("It may hold a secret.");
   return { kind: "card", text, rows, own };
 }

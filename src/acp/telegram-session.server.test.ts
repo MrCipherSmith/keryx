@@ -10,7 +10,7 @@ import { writeSessionSyncState, writeSessionSyncStop } from "../session/sync/sta
 import { ACP_PROTOCOL_VERSION } from "./protocol";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { harness } from "./server-harness.test-helpers";
-import { driveTurn, removeFixtureFiles, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
+import { driveTurn, recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
 import { ACP_TELEGRAM_SESSION_METHOD } from "./telegram-session";
 
 async function open(h: ReturnType<typeof harness>): Promise<string> {
@@ -99,6 +99,31 @@ test("trusted inbound shares the ACP turn slot and refuses busy, duplicate and i
   } finally { release(); await h.end(); }
 });
 
+test("a model call retried inside a topic's turn replies once, without the failed call's cut-off text, and the turn stays the topic's", async () => {
+  let onLine!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
+  const replies: string[] = [];
+  const { provider, requests } = recordingProvider([
+    [{ kind: "text_delta", text: "Two tick" }, { kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "HTTP 504" } }],
+    textRound("Two tickets are open."),
+  ]);
+  const h = harness({ profile: "shell", provider, telegramBindingTestOnly: { create: (input) => {
+    onLine = input.onLine;
+    return { start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async (text) => { replies.push(text); return true; } };
+  } } });
+  try {
+    const sessionId = await open(h);
+    const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
+    await h.waitFor((frame) => frame.id === attach);
+    await onLine("which tickets are open?", { updateId: 1, threadId: 123, fromId: 42, receivedAt: Date.now() });
+    await h.waitFor((frame) => frame.method === "session/update" && frame.params?.update?.sessionUpdate === "_keryx/telegram/turn" && (frame.params.update as { phase?: string }).phase === "finished");
+    expect(requests).toHaveLength(2);
+    expect(replies.filter((text) => text.includes("Two tick"))).toEqual(["Two tickets are open."]);
+    // The message is in the history once, still marked as the topic's.
+    const persisted = openSession({ cwd: h.projectDir, dataDir: path.join(h.projectDir, "data"), resumeId: sessionId });
+    expect(persisted.archive.filter((message) => message.role === "user")).toMatchObject([{ content: "which tickets are open?", source: "telegram" }]);
+  } finally { await h.end(); }
+}, 20_000);
+
 test("Telegram stop aborts only its own turn and suppresses its final reply", async () => {
   let onLine!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
   let finish!: () => void;
@@ -132,6 +157,9 @@ test("Telegram stop aborts only its own turn and suppresses its final reply", as
   expect(replies).not.toContain("should not appear");
 });
 
+/** Made up, and put together here so that no scanner reads one in the file. */
+const LINE_SECRET = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+
 test("final Telegram response is emitted once with secrets redacted", async () => {
   let onLine!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
   let replied!: () => void;
@@ -140,7 +168,7 @@ test("final Telegram response is emitted once with secrets redacted", async () =
   const provider = {
     describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
     stream: (_request: unknown, opts: { attemptId: string }) => (async function* () {
-      yield { sequence: 0, attemptId: opts.attemptId, kind: "text_delta", text: "final answer Authorization: Bearer test-secret-token-value-123456789" };
+      yield { sequence: 0, attemptId: opts.attemptId, kind: "text_delta", text: `final answer Authorization: Bearer test-secret-token-value-123456789\n\nAPI key:\n\n${LINE_SECRET}` };
       yield { sequence: 1, attemptId: opts.attemptId, kind: "model_end" };
     })(),
   } as unknown as ProviderPort;
@@ -157,6 +185,7 @@ test("final Telegram response is emitted once with secrets redacted", async () =
     expect(replies).toHaveLength(1);
     expect(replies[0]).toContain("final answer");
     expect(replies[0]).not.toContain("test-secret-token-value-123456789");
+    expect(replies[0]).toContain("API key:\n\n[REDACTED:entropy]");
   } finally { await h.end(); }
 });
 

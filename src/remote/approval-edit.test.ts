@@ -68,11 +68,11 @@ describe("an approval press edits the question in place", () => {
 
     press(threadId, prompt.allow, prompt.message.messageId);
     expect(await decision).toBe("allow");
-    await until(() => current(prompt.message.messageId).text.includes("Allowed by user"), "the edit");
+    await until(() => current(prompt.message.messageId).text.includes("Allowed by you"), "the edit");
 
     const edited = current(prompt.message.messageId);
     expect(edited.inlineKeyboard).toBeUndefined();
-    expect(edited.text).toContain(`Allowed by user ${OWNER_ID} at `);
+    expect(edited.text).toContain(`Allowed by you at `);
     expect(edited.text).toMatch(/at \d{2}:\d{2}:\d{2} UTC\./);
     // What was asked stays on the message, so the record shows what the answer was for.
     expect(edited.text).toContain("Run `bun test`?");
@@ -89,7 +89,7 @@ describe("an approval press edits the question in place", () => {
     const prompt = await untilPrompt(threadId);
     press(threadId, prompt.deny, prompt.message.messageId);
     expect(await decision).toBe("deny");
-    await until(() => current(prompt.message.messageId).text.includes("Denied by user"), "the edit");
+    await until(() => current(prompt.message.messageId).text.includes("Denied by you"), "the edit");
     expect(current(prompt.message.messageId).inlineKeyboard).toBeUndefined();
     expect(textsIn(threadId)).not.toContain("Approval denied.");
   });
@@ -148,15 +148,15 @@ describe("an approval press edits the question in place", () => {
     const prompt = await untilPrompt(threadId);
     press(threadId, prompt.allow, prompt.message.messageId);
     expect(await decision).toBe("allow");
-    await until(() => current(prompt.message.messageId).text.includes("Allowed by user"), "the edit");
+    await until(() => current(prompt.message.messageId).text.includes("Allowed by you"), "the edit");
     const sentBefore = textsIn(threadId).length;
     press(threadId, prompt.allow, prompt.message.messageId);
     press(threadId, prompt.deny, prompt.message.messageId);
     await settle();
     await settle();
     expect(textsIn(threadId)).toHaveLength(sentBefore);
-    expect(current(prompt.message.messageId).text).toContain("Allowed by user");
-    expect(current(prompt.message.messageId).text).not.toContain("Denied by user");
+    expect(current(prompt.message.messageId).text).toContain("Allowed by you");
+    expect(current(prompt.message.messageId).text).not.toContain("Denied by you");
     expect(current(prompt.message.messageId).inlineKeyboard).toBeUndefined();
   });
 

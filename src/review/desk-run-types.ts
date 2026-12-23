@@ -149,6 +149,11 @@ export interface DeskRun extends DeskRevision {
   prRound?: number;
   continuation?: { previousId: string; guidance?: string; ruleBudget?: Pick<DeskSchedule, "budgetMinutes" | "budgetTokens"> };
   publication?: import("./desk-publication-types").PublicationOutcome;
+  /**
+   * When the operator published or skipped this attempt (flow 566, D-C1): the time its receipt or skip marker was
+   * written. Present only with `publication` "published" or "skipped"; R4 counts an author response from it.
+   */
+  publicationAt?: string;
   /** The verdict the attempt was published with; present only with `publication: "published"`. */
   publishedVerdict?: import("./desk-publication-types").PublicationVerdict;
   decision?: DeskReviewDecision;
@@ -187,6 +192,12 @@ export interface DeskRun extends DeskRevision {
    * absent when read from a store that predates Reviews. */
   reviewId?: string;
   round?: number;
+  /**
+   * The pass of `round` this attempt reviews (flow 566, R1): a new head before the round is published is a new pass of
+   * the same round, not a new round. Projected from the store's `pass` column like `round`; absent for rows placed
+   * before passes existed, which read as pass 1.
+   */
+  pass?: number;
   /** The attempt this one follows; null for the first attempt of a Review. */
   previousRunId?: string | null;
 }

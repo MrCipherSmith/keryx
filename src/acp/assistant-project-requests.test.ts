@@ -443,6 +443,21 @@ describe("the request turn's prompt", () => {
     expect(projectRequestReplayHeadline(text)).toBe("alpha asks for permission");
   });
 
+  test("a credential question is sent to Keryx Desktop only: no promise of a card, no relaying an answer", () => {
+    const options = [{ id: "a", label: "A", description: "", recommended: false }];
+    const asks = (text: string) =>
+      projectRequestPrompt(wait, projectRequestNotice(row({ class: "question-clarify", kind: "ask", tool: "_keryx/ask_user", args: { question: text, options, allowFreeform: true } }), tempDir("keryx-req-rights-")));
+    const secret = (asks("What is the database password?")[0] as { text: string }).text;
+    expect(secret).toContain("Keryx Desktop");
+    expect(secret).toContain("do not relay one");
+    expect(secret).not.toContain("or in Telegram");
+    expect(secret).not.toContain("tells you the answer");
+    const handover = asks("Paste the value here");
+    expect(JSON.stringify(handover)).not.toContain("your own words");
+    expect(JSON.stringify(handover)).not.toContain("own answer is accepted");
+    expect(JSON.stringify(asks("Which branch?"))).toContain("own answer is accepted");
+  });
+
   test("a request the assistant may not answer says why and points the operator to Desktop and Telegram", () => {
     const notice = projectRequestNotice(row({ args: "git push --force" }), tempDir("keryx-req-rights-"));
     expect(notice.mayAnswer.ok).toBe(false);

@@ -148,17 +148,26 @@ tracker reporting.
   confirmation token; only for a flow created with
   \`flow init --require-confirmation\` or \`completion.require_confirmation:
   true\`)
+- \`keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
+  [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]\` (in keryx shell the \`flow_close\`
+  card; the operator confirms; the flow becomes \`closed\` and takes no work: \`flow next\` says so, and the task
+  verbs, \`ac confirm|update|reseal\` and \`base set\` refuse it) and \`keryx flow reopen
+  <id> --reason "<why>" [--signed-by "<name>"]\` (restores the status it was closed from)
 - \`keryx flow recover <id> --reason "<why>"\` (moves a flow stuck in
   \`completing\` back to \`in-progress\`)
 - \`keryx flow block <id> --reason "<why>"\` / \`keryx flow unblock <id>\` / \`flow check\` (duplicate ids, including a
-  number the default branch holds, warns about a number another remote branch holds and about a flow folder that is not
-  committed) / \`flow renumber <dir> --to <id> --reason "<why>"\` (refuses an id a
+  number the default branch holds, warns about a number another remote branch holds and, unless
+  \`flow.package_storage\` is \`local\`, about a flow folder that is not committed) / \`flow renumber <dir> --to <id> --reason "<why>"\` (refuses an id a
   known remote branch uses)
 
 The flow folder is committed in the same PR as the code; the commit at closing is
 a rule to follow, not one the gate checks. \`flow complete\` fails the
 \`folder-committed\` gate only when the folder's \`flow.json\` is not in \`HEAD\`
-(flows created from 0.3.53 on).
+(flows created from 0.3.53 on). A project that keeps \`.metaproject/\` out of git
+sets \`flow.package_storage: "local"\` in \`.metaproject/tasks.config.json\`;
+packages created then skip the gate, and an older package skips it only while
+git ignores its folder. Never commit the package to a side branch, edit
+\`flow.json\`, or \`git add -f\` it.
 
 Spend, confirmations, signatures and gate outcomes across flows:
 \`keryx governance report\`. Recurring or one-off unattended agent turns:
@@ -194,6 +203,7 @@ know CLI commands - recognize the intent and route it yourself.
 | "Создай PR и доведи до merge" | create and merge | [manage.md](manage.md): review/fix, merge into base, then \`flow implemented --pr <url>\` |
 | "Заверши фло / закрой стори / finish the flow" | complete | [complete.md](complete.md): confirm ACs, \`flow complete\` |
 | "Фло застрял / поставь на паузу" | block | \`flow block <id> --reason\` / \`flow unblock\` |
+| "Работа уже смержена или брошена / закрой без завершения" / "close this flow, the work landed elsewhere" | close | [complete.md](complete.md), "When the flow will not complete": offer \`flow close\`; only the operator's yes closes it |
 
 Ambiguous ("сделай эту фичу" without flow context): if the work is
 non-trivial and multi-step, propose starting a flow; for one-liners just do
@@ -246,7 +256,9 @@ A \`flow-next\`
 action without a \`dispatch\` block only REPORTS the flow's next task; with one
 it DISPATCHES a keryx agent, unattended, to work that task in a throwaway
 worktree and record exactly one closing fact (\`task done\` only on a green
-\`keryx health gate\`, otherwise \`attempt failed|blocked\`). A killed dispatch's
+\`keryx health gate\`, otherwise \`attempt failed|blocked\`; none when the operator
+closed the flow meanwhile: the outcome is \`flow-closed\` and the attempt stays
+open, to be ended after a reopen). A killed dispatch's
 spend reservation is closed with \`keryx trigger resolve <runId> --spent
 <usd>\`. Full reference: \`keryx trigger --help\`.
 
@@ -419,9 +431,13 @@ whose status is \`implemented\`.
    flag), an owner recorded - fails naming
    \`keryx flow owner set <id> --owner "<name>" --reason "<why>"\` if not; and,
    for a flow created from 0.3.53 on, the flow folder committed (the
-   \`folder-committed\` gate fails until \`git add .metaproject/flows/<dir> &&
-   git commit\` has run; the gate checks only that \`flow.json\` is in \`HEAD\`). The
-   flow folder is committed in the same PR as the code; the commit at closing
+   \`folder-committed\` gate checks only that \`flow.json\` is in \`HEAD\`). With
+   \`flow.package_storage: "local"\` there is nothing to commit: a package created
+   local skips the gate, and an older one skips it only when git ignores its
+   folder. Otherwise, if the gate says the folder is ignored by git, follow its
+   hint (suggest \`local\` to the operator, or offer \`flow close\`), never
+   \`git add -f\`; if the folder is not ignored, \`git add .metaproject/flows/<dir>
+   && git commit\` in the PR that carries the code. That commit at closing
    is a rule to follow, not one the gate checks. A
    flow created with \`--require-confirmation\` needs one more gate: get
    a token first: in keryx shell call the \`flow_confirm\` tool (the operator
@@ -446,5 +462,40 @@ whose status is \`implemented\`.
    - source was an issue: \`keryx flow complete <id> --comment\` posts a
      short, factual summary comment to the issue;
    - no issue: ask the user whether to create a ticket for the record.
+
+## When the flow will not complete
+
+Work that landed another way, was dropped, or was replaced is not completed:
+offer \`flow close\`. In keryx shell call the \`flow_close\` card. Elsewhere run
+it once yourself: \`keryx flow close <id> --kind <landed|abandoned|superseded>
+--reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>]\`. It writes
+nothing and prints the failing gates and the exact question, with the PR's state
+and the attempts still open. If it opens a prompt instead, never answer it: stop
+the command and ask the operator. Show them what was printed, ask the operator
+that text word for word, and run the command again with their answer in
+\`--answered-by\`, \`--question-text\` and \`--answer-text\`, in place of any earlier
+ones; or give them the command for their own terminal. An answer closes or
+reopens a flow once: ask again for the next close or reopen. In an unattended
+run both are refused without a question: report it and stop. \`flow reopen\` works
+the same way.
+
+Kind: \`landed\` when the change reached the base branch outside this flow;
+\`abandoned\` when the work was dropped; \`superseded\` when another flow or PR
+replaces it (\`--superseded-by\` is required). A flow that passes its gates, or
+lacks only its confirmation token, is completed, not closed. Only the operator's
+yes closes it; \`keryx flow reopen <id> --reason "<why>"\` undoes it.
+
+Until it is reopened, a closed flow takes no work: \`flow next\` answers that it is closed,
+and the task verbs, \`flow ac confirm\`, \`flow ac update\`, \`flow ac reseal\` and
+\`flow base set\` refuse it. An attempt left open by the close is ended after a
+reopen, before its task is dispatched again.
+
+If the project keeps \`.metaproject/\` out of git, suggest to the operator that
+they set \`flow.package_storage\` to \`local\` in \`.metaproject/tasks.config.json\`.
+
+Never: commit the flow package to a side branch; edit \`flow.json\`; \`git add -f\`
+an ignored flow folder; rewrite acceptance criteria to fit the result; change
+\`flow.package_storage\` yourself; ask to commit the package once
+\`flow.package_storage\` is \`local\`.
 `;
 }

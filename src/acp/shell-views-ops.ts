@@ -13,7 +13,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { readLatestGovernanceReport, governanceDataRoot } from "../governance/service";
-import { flowEntriesFrom } from "../tui/governance-flows";
+import { isTerminalFlowStatus } from "../flow/service";
+import { closedSummaryLine, closureLine, flowEntriesFrom, flowStatusLabel } from "../tui/governance-flows";
 import { renderEffectLine, renderSummaryLine } from "../governance/service";
 import { eventEntries, loadTriggerLedgerView, scheduledEntries, type TriggerEntryView } from "../tui/trigger-ledger";
 import { formatTriggerDetailLines, type TriggerModalItem } from "../tui/triggers-inspector";
@@ -61,10 +62,10 @@ async function governanceView(host: ShellCommandHost): Promise<ShellView> {
   const entries = flowEntriesFrom(read.report, host.cwd);
   const rows = entries.flows.map((flow) =>
     viewRow(flow.id, `${flow.id} ${flow.title}`, {
-      status: flow.status,
-      detail: `${renderSummaryLine(flow.summary)}\n${renderEffectLine(flow.effect)}`,
+      status: flowStatusLabel(flow),
+      detail: [renderSummaryLine(flow.summary), renderEffectLine(flow.effect), closureLine(flow)].filter((line) => line !== undefined).join("\n"),
       actions:
-        flow.status === "done"
+        isTerminalFlowStatus(flow.status)
           ? []
           : [
               action("Check", `/governance check ${flow.id}`),
@@ -73,7 +74,7 @@ async function governanceView(host: ShellCommandHost): Promise<ShellView> {
     }),
   );
   const markdown = await readFile(path.join(governanceDataRoot(host.cwd), "artifacts", "latest.md"), "utf8").catch(() => undefined);
-  return { title: "Governance", rows: [rerun, ...rows], body: [entries.note, markdown].filter((part) => part !== undefined && part.length > 0).join("\n\n") };
+  return { title: "Governance", rows: [rerun, ...rows], body: [entries.note, closedSummaryLine(entries.flows), markdown].filter((part) => part !== undefined && part.length > 0).join("\n\n") };
 }
 
 export async function runGovernance(host: ShellCommandHost, args: string): Promise<ShellCommandOutcome> {

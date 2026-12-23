@@ -10,7 +10,7 @@
 // A card the view dropped or the owner declined comes back as `cancelled`, the same word for both, so it settles
 // nothing: the card stays open in Telegram, and the view is asked again when the session is loaded.
 
-import { answerDoneCard, clearNotContinued, type DoneChoice, holdDoneCard, isDoneRecord, noteNotContinued, type NotContinued, queueDoneCard, readDoneCard, releaseDoneCard } from "../assistant/done-card";
+import { answerDoneCard, clearNotContinued, doneCardHold, type DoneChoice, holdDoneCard, isDoneRecord, noteNotContinued, type NotContinued, queueDoneCard, readDoneCard, releaseDoneCard } from "../assistant/done-card";
 import { chatListening } from "../assistant/chat-mailbox";
 import { loadAssistantConfig } from "../assistant/config";
 import { placePhrase } from "../assistant/registry-closure";
@@ -49,8 +49,11 @@ export interface DoneCardsOptions {
 }
 
 export interface DoneCards {
-  /** The turn a send started in a project session ended. */
-  ended(followUp: ProjectFollowUp): void;
+  /**
+   * The turn a send started in a project session ended. The card that tells Telegram of it, when there is one: `told`
+   * when a process before this one wrote it.
+   */
+  ended(followUp: ProjectFollowUp, told?: string): string | undefined;
   /**
    * The turn that told the chat of `followUp` is over. The card of a session that works for an errand waited for it: it
    * is posted now, or dropped when that turn finished the errand, whose report is then the one message. Also for a
@@ -183,17 +186,23 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
   });
 
   return {
-    ended(followUp) {
+    ended(followUp, told) {
       const { wait, reply } = followUp;
-      if (reply === undefined) return;
+      if (reply === undefined) return undefined;
       try {
-        if (!cardsOn()) return;
+        if (told !== undefined) {
+          carriedByCard.add(followUp);
+          if (typeof doneCardHold(dir, told) === "number") hold(followUp, told);
+          return told;
+        }
+        if (!cardsOn()) return undefined;
         const sessionId = reply.projectSessionId;
         const card = queueDoneCard(dir, {
           status: reply.status,
           project: wait.project,
           chatSession: wait.sessionId,
           text: reply.text,
+          ...(followUp.task === undefined ? {} : { task: followUp.task }),
           // An id of any other shape is free text from the client: it goes nowhere, and the card offers no Continue.
           ...(sessionId !== undefined && isPlainId(sessionId) ? { sessionId } : {}),
           ...(reply.reason === undefined ? {} : { reason: reply.reason }),
@@ -201,9 +210,11 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
         });
         carriedByCard.add(followUp);
         if (followUp.errand !== undefined) hold(followUp, card.id);
+        return card.id;
       } catch (error) {
         // No card: the follow-up turn is mirrored as before, so Telegram still hears of the end.
         options.logError(`done card not written: ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
       }
     },
     followUpEnded(followUp, errandFinished) {
