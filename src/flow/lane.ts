@@ -180,7 +180,8 @@ export async function resolveLane(
   }
   const role = await baseBranchRole(cwd, flow, branch);
   if (role !== undefined) {
-    throw new Error(`${command}: "${branch}" is ${role} of flow ${flow.id}; a lane needs a branch of its own.`);
+    const what = role === "recorded-base" ? `the recorded base branch of flow ${flow.id}` : "the default branch of the repository";
+    throw new Error(`${command}: "${branch}" is ${what}; a lane needs a branch of its own.`);
   }
   // Two tasks on one branch would both close on one merge, whichever of them it held.
   const holder = flow.tasks.find((other) => other !== task && other.lane?.branch === branch);

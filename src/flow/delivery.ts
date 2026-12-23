@@ -116,7 +116,7 @@ export async function localBranchName(cwd: string, branch: string, command: stri
 
 /**
  * What a local branch name is, when a flow or a lane may not take it: the
- * flow's recorded base, else the default branch, in the words of a refusal.
+ * flow's recorded base, else the repository's default branch.
  * A recorded base does not free the default branch: task pull requests would
  * then merge straight into it.
  */
@@ -124,11 +124,11 @@ export async function baseBranchRole(
   cwd: string,
   flow: Pick<FlowState, "baseBranch">,
   name: string,
-): Promise<"the recorded base branch" | "the default branch" | undefined> {
+): Promise<"recorded-base" | "default-branch" | undefined> {
   if (flow.baseBranch !== undefined && (await meanings(cwd, flow.baseBranch, await remoteNames(cwd))).includes(name)) {
-    return "the recorded base branch";
+    return "recorded-base";
   }
-  return (await defaultBranches(cwd)).includes(name) ? "the default branch" : undefined;
+  return (await defaultBranches(cwd)).includes(name) ? "default-branch" : undefined;
 }
 
 /**
@@ -144,11 +144,14 @@ export async function checkFlowBranch(
   const name = await localBranchName(cwd, branch, command);
   const role = await baseBranchRole(cwd, flow, name);
   if (role !== undefined) {
+    const isBase = role === "recorded-base";
+    const why = isBase
+      ? `the recorded base branch of flow ${flow.id}, and the flow branch cannot be the base branch`
+      : "the default branch of the repository, and task pull requests would merge straight into it";
     throw new Error(
-      `${command}: "${name}" is ${role} of flow ${flow.id}, ` +
-        "and the flow branch cannot be the base branch. Switch to a branch of its own " +
+      `${command}: "${name}" is ${why}. Switch to a branch of its own ` +
         `(git switch -c <branch>) and retry, or name one with \`keryx flow branch set ${flow.id} --branch <branch> --reason "<why>"\`` +
-        `${role === "the recorded base branch" ? `; if the recorded base is wrong, change it with \`keryx flow base set ${flow.id}\`` : ""}.`,
+        `${isBase ? `; if the recorded base is wrong, change it with \`keryx flow base set ${flow.id}\`` : ""}.`,
     );
   }
   return name;
