@@ -71,6 +71,9 @@ export type ChoiceAnswer =
   | { kind: "own"; text: string; refusal?: undefined }
   | { kind: "none"; refusal?: string };
 
+/** Takes an answer from the topic, or refuses it because the question was settled elsewhere. */
+export type ChoiceClaim = (answer: Exclude<ChoiceAnswer, { kind: "none" }>, fromId: number) => boolean;
+
 /** Read at the call: an earlier check on the same signal must not narrow it to "not aborted". */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
@@ -313,7 +316,7 @@ export class RemoteClient {
   /** Decision frames received whose ack has not gone through (approval id to when it arrived). Bounded and aged out. */
   private readonly unackedApprovals = new Map<string, number>();
   private readonly lingerTimers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly choiceWaiters = new Map<string, { resolve: (answer: ChoiceAnswer) => void; timer: ReturnType<typeof setTimeout>; claim?: (index: number, fromId: number) => boolean }>();
+  private readonly choiceWaiters = new Map<string, { resolve: (answer: ChoiceAnswer) => void; timer: ReturnType<typeof setTimeout>; claim?: ChoiceClaim }>();
   private readonly earlyChoices = new Map<string, { answer: ChoiceAnswer; fromId: number }>();
   /** Prompts this side ended (the dock answered first, the turn stopped): a frame for one is dropped, never parked as early. */
   private readonly closedChoices = new Set<string>();
@@ -570,7 +573,7 @@ export class RemoteClient {
     text: string,
     rows: string[][],
     timeoutMs: number,
-    options: { forUserId?: number; own?: boolean; signal?: AbortSignal; claim?: (index: number, fromId: number) => boolean } = {},
+    options: { forUserId?: number; own?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal?: AbortSignal; claim?: ChoiceClaim } = {},
   ): Promise<ChoiceAnswer> {
     const none: ChoiceAnswer = { kind: "none" };
     if (!this.connected) {
@@ -586,6 +589,8 @@ export class RemoteClient {
       timeoutMs,
       ...(options.forUserId === undefined ? {} : { forUserId: options.forUserId }),
       ...(options.own === true ? { own: true } : {}),
+      ...(options.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(options.inDesktop === true ? { inDesktop: true } : {}),
     };
     let promptId: string;
     try {
@@ -606,7 +611,7 @@ export class RemoteClient {
     const early = this.earlyChoices.get(promptId);
     if (early !== undefined) {
       this.earlyChoices.delete(promptId);
-      return this.claimChoice(options.claim, early.answer, early.fromId);
+      return this.claimChoice(promptId, options.claim, early.answer, early.fromId);
     }
     if (!this.connected) {
       return none;
@@ -1200,13 +1205,17 @@ export class RemoteClient {
     }
     clearTimeout(waiter.timer);
     this.choiceWaiters.delete(promptId);
-    waiter.resolve(this.claimChoice(waiter.claim, answer, fromId));
+    waiter.resolve(this.claimChoice(promptId, waiter.claim, answer, fromId));
   }
 
-  private claimChoice(claim: ((index: number, fromId: number) => boolean) | undefined, answer: ChoiceAnswer, fromId: number): ChoiceAnswer {
-    if (claim === undefined) return answer;
-    if (answer.kind !== "index" || !Number.isSafeInteger(fromId) || fromId <= 0) return { kind: "none" };
-    try { return claim(answer.index, fromId) ? answer : { kind: "none" }; } catch { return { kind: "none" }; }
+  private claimChoice(promptId: string, claim: ChoiceClaim | undefined, answer: ChoiceAnswer, fromId: number): ChoiceAnswer {
+    if (claim === undefined || answer.kind === "none") return answer;
+    let taken = false;
+    try { taken = Number.isSafeInteger(fromId) && fromId > 0 && claim(answer, fromId); } catch { /* Not taken. */ }
+    if (taken) return answer;
+    // Serve already wrote the answer on the message: it is told that nobody used it.
+    void this.closePrompt(promptId);
+    return { kind: "none" };
   }
 
   private markChoiceClosed(promptId: string): void {

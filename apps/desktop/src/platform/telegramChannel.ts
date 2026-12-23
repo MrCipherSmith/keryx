@@ -43,7 +43,7 @@ export type TelegramChannelRequest =
   | { action: "operation-status" | "cancel" | "confirm-account" | "confirm"; operationId: string; expectedRevision: number | null }
   | { action: "test" | "disconnect" | "group-link"; expectedRevision: number | null };
 export type TelegramChannelActionValue = TelegramChannelOperation | { delivered: true } | { link: string } | { deleted: number; remaining: number; revision: number };
-export type TelegramChannelResult<T> = { ok: true; value: T } | { ok: false; code: string };
+export type TelegramChannelResult<T> = { ok: true; value: T } | { ok: false; code: string; reason?: string };
 const MAX_TITLE_CHARS = 128;
 /** The connected bot, field by field: one that is missing or has another shape is left out. Null when the service reports none. */
 export function telegramConnection(status: TelegramChannelStatus): TelegramConnection | null {

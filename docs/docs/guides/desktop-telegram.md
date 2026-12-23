@@ -2,15 +2,9 @@
 
 Connect a bot once on your Mac, then share individual Desktop sessions with their own Telegram topics. A message from your phone and a message from Desktop use the same session, model and conversation. The Mac, the local `keryx serve` process and the Desktop session need to remain available while you work from Telegram.
 
-This guide covers the **Desktop Telegram preview**. It requires a build with the Desktop Telegram capability and a compatible local CLI and service. With Keryx 0.4.50 and Desktop 0.2.13, launch Desktop with `KERYX_DESKTOP_TELEGRAM_PREVIEW=1`. When starting `keryx serve` yourself, use the same opt-in for that process. Desktop and the service must use the same local Keryx configuration profile. The screenshots show the Desktop UI in a browser with simulated native responses. The QR code and account and forum details are examples.
+You need Keryx Desktop and a local `keryx` of the same release or newer. Nothing has to be enabled first: once a bot is connected, any local session can be shared. Desktop and the service must use the same local Keryx configuration profile. The screenshots show the Desktop UI in a browser with simulated native responses. The QR code and account and forum details are examples.
 
-For example, to start a preview app bundle from a terminal on macOS:
-
-```sh
-KERYX_DESKTOP_TELEGRAM_PREVIEW=1 /Applications/Keryx.app/Contents/MacOS/keryx-desktop
-```
-
-Adjust the path if you installed Keryx Desktop in another location.
+In earlier releases this was a preview that needed the variable `KERYX_DESKTOP_TELEGRAM_PREVIEW=1`. The variable no longer does anything. You can leave it set or remove it.
 
 This bot is not the operator assistant's bot, and each side refuses the other's. Both bots may join the same group. The assistant has a bot and topic of its own, set up in Settings → Assistant; see [Use the assistant chat in Desktop](assistant-chat.md). Settings → Integrations shows that bot's state in a card above Telegram.
 
@@ -69,7 +63,7 @@ You can attach several sessions in the same project. Each session gets a separat
 | Send `/stop` in the topic | Request cancellation of that topic's current Telegram-origin turn. A turn started in Desktop stays under Desktop control, and so do a child agent and the turn that reads its answer: stop those in Desktop. |
 | Answer an approval request | Choose **Allow** or **Deny** under the request in the topic, or answer it in Desktop. See [Approve from the topic](#approve-from-the-topic). |
 | Send another command, such as `/history` | The topic refuses it and says why. The bot has one command menu for all its topics, and `/history` works only in the topic of a `keryx shell` session. |
-| Answer a question | For a question with **Send to Telegram**, you can explicitly send the offered choices to the topic. The first valid answer settles the question. |
+| Answer a question | Press an option under the question in the topic, or answer it in Desktop. For your own words, press **✍ Other answer** where the question offers it, and reply to the message that follows. See [Answer questions from the topic](#answer-questions-from-the-topic). |
 | Choose **Detach** in Desktop | Detach this session and close its topic for new work. Existing Telegram messages remain readable. To resume from Telegram, attach the session again. |
 
 The integration sends final answers and limited progress messages. When a model call fails, for example because the provider account has no credit, the topic gets one short line with the reason. Tool results, internal reasoning and earlier history stay out of the topic. **The text of a command or a change does reach Telegram when it needs your approval,** and everyone in the forum can read it. Keep the forum private and grant access to people who can read the session's replies. Telegram turns use Ask mode and remain subject to project policies and Desktop confirmations.
@@ -94,6 +88,15 @@ When the session, a subagent or a child agent asks for approval, the topic gets 
 
 The background service must be at least as new as Desktop. With an older one, the topic says that a request waits in Desktop.
 
+### Answer questions from the topic
+
+When the session asks you a question, the topic gets it with one button per option. The rules are those of an approval: only the paired account answers, the first answer counts, and the other copies close and say where it was given.
+
+- **Your own words.** A question that takes them has the button **✍ Other answer**. Press it, then reply to the message that follows within five minutes. An ordinary message in the topic does not answer the question.
+- **Some questions stay in Desktop.** The topic then says that a question waits and why, without its text: a question that the session itself marks as an action or as one that cannot be undone, clearly asks for a credential (a password, a token, a key, a code received by SMS, mail or an authenticator, the contents of a file such as `.env` or `id_rsa`), may hold a secret, holds hidden characters, or is too long (about 3,000 characters).
+- **No typed answer for some questions.** When a question asks you to hand something over (paste, enter, send, give, share, and the like, whatever the thing is), or only may ask for a secret, the topic shows its option buttons without **✍ Other answer**. A question that has no options and may not have a typed answer waits in Desktop. Never send a password or a key to the topic.
+- **The buttons expire** as approval buttons do, and a question with no limit of its own stays open in Desktop.
+
 ### What a Telegram message leads to
 
 Work that began with a Telegram message asks to its end, whatever the mode of the session:
@@ -117,7 +120,7 @@ Work you start in Desktop is not affected, also while a Telegram message is work
 | --- | --- |
 | **Change bot token** for the same bot | The token field opens; **Cancel** closes it. After **Check new token**, Keryx checks the new token and the bot's forum rights. Confirm the replacement. A successful same-bot switch keeps the forum and existing session bindings. |
 | **Change bot token** for a different bot | Pair the account and forum for the candidate bot. Confirm the switch. Old topics are retired. Reattach the sessions you want to share to create fresh topics. |
-| **Disconnect → Disconnect bot** | Remove the machine-wide bot connection and attempt to delete its managed topics. Check the result for topics Telegram did not delete. |
+| **Disconnect → Disconnect bot** | Remove the machine-wide bot connection, erase the bot token from this machine (also the files of an older Keryx), and attempt to delete its managed topics. Check the result for topics Telegram did not delete. |
 | **Stop** or **Restart** under **Local service** | Change the service state while preserving the bot pairing. |
 
 Keryx checks that Telegram accepts the new token's polling connection before activating it. After a failed change, refresh the status before retrying. If Keryx can recover the previous bot after revoking old bindings, the bot can become available again with fresh attachments.
@@ -126,7 +129,9 @@ Keryx checks that Telegram accepts the new token's polling connection before act
 
 | What you see | What to check |
 | --- | --- |
-| **Telegram pairing is unavailable** | Start a compatible listener. In the preview, check that both Desktop's CLI and the service have the preview enabled and use the same profile. An older listener cannot provide the required capability. |
+| **Telegram pairing is unavailable** | Start the local service, and check that Desktop and the service use the same profile. A service started from an older Keryx cannot do this: update Keryx and restart it. |
+| **No Telegram bot is connected** in the **Telegram session** dialog | Connect a bot in **Settings → Integrations → Telegram**, then open the dialog again. |
+| **The Telegram bot is not running** in the **Telegram session** dialog | A bot is connected, but the service does not reach Telegram through it. The bot card in **Settings → Integrations** names the cause. If Telegram did not answer when the service started, the service tries again by itself, at most a minute apart. |
 | **Unavailable** or an occupied port | Read the message under **Local service**. If the process is external, stop or restart it from its owning terminal. A second service using the same bot token can conflict with Telegram polling. |
 | The pairing is waiting for the forum | Use the confirmed Telegram account, enable Topics in the group, and give the bot **Manage Topics**. If the bot is already an administrator, send the displayed command, including the bot username when shown, then choose **Check pairing**. |
 | **Not working** on the bot card | Read the line in the card. It names the cause: Telegram does not answer, the token is no longer accepted, the bot is not in the group, **Manage Topics** or Topics are off, another program uses the same bot token, or the assistant on this machine uses the same bot. After you fix the group, the card changes within a minute. After a token conflict, stop the other program and restart the local service. If the assistant uses the bot, create a second bot and use **Change bot token**. |

@@ -211,6 +211,21 @@ describe("keryx_query", () => {
     expect(calls[0]?.env["KERYX_TOOL_CALL"]).toBe("1");
   });
 
+  test("reads what was spent today from the ledger of this machine, and its description says how", async () => {
+    const home = tempDir("keryx-q-spend-");
+    const { run, calls } = recordingRunner();
+    const tool = keryxQueryTool({ listProjects, runKeryx: run });
+    expect(tool.definition.description).toContain("`assistant spend` says what was spent today");
+    await tool.invoke({ project: "alpha", argv: ["assistant", "spend", "--json"] });
+    const [call] = calls;
+    const result = await spawnKeryxRunner([process.execPath, path.join(import.meta.dir, "../cli.ts")])({
+      ...call!,
+      env: { PATH: process.env["PATH"] ?? "", HOME: home, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, KERYX_SPEND_LEDGER: "1", KERYX_TOOL_CALL: "1" },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.output)).toMatchObject({ recording: true });
+  });
+
   test("refuses before running: a write verb, an extra flag, shell syntax, a path escape, an unknown project", async () => {
     const { run, calls } = recordingRunner();
     const tool = keryxQueryTool({ listProjects, runKeryx: run });

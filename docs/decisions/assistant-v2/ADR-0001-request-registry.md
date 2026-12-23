@@ -207,7 +207,7 @@ is written: "Already answered in Keryx Desktop (10:01 UTC). Your answer was not 
 where the session settled the record and has not yet closed the row; nothing is written, and the session's own close
 follows.
 
-**The vetted question race (fixed).** `askVettedQuestion` now records after the claim: a Desktop answer the projected
+**The vetted question race (fixed; the path was removed later: every question of a shared session now goes to its topic through `askInTopic`, which records the answer the same way).** `askVettedQuestion` now records after the claim: a Desktop answer the projected
 decision could not use (settled elsewhere, past its deadline, turn gone) is `withdrawn` (keryx, session, "the Desktop
 answer came after the question was settled; it was not used"), via `settleFromOutcome(..., unused)`; the tool's decline
 and the record agree.

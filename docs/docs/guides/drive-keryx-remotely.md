@@ -230,7 +230,7 @@ that it is off.
 - **Forwarded messages.** A message you forward into a session's topic is somebody
   else's text, not yours. The session reads it and answers, but what the text leads
   to asks for your approval, also in `trust` and `auto`. A forwarded message is never
-  a slash command, `/stop`, a status question or the reply to **✍ Свой ответ**, and
+  a slash command, `/stop`, a status question or the reply to **✍ Other answer**, and
   it closes no task. The mark is kept in the queue and across a restart of `serve`.
   What you write yourself is a separate message and a separate turn. Voice notes are
   not read in these topics.
@@ -471,14 +471,14 @@ chosen and the buttons go away; approval messages are edited the same way.
 
 **Questions from the agent, and your own answer.** When a turn that started from
 Telegram makes the agent ask a question with options (`ask_user`), the question is
-shown in the topic with one button per option and a last button, **`✍ Свой ответ`**
+shown in the topic with one button per option and a last button, **`✍ Other answer`**
 (own answer). It is shown in the shell's dock at the same time, and the first answer
 wins: the other place is closed, and the topic message is edited to say it was
 answered in the shell, or the dock says it was answered in Telegram. A question from
 a turn typed in the shell, and the pickers behind `/model`, `/connect` and `/resume`,
 have no own-answer button.
 
-- Press `✍ Свой ответ` and keryx posts a message that asks you to reply to it. Reply
+- Press `✍ Other answer` and keryx posts a message that asks you to reply to it. Reply
   to **that message** (Telegram's Reply, not a new line) with your text. The text is
   returned to the agent as your own answer, not as an option. The question message
   is edited to `Own answer (you, <time>)`: it records who answered and when, not

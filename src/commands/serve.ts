@@ -35,7 +35,7 @@ import { randomUUID } from "node:crypto";
 import { bootstrapDesktopServe } from "../lib/desktop-serve-bootstrap";
 import { desktopServeStatus } from "../remote/desktop-serve-status";
 import { desktopTelegramChannel, readDesktopChannelRequest } from "../remote/desktop-telegram-channel";
-import { loadRemoteConfig } from "../remote/config";
+import { remoteAllowedUserIds } from "../remote/channel-record";
 import { formatPolicyDuration, loadPosture } from "./remote-policy-command";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import {
@@ -182,12 +182,8 @@ export async function serveCommand(args: string[] = []): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const preview = process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1";
-    const previewRequired = { state: "blocked", reason: "Desktop Telegram is an opt-in preview. Relaunch Keryx Desktop from a terminal with KERYX_DESKTOP_TELEGRAM_PREVIEW=1 before starting the local service." };
-    const result = action === "status" ? await desktopServeStatus()
-      : preview ? await bootstrapDesktopServe({ completeSetup: args[2] === "--complete-setup" }) : previewRequired;
-    const status = !preview && (result.state === "stopped" || result.state === "not_configured") ? previewRequired : result;
-    console.log(JSON.stringify({ schemaVersion: 1, ...status }));
+    const result = action === "status" ? await desktopServeStatus() : await bootstrapDesktopServe({ completeSetup: args[2] === "--complete-setup" });
+    console.log(JSON.stringify({ schemaVersion: 1, ...result }));
     return;
   }
   if (sub === undefined || sub.startsWith("-")) {
@@ -247,8 +243,7 @@ async function runServe(args: string[]): Promise<void> {
   const remoteService = openRemoteService({
     machine: localMachineName(),
     nameTopicsByMachine: true,
-    ...(config && isLoopbackAddress(config.bind.address) && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1"
-      ? { experimentalChannelControl: true } : {}),
+    ...(config && isLoopbackAddress(config.bind.address) ? { revisionedChannelControl: true } : {}),
     onNotice: (message) => console.log(`  ${style.yellow(symbols.bullet)} ${sanitizeForDisplay(message)}`),
   });
 
@@ -531,8 +526,7 @@ function runStatus(args: string[]): void {
   // up. A running shell's own `/mode` overrides the mode default, and serve cannot see that shell.
   const telegram = loadPosture();
   // How many people may use the topic: a count, never the ids themselves.
-  const remoteConfig = telegram === undefined ? undefined : loadRemoteConfig();
-  const allowedUsers = remoteConfig?.ok === true ? remoteConfig.value.allowedUserIds.length : undefined;
+  const allowedUsers = telegram === undefined ? undefined : remoteAllowedUserIds()?.length;
 
   if (asJson) {
     // No token, no credential id, no salt, no hash: a fingerprint is the most a
