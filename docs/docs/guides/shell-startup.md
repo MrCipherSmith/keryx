@@ -54,7 +54,8 @@ Each `keryx acp` process (Keryx Desktop, or an editor over ACP) writes the same
 kind of journal, `diagnostics/acp-<id>.events.ndjson` in the keryx config
 directory, for all the sessions it serves. It does not print the path: look for
 the newest `acp-*` file; its `session.start` and `snapshot` rows hold the
-process id. There, `session.save_refused` is written for each turn that was not
+process id. Files of `acp-*` processes not written to for 14 days are removed when
+a `keryx acp` process starts; copy a file you want to keep. There, `session.save_refused` is written for each turn that was not
 saved.
 
 The journal records call start, stage and completion events, active-call
