@@ -940,7 +940,7 @@ and Grok; a native entry wins over one it read from them.
 | macOS | Full support, including the complete policy sandbox |
 | Linux | Full core support; filesystem containment and network on/off (needs `bubblewrap`); no `harness exec` domain allowlist, but a scheduled agent task's `network: allowlist` works |
 | Windows | Core CLI is not verified in CI; the OS sandbox is macOS/Linux only |
-| CI | Ubuntu and macOS runners on every pull request and every push to `main` |
+| CI | Ubuntu on every pull request and every push to `main`; macOS on pull requests that touch the code it covers, and on `main` once a day |
 
 ## Optional AI features
 

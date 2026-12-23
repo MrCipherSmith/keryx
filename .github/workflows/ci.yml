@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Every job on main once a day, the macOS legs included: a push to main runs
+  # none of them (see below). Start one by hand before a release that needs
+  # macOS evidence for its exact commit.
+  schedule:
+    - cron: '43 1 * * *'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
@@ -26,9 +32,16 @@ env:
 #     and again in the client matrix;
 #   * jobs that prove one area run on a PR only when the PR touches that area
 #     (`changes` below). On main, on manual runs, and on any PR that edits
-#     this file or scripts/ci-*, every job runs;
+#     this file or scripts/ci-*, every job runs, except that a push to main
+#     runs no macOS leg;
 #   * the client matrix and the platform legs that duplicate the partitions
-#     run on main, where a regression is still caught before a release.
+#     run on main, where a regression is still caught before a release;
+#   * the macOS legs run on main once a day, not on every push. On 2026-12-23
+#     13 of the last 14 CI runs there were red, each only because GitHub found
+#     no macOS runner for one or two of them ("The job was not acquired by
+#     Runner of type hosted"). A main that is always red hides a real failure.
+#     The price: a regression only macOS shows, from a PR whose paths did not
+#     select these legs, is found up to a day later.
 
 jobs:
   changes:
@@ -674,11 +687,12 @@ jobs:
     # failure must not take the sandbox evidence down with it.
     #
     # On a pull request it runs only when the PR touches what these legs
-    # exercise (`changes.real_host`); on main it always runs. It was the job
-    # that most often finished last: the macOS queue, not its 7 minutes of work.
+    # exercise (`changes.real_host`); on main, in the daily run and not on a
+    # push. It was the job that most often finished last: the macOS queue, not
+    # its 7 minutes of work.
     name: macOS real-host legs — OS sandbox + TUI pty launch
     needs: changes
-    if: ${{ needs.changes.outputs.real_host == 'true' }}
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.real_host == 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -754,8 +768,8 @@ jobs:
     # skips every sandbox smoke because they are gated behind
     # KERYX_ALLOW_REAL_SUBPROCESS=1 — without this job the bwrap path is covered
     # only by unit tests of argv construction, never by a real contained spawn.
-    # Same trigger as the macOS real-host legs: on a PR, only when it touches
-    # what these smokes exercise; always on main.
+    # On a PR, only when it touches what these smokes exercise, like the macOS
+    # real-host legs; on main, always (those run there once a day).
     name: linux sandbox (bubblewrap) live smoke
     needs: changes
     if: ${{ needs.changes.outputs.real_host == 'true' }}
@@ -851,29 +865,33 @@ jobs:
     # (`changes.opentui`). Every leg still runs; none was dropped. The queue
     # cost in (b) above turned out to dominate: two macOS legs on every PR
     # waited a median 7-16 minutes for a runner.
+    #
+    # Since 2026-12-23 a push to main runs the two Linux targets only; the two
+    # macOS ones run there once a day (`schedule`). No target was dropped.
     name: opentui native (${{ matrix.target }})
     needs: changes
     if: ${{ needs.changes.outputs.opentui == 'true' }}
-    runs-on: ${{ matrix.runner }}
+    # Runner labels verified against GitHub's hosted-runner offering on
+    # 2026-07-22 (docs.github.com "GitHub-hosted runners" + actions/
+    # runner-images). arm64 Linux is free/unlimited on public repos.
+    # macos-latest is macos-15, arm64 (GA). macos-13 (the description's proposed
+    # Intel label) RETIRED 2025-12-04; macos-15-intel is the current — and last —
+    # hosted x86_64 macOS image (available through Aug 2027 per
+    # actions/runner-images#13027/#13045).
+    # A map and not matrix `include` entries: an include whose target is absent
+    # from the list ADDS that leg, which would bring macOS back on a push.
+    runs-on: >-
+      ${{ fromJSON('{
+        "linux-x64": "ubuntu-latest",
+        "linux-arm64": "ubuntu-24.04-arm",
+        "darwin-arm64": "macos-latest",
+        "darwin-x64": "macos-15-intel"
+      }')[matrix.target] }}
     strategy:
       # One platform's missing binary must not cancel the others' evidence.
       fail-fast: false
       matrix:
-        include:
-          # Runner labels verified against GitHub's hosted-runner offering on
-          # 2026-07-22 (docs.github.com "GitHub-hosted runners" + actions/
-          # runner-images). arm64 Linux is free/unlimited on public repos.
-          - target: linux-x64
-            runner: ubuntu-latest # ubuntu-24.04, x64 (GA)
-          - target: linux-arm64
-            runner: ubuntu-24.04-arm # arm64 (GA for public repos)
-          - target: darwin-arm64
-            runner: macos-latest # macos-15, arm64 (GA)
-          # macos-13 (the description's proposed Intel label) RETIRED 2025-12-04.
-          # macos-15-intel is the current — and last — hosted x86_64 macOS image
-          # (available through Aug 2027 per actions/runner-images#13027/#13045).
-          - target: darwin-x64
-            runner: macos-15-intel # macos-15, x64/Intel
+        target: ${{ fromJSON(github.event_name == 'push' && '["linux-x64","linux-arm64"]' || '["linux-x64","linux-arm64","darwin-arm64","darwin-x64"]') }}
     steps:
       - uses: actions/checkout@v4
 

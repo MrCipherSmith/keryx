@@ -623,6 +623,11 @@ targets still run there, so the proof stays continuous on `main`. What a PR
 that touches none of that no longer gets is per-PR evidence: its two macOS legs
 were waiting a median 7–16 minutes in the free tier's macOS queue.
 
+*Since 2026-12-23:* a push to `main` runs the two Linux targets, and the daily
+scheduled run on `main` runs all four. The macOS legs were cancelled there for
+lack of a runner so often that `main` was almost always red. On `main` the proof
+for the two macOS targets is therefore daily, not per push.
+
 | N1 target | Runner |
 |---|---|
 | linux-x64 | `ubuntu-latest` |
