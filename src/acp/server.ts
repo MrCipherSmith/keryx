@@ -209,7 +209,9 @@ import {
   type NewSessionModel,
   type ProjectRequestRoute,
   type ProjectRequestsPort,
+  type ProjectClient,
   type SendToProjectFn,
+  unknownAsClosed,
   type SetSessionModelFn,
   resolveProject,
 } from "./assistant-tools";
@@ -765,6 +767,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    */
   const servesAssistantService = (): boolean =>
     profile === "assistant" && (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true;
+  /** Behind the assistant service: what the one attached app that does project work declared, as the service last said. */
+  let attachedProjectClient: AcpClientCapabilities | undefined;
+  /** The capabilities project sends go by: the attached app's behind the service, else the session's own client's. */
+  const projectCapabilities = (sessionId: string): AcpClientCapabilities | undefined =>
+    servesAssistantService() ? attachedProjectClient : registry.get(sessionId)?.clientCapabilities;
+  /** `_keryx/assistant/project_client`: taken only from the assistant service, which speaks for the apps attached to it. */
+  function handleProjectClient(params: unknown): void {
+    if (!servesAssistantService()) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectClient} ignored: the client is not the assistant service`);
+      return;
+    }
+    const flags = typeof params === "object" && params !== null ? (params as { capabilities?: unknown }).capabilities : undefined;
+    attachedProjectClient = typeof flags === "object" && flags !== null && !Array.isArray(flags) ? { _meta: { keryx: flags as Record<string, unknown> } } : undefined;
+  }
   /** The running turn of a session, as an app attaching mid-turn is shown it: where history stood, and what it streamed. */
   const turnCaptures = new Map<string, { historyLength: number; updates: AcpSessionUpdate[]; dropped: number }>();
   /** Set while a reload replays: the updates sent are marked `_meta.keryx.replay` for the service to route. */
@@ -1271,7 +1287,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return "held";
   };
   const driveErrandSessions = (sessionId: string, sessions: readonly RestoredErrandSession[]): void => {
-    const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
+    // The assistant service says how each of its sends ended, also when the app that took it left during a restart.
+    const repliesFollow = servesAssistantService() || clientReturnsProjectReplies(projectCapabilities(sessionId));
     for (const { projectSessionId, project, linkedAt, sends } of sessions) {
       const chat = { sessionId, project };
       drivenSessions.restore(projectSessionId, chat, linkedAt, sends);
@@ -1802,7 +1819,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const sentTask = sessionTaskField(request.text).sessionTask;
     // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
     // a reply cannot overtake the answer. Forgotten again when the send came to nothing.
-    const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
+    const repliesFollow = clientReturnsProjectReplies(projectCapabilities(sessionId));
     const settleWait = (outcome: AcpClientRequestOutcome): void => {
       if (requestId === undefined) return;
       const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
@@ -1854,7 +1871,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     try {
       const outcome = await pending;
       settleWait(outcome);
-      return outcome;
+      return unknownAsClosed(outcome);
     } finally {
       signal.removeEventListener("abort", withdraw);
       if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
@@ -1892,7 +1909,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
     try {
-      return await pending;
+      return unknownAsClosed(await pending);
     } finally {
       signal.removeEventListener("abort", withdraw);
       if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
@@ -1909,6 +1926,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const turn = activeTurns.get(sessionId);
     let requestId: string | undefined;
     const reportLate: LateAnswerListener = (late) => {
+      // No answer to a question that touched nothing: there is nothing to add to what the tool said.
+      if (what === "ask" && late.kind === "error") return;
       const answer = late.kind === "result" && typeof late.result === "object" && late.result !== null ? (late.result as Record<string, unknown>) : {};
       const name = basename(String(params["project"])) || String(params["project"]);
       const stopped = what === "stop" && (answer["stop"] as Record<string, unknown> | undefined)?.["stopped"] === true;
@@ -1930,7 +1949,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
-    return pending.finally(() => {
+    return pending.then(unknownAsClosed).finally(() => {
       signal.removeEventListener("abort", withdraw);
       if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
     });
@@ -2023,7 +2042,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return mentionNote({
       resolutions,
       liveSessions: (entry) => live.filter((row) => resolvePath(row.project) === resolvePath(entry.path)).map((row) => ({ sessionId: row.sessionId, source: row.source })),
-      canSend: clientSendsToProject(state.clientCapabilities),
+      canSend: clientSendsToProject(projectCapabilities(sessionId)),
     });
   }
 
@@ -2128,23 +2147,33 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (turn !== undefined) turn.continueReported = true;
       doneCards?.continueSent(sessionId, target.cardId, refusal);
     },
-    // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
-    ...(clientSendsToProject(state.clientCapabilities)
+    // Files of the broker and this chat's own record: they need no app, so they stay while Desktop is away.
+    ...(servesAssistantService() || clientSendsToProject(state.clientCapabilities)
       ? {
-          sendToProject: sendToProjectFor(sessionId),
-          ...(clientTargetsSession(state.clientCapabilities) ? { sendTargetsSession: true } : {}),
           newSessionModel: () => newSessionModelFor(sessionId),
-          sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
           projectRequests: projectRequestsFor(sessionId),
-          // The switch rides the send method, so only a client that says it understands it gets it (an older one would
-          // take it for an empty send).
-          ...(clientSetsSessionModel(state.clientCapabilities) ? { setSessionModel: setSessionModelFor(sessionId) } : { setSessionModelTooOld: true }),
           drivenSessionsOf: (project: string) => drivenSessions.sessionsSentTo(sessionId, project),
-          ...(clientControlsSessions(state.clientCapabilities) ? { askProject: askProjectFor(sessionId), stopProject: stopProjectFor(sessionId) } : {}),
-          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
         }
       : {}),
+    projectClient: () => projectClientFor(sessionId),
   });
+
+  /** What the client that opens project sessions can do for this session now ({@link projectCapabilities}). */
+  const projectClientFor = (sessionId: string): ProjectClient => {
+    const capabilities = projectCapabilities(sessionId);
+    if (!clientSendsToProject(capabilities)) return servesAssistantService() ? { noDesktop: true } : {};
+    return {
+      sendToProject: sendToProjectFor(sessionId),
+      ...(clientTargetsSession(capabilities) ? { sendTargetsSession: true } : {}),
+      // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
+      sendTimeoutMs: sendToProjectWaitMs(capabilities),
+      // The switch rides the send method, so only a client that says it understands it gets it (an older one would
+      // take it for an empty send).
+      ...(clientSetsSessionModel(capabilities) ? { setSessionModel: setSessionModelFor(sessionId) } : { setSessionModelTooOld: true }),
+      ...(clientControlsSessions(capabilities) ? { askProject: askProjectFor(sessionId), stopProject: stopProjectFor(sessionId) } : {}),
+      ...(clientReturnsProjectReplies(capabilities) ? { repliesFollow: true } : {}),
+    };
+  };
 
   /**
    * The model a new project session the call names none for starts on (owner decision 2026-12-18): the project's saved
@@ -3544,6 +3573,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     initialized = true;
     clientCapabilities = capabilities;
+    // The service states its app here too, so a restarted chat process knows it before it loads the session.
+    attachedProjectClient = capabilities;
     if ((capabilities?._meta?.keryx as { assistantIncoming?: unknown } | undefined)?.assistantIncoming === true) {
       chatBridge?.listen((message, attempt) => {
         let requestId: string | undefined;
@@ -5926,6 +5957,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                       if (typeof id === "string") chatBridge?.undelivered(id);
                     },
                     [KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects]: (params: unknown) => handleDesktopProjects(params),
+                    [KERYX_ACP_EXTENSION_METHODS.assistantProjectClient]: (params: unknown) => handleProjectClient(params),
                   }
                 : {}),
             }

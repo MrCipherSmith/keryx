@@ -493,6 +493,20 @@ describe("the assistant tools over injected seams", () => {
       expect((await tool.invoke({ project: "alpha", text: "Continue." })).isError).toBe(true);
       expect(sent).toEqual([]);
     });
+
+    test("a Continue with no Desktop attached to the background chat says so, before the card and after it", async () => {
+      const told: unknown[] = [];
+      const tool = assistantTools({
+        listProjects: () => [entry("alpha", "/work/alpha")],
+        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+        continueTarget: () => target,
+        continueSent: (_target, refusal) => void told.push(refusal),
+        projectClient: () => ({ noDesktop: true }),
+      }).find((candidate) => candidate.definition.name === "project_session_send")!;
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "Continue." })?.output).toContain("no Keryx Desktop with the assistant chat open is attached");
+      expect((await tool.invoke({ project: "alpha", text: "Continue." })).isError).toBe(true);
+      expect(told).toEqual([{ why: "no-desktop" }, { why: "no-desktop" }]);
+    });
   });
 
   test("risks: the two lists are reads, the send is a write", () => {

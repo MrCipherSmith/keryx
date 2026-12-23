@@ -18,6 +18,8 @@
 //   session/prompt   joins the queue (watched: the app shows it), answered to that app when its turn ends
 //   anything else    forwarded with the request id rewritten
 //
+// The chat gives work to project sessions through one of the attached apps (slice 5, `assistant-project-app.ts`).
+//
 // A reload replays the transcript to that app only (`_meta.keryx.replay`); during a turn the server replays the turn
 // so far, so an app that attaches mid-turn sees it and its open cards instead of a refusal. Detaching ends nothing.
 //
@@ -35,6 +37,7 @@ import { ensureAssistantDir } from "../assistant/paths";
 import { processIsAlive } from "../assistant/telegram-runtime";
 import { removeServiceState, SERVICE_PARENT_ENV, serviceChatPath, type ServiceChildState, writeServiceState } from "../assistant/service-state";
 import { SESSION_LEASE_STALE_MS } from "../session/lease";
+import { ProjectApps } from "./assistant-project-app";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { ACP_AGENT_METHODS, ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE, SYSTEM_NOTE_META } from "./protocol";
 
@@ -370,6 +373,8 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     loadQueue.shift()?.();
   };
 
+  const projectApps = new ProjectApps({ toChild: send, whenReady, toApp, tellOwner, onEvent: event });
+
   // ---- the queue ----
 
   const settleIdle = (): void => {
@@ -506,6 +511,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         toApp(route.app, { ...frame, id: route.id, ...(result === undefined ? {} : { result }) });
         if (frame.error === undefined) {
           app.ready = true;
+          projectApps.opened(app.no);
           for (const open of openRequests.values()) toApp(route.app, open);
         }
       }
@@ -516,6 +522,10 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming) {
         send({ id: frame.id, result: { accepted: true } });
         enqueue({ text: typeof frame.params?.["text"] === "string" ? frame.params["text"] : "", origin: "telegram" });
+        return;
+      }
+      if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantSendToProject) {
+        projectApps.request(frame);
         return;
       }
       const card = frame.method === ACP_CLIENT_METHODS.sessionRequestPermission || frame.method === KERYX_ACP_EXTENSION_METHODS.askUser;
@@ -530,7 +540,11 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       return;
     }
     // A notification. A settled or cancelled request is no longer shown to an app that attaches later.
-    if (frame.method === ACP_CANCEL_REQUEST_METHOD) openRequests.delete(String(frame.params?.["requestId"] ?? ""));
+    if (frame.method === ACP_CANCEL_REQUEST_METHOD) {
+      const requestId = String(frame.params?.["requestId"] ?? "");
+      if (projectApps.withdrawn(requestId)) return;
+      openRequests.delete(requestId);
+    }
     const update = frame.params?.["update"] as { sessionUpdate?: string; requestId?: unknown } | undefined;
     if (update?.sessionUpdate === KERYX_REQUEST_UPDATE && typeof update.requestId === "string") openRequests.delete(update.requestId);
     // A replay is for the app that reloads; the host's own load (a new child) is shown to nobody.
@@ -550,6 +564,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     // The cards of the ended child are gone. An app whose session was open keeps it: the next child loads the same
     // session, and the app goes on getting its updates and cards.
     for (const requestId of [...openRequests.keys()]) withdrawRequest(requestId);
+    projectApps.childEnded();
   };
 
   const readLines = async (conn: ChatConnection): Promise<void> => {
@@ -592,7 +607,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   const handshake = async (): Promise<void> => {
     const init = await request(ACP_AGENT_METHODS.initialize, {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { _meta: { keryx: { assistantIncoming: true, askUser: true, [ASSISTANT_SERVICE_CAPABILITY]: true } } },
+      clientCapabilities: { _meta: { keryx: { assistantIncoming: true, askUser: true, [ASSISTANT_SERVICE_CAPABILITY]: true, ...projectApps.capabilities() } } },
     });
     if (init.error !== undefined) throw new Error(`initialize: ${init.error.message}`);
     initResult = init.result;
@@ -631,6 +646,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       state = "running";
       publish();
       event("child-ready", `${conn.pid ?? "?"} session ${chat.sessionId ?? "?"}`);
+      projectApps.childReady();
       const waiting = held;
       held = [];
       for (const work of waiting) work();
@@ -695,6 +711,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       };
       switch (frame.method) {
         case ACP_AGENT_METHODS.initialize:
+          projectApps.initialized(no, frame.params);
           toApp(no, { id: frame.id, result: initResult });
           return;
         case ACP_AGENT_METHODS.sessionNew:
@@ -741,6 +758,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       }
     }
     if (isResponse(frame)) {
+      if (projectApps.answered(no, frame)) return;
       // The first answer to a card wins; the other apps drop it. A later answer finds it gone (its card was withdrawn).
       const key = String(frame.id);
       if (!openRequests.has(key)) return;
@@ -757,7 +775,17 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       }
       return;
     }
-    // A notification (`session/cancel`, Desktop's project list): to the child, on the hosted session.
+    // Only the service speaks for the project app.
+    if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantProjectClient) return;
+    if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantProjectReply) {
+      projectApps.replied(no, frame);
+      return;
+    }
+    if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects) {
+      projectApps.statedProjects(no, frame.params ?? {});
+      return;
+    }
+    // Any other notification (`session/cancel`): to the child, on the hosted session.
     if (typeof frame.method === "string") {
       // While the limit holds the queue, a stop is also about this app's own waiting messages.
       if (frame.method === ACP_AGENT_METHODS.sessionCancel && limitHeld && !turnRunning) {
@@ -775,6 +803,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     appSeq += 1;
     const app: App = { no: appSeq, out, ready: false };
     apps.set(app.no, app);
+    projectApps.attached(app.no);
     publish();
     event("app-attached", `${app.no} (${apps.size} attached)`);
     return {
@@ -791,6 +820,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       },
       detach() {
         if (!apps.delete(app.no)) return;
+        projectApps.left(app.no);
         // Its prompts still in the queue are dropped (nobody gets their answer); a running one finishes. One the daily
         // limit holds is kept: the owner wrote it and may close the app long before they answer the card.
         for (let i = queue.length - 1; i >= 0; i -= 1) {

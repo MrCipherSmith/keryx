@@ -528,6 +528,32 @@ describe("wire", () => {
     }
   }, TIMEOUT_MS);
 
+  test("behind the assistant service: Desktop left while the chat restarted, and the restarted chat still hears its errand's session got no reply", async () => {
+    const { id } = newErrand();
+    const service = { assistantService: true };
+    const first = wire([toolRound("c1", "project_session_send", { project: "alpha", text: "write the notes", errand: id }), textRound("Sent.")], undefined, 0, undefined, service);
+    await first.h.initialize();
+    const { sessionId } = await first.h.newSession();
+    await setMode(first.h, sessionId, "trust");
+    await drive(first.h, sessionId, "have alpha write them");
+    const requestId = sends(first.h)[0]?.id;
+    await first.h.end();
+
+    // No app is attached now, so the service declares no project work.
+    const none = { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: false, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: false };
+    const second = wire([textRound("Alpha's window was closed.")], undefined, 0, undefined, { ...service, ...none });
+    try {
+      await second.h.initialize();
+      const load = second.h.request("session/load", { sessionId, cwd: second.h.projectDir, mcpServers: [] });
+      expect((await second.h.waitFor((f) => f.id === load)).error).toBeUndefined();
+      second.h.notify(REPLY, { requestId, status: "closed", projectSessionId: "alpha-s1", reason: "Keryx Desktop, which ran the session, was closed first" });
+      await until(() => followUpsEnded(second.h) === 1, "the follow-up turn");
+      expect(get(id).links.sessions).toMatchObject([{ sends: [], last: { status: "closed" } }]);
+    } finally {
+      await second.h.end();
+    }
+  }, TIMEOUT_MS);
+
   for (const doneCard of [true, false]) {
     test(`a session's end that finishes the errand leaves only the report for Telegram (done card ${doneCard ? "on" : "off"})`, async () => {
       expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, dir).ok).toBe(true);

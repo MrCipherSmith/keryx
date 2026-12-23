@@ -174,9 +174,11 @@ polling down with it.
 
 ## Slice 5: project work through an attached Desktop
 
-- **Status:** Proposed (2026-12-23), not implemented. The owner decided that the background chat hands project work to an
-  open Desktop, and that with none attached it says so and sends nothing. Opening sessions with Desktop closed stays out
-  of scope. Decisions 13–21 say how, and are provisional.
+- **Status:** Implemented (2026-12-23), not checked live. The owner decided that the background chat hands project work to
+  an open Desktop, and that with none attached it says so and sends nothing. Opening sessions with Desktop closed stays
+  out of scope. Decisions 13–21 say how, and are provisional.
+- **Follow-up:** Desktop attaches when it starts, without the Assistant view being opened. It is a separate change; until
+  it lands, the owner opens Assistant once.
 
 ### Problem
 
@@ -219,9 +221,9 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
 16. **A request goes to the project app only, once.** The service keeps `send_to_project` requests apart from the cards
     and does not show them to an app that attaches later. An answer counts only from the app that got the request. With no
     project app when the request arrives, the service answers
-    `{ opened: false, reason: "closed: Keryx Desktop was closed first; nothing was sent" }`.
-17. **An app that leaves before it answers leaves the outcome unknown.** The service answers with an error marked
-    `data.keryx.outcome: "unknown"`, and the child treats it as a request that ended without an answer. The tool says it
+    `{ opened: false, reason: "closed: Keryx Desktop was closed before it got the request" }`.
+17. **An app that leaves before it answers leaves the outcome unknown.** The service answers with the error Desktop
+    already uses for this, code `-32000`, and the child treats it as a request that ended without an answer. The tool says it
     is unknown whether the text was sent, no reply is awaited, and a done card is not marked "not continued". Nothing is
     sent again, even when the same Desktop is back a second later.
 18. **A withdrawn request stays with its app until it is answered.** The withdrawal goes to that app only, and a late
@@ -229,7 +231,8 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
     to withdraw it. If the app then answers that the text did go out, the owner gets a note in Telegram.
 19. **A reply is taken only from the app that took the text.** When that app leaves first, the service sends the child a
     `project_reply` with `status: "closed"` and the reason that Desktop left, so the chat tells the owner. The service
-    keeps this record across a child restart, so an errand's reply still arrives.
+    keeps this record across a child restart, so an errand's reply still arrives. A restart of the service itself loses
+    it: that turn's result is then only in the project's session.
 20. **Requests of project sessions do not need the app.** They go through the broker's files, so `project_requests_list`
     and `project_request_answer` keep working while Desktop is briefly away.
 21. **The project list follows the project app.** The service keeps each app's last `_keryx/assistant/desktop_projects`
@@ -238,8 +241,9 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
 
 ### What the assistant says without Desktop
 
-> project_session_send refused: no Keryx Desktop with the assistant chat open is attached, and this chat gives work to
-> projects through it; nothing was sent. Tell the operator to open Keryx Desktop, open Assistant there once, and ask again.
+> project_session_send refused: no Keryx Desktop with the assistant chat open is attached, and this chat reaches project
+> sessions only through it; nothing was sent. Tell the operator to open Keryx Desktop, open Assistant there once, and ask
+> again
 
 The other tools say the same in their own words, before any card is shown, and a done card's **Continue** gives the same
 reason. The text names the Assistant view because Desktop attaches only once that view was opened after it started.
@@ -252,13 +256,15 @@ reason. The text names the Assistant view because Desktop attaches only once tha
   and replies above.
 - A chat Desktop runs itself (`switches.service` off) reads its client's capabilities as before.
 
-### Planned tests
+### Tests
 
-- Service with a scripted child: attach, detach, a second app, an app without the flag, a view switch. A request reaches
+- `src/acp/assistant-project-app.test.ts`, service with a scripted child: attach, detach, a second app, an app without the flag, a view switch. A request reaches
   one app and is not repeated to a later one, and an answer from another app is ignored. The app leaves before the
   answer, before the reply and after a withdrawal. The child restarts with an app attached. An app cannot send
   `project_client`.
-- Service with the real server in the same process: a Telegram turn sends, gets the reply and its done card. The app
-  attaches or leaves in the middle of a turn, and while the card is open. Ask, stop, model choice and an errand's send.
-  The origin is kept from the Telegram message to the request.
+- The same file, service with the real server in the same process: a Telegram turn sends and gets the reply. The app
+  attaches or leaves in the middle of a turn, and while the card is open. Ask, stop and model choice. The origin is kept
+  from the Telegram message to the request.
+- An errand's reply after a restart is in `assistant-errands.test.ts`, a Continue without Desktop in
+  `assistant-tools.test.ts` and `done-card.test.ts`.
 - Not covered by them: a real Desktop with real Telegram. That is checked by hand.
