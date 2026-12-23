@@ -11,9 +11,10 @@ let testAnswer: unknown = { ok: true, value: { delivered: true, machine: "test" 
 let link: unknown = LINK;
 const actions: Array<Record<string, unknown>> = [];
 const opened: string[] = [];
+let statusCalls = 0;
 mockIPC((command, args) => {
   if (command === "plugin:opener|open_url") { opened.push((args as { url: string }).url); return; }
-  if (command === "telegram_channel_status") return { ok: true, value: { capabilities: { desktopTelegram: 1 }, revision: telegram.state === "not-connected" ? null : 3, telegram } };
+  if (command === "telegram_channel_status") { statusCalls += 1; return { ok: true, value: { capabilities: { desktopTelegram: 1 }, revision: telegram.state === "not-connected" ? null : 3, telegram } }; }
   if (command === "telegram_channel_action") {
     const { request } = args as { request: Record<string, unknown> };
     actions.push(request);
@@ -36,11 +37,17 @@ const tokenField = () => host.querySelector<HTMLInputElement>('input[type="passw
 const badge = () => host.querySelector(".badge")?.textContent;
 const text = () => host.textContent ?? "";
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+/** The status answer arrives through an asynchronous call: wait for it by its effect, not for a fixed time (a slow runner needs more than 5 ms). */
+async function untilStatusAsked(before: number) {
+  for (let waited = 0; statusCalls === before && waited < 5000; waited += 5) await settle();
+  await settle();
+}
 async function show(next: Record<string, unknown>) {
   telegram = next;
   await act(() => root.render(null));
+  const before = statusCalls;
   await act(() => root.render(<TelegramBotSettings />));
-  await settle();
+  await untilStatusAsked(before);
 }
 /** Every repeating timer of the component, run by hand. */
 const intervals = new Map<number, () => void>();
@@ -48,8 +55,9 @@ let intervalId = 0;
 window.setInterval = ((fn: () => void) => { intervals.set(++intervalId, fn); return intervalId; }) as typeof window.setInterval;
 window.clearInterval = ((id: number) => { intervals.delete(id); }) as typeof window.clearInterval;
 async function tick() {
+  const before = statusCalls;
   await act(() => { for (const fn of [...intervals.values()]) fn(); });
-  await settle();
+  await untilStatusAsked(before);
 }
 async function click(label: string) {
   const target = button(label);
