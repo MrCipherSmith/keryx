@@ -53,3 +53,10 @@
 - Why `keryx review tier` showed an empty candidate list: it passes a hard-coded empty list to its reporting step, and a test pins that. Credentials are not the cause. Left alone.
 - `keryx review plan` posted a "review started" comment on pull request 1767 although nothing was to be published; the owner chose to keep it. A lane's review round must be started so that it does not post.
 - Five rounds on one task is the cost the mode's trial (T12) has to report: each round found new `minor` in the previous round's fixes.
+- 2026-12-23T11:54:08.319Z - task-done: T8: flow next --ready with the file-overlap rule (AC5)
+
+## 2026-12-23 T8 landed
+- T8 landed through pull request 1770, merge commit `13beb4b4e`, all checks green. Four rounds (8, 8, 3 and 1 reviewers): 2 `major` and 7 `minor` in round 1, one gap in round 2, none after; all fixed. The last merge from the flow branch had no reviewer.
+- Reading of AC5 to confirm with the owner: a task with an open attempt holds its files too, not only a task with an open lane, because the lane is recorded after the pull request is opened. A task whose own lane is open is not listed. Two ready tasks may share a file; each names the other in `overlaps`, and the mode file (T10) must pick tasks with no overlap.
+- Every lane cut its review process down: no verifier, premise or mutation pass, no ingest or completion. The rounds are reviewers and fixes only.
+- A CLI-reference test requires every subcommand to be documented; lanes put theirs on an "awaiting docs" list that T11 must empty.
